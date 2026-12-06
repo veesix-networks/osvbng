@@ -1,3 +1,5 @@
+> **Note:** osvbng is being re-architected for its v1.0.0 release, which will replace `main` in a few days. The current code and its releases, up to v0.16.0, stay available on the [`v0` branch](https://github.com/veesix-networks/osvbng/tree/v0).
+
 #
 <p align="center">
   <img src="https://raw.githubusercontent.com/veesix-networks/osvbng/main/docs/img/logo.png" alt="Logo" style="max-width: 50%; height: auto;">
