@@ -21,8 +21,10 @@ sites.
 **[Documentation](https://docs.osvbng.v6n.io/)** | **[Discord Community](https://dsc.gg/osvbng)**
 
 > v1.0.0 is a new code base. The previous one, its releases v0.1 to
-> v0.16.0 and their documentation are on the
-> [`v0` branch](https://github.com/veesix-networks/osvbng/tree/v0).
+> v0.16.0 are on the
+> [`v0` branch](https://github.com/veesix-networks/osvbng/tree/v0), and
+> its documentation stays at
+> [docs.osvbng.v6n.io/v0](https://docs.osvbng.v6n.io/v0/).
 
 ## Key Features
 

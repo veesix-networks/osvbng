@@ -10,3 +10,4 @@ __pycache__/
 tests/*/config/tls/
 tests/*/config/ssh/
 .lab/
+site/

@@ -37,8 +37,10 @@ extra_css:
   - stylesheets/extra.css
 nav:
   - Intro: index.md
+  - v0 documentation: https://docs.osvbng.v6n.io/v0/
 hooks:
   - docs/hooks/packet_diagram.py
+  - docs/hooks/v0_docs.py
 markdown_extensions:
   - admonition
   - pymdownx.details
