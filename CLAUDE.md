@@ -283,10 +283,20 @@ software; what is paid is optional support, never the product. There is
 no closed edition and no open-core split. Contributors keep their
 copyright and certify each commit with a Signed-off-by line (the
 Developer Certificate of Origin), which the PR gate checks
-(scripts/dco-check.sh). Releases are cut by release-please as v0's
-were (`.github/workflows/release-please.yml`): each push to main
-updates the release PR and its changelog from the PR titles and tells
-Discord; merging the release PR tags the version, announces it on
+(scripts/dco-check.sh). **The PR title is the changelog**: `feat`,
+`fix`, `perf` and `revert` reach it (Added, Fixed, Performance,
+Reverted), every other type is hidden, so the type says whether an
+operator needs to know (`pr-title.yml` checks the shape). Releases are
+cut by release-please as v0's were (`.github/workflows/release-please.yml`):
+each push to main updates the release PR and its changelog and tells
+Discord. Wording is corrected in the release PR's CHANGELOG diff, never
+on main; a merged title is corrected with `BEGIN_COMMIT_OVERRIDE` in its
+PR body and a dispatch of release-please. Read the proposed version
+before merging (`Release-As: X.Y.Z` in a commit footer corrects it).
+The session that cuts a release first lands `release-notes/<version>.md`
+by a `docs` PR: one short line per change an operator can see; the
+docs site's Changelog page shows those notes in place of the generated
+entries (docs/hooks/changelog.py). Merging the release PR tags the version, announces it on
 Discord and starts `.github/workflows/release.yml` (ADR 0093), which
 publishes the images
 `veesixnetworks/osvbng-cp` and `veesixnetworks/osvbng-up` on Docker Hub
