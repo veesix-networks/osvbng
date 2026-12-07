@@ -98,13 +98,11 @@ ci: runner-check fmt-check proto-lint proto-breaking proto-drift build test dead
 fmt-check:
 	@out=$$(gofmt -l $$(git ls-files '*.go')); test -z "$$out" || { echo "$$out"; echo "fmt-check: not gofmt clean" >&2; exit 1; }
 
-# The PR gate, ci.yml, runs on a hosted runner and nothing else does
-# (ADR 0094 point 1): it is the one workflow a fork's pull request
-# starts, and every other job needs the project's own hosts. The
-# offending lines are printed.
+# No job on a GitHub-hosted runner (CLAUDE.md, Build and CI; ADR 0053
+# amendment of 2026-11-27): every runs-on names a self-hosted runner.
+# The offending lines are printed.
 runner-check:
-	@! grep -n 'runs-on:' .github/workflows/*.yml | grep -v -e 'self-hosted' -e '^.github/workflows/ci.yml:[0-9]*: *runs-on: ubuntu-latest$$' || { echo "runner-check: only ci.yml runs on a hosted runner, every other job on a self-hosted one" >&2; exit 1; }
-	@grep -q 'runs-on: ubuntu-latest' .github/workflows/ci.yml || { echo "runner-check: ci.yml is not on a hosted runner" >&2; exit 1; }
+	@! grep -n 'runs-on:' .github/workflows/*.yml | grep -v 'self-hosted' || { echo "runner-check: a job is not on a self-hosted runner" >&2; exit 1; }
 
 # The dead-code pins are mirrored in .github/workflows/ci.yml (prebuilt
 # staticcheck, cached deadcode); bump both together.

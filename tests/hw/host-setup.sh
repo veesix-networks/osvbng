@@ -85,7 +85,7 @@ sysctl -q --system
 # and tests/01, 02, 21, 25 and 31 go red (the nightly of 2026-11-30).
 # mlx5_ib and ib_uverbs are the two DPDK's mlx5 driver needs, loaded
 # on every host so the list is one.
-printf '%s\n' vfio-pci tun vhost_net mpls_router mlx5_ib ib_uverbs >/etc/modules-load.d/osvbng-lab.conf
+printf '%s\n' vfio-pci tun vhost_net mpls_router mlx5_ib ib_uverbs >/etc/modules-load.d/vbng-lab.conf
 modprobe -a vfio-pci tun vhost_net mpls_router mlx5_ib ib_uverbs
 
 # vfio needs the IOMMU on; passthrough mode keeps the host's own

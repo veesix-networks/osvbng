@@ -59,7 +59,7 @@
     ]},
     "aaa": {
       "radius": {"server-groups": {"server-group": [
-        {"config": {"name": "g1", "nas-identifier": "osvbng-lab", "dead-time": 5},
+        {"config": {"name": "g1", "nas-identifier": "vbng-lab", "dead-time": 5},
          "servers": {"server": [
            {"config": {"address": "172.31.100.20", "secret-key": "testing123", "source-address": "172.31.100.10", "timeout": 1, "retransmit-attempts": 2}}
          ]}}
@@ -70,7 +70,7 @@
       ]}
     },
     "subscriber-profiles": {"subscriber-profile": [{"config": {"name": "homes", "aaa-policy": "radius", "service-profile": "basic", "ipv4-pool": ["homes"]}}]},
-    "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "osvbng-lab", "echo-interval": 5, "echo-misses": 3}}]}}
+    "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "vbng-lab", "echo-interval": 5, "echo-misses": 3}}]}}
   },
   "access": {
     "circuits": {"circuit": [

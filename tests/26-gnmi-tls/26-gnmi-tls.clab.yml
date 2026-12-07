@@ -27,8 +27,8 @@ topology:
       env:
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp-data:/data
-        - /tmp/osvbng-lab/cover/cp:/cover
+        - /tmp/vbng-lab/cp-data:/data
+        - /tmp/vbng-lab/cover/cp:/cover
         - config/tls:/tls:ro
         - config/users:/users/users:ro
 
@@ -43,8 +43,8 @@ topology:
       env:
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp2-data:/data
-        - /tmp/osvbng-lab/cover/cp2:/cover
+        - /tmp/vbng-lab/cp2-data:/data
+        - /tmp/vbng-lab/cover/cp2:/cover
         - config/tls:/tls:ro
         - config/users:/users/users:ro
 

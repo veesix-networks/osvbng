@@ -30,8 +30,8 @@ topology:
       env:
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp-data:/data
-        - /tmp/osvbng-lab/cover/cp:/cover
+        - /tmp/vbng-lab/cp-data:/data
+        - /tmp/vbng-lab/cover/cp:/cover
 
     redis:
       kind: linux
@@ -53,7 +53,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up1:/cover
+        - /tmp/vbng-lab/cover/up1:/cover
 
     up2:
       kind: linux
@@ -70,7 +70,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up2:/cover
+        - /tmp/vbng-lab/cover/up2:/cover
 
     # The core router (tests/03's, config/core/frr.conf): OSPF to each
     # member, iBGP from its loopback to theirs, the blaster's network

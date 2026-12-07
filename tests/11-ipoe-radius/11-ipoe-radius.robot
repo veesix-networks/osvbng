@@ -104,7 +104,7 @@ The Access-Request Carries The IPoE Arm
     ...    names no value for IPoE), NAS-Port-Type Ethernet, the DSL
     ...    Forum pair from option 82, Message-Authenticator on every
     ...    request.
-    FOR    ${attr}    IN    User-Name = "DEV-1"    User-Password = "secret"    NAS-Identifier = "osvbng-lab"    NAS-IP-Address = 172.31.100.10
+    FOR    ${attr}    IN    User-Name = "DEV-1"    User-Password = "secret"    NAS-Identifier = "vbng-lab"    NAS-IP-Address = 172.31.100.10
     ...    NAS-Port-Id = "ac-1:100.7"    NAS-Port-Type = Ethernet    Service-Type = Framed-User    ADSL-Agent-Circuit-Id = 0x65746820302f312f313a3130302e37    ADSL-Agent-Remote-Id = 0x4445562d31    Message-Authenticator = 0x
         Log Line Present    ${freeradius}    ${attr}
     END
@@ -187,7 +187,7 @@ Accounting Start Carries The Session's Identity With Acct-Authentic RADIUS
     ...    DHCPv6 Reply lands before its DHCPv4 ACK, so the IPv4 address
     ...    reaches the server on the first interim (the case below).
     Wait For Radius Detail    ${freeradius}    Acct-Status-Type = Start
-    FOR    ${attr}    IN    Acct-Session-Id = "sess-ac-1-    Acct-Authentic = RADIUS    NAS-Identifier = "osvbng-lab"    NAS-Port-Id = "ac-1:100.7"    User-Name = "DEV-1"
+    FOR    ${attr}    IN    Acct-Session-Id = "sess-ac-1-    Acct-Authentic = RADIUS    NAS-Identifier = "vbng-lab"    NAS-Port-Id = "ac-1:100.7"    User-Name = "DEV-1"
     ...    Framed-IPv6-Address = 2001:db8:2::100    Framed-IPv6-Prefix = 2001:db8:2::100/128    Delegated-IPv6-Prefix = 2001:db8:100:aa00::/56
         Radius Detail Should Have    ${freeradius}    ${attr}
     END

@@ -145,7 +145,7 @@ func (w world) doc() string {
 	      "users": {"user": [` + w.users + `]}},
 	    "subscriber-profiles": {"subscriber-profile": [{"config": {"name": "homes", "aaa-policy": "any", "service-profile": "basic", "ipv4-pool": ["homes"]}}]},
 	    "ipoe": {"profiles": {"profile": [{"config": {"name": "dhcp-std", "mode": "SERVER"}, "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET"}}}]}},
-	    "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "osvbng-lab"}}]}},
+	    "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "vbng-lab"}}]}},
 	    "l2tp": {
 	      "tunnel-profiles": {"tunnel-profile": [{"config": {"name": "tp"` + w.tunnelProfile + `}}]},
 	      "tunnel-sets": {"tunnel-set": [{"config": {"name": "lns-pair"}, "tunnels": {"tunnel": [` + w.sets + `]}}]},

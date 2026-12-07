@@ -727,7 +727,7 @@
      {
       "config": {
        "name": "ppp-std",
-       "ac-name": "osvbng-lab",
+       "ac-name": "vbng-lab",
        "echo-interval": 5,
        "echo-misses": 3
       }

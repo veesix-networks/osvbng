@@ -118,7 +118,7 @@ The Access-Request Carries The Table's Attributes
     ${signed} =    Radius Log Count    ${freeradius}    Message-Authenticator = 0x
     Should Be True    ${signed} >= ${requests}    ${signed} signatures for ${requests} requests
     Log Line Present    ${freeradius}    Received Access-Request    from 172.31.100.10:
-    FOR    ${attr}    IN    CHAP-Password = 0x    CHAP-Challenge = 0x    User-Name = "user1"    NAS-Identifier = "osvbng-lab"    NAS-IP-Address = 172.31.100.10
+    FOR    ${attr}    IN    CHAP-Password = 0x    CHAP-Challenge = 0x    User-Name = "user1"    NAS-Identifier = "vbng-lab"    NAS-IP-Address = 172.31.100.10
     ...    NAS-Port-Id = "ac-1:100.7"    NAS-Port-Type = Ethernet    Service-Type = Framed-User    Framed-Protocol = PPP    Calling-Station-Id = "    Acct-Session-Id = "sess-ac-1-
     ...    ADSL-Agent-Circuit-Id = 0x65746820302f312f313a3130302e37    ADSL-Agent-Remote-Id = 0x4445562d31
         Log Line Present    ${freeradius}    ${attr}
@@ -133,7 +133,7 @@ Accounting Start Reached The Server With The Session's Identity
     ...    Class, the NAS identity and port id, and the record's
     ...    acknowledgement moves the context to STARTED.
     Wait For Radius Detail    ${freeradius}    Acct-Status-Type = Start
-    FOR    ${attr}    IN    Acct-Session-Id = "sess-ac-1-    Acct-Authentic = RADIUS    Class = 0x    NAS-Identifier = "osvbng-lab"
+    FOR    ${attr}    IN    Acct-Session-Id = "sess-ac-1-    Acct-Authentic = RADIUS    Class = 0x    NAS-Identifier = "vbng-lab"
     ...    NAS-Port-Id = "ac-1:100.7"    User-Name = "user1"    Framed-Protocol = PPP    Event-Timestamp =    Acct-Delay-Time = 0
         Radius Detail Should Have    ${freeradius}    ${attr}
     END

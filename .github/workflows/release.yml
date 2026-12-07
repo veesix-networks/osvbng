@@ -6,7 +6,7 @@
 # (veesixnetworks/osvbng-cp, osvbng-up) and ghcr.io, the two charts to
 # ghcr.io as OCI artifacts, and the osvbng CLI as a binary on the
 # GitHub release. veesixnetworks/osvbng is v0's and gets nothing here.
-# On the dev box's osvbng-lab runner and in the nightly's concurrency
+# On the dev box's vbng-lab runner and in the nightly's concurrency
 # group: VPP builds in the box's shared volumes, so a release waits for
 # a nightly (the tag starts both) and never builds beside one. A
 # dispatch with publish false builds everything and pushes nothing.
@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: [self-hosted, osvbng-lab]
+    runs-on: [self-hosted, vbng-lab]
     timeout-minutes: 240
     permissions:
       contents: write

@@ -77,8 +77,8 @@ ${bridge}           osvbng-acc-cpt
 ${cover-nodes}      cp cp2 up1 up2
 ${cp-ns}            osvbng-cp
 ${lease}            osvbng-cp-shard-0
-${sa-dir}           /tmp/osvbng-lab/sa
-${cp2-data}         /tmp/osvbng-lab/cp2-data
+${sa-dir}           /tmp/vbng-lab/sa
+${cp2-data}         /tmp/vbng-lab/cp2-data
 # The reference Lease timings the CPs run with (ADR 0055 point 1).
 ${LEASE_DURATION}   15
 ${RENEW_DEADLINE}   10

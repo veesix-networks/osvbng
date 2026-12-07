@@ -61,8 +61,8 @@ ${bridge}           osvbng-acc-l2s
 ${cover-nodes}      cp cp2 up1 up2 up3 up4
 ${cp-ns}            osvbng-cp
 ${lease}            osvbng-cp-shard-0
-${sa-dir}           /tmp/osvbng-lab/sa
-${cp2-data}         /tmp/osvbng-lab/cp2-data
+${sa-dir}           /tmp/vbng-lab/sa
+${cp2-data}         /tmp/vbng-lab/cp2-data
 # The reference Lease timings the CPs run with (tests/29).
 ${LEASE_DURATION}   15
 ${RETRY_PERIOD}     2
@@ -404,7 +404,7 @@ With Proxy Renegotiated Our LNS Runs LCP And CHAP Itself
     ${log} =    pppd Log    ${pppoe}    own
     ${challenges} =    Get Regexp Matches    ${log}    rcvd \\[CHAP Challenge [^\\]]*name = "([^"]+)"    1
     ${challengers} =    Evaluate    list(dict.fromkeys($challenges))
-    Should Be Equal    ${challengers}    ${{ ['osvbng-lab', 'osvbng-lns'] }}    the challenges pppd answered: ${log}
+    Should Be Equal    ${challengers}    ${{ ['vbng-lab', 'osvbng-lns'] }}    the challenges pppd answered: ${log}
     ${requests} =    Get Regexp Matches    ${log}    rcvd \\[LCP ConfReq
     ${n} =    Get Length    ${requests}
     Should Be True    ${n} >= 2    pppd saw one LCP negotiation: ${log}

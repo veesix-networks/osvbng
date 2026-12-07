@@ -38,8 +38,8 @@ topology:
       env:
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp-data:/data
-        - /tmp/osvbng-lab/cover/cp:/cover
+        - /tmp/vbng-lab/cp-data:/data
+        - /tmp/vbng-lab/cover/cp:/cover
 
     # The shard's Redis (ADR 0031 point 3): the lock and, at step 5,
     # the relay's transaction records.
@@ -75,7 +75,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up1:/cover
+        - /tmp/vbng-lab/cover/up1:/cover
 
     up2:
       kind: linux
@@ -92,7 +92,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up2:/cover
+        - /tmp/vbng-lab/cover/up2:/cover
 
     # The core router as in tests/03, plus eth4 and eth5 toward the two
     # Kea servers as passive OSPF interfaces, so their networks reach

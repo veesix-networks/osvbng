@@ -85,7 +85,7 @@ const (
 // profile is a pppoe profile with the one mandatory leaf set; extra
 // is appended inside its config.
 func profile(extra string) string {
-	return `{"subscriber-management": {` + backing + `, "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "osvbng-lab"` + extra + `}}]}}}}`
+	return `{"subscriber-management": {` + backing + `, "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "vbng-lab"` + extra + `}}]}}}}`
 }
 
 // A circuit reaches its pppoe profile by reference beside its ipoe

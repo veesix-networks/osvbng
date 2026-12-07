@@ -90,7 +90,7 @@ The Request Document Carries The IPoE Arm
     ...    Authorization header was there (it refuses without).
     ${doc} =    Last AAA Document    ${aaa}    AUTH    "username": "DEV-1"
     Should Be Equal As Integers    ${doc}[version]    1
-    Should Be Equal    ${doc}[nas_identifier]    osvbng-lab
+    Should Be Equal    ${doc}[nas_identifier]    vbng-lab
     Should Be Equal    ${doc}[policy]    http
     Should Be Equal    ${doc}[access_protocol]    IPOE
     Should Be Equal    ${doc}[circuit]    ac-1
@@ -170,7 +170,7 @@ Accounting Start Is Received With Authentic Remote
     Should Start With    ${doc}[acct_session_id]    sess-ac-1-
     Should Be Equal    ${doc}[username]    dev-1@lab
     Should Be Equal    ${doc}[authentic]    remote
-    Should Be Equal    ${doc}[nas_identifier]    osvbng-lab
+    Should Be Equal    ${doc}[nas_identifier]    vbng-lab
     Should Be Equal    ${doc}[policy]    http
     Should Be Equal    ${doc}[class]    ${{ ['bGFi'] }}
     Should Be Equal    ${doc}[ipv6_address]    2001:db8:2::100

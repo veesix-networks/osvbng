@@ -174,7 +174,7 @@ Deploy TLS Lab
     ${standing} =    Lab Is Standing    ${lab-file}
     IF    ${standing}    RETURN
     Reset Coverage    ${cover-nodes}
-    Run And Return Rc And Output    sudo rm -rf /tmp/osvbng-lab/cp2-data && sudo mkdir -p /tmp/osvbng-lab/cp2-data
+    Run And Return Rc And Output    sudo rm -rf /tmp/vbng-lab/cp2-data && sudo mkdir -p /tmp/vbng-lab/cp2-data
     ${result} =    Run Process    ${CURDIR}/../lib/lab-certs.sh    ${tls}    172.31.100.10    172.31.100.11
     Should Be Equal As Integers    ${result.rc}    0    certificates: ${result.stdout} ${result.stderr}
     Create File    ${tls}/token.controller    lab-token\n

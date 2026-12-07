@@ -59,7 +59,7 @@ topology:
         --kubelet-arg=image-gc-high-threshold=100
         --kubelet-arg=image-gc-low-threshold=99
       binds:
-        - /tmp/osvbng-lab/sa:/sa:ro
+        - /tmp/vbng-lab/sa:/sa:ro
       healthcheck:
         test: ["CMD-SHELL", "test -s /sa/token"]
         start-period: 5
@@ -78,9 +78,9 @@ topology:
         KUBERNETES_SERVICE_PORT_HTTPS: "6443"
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp-data:/data
-        - /tmp/osvbng-lab/sa:/var/run/secrets/kubernetes.io/serviceaccount:ro
-        - /tmp/osvbng-lab/cover/cp:/cover
+        - /tmp/vbng-lab/cp-data:/data
+        - /tmp/vbng-lab/sa:/var/run/secrets/kubernetes.io/serviceaccount:ro
+        - /tmp/vbng-lab/cover/cp:/cover
       stages:
         create:
           wait-for:
@@ -98,9 +98,9 @@ topology:
         KUBERNETES_SERVICE_PORT_HTTPS: "6443"
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp2-data:/data
-        - /tmp/osvbng-lab/sa:/var/run/secrets/kubernetes.io/serviceaccount:ro
-        - /tmp/osvbng-lab/cover/cp2:/cover
+        - /tmp/vbng-lab/cp2-data:/data
+        - /tmp/vbng-lab/sa:/var/run/secrets/kubernetes.io/serviceaccount:ro
+        - /tmp/vbng-lab/cover/cp2:/cover
       stages:
         create:
           wait-for:
@@ -127,7 +127,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 10m
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up1:/cover
+        - /tmp/vbng-lab/cover/up1:/cover
 
     up2:
       kind: linux
@@ -144,7 +144,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 10m
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up2:/cover
+        - /tmp/vbng-lab/cover/up2:/cover
 
     # The LNS group's members: a core port alone.
     up3:
@@ -162,7 +162,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 10m
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up3:/cover
+        - /tmp/vbng-lab/cover/up3:/cover
 
     up4:
       kind: linux
@@ -179,7 +179,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 10m
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up4:/cover
+        - /tmp/vbng-lab/cover/up4:/cover
 
     core:
       kind: linux

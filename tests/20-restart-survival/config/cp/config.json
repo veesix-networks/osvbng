@@ -72,7 +72,7 @@
     "aaa": {
       "radius": {
         "server-groups": {"server-group": [
-          {"config": {"name": "g1", "nas-identifier": "osvbng-lab", "dead-time": 5},
+          {"config": {"name": "g1", "nas-identifier": "vbng-lab", "dead-time": 5},
            "servers": {"server": [
              {"config": {"address": "172.31.100.20", "secret-key": "testing123", "source-address": "172.31.100.10", "timeout": 1, "retransmit-attempts": 2}}
            ]}}
@@ -103,7 +103,7 @@
        "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 240, "renewal-time": 30, "rebinding-time": 180}}}
     ]}},
     "pppoe": {"profiles": {"profile": [
-      {"config": {"name": "ppp-std", "ac-name": "osvbng-lab", "echo-interval": 5, "echo-misses": 3},
+      {"config": {"name": "ppp-std", "ac-name": "vbng-lab", "echo-interval": 5, "echo-misses": 3},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 240, "valid-lifetime": 300, "renewal-time": 30, "rebinding-time": 180,
          "ra-interval": 6, "dns-server": ["2001:db8::53"], "dns-search": ["lab.example"]}}}
     ]}}

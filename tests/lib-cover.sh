@@ -6,7 +6,7 @@
 # Lab coverage (ADR 0027), the Robot keywords Reset Coverage and
 # Harvest Coverage call it (command form at the end). The cp and up1
 # containers run binaries built with -cover and write their counters
-# into /tmp/osvbng-lab/cover/<node> (the topology's GOCOVERDIR bind) on
+# into /tmp/vbng-lab/cover/<node> (the topology's GOCOVERDIR bind) on
 # every clean exit, one file per process life. A suite resets the
 # directories before its first deploy and harvests them at the end
 # into .cover/lab/<suite>-<node>, which scripts/cover.sh converts and
@@ -14,7 +14,7 @@
 
 # COVER_NODES names the instrumented containers a suite runs (default
 # cp up1); the two-UP suites set it before sourcing.
-COVER_HOST=/tmp/osvbng-lab/cover
+COVER_HOST=/tmp/vbng-lab/cover
 
 cover_reset() {
   sudo rm -rf "$COVER_HOST"

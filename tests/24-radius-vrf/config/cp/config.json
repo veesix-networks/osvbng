@@ -17,7 +17,7 @@
     "aaa": {
       "radius": {
         "server-groups": {"server-group": [
-          {"config": {"name": "g1", "nas-identifier": "osvbng-lab", "dead-time": 5},
+          {"config": {"name": "g1", "nas-identifier": "vbng-lab", "dead-time": 5},
            "servers": {"server": [
              {"config": {"address": "10.99.0.10", "secret-key": "testing123", "source-address": "10.99.0.2", "bind-interface": "mgmt", "timeout": 1, "retransmit-attempts": 2}}
            ]}}

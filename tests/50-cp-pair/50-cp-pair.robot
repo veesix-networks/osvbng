@@ -51,8 +51,8 @@ ${solo}             clab-${lab-name}-solo
 ${bridge}           osvbng-acc-cpp
 ${cover-nodes}      cp cp2 up1 up2
 ${lease}            osvbng-cp-shard-0
-${cp2-data}         /tmp/osvbng-lab/cp2-data
-${witness-data}     /tmp/osvbng-lab/witness-data
+${cp2-data}         /tmp/vbng-lab/cp2-data
+${witness-data}     /tmp/vbng-lab/witness-data
 # The reference timings the CPs run with (ADR 0090 point 1).
 ${LEASE_DURATION}   ${15}
 ${RENEW_DEADLINE}   ${10}

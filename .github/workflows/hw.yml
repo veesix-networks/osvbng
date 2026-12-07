@@ -55,20 +55,17 @@ concurrency:
 jobs:
   suites:
     # A PR runs when hw is added and on each push while it carries hw;
-    # adding any other label does not rerun the hosts. A fork's PR never
-    # runs here, labelled or not: its code would run on our hosts (ADR
-    # 0094 point 1).
+    # adding any other label does not rerun the hosts.
     if: >-
       (github.event_name != 'pull_request' ||
-       (github.event.pull_request.head.repo.full_name == github.repository &&
-        contains(github.event.pull_request.labels.*.name, 'hw') &&
+       (contains(github.event.pull_request.labels.*.name, 'hw') &&
         (github.event.action == 'synchronize' || github.event.label.name == 'hw'))) &&
       (github.event_name != 'workflow_dispatch' || inputs.suites != '')
     strategy:
       fail-fast: false
       matrix:
         host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
-    runs-on: [self-hosted, osvbng-hw, "${{ matrix.host }}"]
+    runs-on: [self-hosted, vbng-hw, "${{ matrix.host }}"]
     timeout-minutes: 240
     steps:
       # The suites run containerlab and tcpdump under sudo and leave
@@ -137,7 +134,7 @@ jobs:
       fail-fast: false
       matrix:
         host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
-    runs-on: [self-hosted, osvbng-hw, "${{ matrix.host }}"]
+    runs-on: [self-hosted, vbng-hw, "${{ matrix.host }}"]
     timeout-minutes: 240
     steps:
       - name: Reclaim workspace

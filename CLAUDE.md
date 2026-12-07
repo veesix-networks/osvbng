@@ -472,13 +472,18 @@ state a case needs is made by a case. A case whose wait is over
 fifteen seconds by design (a lease's T1, a retention window, a timer
 floor) carries `[Tags]    slow`.
 
-**The PR gate is the only job on a hosted runner** (ADR 0094 point 1).
-ci.yml (lint, drift, build, unit tests, dead code, the DCO sign-off,
-with cancel-in-progress and a hard timeout) runs on `ubuntu-latest`
-with no secrets, so a fork's pull request never reaches the project's
-own hosts; every other workflow names a self-hosted runner, and
-`make runner-check` (in `make ci`) fails anything else. Run `make ci`
-locally before pushing all the same. Heavy testing (robot/containerlab
+**No job runs on a GitHub-hosted runner** (Brandon, 2026-11-27, ADR
+0053's amendment, after the PR gate alone used about 1,600 of the
+org's free minutes in a month). Every workflow in osvbng, osvbng-context
+and osvbng-vpp names a self-hosted runner in `runs-on`; `ubuntu-latest`
+or any other hosted label never merges (`make runner-check`). The PR
+gate (ci.yml: lint, drift, build, unit tests, dead code, the DCO
+sign-off, with cancel-in-progress and a hard timeout) runs on the dev
+box's `vbng-ci` runner, one registered per repository
+(`tests/hw/runner-setup.sh vbng-ci <repo>`); a runner takes one job at
+a time, so PRs of one repo queue. A pull request from someone without
+write access waits for a maintainer's approval before any workflow
+runs. Run `make ci` locally before pushing all the same. Heavy testing (robot/containerlab
 suites, dataplane, the coverage ratchet, anything long-running) stays
 off the PR gate, on the nightly and the hardware hosts. Never compile
 tools from source in CI (prebuilt binaries only). The runners are
@@ -489,15 +494,14 @@ repositories.
 `context/design/test-hosts.md`: the hosts by role, NICs, cabling,
 gotchas; their addresses and logins are the maintainers', in
 osvbng-internal). Three self-hosted runners on this repo only:
-`osvbng-lab` (the dev box, every suite and the ratchet in
+`vbng-lab` (the dev box, every suite and the ratchet in
 `.github/workflows/nightly.yml` at 01:00 UTC on main, on a `v*` tag
 and by dispatch with a suite list, and `release.yml` on a `v*` tag),
 `hw-x520` (the X520 host, an X520 loop with SR-IOV VFs) and `hw-mlx5`
 (the mlx5 host, a ConnectX-5 and two NUMA nodes).
 `.github/workflows/hw.yml` runs each hardware host's suites
-(`HW_SUITES_X520`, `HW_SUITES_MLX5`) on a PR from a branch of this
-repository labelled `hw` (only a writer can add it, and never on a
-fork's), nightly on main, and by workflow_dispatch with a
+(`HW_SUITES_X520`, `HW_SUITES_MLX5`) on a PR labelled `hw` (only a
+writer can add it), nightly on main, and by workflow_dispatch with a
 host and suites, and its perf job (`make vpp-perf` and the debug build
 with four workers) on a `v*` tag and by dispatch; each run builds VPP
 and the images on the host from its commit and destroys every lab

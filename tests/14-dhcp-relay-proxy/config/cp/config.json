@@ -61,7 +61,7 @@
       "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}}]},
     "aaa": {
       "radius": {"server-groups": {"server-group": [
-        {"config": {"name": "g1", "nas-identifier": "osvbng-lab"},
+        {"config": {"name": "g1", "nas-identifier": "vbng-lab"},
          "servers": {"server": [
            {"config": {"address": "172.31.100.20", "secret-key": "testing123", "source-address": "172.31.100.10", "timeout": 1, "retransmit-attempts": 2}}
          ]}}

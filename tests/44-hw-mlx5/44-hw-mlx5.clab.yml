@@ -24,7 +24,7 @@
 # The access bridge is a host Linux bridge (containerlab kind bridge);
 # the suite creates osvbng-acc before deploy and removes it after.
 
-name: osvbng-hw-mlx5
+name: vbng-hw-mlx5
 
 mgmt:
   network: osvbng-clab
@@ -41,8 +41,8 @@ topology:
       env:
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp-data:/data
-        - /tmp/osvbng-lab/cover/cp:/cover
+        - /tmp/vbng-lab/cp-data:/data
+        - /tmp/vbng-lab/cover/cp:/cover
 
     redis:
       kind: linux
@@ -96,7 +96,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up2:/cover
+        - /tmp/vbng-lab/cover/up2:/cover
 
     # tests/03's core: eth1 to up1 (through the k3s node into the pod),
     # eth2 to up2, eth3 to blaster's network side.
