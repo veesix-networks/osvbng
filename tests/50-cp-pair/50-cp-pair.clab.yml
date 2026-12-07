@@ -28,7 +28,7 @@ topology:
       mgmt-ipv4: 172.31.100.12
       cmd: -lease-witness :9504 -data /data -log-level debug
       binds:
-        - /tmp/osvbng-lab/witness-data:/data
+        - /tmp/vbng-lab/witness-data:/data
 
     # The two replicas, each a voter on :9504 naming the other and the
     # witness, with the reference timings (15 s, 10 s, 2 s).
@@ -41,8 +41,8 @@ topology:
       env:
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp-data:/data
-        - /tmp/osvbng-lab/cover/cp:/cover
+        - /tmp/vbng-lab/cp-data:/data
+        - /tmp/vbng-lab/cover/cp:/cover
 
     cp2:
       kind: linux
@@ -53,8 +53,8 @@ topology:
       env:
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp2-data:/data
-        - /tmp/osvbng-lab/cover/cp2:/cover
+        - /tmp/vbng-lab/cp2-data:/data
+        - /tmp/vbng-lab/cover/cp2:/cover
 
     redis:
       kind: linux
@@ -92,7 +92,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 10m
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up1:/cover
+        - /tmp/vbng-lab/cover/up1:/cover
 
     up2:
       kind: linux
@@ -109,7 +109,7 @@ topology:
         OSVBNG_CP_FAULT_WINDOW: 10m
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cover/up2:/cover
+        - /tmp/vbng-lab/cover/up2:/cover
 
     core:
       kind: linux

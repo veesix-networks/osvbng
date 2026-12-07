@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # The release cycle (ADR 0063 point 5) on the dev box, a self-hosted
-# runner of osvbng alone (label osvbng-lab, tests/hw/runner-setup.sh): VPP
+# runner of osvbng alone (label vbng-lab, tests/hw/runner-setup.sh): VPP
 # and the images built on the host from the checked-out commit, every
 # suite under tests/ but the hardware hosts' own, the coverage ratchet
 # over every suite's lab profile, and the baseline bump opened as a PR.
@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   release-cycle:
-    runs-on: [self-hosted, osvbng-lab]
+    runs-on: [self-hosted, vbng-lab]
     timeout-minutes: 720
     permissions:
       contents: write

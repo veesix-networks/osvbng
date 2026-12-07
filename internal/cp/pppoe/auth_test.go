@@ -107,7 +107,7 @@ func TestChapChallengeResponseSuccessFailure(t *testing.T) {
 	l := rig(t)
 	c := newClient(t, l, "ac-chap", 1)
 	challenge := c.open()[1]
-	if n := int(challenge.pkt.data[0]); n != 16 || string(challenge.pkt.data[1+n:]) != "osvbng-lab" {
+	if n := int(challenge.pkt.data[0]); n != 16 || string(challenge.pkt.data[1+n:]) != "vbng-lab" {
 		t.Fatalf("challenge %x", challenge.pkt.data)
 	}
 	c.ppp(protoCHAP, packet{code: chapChallenge, id: challenge.pkt.id, data: challenge.pkt.data})

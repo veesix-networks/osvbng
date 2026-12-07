@@ -16,7 +16,7 @@
     ]},
     "aaa": {
       "http": {"endpoints": {"endpoint": [
-        {"config": {"name": "oss", "url": "https://172.31.100.20:8443/v1", "nas-identifier": "osvbng-lab", "timeout": 2, "dead-time": 10,
+        {"config": {"name": "oss", "url": "https://172.31.100.20:8443/v1", "nas-identifier": "vbng-lab", "timeout": 2, "dead-time": 10,
                     "authentication-method": "BEARER", "token": "lab-token", "ca-certificate": "-----BEGIN CERTIFICATE-----\nMIIBlDCCATmgAwIBAgIUAryWn+YoWPKJogJKgpZ/0NPX8mowCgYIKoZIzj0EAwIw\nHzEdMBsGA1UEAwwUdmJuZyBsYWIgaHR0cCBhYWEgY2EwHhcNMjYxMTExMTU1MTM5\nWhcNNDYxMTA2MTU1MTM5WjAfMR0wGwYDVQQDDBR2Ym5nIGxhYiBodHRwIGFhYSBj\nYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAKeuA7/ZiD6rhGsh1mNHzLDGwGn\n/ir26Qv/QFO1/50lqlEjiI/+1m2Ce1r0BuihFb7IaElHp1y7jh6xdESjVwijUzBR\nMB0GA1UdDgQWBBRzDH9i5SgPAkGY/Ytea0mQbrOIuDAfBgNVHSMEGDAWgBRzDH9i\n5SgPAkGY/Ytea0mQbrOIuDAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0kA\nMEYCIQCOwFiHtA46ZL3FFowRg45U0shTY4P820+DwHIMxVc1lgIhALZdNWrdEDZx\ne+qFJQH8WwNXfI5yUCfG3m/yocpngX9B\n-----END CERTIFICATE-----\n"}}
       ]}},
       "policies": {"policy": [

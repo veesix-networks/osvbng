@@ -81,21 +81,21 @@ const labDocument = `{
       {"config": {"name": "dual6na", "aaa-policy": "any", "service-profile": "basic", "ipv4-pool": ["homes"], "ipv6-pool": ["homes6"], "slaac-pool": ["slaac"], "pd-pool": ["pd"]}}
     ]},
     "pppoe": {"profiles": {"profile": [
-      {"config": {"name": "std", "ac-name": "osvbng-lab"}},
-      {"config": {"name": "listed", "ac-name": "osvbng-lab", "service-name-policy": "ACCEPT_LISTED", "service-names": ["internet", "voip"]}},
-      {"config": {"name": "pap", "ac-name": "osvbng-lab", "authentication": "PAP_ONLY"}},
-      {"config": {"name": "chap", "ac-name": "osvbng-lab", "authentication": "CHAP_ONLY"}},
-      {"config": {"name": "none", "ac-name": "osvbng-lab", "authentication": "NONE"}},
-      {"config": {"name": "jumbo", "ac-name": "osvbng-lab", "max-payload": 1500, "authentication": "NONE"}},
-      {"config": {"name": "noecho", "ac-name": "osvbng-lab", "echo-interval": 0, "authentication": "NONE"}},
-      {"config": {"name": "fast", "ac-name": "osvbng-lab", "restart-timer": 1, "max-configure": 2, "max-terminate": 2, "max-failure": 2, "authentication": "NONE"}},
-      {"config": {"name": "v6", "ac-name": "osvbng-lab", "authentication": "NONE"},
+      {"config": {"name": "std", "ac-name": "vbng-lab"}},
+      {"config": {"name": "listed", "ac-name": "vbng-lab", "service-name-policy": "ACCEPT_LISTED", "service-names": ["internet", "voip"]}},
+      {"config": {"name": "pap", "ac-name": "vbng-lab", "authentication": "PAP_ONLY"}},
+      {"config": {"name": "chap", "ac-name": "vbng-lab", "authentication": "CHAP_ONLY"}},
+      {"config": {"name": "none", "ac-name": "vbng-lab", "authentication": "NONE"}},
+      {"config": {"name": "jumbo", "ac-name": "vbng-lab", "max-payload": 1500, "authentication": "NONE"}},
+      {"config": {"name": "noecho", "ac-name": "vbng-lab", "echo-interval": 0, "authentication": "NONE"}},
+      {"config": {"name": "fast", "ac-name": "vbng-lab", "restart-timer": 1, "max-configure": 2, "max-terminate": 2, "max-failure": 2, "authentication": "NONE"}},
+      {"config": {"name": "v6", "ac-name": "vbng-lab", "authentication": "NONE"},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab", "ra-interval": 6, "dns-server": ["2001:db8::53"], "dns-search": ["lab.example"]}}},
-      {"config": {"name": "v6fast", "ac-name": "osvbng-lab", "max-failure": 2, "authentication": "NONE"},
+      {"config": {"name": "v6fast", "ac-name": "vbng-lab", "max-failure": 2, "authentication": "NONE"},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab", "ra-interval": 6}}},
-      {"config": {"name": "v6lt", "ac-name": "osvbng-lab", "authentication": "NONE"},
+      {"config": {"name": "v6lt", "ac-name": "vbng-lab", "authentication": "NONE"},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab", "ra-interval": 6, "router-lifetime": 1800}}},
-      {"config": {"name": "pap6", "ac-name": "osvbng-lab", "authentication": "PAP_ONLY"},
+      {"config": {"name": "pap6", "ac-name": "vbng-lab", "authentication": "PAP_ONLY"},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab", "ra-interval": 6, "dns-server": ["2001:db8::53"]}}}
     ]}}
   },
@@ -623,7 +623,7 @@ func TestFullExchangeChapInstallsThePppoeSession(t *testing.T) {
 		t.Fatalf("pado %+v", rs)
 	}
 	pado := rs[0].fr
-	if name, _ := pado.Tag(tagACName); string(name) != "osvbng-lab" {
+	if name, _ := pado.Tag(tagACName); string(name) != "vbng-lab" {
 		t.Fatalf("ac-name %q", name)
 	}
 	if sn, ok := pado.Tag(tagServiceName); !ok || len(sn) != 0 {
@@ -672,7 +672,7 @@ func TestFullExchangeChapInstallsThePppoeSession(t *testing.T) {
 		t.Fatalf("client request answered with %d frames", len(rs))
 	}
 	challenge := rs[1]
-	if n := int(challenge.pkt.data[0]); n != challengeLen || string(challenge.pkt.data[1+n:]) != "osvbng-lab" {
+	if n := int(challenge.pkt.data[0]); n != challengeLen || string(challenge.pkt.data[1+n:]) != "vbng-lab" {
 		t.Fatalf("challenge %x", challenge.pkt.data)
 	}
 	rs = c.chapResponse(challenge, "alice", "secret")

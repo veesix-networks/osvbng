@@ -25,7 +25,7 @@ def main():
     for tag in filter(None, tags.split(",")):
         tpid, vid = tag.split(":")
         frame += struct.pack("!HH", int(tpid, 16), int(vid))
-    frame += struct.pack("!H", 0x88B5) + b"osvbng-hw-x520".ljust(46, b"\0")
+    frame += struct.pack("!H", 0x88B5) + b"vbng-hw-x520".ljust(46, b"\0")
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
     s.bind((ifname, 0))
     for _ in range(int(count)):

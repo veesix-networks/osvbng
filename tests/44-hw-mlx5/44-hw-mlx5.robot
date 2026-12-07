@@ -57,7 +57,7 @@ Suite Setup         Deploy Hardware Lab
 Suite Teardown      Destroy Hardware Lab
 
 *** Variables ***
-${lab-name}         osvbng-hw-mlx5
+${lab-name}         vbng-hw-mlx5
 ${lab-file}         ${CURDIR}/44-hw-mlx5.clab.yml
 ${cp}               clab-${lab-name}-cp
 ${k3s}              clab-${lab-name}-k3s

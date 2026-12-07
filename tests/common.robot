@@ -30,7 +30,7 @@ ${VPPCTL_SOCK}          /run/vpp/cli.sock
 # The CP journal and configuration, bound from the host by every
 # topology so a suite can wipe or keep parts of it (the CP image is
 # distroless; nothing inside can).
-${CP_DATA}              /tmp/osvbng-lab/cp-data
+${CP_DATA}              /tmp/vbng-lab/cp-data
 ${TEST_LOG_DIR}         ${CURDIR}/out/logs
 ${COVER_SCRIPT}         ${CURDIR}/lib-cover.sh
 ${RADIUS_DETAIL_SCRIPT}    ${CURDIR}/lib/radius-detail.sh

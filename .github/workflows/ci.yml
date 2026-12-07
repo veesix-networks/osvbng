@@ -4,11 +4,14 @@
 
 # The PR gate: lint, drift, build, unit tests, dead code. Heavy testing
 # (robot/containerlab suites, dataplane, the coverage ratchet) is the
-# nightly's (nightly.yml, ADR 0063). It runs on a hosted runner with no
-# secrets, so a fork's pull request never reaches the project's own
-# hosts (ADR 0094 point 1). PRs only, no duplicate run on the merge
-# push; the tools install from prebuilt release binaries, never
-# compiled from source in CI.
+# nightly's (nightly.yml, ADR 0063). It runs on our own runner, the dev
+# box's `vbng-ci` (ADR 0053 amendment of 2026-11-27, Brandon: no job of
+# ours on a GitHub-hosted runner; this gate alone had used about 1,600
+# of the org's free minutes in a month). The runner is the repo's own
+# and takes one job at a time, so PRs queue; it is not the nightly's
+# runner, so they do not queue behind a nightly. PRs only, no duplicate
+# run on the merge push; buf installs from the prebuilt release binary,
+# never compiled from source in CI.
 
 name: ci
 
@@ -22,7 +25,7 @@ concurrency:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vbng-ci]
     timeout-minutes: 30
     env:
       BUF_VERSION: 1.72.0
@@ -30,12 +33,12 @@ jobs:
       DEADCODE_VERSION: v0.52.0
       HELM_VERSION: 4.3.1
     steps:
-      # The submodules are public, so the index and ledger checks run
-      # against the pinned context/ here as they do locally.
+      # No submodules here: context/ and vpp/ each check themselves in
+      # their own CI. The index and ledger checks skip when context/ is
+      # absent and run for real locally.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          submodules: true
       # ADR 0085 point 6: every commit of a pull request is signed off.
       - name: DCO sign-off
         if: github.event_name == 'pull_request'

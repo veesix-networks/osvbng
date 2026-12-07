@@ -12,10 +12,19 @@
 #   ssh host "sudo RUNNER_TOKEN=$RUNNER_TOKEN tests/hw/runner-setup.sh hw-x520"
 #
 # The argument is the host's label: hw-x520 and hw-mlx5 are the
-# hardware hosts (ADR 0053, labelled osvbng-hw and numa2 as well, hw.yml
-# runs on them); osvbng-lab is the dev box (ADR 0063, nightly.yml and
-# release.yml run on it). The PR gate runs on a hosted runner (ADR 0094
-# point 1), and the submodules are public, so a runner needs no key.
+# hardware hosts (ADR 0053, labelled vbng-hw and numa2 as well, hw.yml
+# runs on them); vbng-lab is the dev box (ADR 0063, nightly.yml runs
+# the release cycle on it); vbng-ci is the PR gate's runner on the dev
+# box, one per repository named by the second argument (osvbng,
+# osvbng-context, osvbng-vpp), each with a registration token of its own
+# repository:
+#
+#   RUNNER_TOKEN=$(gh api -X POST repos/veesix-networks/osvbng-context/actions/runners/registration-token -q .token)
+#   sudo RUNNER_TOKEN=$RUNNER_TOKEN tests/hw/runner-setup.sh vbng-ci osvbng-context
+#
+# The jobs check out the private submodules (context, vpp) over SSH
+# with one read-only deploy key per repository, generated here and
+# printed for the operator to add (a deploy key serves one repo).
 
 set -euo pipefail
 
@@ -24,7 +33,7 @@ RUNNER_SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
 RUNNER_USER=ghrunner
 REPO_URL=https://github.com/veesix-networks/osvbng
 
-host_label=${1:?usage: $0 <hw-x520|hw-mlx5|osvbng-lab>}
+host_label=${1:?usage: $0 <hw-x520|hw-mlx5|vbng-lab|vbng-ci> [repo]}
 # The runner user's steps below run from here: a checkout under the
 # operator's home (the dev box) is a directory it cannot stat, and git
 # refuses to run from one.
@@ -32,8 +41,25 @@ cd /
 runner_dir=actions-runner
 runner_name=$(hostname)
 case "$host_label" in
-  hw-*) labels="osvbng-hw,$host_label,numa2" ;;
-  osvbng-lab) labels="osvbng-lab" ;;
+  hw-*) labels="vbng-hw,$host_label,numa2" ;;
+  vbng-lab) labels="vbng-lab" ;;
+  vbng-ci)
+    # The PR gate's runner (ADR 0053 amendment of 2026-11-27: no job
+    # of ours runs on a GitHub-hosted runner). One runner per
+    # repository, beside the box's vbng-lab runner and under the same
+    # user, so a PR's ci.yml does not queue behind a nightly: a
+    # runner takes one job at a time. Its own directory and name,
+    # since a runner is registered to one repository.
+    repo=${2:-osvbng}
+    case "$repo" in
+      osvbng|osvbng-context|osvbng-vpp) ;;
+      *) echo "unknown repository $repo" >&2; exit 1 ;;
+    esac
+    labels="vbng-ci"
+    REPO_URL=https://github.com/veesix-networks/$repo
+    runner_dir=actions-runner-ci-$repo
+    runner_name=$(hostname)-ci-$repo
+    ;;
   *) echo "unknown host label $host_label" >&2; exit 1 ;;
 esac
 : "${RUNNER_TOKEN:?RUNNER_TOKEN is required}"
@@ -47,6 +73,31 @@ fi
 echo "$RUNNER_USER ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/$RUNNER_USER
 chmod 0440 /etc/sudoers.d/$RUNNER_USER
 home=$(getent passwd "$RUNNER_USER" | cut -d: -f6)
+
+# Submodule URLs are git@github.com:veesix-networks/<repo>.git; each
+# is rewritten to a host alias carrying that repo's key.
+sudo -u "$RUNNER_USER" bash -s <<'EOF'
+set -euo pipefail
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+for repo in osvbng-vpp osvbng-context; do
+  [ -f ~/.ssh/id_$repo ] || ssh-keygen -q -t ed25519 -N "" -C "$(hostname)-$repo" -f ~/.ssh/id_$repo
+  git config --global url."git@github-$repo:veesix-networks/$repo.git".insteadOf \
+    "git@github.com:veesix-networks/$repo.git"
+done
+cat >~/.ssh/config <<'CFG'
+Host github-vbng-vpp
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/id_vbng-vpp
+  IdentitiesOnly yes
+Host github-vbng-context
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/id_vbng-context
+  IdentitiesOnly yes
+CFG
+ssh-keyscan -t ed25519 github.com 2>/dev/null >~/.ssh/known_hosts
+EOF
 
 dir=$home/$runner_dir
 if [ ! -x "$dir/run.sh" ]; then
@@ -66,3 +117,7 @@ if [ ! -f "$dir/.runner" ]; then
     --labels "$labels" --work _work
 fi
 (cd "$dir" && ./svc.sh install "$RUNNER_USER" >/dev/null 2>&1 || true; ./svc.sh start >/dev/null)
+
+for repo in osvbng-vpp osvbng-context; do
+  echo "deploy key for $repo: $(cat "$home/.ssh/id_$repo.pub")"
+done

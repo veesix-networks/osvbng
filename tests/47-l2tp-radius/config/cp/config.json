@@ -86,7 +86,7 @@
       {
        "config": {
         "name": "g1",
-        "nas-identifier": "osvbng-lab",
+        "nas-identifier": "vbng-lab",
         "dead-time": 20
        },
        "servers": {
@@ -144,7 +144,7 @@
      {
       "config": {
        "name": "ppp-std",
-       "ac-name": "osvbng-lab",
+       "ac-name": "vbng-lab",
        "echo-interval": 5,
        "echo-misses": 3
       }

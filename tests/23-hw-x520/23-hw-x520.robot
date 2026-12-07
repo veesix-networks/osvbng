@@ -46,7 +46,7 @@ Suite Setup        Deploy Hardware Lab
 Suite Teardown      Destroy Hardware Lab
 
 *** Variables ***
-${lab-name}         osvbng-hw-x520
+${lab-name}         vbng-hw-x520
 ${lab-file}         ${CURDIR}/23-hw-x520.clab.yml
 ${cp}               clab-${lab-name}-cp
 ${k3s}              clab-${lab-name}-k3s

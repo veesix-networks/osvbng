@@ -428,7 +428,7 @@ func TestUnknownProtocolIsRejectedAndAStrayProtocolRejectIsIgnored(t *testing.T)
 func TestIpv6ProfileVerifier(t *testing.T) {
 	ds := start(t)
 	ipv6Profile := func(config string) string {
-		return `{"subscriber-management": {` + backing + `, "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "osvbng-lab"}, "ipv6": {"config": ` + config + `}}]}}}}`
+		return `{"subscriber-management": {` + backing + `, "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "vbng-lab"}, "ipv6": {"config": ` + config + `}}]}}}}`
 	}
 	for name, c := range map[string]struct{ config, want string }{
 		"no duid":   {`{"enabled": true}`, "without a server-duid"},

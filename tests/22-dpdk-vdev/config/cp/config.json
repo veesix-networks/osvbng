@@ -19,7 +19,7 @@
     },
     "subscriber-profiles": {"subscriber-profile": [{"config": {"name": "homes", "aaa-policy": "local", "service-profile": "basic", "ipv4-pool": ["homes"]}}]},
     "pppoe": {"profiles": {"profile": [
-      {"config": {"name": "ppp-1500", "ac-name": "osvbng-lab", "max-payload": 1500, "echo-interval": 5, "echo-misses": 3}}
+      {"config": {"name": "ppp-1500", "ac-name": "vbng-lab", "max-payload": 1500, "echo-interval": 5, "echo-misses": 3}}
     ]}}
   },
   "access": {

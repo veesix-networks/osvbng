@@ -20,7 +20,7 @@
 # and the CP configuration are tests/03's shape: OSPF and iBGP from the
 # members' loopbacks, the pool's path moving with the group.
 
-name: osvbng-hw-x520
+name: vbng-hw-x520
 
 mgmt:
   network: osvbng-clab
@@ -37,8 +37,8 @@ topology:
       env:
         GOCOVERDIR: /cover
       binds:
-        - /tmp/osvbng-lab/cp-data:/data
-        - /tmp/osvbng-lab/cover/cp:/cover
+        - /tmp/vbng-lab/cp-data:/data
+        - /tmp/vbng-lab/cover/cp:/cover
 
     redis:
       kind: linux
@@ -96,7 +96,7 @@ topology:
         GOCOVERDIR: /cover
       binds:
         - /dev/vfio:/dev/vfio
-        - /tmp/osvbng-lab/cover/up2:/cover
+        - /tmp/vbng-lab/cover/up2:/cover
 
     # tests/03's core: eth1 to up1 (through the k3s node into the pod),
     # eth2 to up2, eth3 to blaster's network side.

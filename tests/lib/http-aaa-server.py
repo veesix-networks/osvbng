@@ -35,7 +35,7 @@ def log(line):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "osvbng-lab-aaa/1"
+    server_version = "vbng-lab-aaa/1"
 
     def log_message(self, fmt, *args):
         pass

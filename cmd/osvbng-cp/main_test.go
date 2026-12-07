@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,6 +40,16 @@ import (
 	"github.com/veesix-networks/osvbng/internal/journal"
 	"github.com/veesix-networks/osvbng/internal/kube"
 )
+
+// TestMain keeps SIGTERM registered for the whole binary. The tests stop
+// main by sending SIGTERM to this process (sigterm), and main's own
+// registration ends with each life: a signal that landed between two
+// lives, or before a slow start registered, took Go's default action
+// and killed the test binary ("signal: terminated" on a loaded runner).
+func TestMain(m *testing.M) {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGTERM)
+	os.Exit(m.Run())
+}
 
 // The replica lifecycle is main's wiring (rule 6), so it is proved by
 // running main in process against a fake API server: the gate, the

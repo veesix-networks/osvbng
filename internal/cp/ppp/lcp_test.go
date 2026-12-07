@@ -100,7 +100,7 @@ func stdConfig() Config {
 func unit(t *testing.T, cfg Config) (*Link, *recordingHost) {
 	t.Helper()
 	host := &recordingHost{counts: map[string]uint64{}}
-	s := New(host, cfg, Inputs{MRUCeiling: ceiling, Name: "osvbng-lab"})
+	s := New(host, cfg, Inputs{MRUCeiling: ceiling, Name: "vbng-lab"})
 	host.link = s
 	s.Open(t0)
 	if rs := host.take(t); len(rs) != 1 || rs[0].pkt.code != codeConfReq {

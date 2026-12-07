@@ -35,9 +35,10 @@ have no access to them, and you do not need it to contribute:
   `lab-case` keep a lab standing while you iterate (CLAUDE.md, Build
   and CI).
 - Suites that need real NICs (`tests/23-hw-x520`, `tests/44-hw-mlx5`)
-  run only on the maintainers' hosts. A maintainer runs them on your
-  change by pushing it to a branch of this repository with the `hw`
-  label; a fork's pull request never runs on those hosts.
+  run only on the maintainers' hosts, when a maintainer labels a pull
+  request `hw`. The pull request gate also runs on the maintainers'
+  runners, so a first pull request waits for a maintainer to approve
+  its workflows.
 
 The VPP plugins live in [osvbng-vpp](https://github.com/veesix-networks/osvbng-vpp),
 consumed here as the `vpp/` submodule; plugin changes are pull requests

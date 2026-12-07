@@ -8,7 +8,7 @@
       {"config": {"name": "lines", "acct-interim-interval": 60, "idle-timeout": 30}}]},
     "aaa": {
       "radius": {
-        "server-groups": {"server-group": [{"config": {"name": "g1", "nas-identifier": "osvbng-lab", "dead-time": 5},
+        "server-groups": {"server-group": [{"config": {"name": "g1", "nas-identifier": "vbng-lab", "dead-time": 5},
           "servers": {"server": [{"config": {"address": "172.31.100.20", "secret-key": "testing123", "source-address": "172.31.100.10", "timeout": 1, "retransmit-attempts": 2}}]}}]},
         "dynamic-authorization": {"config": {"enabled": true, "listen-address": "172.31.100.10"},
           "clients": {"client": [{"config": {"address": "172.31.100.20", "secret-key": "coasecret", "server-group": "g1"}}]}}},

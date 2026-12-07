@@ -395,7 +395,7 @@
       {
        "config": {
         "name": "g1",
-        "nas-identifier": "osvbng-lab",
+        "nas-identifier": "vbng-lab",
         "dead-time": 5
        },
        "servers": {
