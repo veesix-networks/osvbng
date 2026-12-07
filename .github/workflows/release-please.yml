@@ -1,0 +1,91 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Release Please, as osvbng v0 ran it: every push to main updates the
+# release PR (the changelog from the Conventional Commit titles) and
+# tells Discord; merging that PR tags the release, announces it on
+# Discord with its changelog, and starts release.yml, which builds and
+# publishes it (ADR 0093). A release made with this workflow's token
+# starts no other workflow by itself, so it is dispatched here.
+
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  release-please:
+    runs-on: [self-hosted, vbng-ci]
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Notify Discord of changelog update
+        if: ${{ steps.release.outputs.prs_created == 'true' || steps.release.outputs.pr }}
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          PR_JSON: ${{ steps.release.outputs.pr }}
+          PRS_CREATED: ${{ steps.release.outputs.prs_created }}
+          REPO: ${{ github.repository }}
+        run: |
+          PR_NUM=$(echo "$PR_JSON" | jq -r '.number')
+          PR_TITLE=$(echo "$PR_JSON" | jq -r '.title')
+
+          if [ "$PRS_CREATED" = "true" ]; then
+            ACTION="created"
+          else
+            ACTION="updated"
+          fi
+
+          PAYLOAD=$(jq -n \
+            --arg pr_num "$PR_NUM" \
+            --arg pr_title "$PR_TITLE" \
+            --arg commit_msg "$COMMIT_MSG" \
+            --arg repo "$REPO" \
+            --arg action "$ACTION" \
+            '{
+              embeds: [{
+                title: ("Release PR #" + $pr_num + " " + $action),
+                url: ("https://github.com/" + $repo + "/pull/" + $pr_num),
+                description: ("**" + $commit_msg + "**\n\n" + $pr_title),
+                color: 5025616
+              }]
+            }')
+
+          curl -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
+
+      - name: Announce release to Discord
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RELEASE_VERSION: ${{ steps.release.outputs.tag_name }}
+          RELEASE_BODY: ${{ steps.release.outputs.body }}
+        run: |
+          PAYLOAD=$(jq -n \
+            '{
+              content: ("# osvbng " + env.RELEASE_VERSION + " released!"),
+              embeds: [{
+                title: ("Changelog - " + env.RELEASE_VERSION),
+                description: (env.RELEASE_BODY | if length > 4096 then .[0:4093] + "..." else . end),
+                color: 5025616
+              }]
+            }')
+
+          curl -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
+
+      - name: Build and publish the release
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f version="${TAG#v}" -f publish=true
