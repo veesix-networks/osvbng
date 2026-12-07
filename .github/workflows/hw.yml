@@ -53,10 +53,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The schedule goes ahead only when main has moved since the last
+  # successful scheduled hw run; a night with no new commit would repeat
+  # it. A PR, a tag or a dispatch always runs.
+  changed:
+    runs-on: [self-hosted, vbng-ci]
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            last=$(gh run list -R "$GITHUB_REPOSITORY" --workflow hw.yml --branch main --event schedule --status success -L 1 --json headSha -q '.[0].headSha')
+            if [ "$last" = "$GITHUB_SHA" ]; then
+              run=false
+              echo "::notice::main is still ${GITHUB_SHA::8}, which the last successful hw run tested; nothing to run"
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   suites:
+    needs: changed
     # A PR runs when hw is added and on each push while it carries hw;
     # adding any other label does not rerun the hosts.
     if: >-
+      needs.changed.outputs.run == 'true' &&
       (github.event_name != 'pull_request' ||
        (contains(github.event.pull_request.labels.*.name, 'hw') &&
         (github.event.action == 'synchronize' || github.event.label.name == 'hw'))) &&
