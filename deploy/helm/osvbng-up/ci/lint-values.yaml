@@ -1,0 +1,20 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The values `make helm-check` lints and renders with: a UP needs its
+# logical UP, the CP's addresses and at least one port, which have no
+# defaults.
+logicalUp: up-1
+cp:
+  sci: osvbng-cp.osvbng-cp.svc:9500
+  cpri: osvbng-cp.osvbng-cp.svc:9501
+cpus: 3
+hugepages:
+  size: 2Mi
+  amount: 256Mi
+ports:
+  - role: access0
+    device: ens1f0
+  - role: core0
+    device: ens1f1

@@ -1,0 +1,144 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Load balancing lab (ADR 0065, work package 7): tests/03's topology,
+# two UPs on one access bridge with the subscribers, the shape of two
+# user planes sharing one aggregation handoff. One N:1 circuit on the
+# shared port is in two resilience groups, each active on a different
+# member, and the CP places each subscriber in one of them at
+# admission. The core side is an FRR router (tests/lib/frr-core.sh, ADR
+# 0038 point 13) with OSPF on the links and iBGP from its loopback to
+# each member's loopback: each group's pool is advertised by both
+# members with the group's active or backup policy (TR-459 R-135,
+# 6.7.7), so the core's best path for a pool is the member active for
+# its group. No route is programmed by hand anywhere.
+#
+# The access bridge is a host Linux bridge (containerlab kind bridge);
+# the suite creates osvbng-acc before deploy and removes it after.
+
+name: osvbng-load-balancing
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    # The shard's Redis (ADR 0031 point 3), as in the 01 topology.
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    up2:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-2
+        OSVBNG_LOGICAL_UP: up-lab-2
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up2:/cover
+
+    # The third user plane (vbng #486): routed and peering with the core
+    # from the start, on the access bridge like the others, but its
+    # access port and its membership of the groups are configuration a
+    # case adds, the way a new box joins a handoff.
+    up3:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-3
+        OSVBNG_LOGICAL_UP: up-lab-3
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up3:/cover
+
+    # The core router: FRR at the release the UP image pins (pulled by
+    # tests/build-images.sh). OSPF point-to-point with MD5 toward each
+    # member (eth1 to up1, eth2 to up2, eth4 to up3), the blaster's
+    # network (eth3) and its loopback passive in area 0, iBGP from the
+    # loopback to the members' loopbacks; config/core/frr.conf.
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3 eth4
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config-ipoe.json:/config/config.json:ro
+
+    osvbng-acc:
+      kind: bridge
+
+  links:
+    - endpoints: [up1:eth1, osvbng-acc:acc-up1]
+      mtu: 1500
+    - endpoints: [up2:eth1, osvbng-acc:acc-up2]
+      mtu: 1500
+    - endpoints: [subscribers:eth1, osvbng-acc:acc-sub]
+      mtu: 1500
+    - endpoints: [up1:eth2, core:eth1]
+      mtu: 1500
+    - endpoints: [up2:eth2, core:eth2]
+      mtu: 1500
+    - endpoints: [subscribers:eth2, core:eth3]
+      mtu: 1500
+    - endpoints: [up3:eth1, osvbng-acc:acc-up3]
+      mtu: 1500
+    - endpoints: [up3:eth2, core:eth4]
+      mtu: 1500

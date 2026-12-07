@@ -1,0 +1,92 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# One user per case of tests/47-l2tp-radius, each Accept carrying the
+# rfc2868 sets the case reads (ADR 0074). The Tag after the colon groups
+# a set (rfc2868 3); every password is "test". The LNSes are blaster's
+# l2tp-servers: lns-1 10.100.0.10, lns-2 10.100.0.11 (secret
+# lab-secret), lns-3 10.100.0.12, lns-4 10.100.0.13; 10.100.0.99
+# answers nothing.
+
+# user1: two sets, the less preferred listed first (rfc2868 3.8: the
+# lowest value is the most preferred).
+user1	Cleartext-Password := "test"
+	Tunnel-Type:1 := L2TP,
+	Tunnel-Medium-Type:1 := IPv4,
+	Tunnel-Server-Endpoint:1 := "10.100.0.12",
+	Tunnel-Preference:1 := 20,
+	Tunnel-Type:2 := L2TP,
+	Tunnel-Medium-Type:2 := IPv4,
+	Tunnel-Server-Endpoint:2 := "10.100.0.10",
+	Tunnel-Preference:2 := 10
+
+# user2: two sets, the first an address nothing answers.
+user2	Cleartext-Password := "test"
+	Tunnel-Type:1 := L2TP,
+	Tunnel-Medium-Type:1 := IPv4,
+	Tunnel-Server-Endpoint:1 := "10.100.0.99",
+	Tunnel-Preference:1 := 1,
+	Tunnel-Type:2 := L2TP,
+	Tunnel-Medium-Type:2 := IPv4,
+	Tunnel-Server-Endpoint:2 := "10.100.0.12",
+	Tunnel-Preference:2 := 2
+
+# user3: an unusable set (an FQDN endpoint, the recorded gap) beside a
+# usable one.
+user3	Cleartext-Password := "test"
+	Tunnel-Type:1 := L2TP,
+	Tunnel-Medium-Type:1 := IPv4,
+	Tunnel-Server-Endpoint:1 := "lns.example.net",
+	Tunnel-Preference:1 := 1,
+	Tunnel-Type:2 := L2TP,
+	Tunnel-Medium-Type:2 := IPv4,
+	Tunnel-Server-Endpoint:2 := "10.100.0.10",
+	Tunnel-Preference:2 := 2
+
+# user4: tunnel attributes and no usable set (no endpoint).
+user4	Cleartext-Password := "test"
+	Tunnel-Type:1 := L2TP,
+	Tunnel-Medium-Type:1 := IPv4
+
+# user5: the tunnel's secret from Tunnel-Password (rfc2868 3.5).
+user5	Cleartext-Password := "test"
+	Tunnel-Type:1 := L2TP,
+	Tunnel-Medium-Type:1 := IPv4,
+	Tunnel-Server-Endpoint:1 := "10.100.0.11",
+	Tunnel-Password:1 := "lab-secret"
+
+# user6: our Host Name from Tunnel-Client-Auth-ID (rfc2868 3.9).
+user6	Cleartext-Password := "test"
+	Tunnel-Type:1 := L2TP,
+	Tunnel-Medium-Type:1 := IPv4,
+	Tunnel-Server-Endpoint:1 := "10.100.0.10",
+	Tunnel-Client-Auth-ID:1 := "wholesale-lac"
+
+# user7: a Tunnel-Server-Auth-ID lns-4 does not answer with, then lns-3.
+user7	Cleartext-Password := "test"
+	Tunnel-Type:1 := L2TP,
+	Tunnel-Medium-Type:1 := IPv4,
+	Tunnel-Server-Endpoint:1 := "10.100.0.13",
+	Tunnel-Server-Auth-ID:1 := "not-lns-4",
+	Tunnel-Preference:1 := 1,
+	Tunnel-Type:2 := L2TP,
+	Tunnel-Medium-Type:2 := IPv4,
+	Tunnel-Server-Endpoint:2 := "10.100.0.12",
+	Tunnel-Preference:2 := 2
+
+# user8: every attribute an accounting record carries when held, an
+# address the tunnel server answers for (ignored, rfc2809 9) and the
+# shortest interim interval (rfc2869 5.16). The Private Group ID is
+# four octets: blaster's LNS refuses an ICCN whose Private Group ID AVP
+# is any other length (bbl_l2tp_avp.c reads it as a 32-bit integer;
+# rfc2661 4.4.4 makes it a string of any length).
+user8	Cleartext-Password := "test"
+	Tunnel-Type:1 := L2TP,
+	Tunnel-Medium-Type:1 := IPv4,
+	Tunnel-Server-Endpoint:1 := "10.100.0.10",
+	Tunnel-Assignment-ID:1 := "t-acct",
+	Tunnel-Private-Group-ID:1 := "vpn1",
+	Tunnel-Server-Auth-ID:1 := "lns-1",
+	Framed-IP-Address := 10.9.9.9,
+	Acct-Interim-Interval := 60

@@ -1,0 +1,14 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The local dictionary: the veesix ::networks vendor attributes under
+# the IANA private enterprise number (research/radius.md Decisions 3).
+VENDOR		Veesix			66471
+BEGIN-VENDOR	Veesix
+ATTRIBUTE	Veesix-Service-Profile	1	string
+# The per-session rates in kbit/s (ADR 0060 point 7), in an Accept and
+# a CoA, each overriding the named profile's policer rate that way.
+ATTRIBUTE	Veesix-Upstream-Rate	2	integer
+ATTRIBUTE	Veesix-Downstream-Rate	3	integer
+END-VENDOR	Veesix

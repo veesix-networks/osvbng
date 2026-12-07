@@ -1,0 +1,23 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The lab's selectors for deploy/helm/prerequisites/sriov-device-plugin.yaml
+# in the vf phase: VF 0 of ens2f0 alone: VF 1 is up2's by address and the rest are the MAC filter pool's. By pciAddresses, since the k3s node's
+# sysfs hides the host's netdevs and a pfNames selector finds nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sriovdp-config
+  namespace: kube-system
+data:
+  config.json: |
+    {
+      "resourceList": [
+        {
+          "resourcePrefix": "veesix.net",
+          "resourceName": "access0",
+          "selectors": [{"drivers": ["vfio-pci"], "pciAddresses": ["0000:37:10.0"]}]
+        }
+      ]
+    }

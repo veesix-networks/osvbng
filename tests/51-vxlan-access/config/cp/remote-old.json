@@ -1,0 +1,1 @@
+{"access": {"vxlan-terminators": {"vxlan-terminator": [{"config": {"name": "vx-an1", "remote-address": "10.100.3.2"}}]}}}

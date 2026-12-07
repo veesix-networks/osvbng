@@ -1,0 +1,20 @@
+{
+ "subscriber-management": {
+  "aaa": {
+   "policies": {
+    "policy": [
+     {
+      "config": {
+       "name": "radius"
+      },
+      "radius": {
+       "config": {
+        "tunnel-link-records": true
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

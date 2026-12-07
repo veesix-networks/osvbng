@@ -1,0 +1,24 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The lab's selector for deploy/helm/prerequisites/sriov-device-plugin.yaml:
+# the ConnectX-5's port 0 on mlx5_core with isRdma, as deploy/helm/README.md
+# "Mellanox ConnectX ports" gives it. By pciAddresses: the port's netdev
+# leaves the node's namespace for the pod's.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sriovdp-config
+  namespace: kube-system
+data:
+  config.json: |
+    {
+      "resourceList": [
+        {
+          "resourcePrefix": "veesix.net",
+          "resourceName": "access0",
+          "selectors": [{"drivers": ["mlx5_core"], "pciAddresses": ["0000:01:00.0"], "isRdma": true}]
+        }
+      ]
+    }

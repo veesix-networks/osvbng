@@ -1,0 +1,467 @@
+module osvbng-ipam {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:ipam";
+  prefix osvbng-ipam;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-network-instances { prefix osvbng-ni; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-access { prefix osvbng-access; }
+  import osvbng-routing-policy { prefix osvbng-rp; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The ipam component's module (ADR 0030,
+     context/design/subscriber-management.md): the IPv4 address pools
+     sessions are allocated from, each in one network instance, and the
+     lease a session holds, which is the ipam component's journal
+     record (ADR 0031) shown in the subscribers state tree. Address
+     management is the CP's (TR-459 R-64 to R-66); a UP holds no pool
+     and no lease.";
+  osvbng:version "0.6.0";
+  revision 2026-11-25 {
+    description
+      "vbng #485: the subscriber profile's ipv4-pool, ipv6-pool,
+       pd-pool and slaac-pool are leaf-lists, one pool per resilience
+       group per kind. Not backward compatible on the wire (a leaf
+       became a leaf-list, rfc7950 sec 11): a stored generation and a
+       seed file that hold the single value are read as a one-entry
+       list.";
+    reference "ADR 0065 point 5; TR-459.2 3.3.3; ADR 0038 point 4";
+  }
+  revision 2026-10-27 {
+    description "Issue #205: the subscriber profile's slaac-pool, a pd-pool of delegated-length 64 a PPP session's SLAAC prefix is allocated from.";
+    reference "ADR 0041 amendment point 2, design/pppoe-and-radius.md IPv6 over PPP, research/pppoe.md PP-99, PP-108, PP-109";
+  }
+  revision 2026-10-24 {
+    description
+      "Step 6 part 2 (ADR 0040 point 7): the ipv6-pool (IA_NA /128s
+       inside a prefix) and pd-pool (IA_PD prefixes of delegated-length
+       inside an aggregate) kinds with the same instance, group and
+       policy leaves as ipv4-pool; the subscriber profile's ipv6-pool
+       and pd-pool; the session's ipv6-lease state.";
+    reference "ADR 0040, design/dhcpv6-ipoe.md, research/dhcpv6-ipoe.md DH6-14, DH6-16, DH6-17, DH6-19";
+  }
+  revision 2026-10-20 {
+    description "The pool's resilience-group, active-policy and backup-policy (step 8).";
+    reference "ADR 0038";
+  }
+  revision 2026-10-17 {
+    description "Initial revision; the pool on the subscriber profile, DNS servers on the pool.";
+    reference "ADR 0030";
+  }
+
+  grouping ipv4-pool-config {
+    description "One IPv4 pool.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Pool name, selected by a protocol profile or by AAA";
+      description "The pool name a protocol profile, a local user or an AAA attribute selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf network-instance {
+      type leafref { path "/osvbng-ni:network-instances/osvbng-ni:network-instance/osvbng-ni:config/osvbng-ni:name"; }
+      osvbng:help "The instance the pool is routed in; unset, the DEFAULT_INSTANCE";
+      description
+        "The network instance the pool's addresses are routed in. A
+         session's instance is its address's, so a pool per VRF is the
+         whole of per-VRF addressing. Unset, the default instance.";
+    }
+    leaf prefix {
+      type vt:ipv4-prefix;
+      mandatory true;
+      osvbng:validate "ipv4-pool-range";
+      osvbng:help "The subnet allocated from; its mask is the subnet mask offered (rfc2132 3.3)";
+      description
+        "The subnet the pool allocates inside. Under the CONNECTED_SUBNET
+         address model its mask is the subnet mask the client is given
+         (rfc2132 3.3); under UNNUMBERED_PTP the client gets a /32.";
+    }
+    leaf range-start {
+      type vt:ipv4-address;
+      osvbng:help "First allocatable address; unset, the first host of prefix";
+      description "The first address allocated, inside prefix; unset, the prefix's first host address.";
+    }
+    leaf range-end {
+      type vt:ipv4-address;
+      osvbng:help "Last allocatable address; unset, the last host of prefix";
+      description "The last address allocated, inside prefix; unset, the prefix's last host address.";
+    }
+    leaf-list dns-server {
+      type vt:ipv4-address;
+      ordered-by user;
+      osvbng:help "DNS servers given with an address from this pool, in this order";
+      description
+        "The domain name servers a subscriber addressed from this pool
+         is given, in the order listed: DHCPv4 option 6 (rfc2132 3.8)
+         and IPCP's primary and secondary DNS (rfc1877) alike, which is
+         why they sit on the pool and not on a protocol profile.";
+    }
+    leaf resilience-group {
+      type leafref { path "/osvbng-access:access/osvbng-access:resilience-groups/osvbng-access:resilience-group/osvbng-access:config/osvbng-access:name"; }
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "The group that advertises this pool's prefix to the core (TR-459 4.4.11, ADR 0038 point 4)";
+      description
+        "The resilience group that owns the pool's prefix: the CP
+         projects the prefix as the group's SrgPrefix to every member,
+         and the active member advertises it (TR-459 4.4.10, 4.4.11,
+         6.7.7; ADR 0038 point 4). A one-member group is the
+         non-resilient case. Unset, the prefix is advertised by nobody.
+         The pool's instance must run BGP on every member, and every
+         circuit that allocates from the pool must sit on a logical
+         port of the group.";
+    }
+    leaf active-policy {
+      type leafref { path "/osvbng-rp:routing-policy/osvbng-rp:policy-definitions/osvbng-rp:policy-definition/osvbng-rp:config/osvbng-rp:name"; }
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "Policy the active member advertises the prefix with (TR-459 6.7.7 active prefix tag)";
+      description "The routing policy the active member advertises the prefix with (TR-459 6.7.7 BBF Active Prefix Tag); unset, the UP's default advertisement.";
+    }
+    leaf backup-policy {
+      type leafref { path "/osvbng-rp:routing-policy/osvbng-rp:policy-definitions/osvbng-rp:policy-definition/osvbng-rp:config/osvbng-rp:name"; }
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "Policy a backup member advertises the prefix with when the group advertises when backup";
+      description "The routing policy a backup member advertises the prefix with when the group's advertise-when-backup is set (TR-459 6.7.7 BBF Backup Prefix Tag); unset, the UP's default.";
+    }
+  }
+
+  grouping pool-binding {
+    description "The instance, the group and the policies every pool kind shares.";
+    leaf network-instance {
+      type leafref { path "/osvbng-ni:network-instances/osvbng-ni:network-instance/osvbng-ni:config/osvbng-ni:name"; }
+      osvbng:validate "pool-instances";
+      osvbng:help "The instance the pool is routed in; unset, the DEFAULT_INSTANCE";
+      description
+        "The network instance the pool's addresses or prefixes are
+         routed in. A session's instance is its addresses', so every
+         pool a subscriber profile names shares one instance (the
+         pool-instances verifier). Unset, the default instance.";
+    }
+    leaf resilience-group {
+      type leafref { path "/osvbng-access:access/osvbng-access:resilience-groups/osvbng-access:resilience-group/osvbng-access:config/osvbng-access:name"; }
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "The group that advertises this pool's prefix to the core (TR-459 4.4.11, ADR 0038 point 4)";
+      description "The resilience group that owns the pool's prefix, as ipv4-pool's: projected as the group's SrgPrefix to every member and advertised by the active one (ADR 0038 point 4).";
+    }
+    leaf active-policy {
+      type leafref { path "/osvbng-rp:routing-policy/osvbng-rp:policy-definitions/osvbng-rp:policy-definition/osvbng-rp:config/osvbng-rp:name"; }
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "Policy the active member advertises the prefix with";
+      description "The routing policy the active member advertises the prefix with (TR-459 6.7.7 BBF Active Prefix Tag); unset, the UP's default.";
+    }
+    leaf backup-policy {
+      type leafref { path "/osvbng-rp:routing-policy/osvbng-rp:policy-definitions/osvbng-rp:policy-definition/osvbng-rp:config/osvbng-rp:name"; }
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "Policy a backup member advertises the prefix with when the group advertises when backup";
+      description "The routing policy a backup member advertises the prefix with when the group's advertise-when-backup is set; unset, the UP's default.";
+    }
+  }
+
+  grouping ipv6-pool-config {
+    description "One IPv6 address pool: the IA_NA addresses (ADR 0040 point 7).";
+    leaf name {
+      type vt:name;
+      osvbng:help "Pool name, selected by a subscriber profile, a local user or Stateful-IPv6-Address-Pool";
+      description "The pool name a subscriber profile, a local user's ipv6-pool or the Accept's Stateful-IPv6-Address-Pool (rfc6911 3.6) selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf prefix {
+      type vt:ipv6-prefix;
+      mandatory true;
+      osvbng:validate "ipv6-pool-range";
+      osvbng:help "The prefix the /128 addresses are allocated from, sequentially from its first interface identifier";
+      description
+        "The prefix the IA_NA addresses are allocated inside, each a
+         /128 (rfc9915 18.2.10.1: no implicit prefix), sequentially
+         from the first interface identifier (ADR 0040 point 7, the
+         recorded choice against rfc9915 13.1's SHOULD NOT on
+         predictable addresses), skipping the subnet-router anycast
+         and the reserved identifiers of rfc5453 (13.1: a server MUST
+         NOT assign a reserved address). Two pools of one instance
+         never overlap and no interface address lies inside one.";
+    }
+    uses pool-binding;
+  }
+
+  grouping pd-pool-config {
+    description "One prefix delegation pool: the IA_PD prefixes (ADR 0040 point 7).";
+    leaf name {
+      type vt:name;
+      osvbng:help "Pool name, selected by a subscriber profile, a local user or Delegated-IPv6-Prefix-Pool";
+      description "The pool name a subscriber profile, a local user's pd-pool or the Accept's Delegated-IPv6-Prefix-Pool (rfc6911 3.5) selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf prefix {
+      type vt:ipv6-prefix;
+      mandatory true;
+      osvbng:validate "ipv6-pool-range";
+      osvbng:help "The aggregate the delegated prefixes are carved from";
+      description "The aggregate prefix the delegated prefixes are allocated inside, sequentially at delegated-length; never overlapping another pool of its instance.";
+    }
+    leaf delegated-length {
+      type uint8 { range "1..128"; }
+      mandatory true;
+      osvbng:validate "ipv6-pool-range";
+      osvbng:help "The length of every delegated prefix, longer than prefix's (56 or 48 for a CE router, rfc7084 WPD)";
+      description
+        "The prefix length delegated to every subscriber (rfc9915
+         21.22 prefix-length), longer than the aggregate's by at most
+         64 bits, which the verifier holds. The CPE routes its LAN
+         from it (rfc7084 WPD-1); the UP routes the prefix at this
+         exact length to the session (rfc8987 R-2).";
+    }
+    uses pool-binding;
+  }
+
+  grouping subscriber-profile-pool {
+    description
+      "The pools a subscriber profile allocates from. Each kind is a
+       list (ADR 0065 point 5): a pool is bound to one resilience group
+       (ADR 0038 point 4), so a profile whose circuits' sessions are
+       placed in several groups names one pool per group per kind, and
+       a session allocates from the pool bound to its own group, else
+       from the one bound to no group. One entry is the profile of
+       before; at most one pool per group per kind, and every candidate
+       group of a circuit bound to the profile has one, which the
+       verifier holds.";
+    leaf-list ipv4-pool {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:ipv4-pools/osvbng-ipam:ipv4-pool/osvbng-ipam:config/osvbng-ipam:name"; }
+      osvbng:validate "pool-instances";
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "The pools allocated from unless the user or AAA names an address or another pool, one per resilience group";
+      description "The pool allocated from when the user or the AAA reply names neither an address nor a pool, the one bound to the session's resilience group; unset, such a session is refused.";
+    }
+    leaf-list ipv6-pool {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:ipv6-pools/osvbng-ipam:ipv6-pool/osvbng-ipam:config/osvbng-ipam:name"; }
+      osvbng:validate "pool-instances";
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "The IA_NA pools unless the user or AAA names an address or another pool, one per resilience group; unset, IA_NA is answered NoAddrsAvail";
+      description
+        "The IPv6 pool IA_NA addresses are allocated from when the user
+         or the Accept names neither an address nor a pool (ADR 0040
+         point 7); unset, an IA_NA is answered with NoAddrsAvail inside
+         the IA (rfc9915 18.3.9), the PD-only profile.";
+    }
+    leaf-list pd-pool {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:pd-pools/osvbng-ipam:pd-pool/osvbng-ipam:config/osvbng-ipam:name"; }
+      osvbng:validate "pool-instances";
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "The IA_PD pools unless the user or AAA names a prefix or another pool, one per resilience group; unset, IA_PD is answered NoPrefixAvail";
+      description
+        "The pool delegated prefixes are allocated from when the user or
+         the Accept names neither a prefix nor a pool; unset, an IA_PD
+         is answered with NoPrefixAvail inside the IA (rfc9915 18.3.9).";
+    }
+    leaf-list slaac-pool {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:pd-pools/osvbng-ipam:pd-pool/osvbng-ipam:config/osvbng-ipam:name"; }
+      osvbng:validate "pool-instances";
+      osvbng:validate "ipv6-pool-range";
+      osvbng:validate "pool-resilience-group";
+      osvbng:help "The pd-pools of delegated-length 64 a PPP session's SLAAC /64 comes from, one per resilience group, unless the user or AAA names a prefix or another pool";
+      description
+        "The pool a PPP session's SLAAC prefix is allocated from when
+         the user or the Accept names neither a prefix (Framed-IPv6-
+         Prefix below /128, rfc6911 2.1) nor a pool (Framed-IPv6-Pool,
+         rfc6911 2.4): a pd-pool whose delegated-length is 64, since a
+         PPP peer forms its address from the prefix and its 64-bit
+         interface identifier (rfc4862 5.5.3 d, rfc5072 sec 5), which
+         the verifier holds; the same pool is never both a profile's
+         pd-pool and its slaac-pool. Unset, the link's RA carries no
+         prefix and the peer's WAN address is DHCPv6's or none (rfc7084
+         WAA-7). Read by the pppoe frontend alone (issue #205, ADR 0041
+         amendment point 2).";
+    }
+  }
+
+  grouping ipv6-lease-arm-state {
+    description "One IPv6 arm of a session's lease: the IA_NA address or the IA_PD prefix.";
+    leaf address {
+      type string;
+      description "The IA_NA address, or the delegated prefix with its length.";
+    }
+    leaf pool {
+      type vt:name;
+      description "The pool it was allocated from; empty for a static assignment standing on its own.";
+    }
+    leaf iaid {
+      type uint32;
+      description "The IAID the client named the IA by (rfc9915 21.4, 21.21).";
+    }
+    leaf duid {
+      type string;
+      description "The client's DUID as hex (rfc9915 21.2, opaque).";
+    }
+    leaf status {
+      type enumeration {
+        enum OFFERED { description "Advertised and reserved until the client Requests or the offer times out (rfc9915 18.3.9)."; }
+        enum BOUND { description "Committed by a Reply; the session's address or prefix until expiry or release."; }
+        enum RETIRED { description "Ended by the server (the family cleared on the profile); the next Renew or Rebind is answered with lifetimes 0 (rfc9915 18.2.10.1)."; }
+      }
+      description "The arm's place in the exchange.";
+    }
+    leaf preferred-until {
+      type vt:timestamp;
+      description "The end of the preferred lifetime (rfc9915 21.6, 21.22).";
+    }
+    leaf expires-at {
+      type vt:timestamp;
+      description "The end of the valid lifetime; the arm is freed then.";
+    }
+    leaf renewal-at {
+      type vt:timestamp;
+      description "T1 (rfc9915 21.4, 21.21).";
+    }
+    leaf rebinding-at {
+      type vt:timestamp;
+      description "T2 (rfc9915 21.4, 21.21).";
+    }
+  }
+
+  grouping ipv4-pool-state {
+    description "What the pool holds now, from the lease records.";
+    leaf allocated {
+      type uint32;
+      description "Addresses held by a lease, offered or bound.";
+    }
+    leaf free {
+      type uint32;
+      description "Addresses available to a new lease.";
+    }
+  }
+
+  grouping ipv4-lease-state {
+    description "A session's lease, the ipam component's journal record (ADR 0031).";
+    leaf address {
+      type vt:ipv4-address;
+      description "The leased address.";
+    }
+    leaf pool {
+      type vt:name;
+      description "The pool the address was allocated from or, for a static assignment, the pool whose defaults (mask, DNS servers, instance) it inherits; empty for a static address that stands on its own mask.";
+    }
+    leaf status {
+      type enumeration {
+        enum OFFERED { description "Reserved for the client until it selects a server or the offer times out (rfc2131 4.3.1)."; }
+        enum BOUND { description "Acknowledged to the client; the session's address until expiry or release."; }
+      }
+      description "The lease's place in the exchange.";
+    }
+    leaf expires-at {
+      type vt:timestamp;
+      description "When the lease expires; the session is terminated then plus the profile's grace.";
+    }
+    leaf renewal-at {
+      type vt:timestamp;
+      description "T1, when the client is expected to renew (rfc2131 4.4.5).";
+    }
+    leaf rebinding-at {
+      type vt:timestamp;
+      description "T2, when the client is expected to rebind (rfc2131 4.4.5).";
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management" {
+    description "The pools, beside the profiles that select them.";
+    container ipv4-pools {
+      description "The IPv4 address pools.";
+      list ipv4-pool {
+        key "name";
+        description "An IPv4 pool in one network instance.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The pool name.";
+        }
+        container config {
+          description "Configuration of the pool.";
+          uses ipv4-pool-config;
+        }
+        container state {
+          config false;
+          description "The applied pool settings and its occupancy.";
+          uses ipv4-pool-config;
+          uses ipv4-pool-state;
+        }
+      }
+    }
+    container ipv6-pools {
+      description "The IPv6 address pools (IA_NA).";
+      list ipv6-pool {
+        key "name";
+        description "An IPv6 address pool in one network instance.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The pool name.";
+        }
+        container config {
+          description "Configuration of the pool.";
+          uses ipv6-pool-config;
+        }
+        container state {
+          config false;
+          description "The applied pool settings and its occupancy.";
+          uses ipv6-pool-config;
+          uses ipv4-pool-state;
+        }
+      }
+    }
+    container pd-pools {
+      description "The prefix delegation pools (IA_PD).";
+      list pd-pool {
+        key "name";
+        description "A prefix delegation pool in one network instance.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The pool name.";
+        }
+        container config {
+          description "Configuration of the pool.";
+          uses pd-pool-config;
+        }
+        container state {
+          config false;
+          description "The applied pool settings and its occupancy.";
+          uses pd-pool-config;
+          uses ipv4-pool-state;
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscriber-profiles/osvbng-sm:subscriber-profile/osvbng-sm:config" {
+    description "The subscriber profile's pool.";
+    uses subscriber-profile-pool;
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscriber-profiles/osvbng-sm:subscriber-profile/osvbng-sm:state" {
+    description "The applied pool.";
+    uses subscriber-profile-pool;
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscribers/osvbng-sm:subscriber/osvbng-sm:state" {
+    description "The session's lease.";
+    container ipv4-lease {
+      description "The IPv4 lease the session holds, absent before an address is offered.";
+      uses ipv4-lease-state;
+    }
+    container ipv6-lease {
+      description "The IPv6 arms of the session's lease (ADR 0040 point 7), absent for a session with none.";
+      container ia-na {
+        description "The IA_NA address.";
+        uses ipv6-lease-arm-state;
+      }
+      container ia-pd {
+        description "The delegated prefix.";
+        uses ipv6-lease-arm-state;
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+state
+  name: bng-1
+  converged: true
+components
+  component[name=access]
+    state
+      name: access
+      applied-generation: 7
+      runs: 9

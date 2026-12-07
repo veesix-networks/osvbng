@@ -1,0 +1,9 @@
+{
+  "nat": {
+    "logging": {
+      "config": {
+        "retention": 60
+      }
+    }
+  }
+}

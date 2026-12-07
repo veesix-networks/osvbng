@@ -1,0 +1,5 @@
+# The phase 1 user store of tests/34-netconf: a password user for the
+# suite's gnmic reads and the EMS password user; the key user ems-key
+# has no line here, its key is under config/ssh/keys/ems-key.
+lab:lab-password
+ems:ems-password

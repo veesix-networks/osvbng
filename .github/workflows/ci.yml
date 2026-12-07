@@ -1,0 +1,77 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The PR gate: lint, drift, build, unit tests, dead code. Heavy testing
+# (robot/containerlab suites, dataplane, the coverage ratchet) is the
+# nightly's (nightly.yml, ADR 0063). It runs on a hosted runner with no
+# secrets, so a fork's pull request never reaches the project's own
+# hosts (ADR 0094 point 1). PRs only, no duplicate run on the merge
+# push; the tools install from prebuilt release binaries, never
+# compiled from source in CI.
+
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BUF_VERSION: 1.72.0
+      STATICCHECK_RELEASE: 2026.2.2
+      DEADCODE_VERSION: v0.52.0
+      HELM_VERSION: 4.3.1
+    steps:
+      # The submodules are public, so the index and ledger checks run
+      # against the pinned context/ here as they do locally.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: true
+      # ADR 0085 point 6: every commit of a pull request is signed off.
+      - name: DCO sign-off
+        if: github.event_name == 'pull_request'
+        run: scripts/dco-check.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install buf binary
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/buf" "https://github.com/bufbuild/buf/releases/download/v${BUF_VERSION}/buf-Linux-x86_64"
+          chmod +x "$HOME/.local/bin/buf"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # helm for `make helm-check` (ADR 0050), the release tarball.
+      - name: Install helm binary
+        run: |
+          curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin" --strip-components=1 linux-amd64/helm
+      - name: Install protoc plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.11
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      # Dead-code gate tools (ADR 0027), pins mirrored in `make tools`.
+      # staticcheck ships a prebuilt binary; deadcode does not, so its
+      # one build is cached under its pinned version and never repeats.
+      - name: Install staticcheck binary
+        run: |
+          curl -fsSL "https://github.com/dominikh/go-tools/releases/download/${STATICCHECK_RELEASE}/staticcheck_linux_amd64.tar.gz" \
+            | tar -xz -C "$HOME/.local/bin" --strip-components=1 staticcheck/staticcheck
+      - uses: actions/cache@v4
+        id: deadcode
+        with:
+          path: ~/go/bin/deadcode
+          key: deadcode-${{ env.DEADCODE_VERSION }}-${{ runner.os }}
+      - name: Build deadcode
+        if: steps.deadcode.outputs.cache-hit != 'true'
+        run: go install golang.org/x/tools/cmd/deadcode@${DEADCODE_VERSION}
+      - name: Run CI checks
+        run: make ci

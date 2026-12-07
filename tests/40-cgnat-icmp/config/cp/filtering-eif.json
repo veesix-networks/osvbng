@@ -1,0 +1,14 @@
+{
+  "nat": {
+    "pools": {
+      "pool": [
+        {
+          "config": {
+            "name": "cgn-1",
+            "filtering": "ENDPOINT_INDEPENDENT"
+          }
+        }
+      ]
+    }
+  }
+}

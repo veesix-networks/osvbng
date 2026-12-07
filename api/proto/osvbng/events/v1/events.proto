@@ -1,0 +1,99 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Internal CP bus events (ADR 0016): versioned protobuf messages that
+// cross component boundaries. Never the SCi or CPRi contract. The
+// journal rule applies: a state transition rides the journal and the
+// event is the notification, so losing one must never lose state.
+
+syntax = "proto3";
+
+package osvbng.events.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/events/v1;eventsv1";
+
+// ConfigCommitted: a configuration generation became running
+// (ADR 0019). Reconcilers in every component run against it.
+message ConfigCommitted {
+  uint64 generation = 1;
+  string principal = 2;
+  string frontend = 3;
+  // Number of changes from the previous generation and of
+  // dataplane-restart changes staged rather than realized (ADR 0022).
+  uint32 changes = 4;
+  uint32 staged = 5;
+  // The requester's lock identity the commit carried (RFC 6241 7.5;
+  // a NETCONF session's owner string), empty for a frontend without
+  // locks. A frontend that publishes the change names the requester
+  // from it (rfc6470 netconf-config-change's changed-by).
+  string lock_owner = 6;
+}
+
+// ConfirmedCommit: one step of a confirmed commit (RFC 6241 8.4), in
+// rfc6470's netconf-confirmed-commit vocabulary, published by the
+// config component for the frontends that notify an EMS. The identity
+// is the request's for the steps a commit request takes and the
+// pending commit's issuer for the rest (Confirm, SetTimeout,
+// CancelCommit, the timer); timeout_seconds is set on START and
+// EXTEND.
+message ConfirmedCommit {
+  enum Event {
+    EVENT_UNSPECIFIED = 0;
+    EVENT_START = 1;
+    EVENT_EXTEND = 2;
+    EVENT_COMPLETE = 3;
+    EVENT_CANCEL = 4;
+    EVENT_TIMEOUT = 5;
+  }
+  Event event = 1;
+  uint64 generation = 2;
+  string principal = 3;
+  string frontend = 4;
+  string lock_owner = 5;
+  uint32 timeout_seconds = 6;
+}
+
+// StateChanged: a component updated the operational state under one
+// path prefix (ADR 0044 point 3). The frontend re-reads the prefix
+// through the owner's provider; the event carries no values.
+message StateChanged {
+  // The prefix in the datastore's path form:
+  // /user-planes/user-plane[name=up-1].
+  string path = 1;
+}
+
+// SessionsDropped: the CP server journaled the deletion of session
+// class entities on its own authority (a UP fault window, a UP state
+// loss; TR-459 R-174, ADR 0026), outside the pipeline's terminate
+// routine. The pipeline converges the ending on that one routine
+// (RS-12): the lease, the session context and the admission of each
+// session go the same way as on a release.
+message SessionsDropped {
+  string logical_up = 1;
+  string reason = 2;
+  repeated string entity_ids = 3;
+}
+
+// UpLost: the CP server declared a UP gone or stateless (ADR 0046
+// point 2): its association is down and it did not come back within
+// the declaration time, it returned with a new state epoch, or its
+// fault window passed. The access component moves the groups the UP
+// was active for (TR-459 4.4.5 triggers 2 and 9, R-174). The decision
+// it leads to is a journaled configuration commit; a lost event loses
+// the promotion, never state.
+message UpLost {
+  string logical_up = 1;
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // The association was declared down (ADR 0010 heartbeat) and the
+    // UP has not re-associated; promotion follows
+    // promote-on-member-loss.
+    REASON_ASSOCIATION = 1;
+    // A new UP state epoch (R-174): the UP lost its state.
+    REASON_STATE = 2;
+    // The UP fault window passed (R-174 long connectivity fault).
+    REASON_FAULT = 3;
+  }
+  Reason reason = 2;
+}

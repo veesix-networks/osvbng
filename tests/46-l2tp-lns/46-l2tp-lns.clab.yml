@@ -1,0 +1,175 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The L2TP LNS (vbng #561, design/l2tp.md "The lab"): one CP, one UP,
+# two LACs and a host, all on the UP's core link. The LACs are xl2tpd
+# with pppd as its own PPP client (research/l2tp.md "xl2tpd"): xl2tpd
+# picks its data path when it starts, so lac1 runs with `force
+# userspace` (pppd on a pty, the frames what pppd negotiated) and lac2
+# on the kernel's pppol2tp (every frame with 0xFF 0x03), and both PPP
+# framing forms reach the LNS. The kernel path needs l2tp_ppp,
+# l2tp_core and l2tp_netlink on the host, which the suite's setup
+# loads (tests/lib/l2tp-modules.sh); the nodes share the host's kernel.
+#
+# `core` is a Linux bridge inside a container joining the UP's core
+# port and the two LACs into one subnet, so the UP has one UPLINK as in
+# tests/45 and reaches every peer by its connected route. It is also
+# the host behind the core the subscribers exchange traffic with
+# (10.100.0.2, 2001:db8:ffff::2, with the return routes for the pools
+# through the UP: the IPv4 pool, the SLAAC pool and, for vbng #593, the
+# IA_NA pool and the delegated prefixes), and it carries two more
+# addresses the raw sender
+# (tests/lib/l2tp-send.py) binds: 10.100.0.21, the one peer of the
+# second tunnel group, and 10.100.0.99, a source no tunnel group's
+# peers hold. Everything reaches a group's local address (192.0.2.1,
+# the LACs' tunnels' endpoint, ADR 0069; 192.0.2.2, the second tunnel
+# group's, since the member holds one tunnel group per local address)
+# through the UP's core address.
+#
+# The UP's access port carries nothing here: a tunnel group's circuit
+# has no port (ADR 0075 point 12). It exists because a resilience
+# group's member names a logical port, and its far end is a port of
+# `core` that is in no bridge.
+#
+# xl2tpd is started by the suite, not by the node, so a case can stop
+# and start it; the nodes sleep. /dev/ppp is made as tests/09's
+# entrypoint makes it. The same holds for dhcp6c, the DHCPv6 client
+# beside pppd (ADR 0087 point 26): the suite starts it on ppp0 with the
+# one dhcp6c.conf both LACs bind, and sends its Router Solicitations
+# with tests/lib/rs-send.py.
+
+name: osvbng-l2tp-lns
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    # The userspace data path: pppd on a pty, xl2tpd carrying its
+    # frames, so ACFC and the Length bit are what the configuration and
+    # LCP made them.
+    lac1:
+      kind: linux
+      image: osvbng-xl2tpd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW, SYS_ADMIN]
+      sysctls:
+        net.ipv6.conf.all.disable_ipv6: 0
+        net.ipv6.conf.default.disable_ipv6: 0
+      cmd: sleep infinity
+      exec:
+        - ip addr add 10.100.0.11/24 dev eth1
+        - ip route add 192.0.2.1/32 via 10.100.0.1
+        - sh -c "[ -c /dev/ppp ] || mknod /dev/ppp c 108 0"
+        - mkdir -p /var/run/xl2tpd
+      binds:
+        - config/lac1/xl2tpd.conf:/etc/xl2tpd/xl2tpd.conf:ro
+        - config/lac1/l2tp-secrets:/etc/xl2tpd/l2tp-secrets:ro
+        - config/lac/options:/etc/ppp/options:ro
+        - config/lac/options.plain:/etc/ppp/options.plain:ro
+        - config/lac/options.pap:/etc/ppp/options.pap:ro
+        - config/lac/options.lenbit:/etc/ppp/options.lenbit:ro
+        - config/lac/dhcp6c.conf:/etc/wide-dhcpv6/dhcp6c.conf:ro
+        - ../lib/udp-tool.py:/lib/udp-tool.py:ro
+        - ../lib/rs-send.py:/lib/rs-send.py:ro
+
+    # The kernel data path: the host's pppol2tp carries the frames and
+    # xl2tpd the control channel alone. This peer's entry in the tunnel
+    # group holds a secret.
+    lac2:
+      kind: linux
+      image: osvbng-xl2tpd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW, SYS_ADMIN]
+      sysctls:
+        net.ipv6.conf.all.disable_ipv6: 0
+        net.ipv6.conf.default.disable_ipv6: 0
+      cmd: sleep infinity
+      exec:
+        - ip addr add 10.100.0.12/24 dev eth1
+        - ip route add 192.0.2.1/32 via 10.100.0.1
+        - sh -c "[ -c /dev/ppp ] || mknod /dev/ppp c 108 0"
+        - mkdir -p /var/run/xl2tpd
+      binds:
+        - config/lac2/xl2tpd.conf:/etc/xl2tpd/xl2tpd.conf:ro
+        - config/lac2/l2tp-secrets:/etc/xl2tpd/l2tp-secrets:ro
+        - config/lac/options:/etc/ppp/options:ro
+        - config/lac/options.kernel:/etc/ppp/options.kernel:ro
+        - config/lac/options.auth:/etc/ppp/options.auth:ro
+        - config/lac/dhcp6c.conf:/etc/wide-dhcpv6/dhcp6c.conf:ro
+        - ../lib/udp-tool.py:/lib/udp-tool.py:ro
+        - ../lib/rs-send.py:/lib/rs-send.py:ro
+
+    core:
+      kind: linux
+      image: osvbng-pppd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW]
+      sysctls:
+        net.ipv6.conf.all.disable_ipv6: 0
+        net.ipv6.conf.default.disable_ipv6: 0
+      cmd: sleep infinity
+      exec:
+        - ip link add br0 type bridge
+        - ip link set eth1 master br0
+        - ip link set eth2 master br0
+        - ip link set eth3 master br0
+        - ip link set br0 up
+        - ip addr add 10.100.0.2/24 dev br0
+        - ip addr add 10.100.0.21/24 dev br0
+        - ip addr add 10.100.0.99/24 dev br0
+        - ip -6 addr add 2001:db8:ffff::2/64 dev br0 nodad
+        - ip route add 10.1.1.0/24 via 10.100.0.1
+        - ip route add 192.0.2.1/32 via 10.100.0.1
+        - ip route add 192.0.2.2/32 via 10.100.0.1
+        - ip -6 route add 2001:db8:3::/48 via 2001:db8:ffff::1
+        - ip -6 route add 2001:db8:2::/64 via 2001:db8:ffff::1
+        - ip -6 route add 2001:db8:300::/40 via 2001:db8:ffff::1
+      binds:
+        - ../lib/udp-tool.py:/lib/udp-tool.py:ro
+        - ../lib/l2tp-send.py:/lib/l2tp-send.py:ro
+
+  links:
+    - endpoints: [up1:eth2, core:eth1]
+      mtu: 1500
+    - endpoints: [lac1:eth1, core:eth2]
+      mtu: 1500
+    - endpoints: [lac2:eth1, core:eth3]
+      mtu: 1500
+    - endpoints: [up1:eth1, core:eth4]
+      mtu: 1500

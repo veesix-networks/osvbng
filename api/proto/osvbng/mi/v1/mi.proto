@@ -1,0 +1,152 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The management interface beside gNMI (ADR 0019): the extensions
+// carried inside gNMI messages and the service that holds what gNMI
+// has no verb for. The gNMI specification section 2.8 lets a
+// SetRequest carry registered extensions; osvbng uses the experimental
+// id (gnmi_ext EID_EXPERIMENTAL) with the SetOptions payload until an
+// id is registered.
+
+syntax = "proto3";
+
+package osvbng.mi.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/mi/v1;miv1";
+
+// SetOptions rides a SetRequest. acknowledge_impact names the impact
+// classes the principal accepts (ADR 0022, ledger CFG-45):
+// "entity-disruptive" and "dataplane-restart". A Set whose changes
+// carry a class not listed fails with FAILED_PRECONDITION naming what
+// would drop. message is recorded in the generation history.
+message SetOptions {
+  repeated string acknowledge_impact = 1;
+  string message = 2;
+}
+
+// ManagementService is served on the gNMI listener under the same
+// credentials and TLS (gNMI 3.1): the transaction verbs ADR 0019 gives
+// the CLI and the controller land here one by one. Never on the SCi.
+service ManagementService {
+  // Action invokes one YANG action (rfc7950 7.15) on the node its path
+  // names, in the context of the operational state (rfc8342 6.2: the
+  // node MUST exist, else NOT_FOUND). One action per call (rfc7950
+  // 7.15.2). Every call is audit-logged with the principal, the
+  // frontend, the target and the outcome (ADR 0044 point 8, OS-33).
+  rpc Action(ActionRequest) returns (ActionResponse);
+
+  // The transaction verbs (ADR 0019; design/cp-config-and-reconcile.md
+  // "Datastore and transactions"; research/gnmi-listener.md GL-13 to
+  // GL-18): one candidate per principal, the principal from the same
+  // metadata a gNMI Set authenticates with. A candidate is process
+  // memory of this CP instance: it goes at Commit, Discard or the
+  // instance's restart, and nothing persists it.
+
+  // Enter opens the principal's candidate as a copy of running
+  // (rfc6241 8.3.1). FAILED_PRECONDITION when the principal already
+  // holds one, naming its base generation.
+  rpc Enter(EnterRequest) returns (EnterResponse);
+  // Edit merges a JSON value into the candidate at the path, as a gNMI
+  // update does (gNMI 3.4.4, update semantics; the CLI's set verb).
+  // FAILED_PRECONDITION without a candidate; NOT_FOUND for a path the
+  // schema lacks; INVALID_ARGUMENT for a value the leaf's type
+  // refuses.
+  rpc Edit(EditRequest) returns (EditResponse);
+  // Delete removes the node at the path from the candidate.
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+  // Diff lists the candidate's changes against running at its base,
+  // each with the impact class the components assess (ADR 0022).
+  rpc Diff(DiffRequest) returns (DiffResponse);
+  // Validate runs the schema rules and every component verifier over
+  // the candidate; INVALID_ARGUMENT names what fails.
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  // Commit makes the candidate running as a new generation through
+  // the same gate as a gNMI Set: INVALID_ARGUMENT for a tree the
+  // schema or a verifier rejects, FAILED_PRECONDITION for an impact
+  // class not acknowledged (naming what would drop), ABORTED when
+  // running moved since Enter (the candidate is kept so the principal
+  // fixes and retries). The generation is answered.
+  rpc Commit(CommitRequest) returns (CommitResponse);
+  // Discard drops the candidate (rfc6241 8.3.4.2); FAILED_PRECONDITION
+  // without one.
+  rpc Discard(DiscardRequest) returns (DiscardResponse);
+}
+
+message EnterRequest {}
+
+message EnterResponse {
+  // The running generation the candidate was copied from.
+  uint64 base_generation = 1;
+}
+
+message EditRequest {
+  // The path in the datastore's string form.
+  string path = 1;
+  // The value as JSON (gNMI's JSON encoding, plain names): a bare
+  // value for a leaf, an object for a container or list entry.
+  string value = 2;
+}
+
+message EditResponse {}
+
+message DeleteRequest {
+  string path = 1;
+}
+
+message DeleteResponse {}
+
+message DiffRequest {}
+
+message DiffResponse {
+  repeated Change changes = 1;
+}
+
+// Change is one difference between the candidate and running.
+message Change {
+  string path = 1;
+  // create, update or delete.
+  string op = 2;
+  string old = 3;
+  string new = 4;
+  // The impact class: hitless, entity-disruptive or dataplane-restart.
+  string impact = 5;
+  // What the impact names (the entities that would drop), empty when
+  // hitless.
+  string entity = 6;
+}
+
+message ValidateRequest {}
+
+message ValidateResponse {}
+
+message CommitRequest {
+  // Recorded in the generation history.
+  string message = 1;
+  // The impact classes the principal accepts (CFG-45), as SetOptions
+  // carries them for a gNMI Set.
+  repeated string acknowledge_impact = 2;
+}
+
+message CommitResponse {
+  uint64 generation = 1;
+}
+
+message DiscardRequest {}
+
+message DiscardResponse {}
+
+message ActionRequest {
+  // The keyed path of the action in the datastore's string form:
+  // /access/circuits/circuit[id=ac-1]/clear-sessions.
+  string path = 1;
+  // The action's input leaves as an RFC 7951 JSON object; empty for
+  // none.
+  string input = 2;
+}
+
+message ActionResponse {
+  // The action's output leaves as an RFC 7951 JSON object; "{}" when
+  // the action has none.
+  string output = 1;
+}

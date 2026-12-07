@@ -1,0 +1,53 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# FRR's daemons file for the UP image (ADR 0038 points 2 and 3): the
+# daemons whose protocols the contract carries, started by watchfrr in
+# the dataplane namespace. What runs here is what the agent advertises
+# in the Hello (`show daemons`). bgpd loads no BMP module (point 8).
+bgpd=yes
+ospfd=yes
+ospf6d=yes
+isisd=yes
+ldpd=yes
+bfdd=yes
+staticd=yes
+
+vtysh_enable=yes
+# zebra's netlink receive buffer sized for a full table, as v0 ran it.
+zebra_options="  -A 127.0.0.1 -s 90000000"
+bgpd_options="   -A 127.0.0.1"
+ospfd_options="  -A 127.0.0.1"
+ospf6d_options=" -A ::1"
+isisd_options="  -A 127.0.0.1"
+ldpd_options="   -A 127.0.0.1"
+bfdd_options="   -A 127.0.0.1"
+staticd_options="-A 127.0.0.1"
+
+# Graceful restart's Forwarding State bit (rfc4724 section 3) is set by
+# a bgpd that watchfrr restarted alone after the one before it died on
+# its own, and by no other (ADR 0038 point 11 as amended for #639): VPP
+# forwarded throughout and zebra kept the dead bgpd's routes as a
+# graceful restart client's, so the claim is true, and with it the core
+# keeps the member's stale paths through the new session until the
+# member's End-of-RIB (section 4.2) instead of dropping the pool the
+# moment the session returns. docker/frr-restart.sh, watchfrr's restart
+# command, decides and sets OSVBNG_BGPD_FORWARDING_PRESERVED before
+# watchfrr.sh sources this file. FRR sets the bit for a bgpd started
+# with -K, its flag for a bgpd-only graceful restart, which also runs
+# the restarting speaker's procedures of section 4.1 (no session before
+# the configuration is loaded, no update or End-of-RIB before the
+# deferred path selection). Every other start runs without it: the
+# container's (watchfrr's first `restart all`), the phased restart
+# after zebra dies (`restart zebra`, then `start bgpd`) and a restart
+# of a bgpd that exited on a signal, so a UP that may have lost its
+# forwarding state has its stale routes cleared at the core at once
+# (section 4.2). FRR keeps -K for the life of the process.
+if [ "${OSVBNG_BGPD_FORWARDING_PRESERVED:-}" = 1 ]; then
+  bgpd_options="$bgpd_options -K"
+fi
+
+# The namespace the kernel mirror lives in (setup.rst: watchfrr runs
+# every daemon there), and watchfrr's restart command (see above).
+watchfrr_options="--netns=dataplane --restart '/usr/bin/frr-restart %s'"

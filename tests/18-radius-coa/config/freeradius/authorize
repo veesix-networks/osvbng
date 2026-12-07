@@ -1,0 +1,33 @@
+# Every IPoE subscriber authenticates with the policy's password
+# template ("secret", rfc2865 4.1), draws its address from the RADIUS
+# pool and carries a Class the Stop repeats unless a Disconnect-Request
+# replaces it (rfc5176 3.6 Note 4). DEV-8 to DEV-10 are one household:
+# the Accept names them "household" for accounting (rfc2865 5.1), the
+# name a dynamic authorization User-Name matches, so a CoA-Request by
+# User-Name changes the three at once (rfc5176 3). DEV-1 routes a /26
+# behind it (Framed-Route, rfc2865 5.22), carved from the routed pool
+# srg-1 advertises (ADR 0038 point 4; research/framed-route.md).
+DEV-1	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Framed-Route := "10.1.3.0/26 0.0.0.0 1",
+	Class := "accept-class",
+	Session-Timeout := 86400
+DEV-8	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Class := "accept-class",
+	Session-Timeout := 86400,
+	User-Name := "household"
+DEV-9	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Class := "accept-class",
+	Session-Timeout := 86400,
+	User-Name := "household"
+DEV-10	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Class := "accept-class",
+	Session-Timeout := 86400,
+	User-Name := "household"
+DEFAULT	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Class := "accept-class",
+	Session-Timeout := 86400

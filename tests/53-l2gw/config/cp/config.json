@@ -1,0 +1,40 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "handoff0"}}]}},
+    {"config": {"name": "up-lab-2"}, "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "handoff0"}}]}}]},
+  "network-instances": {"network-instance": [{"config": {"name": "default", "type": "DEFAULT_INSTANCE"}}]},
+  "subscriber-management": {
+    "service-profiles": {"service-profile": [
+      {"config": {"name": "lines", "acct-interim-interval": 60, "idle-timeout": 30}}]},
+    "aaa": {
+      "radius": {
+        "server-groups": {"server-group": [{"config": {"name": "g1", "nas-identifier": "osvbng-lab", "dead-time": 5},
+          "servers": {"server": [{"config": {"address": "172.31.100.20", "secret-key": "testing123", "source-address": "172.31.100.10", "timeout": 1, "retransmit-attempts": 2}}]}}]},
+        "dynamic-authorization": {"config": {"enabled": true, "listen-address": "172.31.100.10"},
+          "clients": {"client": [{"config": {"address": "172.31.100.20", "secret-key": "coasecret", "server-group": "g1"}}]}}},
+      "policies": {"policy": [{"config": {"name": "lines", "authentication-provider": "RADIUS", "username-format": "$circuit$.$svlan$.$cvlan$"},
+        "radius": {"config": {"authentication-group": "g1", "accounting-group": "g1", "password": "wholesale"}}}]}},
+    "subscriber-profiles": {"subscriber-profile": [{"config": {"name": "lines", "aaa-policy": "lines", "service-profile": "lines"}}]},
+    "l2gw": {"handoff-groups": {"handoff-group": [
+      {"config": {"name": "isp-blue", "parent-type": "PORT", "port": "handoff0", "outer-tpid": "DOT1Q",
+        "svlan-first": 200, "svlan-last": 299, "keep-cvlan": true}},
+      {"config": {"name": "isp-green", "parent-type": "PORT", "port": "handoff0", "outer-tpid": "DOT1Q"}}]}}
+  },
+  "access": {
+    "circuits": {"circuit": [
+      {"config": {"id": "st"},
+       "l2gw": {"config": {"mode": "STATIC", "handoff-group": "isp-green"}},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+         "tags": {"tag": [{"config": {"position": 1, "vid": 10, "vid-last": 19, "tpid": "DOT1Q"}}, {"config": {"position": 2, "any": true}}]}}},
+      {"config": {"id": "dh", "subscriber-profile": "lines"},
+       "l2gw": {"config": {"mode": "DHCP", "handoff-group": "isp-blue"}},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+         "tags": {"tag": [{"config": {"position": 1, "vid": 100, "vid-last": 199, "tpid": "DOT1Q"}}, {"config": {"position": 2, "any": true}}]}}},
+      {"config": {"id": "pk", "subscriber-profile": "lines"},
+       "l2gw": {"config": {"mode": "PACKET", "handoff-group": "isp-blue"}},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+         "tags": {"tag": [{"config": {"position": 1, "vid": 300, "vid-last": 399, "tpid": "DOT1Q"}}, {"config": {"position": 2, "any": true}}]}}}]},
+    "resilience-groups": {"resilience-group": [{"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "active-member": "up-lab-1"},
+      "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up-lab-2", "logical-port": ["access0"]}}]}}]}
+  }
+}

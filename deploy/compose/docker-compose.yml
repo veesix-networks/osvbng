@@ -1,0 +1,45 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Software-integration rig (testing-strategy layer 2): CP and mock-UP
+# colocated the ADR 0003 way, association over the compose network. No
+# dataplane; containerlab topologies own that layer once the VPP UP
+# exists. Run: make up (builds from this tree), make down.
+
+name: osvbng
+
+services:
+  cp:
+    build:
+      context: ../..
+      dockerfile: docker/Dockerfile
+    image: osvbng-dev:latest
+    # gNMI on loopback in plaintext is the dev exception (gNMI 3.1 makes
+    # TLS mandatory); check.sh reaches it from inside this container's
+    # network namespace. Off loopback the CP refuses to start without
+    # a certificate and a credentials file.
+    command: ["-listen", ":9500", "-cpri-listen", ":9501", "-gnmi-listen", "127.0.0.1:9339", "-gnmi-insecure-loopback", "-data", "/data", "-shard", "shard-0", "-redis", "redis:6379", "-log-level", "debug"]
+    volumes:
+      - cp-data:/data
+    ports:
+      - "9500:9500"
+      - "9501:9501"
+    depends_on:
+      - redis
+
+  # The shard's Redis (ADR 0031 point 3): real in every deployment,
+  # the per-subscriber-key lock lives in it. Nothing durable: the
+  # journal is the store and Redis loss costs re-establishment only.
+  redis:
+    image: redis:7-alpine
+
+  up:
+    image: osvbng-dev:latest
+    entrypoint: ["/usr/bin/osvbng-up"]
+    command: ["-cp", "cp:9500", "-cp-cpri", "cp:9501", "-node-id", "node-compose-1", "-logical-up", "up-compose-1", "-dataplane", "mock", "-dataplane-config", "demo-punt=10s", "-routing", "mock", "-log-level", "debug"]
+    depends_on:
+      - cp
+
+volumes:
+  cp-data:

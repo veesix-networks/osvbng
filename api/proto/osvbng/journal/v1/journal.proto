@@ -1,0 +1,846 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The shard journal's record set (ADR 0011, ADR 0031). Every durable
+// thing a CP holds is one of these records; the journal stores them
+// under a kind prefix with the generation they were written at and
+// replays them to their owning component by kind. Never a wire
+// contract: the SCi carries Apply, the CPRi its frames; this file is
+// what a CP writes to its own disk and ships to its followers.
+//
+// Ownership (ADR 0031 point 1): the reconcilers write `apply` through
+// the CP server, the ipam component `lease`, the pipeline core
+// `session-context` and `admission`, the l2tp component `l2tp-tunnel`.
+// A new component adds a kind here, an arm to Record.body and its case
+// in internal/journal's kindOf and lastKind; nothing else in the
+// journal changes.
+//
+// Nothing in a record names a UP handle (rule 5): a record is per
+// subscriber and the same on every member of its group, which is what
+// lets a switchover read nothing (RS-9) and a replica replay the same
+// journal (RS-4).
+
+syntax = "proto3";
+
+package osvbng.journal.v1;
+
+import "google/protobuf/timestamp.proto";
+import "osvbng/up/v1/reports.proto";
+import "osvbng/up/v1/sci.proto";
+
+option go_package = "github.com/veesix-networks/osvbng/gen/journal/v1;journalv1";
+
+// Kind is the record's owner and its prefix in the store. Replay is
+// per kind, in generation order, so a kind's records are independent
+// of every other kind's.
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_APPLY = 1;
+  KIND_LEASE = 2;
+  KIND_SESSION_CONTEXT = 3;
+  KIND_ADMISSION = 4;
+  // The nat component's records (ADR 0062 points 7 and 8): a pool's
+  // port key, written once at the pool's first commit, and a session's
+  // mapping with its blocks, written before the entity is applied.
+  KIND_NAT_POOL = 5;
+  KIND_NAT_MAPPING = 6;
+  // The nat component's export log (ADR 0062 point 12; vbng #458): one
+  // record per IPFIX event, written when a collector is configured and
+  // deleted once every collector has it or it aged out.
+  KIND_NAT_EVENT = 7;
+  // The l2tp component's record (ADR 0070 point 1): one per tunnel,
+  // the control channel's sequence state, written before a message is
+  // sent or acknowledged.
+  KIND_L2TP_TUNNEL = 8;
+  // A configuration generation (ADR 0090 point 6): with
+  // -config-store journal, one record per retained generation keyed by
+  // its zero-padded number, so a pair's follower receives the
+  // generations with the journal and a takeover loads them.
+  KIND_CONFIG_GENERATION = 9;
+}
+
+// Record is the envelope of every journal entry. The generation is
+// the journal's, allocated across kinds, so one sequence orders the
+// whole shard; it is the generation the record was written at and it
+// survives compaction (RS-8).
+//
+// A keyed kind (every kind but apply) replaces per key: the newest
+// record for a key is the key's whole value, and a record with
+// `deleted` set and no body withdraws the key. Deletions are records
+// so that a replica and a restart see the withdrawal in order and so
+// compaction can drop the key (RS-13). The apply kind is the SCi's
+// batch log: a delta of entities with its placement, never keyed and
+// never deleted; its deletions are inside the Apply.
+message Record {
+  Kind kind = 1;
+  uint64 generation = 2;
+  string key = 3;
+  bool deleted = 4;
+  oneof body {
+    osvbng.up.v1.Apply apply = 10;
+    Lease lease = 11;
+    SessionContext session_context = 12;
+    Admission admission = 13;
+    NatPoolRecord nat_pool = 14;
+    NatMappingRecord nat_mapping = 15;
+    NatEventRecord nat_event = 16;
+    L2tpTunnelRecord l2tp_tunnel = 17;
+    ConfigGeneration config_generation = 18;
+  }
+}
+
+// ConfigGeneration is one configuration generation as the file store
+// writes it (internal/cp/config, Record as JSON), so both stores hold
+// the same bytes and the config package alone reads them.
+message ConfigGeneration {
+  bytes record = 1;
+}
+
+// L2tpTunnelRecord is one L2TP tunnel's control channel (ADR 0070
+// point 1, amended by ADR 0081 point 1; design/l2tp.md "The
+// journal"), owned by the l2tp component and keyed by the tunnel's
+// entity id. It is written before a message is sent or acknowledged
+// (ADR 0070 point 2), so a new leader continues an established tunnel
+// from it. It holds no secret and no Call Serial Number counter: the
+// counter is the metadata key `l2tp/call-serial`.
+message L2tpTunnelRecord {
+  // Role is which end of the tunnel this CP is.
+  enum Role {
+    ROLE_UNSPECIFIED = 0;
+    ROLE_LAC = 1;
+    ROLE_LNS = 2;
+  }
+  // State is rfc2661 7.2.1's, without idle: a tunnel in idle has no
+  // record. STOPPED is the retention after a StopCCN (rfc2661 5.7),
+  // during which the channel still acknowledges.
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_WAIT_CTL_REPLY = 1;
+    STATE_WAIT_CTL_CONN = 2;
+    STATE_ESTABLISHED = 3;
+    STATE_STOPPED = 4;
+  }
+  // Call is a call still in its exchange: one of ours in rfc2661
+  // 7.4.1's wait-tunnel or wait-reply (LAC), or a peer's in 7.4.2's
+  // wait-connect (LNS), its ICRQ answered and its ICCN not yet
+  // accepted. An established call of ours lives on its session's
+  // context, in the l2tp evidence, and an established call of a
+  // peer's on the L2tpSession placed for it (ADR 0087 point 1). A
+  // restore withdraws every call listed here (ADR 0070 point 5), with
+  // a CDN when the peer's id is held.
+  message Call {
+    // The subscriber key of the session the call is for.
+    string key = 1;
+    uint32 local_session_id = 2;
+    // Zero until the ICRP is read; a peer's call has it from its ICRQ.
+    uint32 peer_session_id = 3;
+    uint32 call_serial_number = 4;
+    // False while the call waits on the tunnel: no ICRQ has left and
+    // a withdrawal sends nothing. True for a peer's call, whose ICRQ
+    // was read: the exchange is under way and a withdrawal sends the
+    // CDN.
+    bool icrq_sent = 5;
+  }
+
+  // The L2tpTunnel entity's id.
+  string id = 1;
+  Role role = 2;
+  string resilience_group = 3;
+  // The tunnel group's circuit (LNS); empty for a LAC.
+  string circuit = 4;
+  string network_instance = 5;
+  string local_address = 6;
+  string peer_address = 7;
+  // Zero until the peer's first message is read (rfc2661 8.1).
+  uint32 peer_port = 8;
+  uint32 local_tunnel_id = 9;
+  // Zero until the peer's Assigned Tunnel ID is read.
+  uint32 peer_tunnel_id = 10;
+  // The rest of the tunnel key (ADR 0076 point 3).
+  string tunnel_profile = 11;
+  string client_name = 12;
+  string assignment_id = 13;
+  State state = 14;
+  // Whether tunnel authentication ran and passed (rfc2661 5.1.1).
+  bool authenticated = 15;
+  string peer_host_name = 16;
+  // The peer's Receive Window Size, 4 when its AVP was absent
+  // (rfc2661 4.4.3).
+  uint32 peer_receive_window = 17;
+  // The next sequence number to send and the next expected (rfc2661
+  // 5.8).
+  uint32 ns = 18;
+  uint32 nr = 19;
+  // The unacknowledged messages as sent, oldest first, each from its
+  // L2TP header.
+  repeated bytes queue = 20;
+  // The one forward resynchronisation of ADR 0070 point 6 was used.
+  bool resynchronised = 21;
+  repeated Call calls = 22;
+  // When the tunnel reached STATE_ESTABLISHED.
+  google.protobuf.Timestamp established_at = 23;
+  // The peer's Vendor Name AVP, shown in state.
+  string peer_vendor_name = 24;
+}
+
+// L2tpEvidence is a session's L2TP side (ADR 0070 point 1;
+// design/l2tp.md "The journal"). On a LAC session it sits beside the
+// pppoe arm, written by the handoff provider when the ICCN is
+// acknowledged, and it is what the frontend's Entity builds the bridge
+// member from (design/l2tp.md "The handoff", As built). The ids are
+// the protocol's and mean the same on every member (rule 5).
+message L2tpEvidence {
+  L2tpTunnelRecord.Role role = 1;
+  // The L2tpTunnel entity's id.
+  string tunnel_id = 2;
+  uint32 local_session_id = 3;
+  uint32 peer_session_id = 4;
+  uint32 call_serial_number = 5;
+  // The connect speeds the ICCN carried, in bits per second (rfc2661
+  // 4.4.5).
+  uint64 tx_connect_speed = 6;
+  uint64 rx_connect_speed = 7;
+  string calling_number = 8;
+  string called_number = 9;
+  string sub_address = 10;
+  string private_group_id = 11;
+  // What became of the proxy LCP and proxy authentication AVPs of
+  // this session (ADR 0077 points 4 to 8): sent or not by a LAC,
+  // adopted or renegotiated by an LNS. Shown as the subscriber's
+  // `proxy-lcp` and `proxy-authentication`.
+  enum Proxy {
+    PROXY_UNSPECIFIED = 0;
+    PROXY_SENT = 1;
+    PROXY_NOT_SENT = 2;
+    PROXY_ADOPTED = 3;
+    PROXY_RENEGOTIATED = 4;
+  }
+  Proxy proxy_lcp = 12;
+  Proxy proxy_authentication = 13;
+  // An LNS session sends Ns in its data messages because the ICCN
+  // carried Sequencing Required (rfc2661 4.4.6; ADR 0087 point 4): kept
+  // so a restored CP rebuilds the L2tpSession entity with the same
+  // send_sequence. Unset on a LAC session, whose bridge follows the
+  // LNS.
+  bool send_sequence = 14;
+}
+
+// NatEventRecord is one event the IPFIX exporter sends (ADR 0062 point
+// 12; rfc8158 4.6.5 to 4.6.7 and 4.6.10; rfc7422 3; design/cgnat.md,
+// the fourth section's "The event record and the exporter"). Keyed by
+// a zero-padded sequence so replay order is key order; never replaced,
+// deleted by the exporter's sweep once every collector's cursor has
+// passed it or it is older than nat/logging/config/retention. Written
+// only while a collector is configured. The instant is the CP's clock
+// at the event, which the record carries as observationTimeMilliseconds
+// however late the export (rfc7011 5.1).
+message NatEventRecord {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // natEvent 16: a block allocated to the inside address.
+    KIND_ALLOCATION = 1;
+    // natEvent 17: a block released.
+    KIND_DEALLOCATION = 2;
+    // natEvent 3: the pool had no free block for a new subscriber.
+    KIND_ADDRESSES_EXHAUSTED = 3;
+    // natEvent 12: a subscriber's block had no free port and no
+    // further block could be given (outside_address, protocol).
+    KIND_PORTS_EXHAUSTED = 4;
+    // natEvent 13 with natQuotaExceededEvent 3: the subscriber holds
+    // max-sessions-per-subscriber (limit).
+    KIND_QUOTA = 5;
+    // rfc7422 3's configuration record as an options record (the
+    // deterministic variables).
+    KIND_CONFIGURATION = 6;
+  }
+  Kind kind = 1;
+  google.protobuf.Timestamp at = 2;
+  string pool = 3;
+  uint32 pool_id = 4;
+  string network_instance = 5;
+  string inside_address = 6;
+  string outside_address = 7;
+  uint32 port_start = 8;
+  uint32 port_end = 9;
+  uint32 protocol = 10;
+  uint32 limit = 11;
+  // The configuration record's variables (rfc7422 3), rendered as the
+  // options template carries them (design/cgnat.md, template 260).
+  message Configuration {
+    string inside_prefixes = 1;
+    string outside_prefixes = 2;
+    uint32 dynamic_factor = 3;
+    uint32 max_ports = 4;
+    uint32 algorithm = 5;
+    string reserved_ports = 6;
+  }
+  Configuration configuration = 12;
+}
+
+// NatPoolRecord is the nat component's per-pool record (ADR 0062 point
+// 7): the keyed port choice's 64-bit secret, generated with
+// crypto/rand at the first commit that holds the pool and carried on
+// the NatPool entity to every user plane. Keyed by the pool's name. A
+// pool deleted and re-created gets a new key; the key never appears in
+// operational state, a log line or a dump.
+message NatPoolRecord {
+  string name = 1;
+  fixed64 port_key = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+// NatMappingRecord is a session's port block allocation (ADR 0062
+// point 8; TR-459.2 4.1.1 step 5, rfc6888 REQ-12's logging data; the
+// IPFIX export of vbng #458 reads it): the pool, the inside address in
+// its instance, the blocks with their allocation times, the circuit.
+// Keyed by the session id; written before the NatMapping entity is
+// applied, so a CP that dies between the two restores the blocks and
+// re-asserts the entity (ADR 0022: the journal is the truth).
+message NatMappingRecord {
+  string pool = 1;
+  string network_instance = 2;
+  string inside_address = 3;
+  message Block {
+    string outside_address = 1;
+    uint32 port_start = 2;
+    uint32 port_end = 3;
+    google.protobuf.Timestamp allocated_at = 4;
+  }
+  repeated Block blocks = 4;
+  string circuit = 5;
+}
+
+enum LeaseStatus {
+  LEASE_STATUS_UNSPECIFIED = 0;
+  // Offered and not yet bound (rfc2131 4.3.1): the address is held
+  // until the offer times out (DH4-3).
+  LEASE_STATUS_OFFERED = 1;
+  LEASE_STATUS_BOUND = 2;
+}
+
+// Lease is the ipam component's record (ADR 0031 point 1): an address
+// held for a client on a circuit, with absolute instants rather than
+// durations so a restart rearms timers from the record (RS-6). Written
+// before the ACK that announces it (RS-2, DH4-27). The key is the ipam
+// component's choice. The network instance is the pool's.
+message Lease {
+  string address = 1;
+  string pool = 2;
+  string client_identity = 3;
+  string circuit = 4;
+  LeaseStatus status = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  // T1 and T2 (rfc2131 4.4.5, rfc2132 9.11, 9.12).
+  google.protobuf.Timestamp renewal_at = 7;
+  google.protobuf.Timestamp rebinding_at = 8;
+  // The session the lease belongs to; empty while offered.
+  string session_id = 9;
+  // When the address returns to the pool unprompted and a bound
+  // session is terminated: the offer's timeout, or the expiry plus the
+  // protocol profile's grace (DH4-3, DH4-17). Absolute, like the
+  // others, so a restart rearms the timer; held here because the grace
+  // is the protocol's and the allocator reads no protocol profile.
+  google.protobuf.Timestamp release_at = 10;
+  // A static address's own subnet mask and DNS servers when the user
+  // (or RADIUS) set them over the pool's defaults; empty means the
+  // pool's apply, resolved from the running tree on every read.
+  string netmask = 11;
+  repeated string dns_servers = 12;
+  // The upstream arm (ADR 0039 points 4 and 7, DH4-59): set when an
+  // external DHCP server granted the address under RELAY or PROXY.
+  // The server identifier the proxy restores on a RELEASE or DECLINE
+  // and the relay never rewrites, the upstream's absolute expiry and
+  // its T1 (the instant after which a proxied renewal goes upstream
+  // instead of being answered from this record). Empty under SERVER.
+  string upstream_server = 13;
+  google.protobuf.Timestamp upstream_expires_at = 14;
+  google.protobuf.Timestamp upstream_renewal_at = 15;
+  // The network instance a granted address is routed in, the
+  // circuit's (a pool's lease takes its instance from the pool and
+  // leaves this empty); the entity's vrf_id convention, empty for the
+  // default instance.
+  string network_instance = 16;
+  // The IPv6 arms (ADR 0040 points 7 and 11): one IA_NA and one IA_PD
+  // per key beside the IPv4 address, each with its own instants, so a
+  // family expires or is released alone; `address` is empty for a
+  // key that holds IPv6 only. dns6_servers is what RADIUS or the local
+  // user gave over the protocol profile's list.
+  Lease6 ia_na = 17;
+  Lease6 ia_pd = 18;
+  repeated string dns6_servers = 19;
+  // The SLAAC arm (issue #205, ADR 0041 amendment point 2): the /64 a
+  // PPP peer forms its addresses in, advertised with A=1 on the link's
+  // RA and routed to the session; zero instants (held for the session's
+  // life, as the PPP IPv4 lease is); IAID and DUID unused.
+  Lease6 slaac = 20;
+}
+
+// Lease6 is one IPv6 arm of a lease: the IA_NA address or the IA_PD
+// prefix with its length (rfc9915 21.6, 21.22), the pool, the IAID and
+// DUID the client named it by (12), the status, whether the server
+// retired it (lifetimes 0 at the next Renew), the preferred lifetime's
+// end, the valid lifetime's end, the release instant, T1 and T2; the
+// upstream arm is the proxy's (#204).
+message Lease6 {
+  string address = 1;
+  string pool = 2;
+  uint32 iaid = 3;
+  bytes duid = 4;
+  LeaseStatus status = 5;
+  bool retired = 6;
+  google.protobuf.Timestamp preferred_until = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  google.protobuf.Timestamp release_at = 9;
+  google.protobuf.Timestamp renewal_at = 10;
+  google.protobuf.Timestamp rebinding_at = 11;
+  bytes upstream_duid = 12;
+  google.protobuf.Timestamp upstream_expires_at = 13;
+  google.protobuf.Timestamp upstream_renewal_at = 14;
+  // The upstream's preferred lifetime's end: the proxy caps the
+  // client's preferred lifetime at it (ADR 0040 point 10).
+  google.protobuf.Timestamp upstream_preferred_until = 15;
+}
+
+// SessionContext is the pipeline core's record for what the UP does
+// not hold about a session (ADR 0031 point 1): the identity it was
+// admitted with, the profiles captured at admission and never re-read
+// (design/subscriber-management.md, precedence), the accounting
+// identity and baselines (RS-11), the timers. Written before the Apply
+// that installs the session reaches a UP (RS-2). Keyed by session id,
+// the entity's id on every member (rule 5). RADIUS attributes beyond
+// the named outcomes arrive with the step 4 aaa component as fields
+// here, never as a second record.
+message SessionContext {
+  // The ACCESS_PROTOCOL identity of osvbng-subscriber-management.
+  string access_protocol = 1;
+  string circuit = 2;
+  string resilience_group = 3;
+  string mac_address = 4;
+  string username = 5;
+  string subscriber_profile = 6;
+  string aaa_policy = 7;
+  string service_profile = 8;
+  google.protobuf.Timestamp established_at = 9;
+  // Acct-Session-Id (rfc2866 5.5): allocated at Identify on the
+  // admission record so the Access-Request carries it, copied here at
+  // Commit (ADR 0033 point 2, research/radius.md Decisions 8).
+  string accounting_session_id = 10;
+  // The baseline of ADR 0033 point 7, three counters and a member: the
+  // sum of every previous contributor's forwarding (folded), the
+  // member contributing now and its counters when it became the
+  // contributor (member_base, so a member folded once and active
+  // again contributes what it forwarded since), and the total the
+  // server last acknowledged (floor). The total reported is folded
+  // plus the contributor's current counters less member_base, never
+  // below the floor (RS-11, rfc2869 2.1 cumulative).
+  osvbng.up.v1.SessionCounters accounting_baseline = 11;
+  // Absolute, from the service profile's session-timeout; unset is no
+  // limit. The idle timeout is a duration the UP's stats re-arm.
+  google.protobuf.Timestamp session_timeout_at = 12;
+  uint32 idle_timeout_seconds = 13;
+  // The subscriber key (the circuit plus the client identity) the
+  // session was admitted under: the record's key is the session id,
+  // which is derived from it one way, and restore needs the key to
+  // find the lease and to end the session through the one routine.
+  string subscriber_key = 14;
+  // The arrival's tags and the access evidence the username was built
+  // from (osvbng-aaa username-format): what a RADIUS NAS-Port-Id or a
+  // later re-render needs, generic to every protocol (the core carries
+  // them and reads none of them).
+  uint32 outer_vlan = 15;
+  uint32 inner_vlan = 16;
+  AuthEvidence auth_evidence = 17;
+  // The accounting lifecycle (ADR 0033 points 2, 5 and 10): the state,
+  // the cause and the instant of the ending once STOP_PENDING, every
+  // Class received (rfc2865 5.25, echoed in every Accounting-Request),
+  // the User-Name the Accept gave for accounting (rfc2865 5.1), the
+  // interim interval in force (zero: no interims), the NAS-Port-Id
+  // rendered once at Commit and never re-rendered (rfc2869 5.17), how
+  // the user was authenticated (rfc2866 5.6), and the rest of the
+  // baseline of field 11.
+  AccountingState accounting_state = 30;
+  TerminateCause terminate_cause = 31;
+  google.protobuf.Timestamp terminated_at = 32;
+  repeated bytes class = 33;
+  string accounting_username = 34;
+  uint32 acct_interim_interval_seconds = 35;
+  string nas_port_id = 36;
+  AcctAuthentic acct_authentic = 37;
+  string accounting_member = 38;
+  osvbng.up.v1.SessionCounters accounting_member_base = 39;
+  osvbng.up.v1.SessionCounters accounting_floor = 40;
+  // The member folded out last and its counters at that fold, so a
+  // switch back to it takes that mark as its base and what it
+  // forwarded after the fold's snapshot (the announce gap of ADR 0034
+  // keeps the old active forwarding for a moment) is counted, never
+  // lost and never counted twice.
+  string accounting_previous_member = 43;
+  osvbng.up.v1.SessionCounters accounting_previous_mark = 44;
+  // The contributor's dataplane epoch (SessionStatsReport
+  // dataplane_epoch) its counters and member_base belong to: a report
+  // from it under another epoch is a counter reset, folded even when
+  // no previous report is in memory (ADR 0046 point 4). And when the
+  // server last acknowledged an accounting record of the session (the
+  // Start, then each interim), so a restore keeps the interim cadence
+  // (ADR 0046 point 5). Both ride the rewrites that already happen.
+  // Unset in a context written before them: the counter heuristic of
+  // ADR 0033 point 7 and a full interval from the restore.
+  uint64 accounting_member_dataplane_epoch = 50;
+  google.protobuf.Timestamp last_interim_at = 51;
+  // The dataplane epoch of accounting_previous_mark: a switch back to
+  // a member that restarted since its fold-out takes no base, its
+  // counters in the new life being all its own (ADR 0046 point 4).
+  uint64 accounting_previous_mark_dataplane_epoch = 52;
+  // Framed-Route (rfc2865 5.22) as the Accept gave them, rendered to
+  // the entity's SubscriberAddressing.framed_routes with the session
+  // as next hop; kept so a restored CP rebuilds the same entity.
+  repeated string framed_routes = 41;
+  // The address bound at Commit, so an Accounting-Request after the
+  // entity and the lease are gone carries the address actually
+  // assigned (rfc2866 4.1); the IPv6 address and the delegated prefix
+  // likewise (rfc3162 2.3, rfc4818 3, rfc6911 3.1), refreshed when a
+  // family joins or leaves the session.
+  string ipv4_address = 42;
+  string ipv6_address = 46;
+  string delegated_prefix = 47;
+  // The SLAAC /64 bound to a PPP session (issue #205), the Accounting
+  // Framed-IPv6-Prefix (rfc6911 2.1).
+  string slaac_prefix = 48;
+  // What the Authenticate stage decided about addressing (the user's
+  // or the Accept's choices ahead of the profile's), kept so a family
+  // that joins the session later allocates under the same decision
+  // with no second AAA exchange (ADR 0040 point 2).
+  AaaAddressing aaa_addressing = 45;
+  // What the provider set for the timers, apart from the resolved
+  // values above (fields 12, 13, 35), so a CoA that changes the
+  // service profile or one timer re-resolves the rest with the same
+  // precedence (ADR 0045 point 9). Unset: the provider set none.
+  AaaTimers aaa_timers = 49;
+  // The provider's per-session rates (ADR 0060 point 7): the Accept's
+  // or a CoA's Veesix-Upstream-Rate and Veesix-Downstream-Rate, each
+  // overriding the rate of the service profile's policer in that
+  // direction for this session. Unset or zero: the profile's rate.
+  AaaRates aaa_rates = 53;
+  // The provider's NAT pool for the session (ADR 0062 point 10; ADR
+  // 0045 point 8 amended): the Accept's or a CoA's Veesix-Nat-Pool, a
+  // configured pool's name that overrides the service profile's
+  // nat/config/pool for this session alone. "" is none: the profile's
+  // pool applies. There is no lift: a CoA that wants the profile's
+  // pool back names it.
+  string aaa_nat_pool = 54;
+  // The rfc2868 Tunnel-Type of the provider the session was handed
+  // off to (ADR 0071 point 3): the core reads no protocol arm, so
+  // this is how a restored CP knows which provider to release when
+  // the session ends from the access side. Zero: the session
+  // terminates here and was handed off to nobody.
+  uint32 handoff_tunnel_type = 55;
+  // Protocol evidence, the block the protocol module augments onto
+  // the subscriber's state. One arm per access protocol, added by the
+  // protocol's module alongside its YANG augment; the core reads none
+  // of them (rule 9).
+  oneof evidence {
+    Dhcpv4Evidence dhcpv4 = 20;
+    PppoeEvidence pppoe = 21;
+    // A PPP link that no PPPoE session carries (ADR 0087 point 4): an
+    // LNS session holds this arm with its L2tpEvidence, role LNS,
+    // beside the oneof.
+    PppEvidence ppp = 56;
+  }
+  // The DHCPv6 evidence sits beside the oneof: a dual-stack IPoE
+  // session carries DHCPv4 and DHCPv6 evidence together (ADR 0040
+  // point 2), and a v6-only one this alone.
+  Dhcpv6Evidence dhcpv6 = 22;
+  // The L2TP evidence sits beside the oneof as well: a LAC session is
+  // a PPPoE session that was handed off (ADR 0071 point 3), so it
+  // carries its pppoe arm and this together. Unset for a session that
+  // terminates here.
+  L2tpEvidence l2tp = 23;
+  // The tunnel the session runs through in rfc2868 and rfc2867 terms,
+  // what the accounting records carry (ADR 0074 point 10). Written by
+  // the handoff provider for a handed-off session and by the frontend
+  // that terminates a tunnelled one; unset otherwise. Kept apart from
+  // the l2tp evidence so an AAA provider reads no tunnel protocol.
+  TunnelAttributes tunnel = 57;
+  // An L2GW line's resolution (ADR 0091 point 5; design/l2gw.md):
+  // written by the l2gw frontend at Commit, read by its Entity and by
+  // the accounting providers, which report it (L2GW-7). Unset for any
+  // other session.
+  L2gwEvidence l2gw = 58;
+}
+
+// L2gwEvidence is what a line was admitted with: its entity and its
+// accounting are built from it alone, so a later commit that re-points
+// or removes the handoff group leaves a live line where it was (v0: a
+// line is session state, ended by Disconnect or idle, never by a
+// commit).
+message L2gwEvidence {
+  // "DHCP" or "PACKET": what made the line.
+  string trigger = 1;
+  // The handoff group, as AAA named it or the circuit's default.
+  string handoff_group = 2;
+  // The handoff's parent as the group named it: a port's role name or
+  // a VXLAN terminator's name, one of the two.
+  string handoff_port = 3;
+  string handoff_vxlan_terminator = 4;
+  // The egress tags: the outer, and the inner (0 for a one-tag egress).
+  uint32 egress_outer_vlan = 5;
+  uint32 egress_inner_vlan = 6;
+  // The outer's TPID is 802.1Q; false is 802.1ad (L2GW-14).
+  bool egress_outer_dot1q = 7;
+}
+
+// TunnelAttributes is one session's tunnel as RADIUS names it (rfc2868
+// 3.1 to 3.4, 3.6, 3.7, 3.9, 3.10; rfc2867 4.1). No Tunnel-Password and
+// no Tunnel-Preference: neither is ever sent in a record (rfc2867 5,
+// L2TP-RAD-31). The endpoints are the initiator's (client) and the
+// terminator's (server) addresses as text, whichever end this CP is.
+message TunnelAttributes {
+  // rfc2868 3.1 Tunnel-Type and 3.2 Tunnel-Medium-Type, their
+  // registries' values.
+  uint32 type = 1;
+  uint32 medium = 2;
+  string client_endpoint = 3;
+  string server_endpoint = 4;
+  // rfc2867 4.1 Acct-Tunnel-Connection: for L2TP the Call Serial
+  // Number in decimal (rfc2867 2).
+  string connection = 5;
+  string assignment_id = 6;
+  string private_group_id = 7;
+  string client_auth_id = 8;
+  string server_auth_id = 9;
+}
+
+// AaaTimers is the AAA layer of the session's timers (ADR 0045 points
+// 8 and 9; design/pppoe-and-radius.md "CoA"): the Session-Timeout as
+// an absolute deadline (the Accept's counted from establishment, a
+// CoA's from its receipt) or lifted by a CoA's 0, the Idle-Timeout or
+// lifted by a CoA's 0, and the Acct-Interim-Interval the provider
+// gave (floored at 60 by it, zero for none). An unset deadline and a
+// zero idle timeout that are not lifted leave the service profile's.
+message AaaTimers {
+  google.protobuf.Timestamp session_timeout_at = 1;
+  bool session_timeout_lifted = 2;
+  uint32 idle_timeout_seconds = 3;
+  bool idle_timeout_lifted = 4;
+  uint32 interim_interval_seconds = 5;
+}
+
+// AaaRates is the AAA layer of the session's rates (ADR 0060 point 7;
+// design/qos.md "The services stage and the AAA rate layer"): bits per
+// second, converted once from the attributes' kbps by the provider
+// (research/qos.md option 7). Zero is none: the profile's policer
+// keeps its own rate. A CoA's zero lifts an earlier override.
+message AaaRates {
+  uint64 upstream_bps = 1;
+  uint64 downstream_bps = 2;
+}
+
+// AaaAddressing is the AuthResult's address arm as captured at Commit
+// (pipeline.AuthResult): the IPv4 static address, mask and pool, the
+// DNS servers, the IPv6 static address, pool, delegated prefix, PD
+// pool and IPv6 DNS servers. Empty means the profile's choice.
+message AaaAddressing {
+  string ipv4_address = 1;
+  string ipv4_netmask = 2;
+  string ipv4_pool = 3;
+  repeated string dns = 4;
+  string ipv6_address = 5;
+  string ipv6_pool = 6;
+  string delegated_prefix = 7;
+  string pd_pool = 8;
+  repeated string dns6 = 9;
+  // The SLAAC decisions (research/pppoe.md PP-107 to PP-109; rfc6911
+  // 2.1, 2.4): Framed-IPv6-Prefix below /128 or the local user's
+  // slaac-prefix, Framed-IPv6-Pool or the user's slaac-pool, and
+  // Framed-Interface-Id as hex (the IPv6CP Nak suggestion).
+  string slaac_prefix = 10;
+  string slaac_pool = 11;
+  string interface_id = 12;
+}
+
+// Dhcpv6Evidence is the ipoe module's DHCPv6 block (osvbng-ipoe, the
+// dhcpv6 container): the profile, the client's DUID as hex (rfc9915
+// 21.2, opaque), the IAIDs of its IA_NA and IA_PD (21.4, 21.21), its
+// link-local address from the Solicit's source (the delegated prefix's
+// next hop and the unicast RA's destination, ADR 0042 point 1), the
+// Client FQDN's name (rfc4704) and the Vendor Class (21.16) as
+// evidence, never used to select parameters.
+message Dhcpv6Evidence {
+  string profile = 1;
+  string duid = 2;
+  uint32 iaid_na = 3;
+  uint32 iaid_pd = 4;
+  string link_local = 5;
+  string hostname = 6;
+  string vendor_class = 7;
+}
+
+// AuthEvidence is what a protocol learned about the client beyond its
+// identity, as the Authenticate stage saw it (pipeline.Evidence): the
+// access node's circuit id and remote id (rfc3046 3.1, 3.2; rfc4679
+// 3.3.1, 3.3.2), the client's hostname (rfc2132 3.14) and the PPP
+// peer's own name (rfc1334 2.2.1, rfc1994 4.1).
+message AuthEvidence {
+  string circuit_id = 1;
+  string remote_id = 2;
+  string hostname = 3;
+  string peer_id = 4;
+}
+
+// AccountingState is where the session's accounting lifecycle is (ADR
+// 0033 point 2). UNSPECIFIED is NONE: the policy names no accounting
+// group and nothing is sent.
+enum AccountingState {
+  ACCOUNTING_STATE_UNSPECIFIED = 0;
+  // The Start is journaled and queued, not yet acknowledged (point 4).
+  ACCOUNTING_STATE_START_PENDING = 1;
+  // The Start was acknowledged; interims run on the interval.
+  ACCOUNTING_STATE_STARTED = 2;
+  // The session ended; the Stop waits for the final report or the
+  // acknowledgement, and the record is deleted on it (point 5).
+  ACCOUNTING_STATE_STOP_PENDING = 3;
+}
+
+// AcctAuthentic is rfc2866 5.6's values: how the user was
+// authenticated, RADIUS when the policy's authentication group
+// answered, Local when the LOCAL provider did and the policy names an
+// accounting group alone (research/radius.md Decisions 7), Remote when
+// the HTTP provider's endpoint did (ADR 0054 point 4).
+enum AcctAuthentic {
+  ACCT_AUTHENTIC_UNSPECIFIED = 0;
+  ACCT_AUTHENTIC_RADIUS = 1;
+  ACCT_AUTHENTIC_LOCAL = 2;
+  ACCT_AUTHENTIC_REMOTE = 3;
+}
+
+// TerminateCause is why a session ended, one enum for the core, the
+// frontends and the aaa component alike (ADR 0032 point 3): rfc2866
+// 5.10's names and values, sent as Acct-Terminate-Cause by the
+// accounting lifecycle (ADR 0033 point 10). The trigger map is
+// research/radius.md's table: DHCP RELEASE, LCP Terminate-Request and
+// PADT are User Request; lease expiry and KEEPALIVE_TIMEOUT are Lost
+// Carrier; the server's drop (ADR 0026 point 4) and a restart's
+// withdrawal are Lost Service; DECLINE is User Error.
+enum TerminateCause {
+  TERMINATE_CAUSE_UNSPECIFIED = 0;
+  TERMINATE_CAUSE_USER_REQUEST = 1;
+  TERMINATE_CAUSE_LOST_CARRIER = 2;
+  TERMINATE_CAUSE_LOST_SERVICE = 3;
+  TERMINATE_CAUSE_IDLE_TIMEOUT = 4;
+  TERMINATE_CAUSE_SESSION_TIMEOUT = 5;
+  TERMINATE_CAUSE_ADMIN_RESET = 6;
+  TERMINATE_CAUSE_NAS_REQUEST = 10;
+  TERMINATE_CAUSE_USER_ERROR = 17;
+}
+
+// PppoeEvidence is the pppoe module's block (osvbng-pppoe, the pppoe
+// container): what discovery and PPP said about the session, and what
+// a restored CP needs to answer the client without renegotiating and
+// to rebuild the PppoeSession entity from the record alone (ADR 0032
+// point 1; research/pppoe.md, resilience): the SESSION_ID on the wire
+// (rfc2516 5.4), both MRUs (rfc1661 6.1), both magics (rfc1661 6.4,
+// the offload's tx_magic and rx_magic), the echo offload the profile
+// chose at admission (never re-read), the authentication outcome (a
+// repeated Response after failover draws the same code, rfc1994 4.1).
+message PppoeEvidence {
+  string profile = 1;
+  uint32 session_id = 2;
+  string service_name = 3;
+  // Hex encoded, as the host sent it (rfc2516 App A 0x0103).
+  string host_uniq = 4;
+  // rfc4679 3.3.1, 3.3.2 from the DSL Forum Vendor-Specific tag.
+  string agent_circuit_id = 5;
+  string agent_remote_id = 6;
+  uint32 local_mru = 7;
+  uint32 peer_mru = 8;
+  uint32 local_magic = 9;
+  uint32 peer_magic = 10;
+  // The pppoe-session-state enumerations of osvbng-pppoe as their names.
+  string authentication_protocol = 11;
+  string authentication_outcome = 12;
+  bool ipcp_opened = 13;
+  uint32 echo_interval_seconds = 14;
+  uint32 echo_misses = 15;
+  // IPv6CP (rfc5072 4.1; research/pppoe.md PP-92, PP-93, PP-97): Opened
+  // on both sides, our Interface-Identifier (the group's virtual MAC
+  // EUI-64) and the peer's, both as 16 hex digits, so a restored CP
+  // rebuilds the link-locals without renegotiating.
+  bool ipv6cp_opened = 16;
+  string local_interface_id = 17;
+  string peer_interface_id = 18;
+}
+
+// PppEvidence is the negotiated state of a PPP link whose transport is
+// not PPPoE (ADR 0087 point 4), an LNS session's today: what a
+// restored CP needs to answer the peer without renegotiating. The
+// fields are the PPP ones of PppoeEvidence, named here a second time
+// so that no stored PPPoE record changes shape, and nothing of PPPoE's
+// discovery: both MRUs (rfc1661 6.1), both magics (rfc1661 6.4, the
+// echo offload's tx_magic and rx_magic), the echo values the profile
+// chose at admission (never re-read), the authentication outcome (a
+// repeated Response after failover draws the same code, rfc1994 4.1).
+message PppEvidence {
+  // The protocol profile the link was negotiated under, by name.
+  string profile = 1;
+  uint32 local_mru = 2;
+  uint32 peer_mru = 3;
+  uint32 local_magic = 4;
+  uint32 peer_magic = 5;
+  // The enumerations PppoeEvidence holds in its fields of the same
+  // names, as their names.
+  string authentication_protocol = 6;
+  string authentication_outcome = 7;
+  bool ipcp_opened = 8;
+  uint32 echo_interval_seconds = 9;
+  uint32 echo_misses = 10;
+  // IPv6CP (rfc5072 4.1): Opened on both sides, our
+  // Interface-Identifier and the peer's, both as 16 hex digits, so a
+  // restored CP rebuilds the link-locals without renegotiating.
+  bool ipv6cp_opened = 11;
+  string local_interface_id = 12;
+  string peer_interface_id = 13;
+}
+
+// Dhcpv4Evidence is the ipoe module's block (osvbng-ipoe, the dhcpv4
+// container): what the client said and what the relay added (rfc2131
+// 4.2, rfc2132 9.14, 3.14, 9.13, rfc3046 3.1, 3.2).
+message Dhcpv4Evidence {
+  string profile = 1;
+  string client_identifier = 2;
+  string hostname = 3;
+  string vendor_class = 4;
+  string agent_circuit_id = 5;
+  string agent_remote_id = 6;
+}
+
+// AdmissionStage is how far an in-flight admission got
+// (design/cp-admission-pipeline.md, stages 2 to 6).
+enum AdmissionStage {
+  ADMISSION_STAGE_UNSPECIFIED = 0;
+  ADMISSION_STAGE_IDENTIFIED = 1;
+  ADMISSION_STAGE_AUTHENTICATED = 2;
+  ADMISSION_STAGE_ADDRESSED = 3;
+  ADMISSION_STAGE_SERVICES_RESOLVED = 4;
+  ADMISSION_STAGE_INSTALLED = 5;
+}
+
+// Admission is the pipeline core's record of an attempt in flight
+// (ADR 0031 point 1), keyed by the subscriber key, so a restart
+// finishes or withdraws it instead of leaving half a session (RS-12).
+// Deleted when the attempt ends either way.
+message Admission {
+  AdmissionStage stage = 1;
+  google.protobuf.Timestamp started_at = 2;
+  // Acct-Session-Id, allocated when the attempt starts so the
+  // Access-Request carries it (rfc2866 5.5 MAY, rfc5176 sec 3 SHOULD
+  // for CoA targeting) and the session context takes the same value at
+  // Commit (research/radius.md Decisions 8).
+  string accounting_session_id = 3;
+  // The resilience group the Place stage chose for the attempt (ADR
+  // 0065 point 3; TR-459 4.4.3, 4.5.47.1: the group is chosen before
+  // the first reply): a later frame of the attempt, punted by any
+  // member of the port, resolves to it, and the session context takes
+  // the same value at Commit. Empty for a circuit in no group.
+  string resilience_group = 4;
+}

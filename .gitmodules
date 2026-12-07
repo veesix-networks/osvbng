@@ -1,0 +1,6 @@
+[submodule "context"]
+	path = context
+	url = https://github.com/veesix-networks/osvbng-context.git
+[submodule "vpp"]
+	path = vpp
+	url = https://github.com/veesix-networks/osvbng-vpp.git

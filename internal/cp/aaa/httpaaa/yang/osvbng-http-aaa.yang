@@ -1,0 +1,342 @@
+module osvbng-http-aaa {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:http-aaa";
+  prefix osvbng-http;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-aaa { prefix osvbng-aaa; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The aaa component's HTTP provider module (ADR 0054,
+     context/design/http-aaa.md, research/http-aaa.md): the HTTP
+     authentication provider, the endpoints a policy selects, the
+     policy's HTTP selections and the endpoint's state. An endpoint is
+     a base url the CP POSTs the documents of design/http-aaa.md to
+     (<url>/authenticate and <url>/accounting), over https only, with
+     the credentials and trust configured here. A reply the CP cannot
+     honour refuses the admission by name (rule 8a); nothing is mapped
+     or guessed. The accounting lifecycle is the core's (ADR 0033) and
+     the subscribers tree's accounting block shows it unchanged.";
+  osvbng:version "0.1.1";
+  revision 2026-12-02 {
+    description "Issue #541: the password, token and client-key descriptions follow osvbng:sensitive as restated; no leaf changed.";
+    reference "ADR 0061, amendment of 2026-12-02";
+  }
+  revision 2026-11-12 {
+    description "Initial revision; the HTTP identity, the endpoints list, the policy's http container, the endpoint's state and counters.";
+    reference "ADR 0054, research/http-aaa.md, design/http-aaa.md";
+  }
+
+  identity HTTP {
+    base osvbng-aaa:AUTHENTICATION_PROVIDER;
+    description "An HTTP endpoint answers the Authenticate stage by the authenticate document of design/http-aaa.md; the policy's authentication-endpoint names it.";
+  }
+
+  typedef https-url {
+    type string {
+      length "9..2048";
+      pattern "https://[A-Za-z0-9._~%!$&'()*+,;=:@\\[\\]-]+(/[A-Za-z0-9._~%!$&'()*+,;=:@-]+)*";
+    }
+    description
+      "An https URL with a host, a port and a path and nothing else
+       (rfc3986 3; no query, no fragment, no trailing slash: the
+       resources /authenticate and /accounting are appended). Plain
+       http is refused by the pattern: the document carries the PPP
+       peer's password and the endpoint's own credentials (rfc6750 5.3
+       MUST, rfc7617 4; ADR 0054 point 2).";
+  }
+
+  typedef pem {
+    type string {
+      length "1..65536";
+      pattern "-----BEGIN [A-Z ]+-----[\\s\\S]*-----END [A-Z ]+-----\\s*";
+    }
+    description "One or more PEM blocks, as a file holds them; the verifier parses the content.";
+  }
+
+  grouping endpoint-config {
+    description "One HTTP AAA endpoint.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Endpoint name, selected by a policy";
+      description "The endpoint name a policy's authentication-endpoint or accounting-endpoint selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf url {
+      type https-url;
+      mandatory true;
+      osvbng:help "Base https URL; the CP POSTs to <url>/authenticate and <url>/accounting";
+      description
+        "The base URL (design/http-aaa.md): the authenticate document
+         goes to <url>/authenticate and every accounting document to
+         <url>/accounting, as POST with application/json. The host is
+         the TLS server name; the chain is validated against
+         tls/ca-certificate or the image's roots (rfc8446 4.4.2.4).";
+    }
+    leaf nas-identifier {
+      type string { length "1..253"; }
+      mandatory true;
+      osvbng:help "nas_identifier carried in every document";
+      description
+        "The NAS identity every document carries, the name the server
+         logs and keys sessions by; a CP's address is not stable across
+         a failover, so an address cannot be the identity (rule 5; the
+         RADIUS group's leaf, research/radius.md Decisions 2).";
+    }
+    leaf timeout {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 5;
+      osvbng:help "Seconds for the whole exchange, the dial to the last byte of the reply";
+      description
+        "How long one request may take from the dial to the last byte
+         of the reply. The authenticate request is sent once and never
+         retried by the CP (rfc9110 9.2.2; the access protocol retries
+         on the subscriber's clock); a timeout refuses the admission
+         and marks the endpoint dead. 5 is the note's value (v0's 30
+         held an admission's worker for half a minute).";
+    }
+    leaf dead-time {
+      type uint32;
+      units "seconds";
+      default 30;
+      osvbng:help "How long an endpoint that failed or answered 5xx is skipped";
+      description
+        "After a transport failure, a timeout or a 5xx the endpoint is
+         dead for this long: every admission under a policy naming it
+         is refused at once and counted on the policy, and the first
+         admission after it is the probe. A 503's delay-seconds
+         Retry-After extends the dead time when larger (rfc9110 10.2.3,
+         15.6.4). 401, 403 and the other 4xx mark nothing (rfc9110
+         15.5.2, 15.5.4: the credentials or the document, fixed by the
+         next commit). 30 is the RADIUS group's value.";
+    }
+    leaf source-address {
+      type vt:ipv4-address;
+      osvbng:help "Local address of the client's connections";
+      description
+        "The address the client's TCP connections bind to before the
+         dial; unset, the platform chooses. With bind-interface naming
+         a VRF device the address must be one the VRF holds
+         (research/radius-vrf.md Decisions 4).";
+    }
+    leaf bind-interface {
+      type vt:device-name;
+      osvbng:help "Device of the CP's own namespace the connections bind to, a management VRF device as the use";
+      description
+        "The network device the client's connections are bound to with
+         SO_BINDTODEVICE before the dial (research/radius-vrf.md
+         Decisions 1 to 4, as the RADIUS socket binds): a VRF device of
+         the CP's own namespace, made by the platform, never a network
+         instance of this tree. A device the namespace lacks is a
+         transport error at the dial, counted and logged by name,
+         never an unbound fallback. Unset, the connections are unbound.";
+    }
+    leaf authentication-method {
+      type enumeration {
+        enum NONE { description "No Authorization header; the server trusts the connection (a client certificate, a mesh)."; }
+        enum BASIC { description "The Basic scheme (rfc7617 2): base64 of username, a colon and password."; }
+        enum BEARER { description "The Bearer scheme (rfc6750 2.1): the token as given."; }
+      }
+      default NONE;
+      osvbng:help "NONE, BASIC (username and password) or BEARER (token)";
+      description
+        "How the CP authenticates itself to the endpoint: the
+         Authorization scheme (rfc9110 11.6.2), sent preemptively on
+         every request (rfc7617 2.2). BASIC needs username and
+         password, BEARER needs token, NONE carries none; the verifier
+         refuses a mismatch.";
+    }
+    leaf username {
+      type string {
+        length "1..255";
+        pattern "[^:\\p{Cc}]+";
+      }
+      osvbng:validate "http-endpoint";
+      osvbng:help "Basic user-id (no colon, no control characters; rfc7617 2)";
+      description "The Basic user-id: a colon separates it from the password in the credentials and a control character is refused (rfc7617 2).";
+    }
+    leaf password {
+      type string {
+        length "1..255";
+        pattern "[^\\p{Cc}]+";
+      }
+      osvbng:sensitive;
+      osvbng:help "Basic password (rfc7617 2)";
+      description "The Basic password; no control characters (rfc7617 2). Sensitive: never logged.";
+    }
+    leaf token {
+      type string {
+        length "1..4096";
+        pattern "[A-Za-z0-9._~+/-]+=*";
+      }
+      osvbng:sensitive;
+      osvbng:help "Bearer token (rfc6750 2.1 b64token)";
+      description "The bearer token as the b64token syntax admits it (rfc6750 2.1). Sensitive: never logged (rfc6750 5.3: never leaked).";
+    }
+    leaf ca-certificate {
+      type pem;
+      osvbng:validate "http-endpoint";
+      osvbng:help "PEM of the CA certificate(s) the server's chain is validated against; unset, the image's roots";
+      description
+        "The trust anchors for the server's certificate chain, as PEM
+         text (one or more certificates); unset, the CP image's root
+         store. The minimum version is TLS 1.2 and nothing disables
+         verification (rfc8446 4.4.2.4, rfc6750 5.3): a self-signed
+         server puts its own certificate here. Parsed at commit.";
+    }
+    leaf client-certificate {
+      type pem;
+      osvbng:help "PEM of the client certificate presented when the server asks (rfc8446 4.3.2)";
+      description "The certificate chain the CP presents when the server requests one (rfc8446 4.3.2, 4.4.2.3); with client-key, both or neither, and the pair is parsed at commit.";
+    }
+    leaf client-key {
+      type pem;
+      osvbng:sensitive;
+      osvbng:help "PEM of the client certificate's private key";
+      description "The private key of client-certificate, PEM text. Sensitive: never logged.";
+    }
+  }
+
+  grouping endpoint-state {
+    description "The endpoint's operational state (ADR 0044 point 7).";
+    leaf dead-since {
+      type vt:timestamp;
+      description "When the endpoint was last declared dead; absent while it is live.";
+    }
+    container counters {
+      description "Per-endpoint counters; every refusal has one.";
+      leaf authenticate-requests {
+        type uint64;
+        description "Authenticate documents sent.";
+      }
+      leaf accepts {
+        type uint64;
+        description "Replies with accept true that the reader honoured.";
+      }
+      leaf rejects {
+        type uint64;
+        description "Replies with accept false.";
+      }
+      leaf unauthorized {
+        type uint64;
+        description "401 and 403 replies: the endpoint's credentials refused (rfc9110 15.5.2, 15.5.4); no dead marking.";
+      }
+      leaf failures {
+        type uint64;
+        description "Replies off the contract: another status than 200 on authenticate (a 3xx not followed, another 2xx, a 4xx other than 401 and 403, a 5xx), a wrong Content-Type, a body past the bound, a version other than 1, a field that does not parse or names what the configuration lacks.";
+      }
+      leaf timeouts {
+        type uint64;
+        description "Requests that ran out the endpoint's timeout.";
+      }
+      leaf transport-errors {
+        type uint64;
+        description "Dials, TLS handshakes and connections that failed, the bind-interface refused by the kernel among them.";
+      }
+      leaf accounting-requests {
+        type uint64;
+        description "Accounting documents sent, retries included.";
+      }
+      leaf accounting-acks {
+        type uint64;
+        description "Accounting documents acknowledged by a 2xx.";
+      }
+      leaf accounting-failures {
+        type uint64;
+        description "Accounting documents not acknowledged: another status, a timeout or a transport error; the record is retried on the backoff.";
+      }
+    }
+  }
+
+  grouping policy-http-config {
+    description "The policy's HTTP selections.";
+    leaf authentication-endpoint {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-http:http/osvbng-http:endpoints/osvbng-http:endpoint/osvbng-http:config/osvbng-http:name"; }
+      osvbng:validate "http-policy";
+      osvbng:help "The endpoint that answers the authenticate document; required when the provider is HTTP";
+      description
+        "The endpoint the Authenticate stage POSTs the authenticate
+         document to. A policy whose authentication-provider is HTTP
+         without one is refused at commit; a policy with another
+         provider and this leaf set is refused too, since nothing would
+         read it.";
+    }
+    leaf accounting-endpoint {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-http:http/osvbng-http:endpoints/osvbng-http:endpoint/osvbng-http:config/osvbng-http:name"; }
+      osvbng:help "The endpoint that receives the start, interim and stop documents; unset, no accounting here";
+      description
+        "The endpoint the session's accounting documents go to through
+         the lifecycle of ADR 0033, independent of who authenticated:
+         a LOCAL or RADIUS policy may account here and an HTTP policy
+         may account to a RADIUS group (research/radius.md Decisions
+         7). Refused beside radius/accounting-group (one accounting
+         selection per policy) and with ACCEPT_ALL (rfc2866 5.6: an
+         unauthenticated user generates no accounting records). Unset,
+         the session's accounting state stays NONE unless the radius
+         leaf is set.";
+    }
+  }
+
+  grouping policy-http-counters {
+    description "What the policy refused.";
+    container counters {
+      description "Refusals of admissions under this policy.";
+      leaf refused {
+        type uint64;
+        description "Admissions refused: the endpoint dead, a reply the reader could not honour (an unknown pool or service profile, a field that does not parse), a reply off the contract.";
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-aaa:aaa" {
+    description "The HTTP endpoints.";
+    container http {
+      description "HTTP AAA: the endpoints, and what the provider dropped (reply fields ignored, by reason).";
+      uses osvbng-sm:drops-top;
+      container endpoints {
+        description "The endpoints.";
+        list endpoint {
+          key "name";
+          description "One endpoint: a base url with its credentials and trust.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The endpoint name.";
+          }
+          container config {
+            description "Configuration of the endpoint.";
+            uses endpoint-config;
+          }
+          container state {
+            config false;
+            description "The applied endpoint settings, its counters and whether it is dead.";
+            uses endpoint-config;
+            uses endpoint-state;
+          }
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-aaa:policies/osvbng-aaa:policy" {
+    description "The policy's HTTP selections.";
+    container http {
+      description "Which endpoints answer the policy; read when the provider is HTTP or an accounting endpoint is named.";
+      container config {
+        description "Configuration of the selections.";
+        uses policy-http-config;
+      }
+      container state {
+        config false;
+        description "The applied selections and the policy's refusals.";
+        uses policy-http-config;
+        uses policy-http-counters;
+      }
+    }
+  }
+}

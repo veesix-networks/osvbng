@@ -1,0 +1,161 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The standalone CGNAT user plane (ADR 0062 issue #458, point 13;
+# design/cgnat.md, the fourth section's lab): two user planes that will
+# run the CGNAT profile (no session plugin) in one resilience group,
+# each with its inside interface in the instance "inside" towards an
+# aggregation FRR router (agg) and its core interface towards the FRR
+# core; a Linux host behind agg (two addresses, both static mappings of
+# the tree); the internet host behind the core; the IPFIX collector on
+# the management network. The members' VPP starts with the BNG profile
+# at their first sync (ADR 0048 point 9) and the suite restarts the
+# dataplanes once the tree with the profile is committed, the
+# operator's procedure (tests/19).
+
+name: osvbng-cgnat-standalone
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    collector:
+      kind: linux
+      image: osvbng-pppd:local
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.30
+      cmd: sleep infinity
+      binds:
+        - ../lib/ipfix-collector.py:/lib/ipfix-collector.py:ro
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    up2:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-2
+        OSVBNG_LOGICAL_UP: up-lab-2
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up2:/cover
+
+    # The aggregation router: the hosts' subnet and iBGP with both
+    # members in the inside instance (config/agg/frr.conf). Without the
+    # management network's kernel default (distance 0), which would
+    # beat the members' BGP default and carry the hosts' traffic to the
+    # management gateway.
+    agg:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/agg/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+      exec:
+        - ip route del default
+
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    # The private host behind agg: two addresses, each a static mapping
+    # of the tree; its default route is agg. Named client because in a
+    # link endpoint "host:ethN" is containerlab's name for the box's own
+    # namespace: a node called host gets no interface.
+    client:
+      kind: linux
+      image: osvbng-pppd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW]
+      cmd: sleep infinity
+      exec:
+        - ip addr add 10.20.100.10/24 dev eth1
+        - ip addr add 10.20.100.11/24 dev eth1
+        - ip route del default
+        - ip route add default via 10.20.100.1
+      binds:
+        - ../lib/udp-tool.py:/lib/udp-tool.py:ro
+
+    # The internet: a host behind the core with a route to the pool.
+    internet:
+      kind: linux
+      image: osvbng-pppd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW]
+      cmd: sleep infinity
+      exec:
+        - ip addr add 10.100.0.2/24 dev eth1
+        - ip route add 100.64.0.0/29 via 10.100.0.1
+      binds:
+        - ../lib/udp-tool.py:/lib/udp-tool.py:ro
+
+  links:
+    - endpoints: [up1:eth1, agg:eth1]
+      mtu: 1500
+    - endpoints: [up2:eth1, agg:eth2]
+      mtu: 1500
+    - endpoints: [client:eth1, agg:eth3]
+      mtu: 1500
+    - endpoints: [up1:eth2, core:eth1]
+      mtu: 1500
+    - endpoints: [up2:eth2, core:eth2]
+      mtu: 1500
+    - endpoints: [internet:eth1, core:eth3]
+      mtu: 1500

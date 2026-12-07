@@ -1,0 +1,1 @@
+{"access": {"circuits": {"circuit": [{"config": {"id": "tg-lns", "l2tp-profile": "lns-adopt"}}, {"config": {"id": "tg-lns6", "l2tp-profile": "lns-adopt"}}]}}}

@@ -1,0 +1,136 @@
+module osvbng-netconf {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:netconf";
+  prefix osvbng-netconf;
+  import ietf-netconf { prefix nc; }
+  import ietf-netconf-monitoring { prefix ncm; }
+  import ietf-netconf-notifications { prefix ncn; }
+  import ietf-subscribed-notifications { prefix sn; }
+  import ietf-yang-push { prefix yp; }
+  import osvbng-extensions { prefix osvbng; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The NETCONF frontend's own module (ADR 0061 point 6;
+     context/design/cp-config-and-reconcile.md, 'The NETCONF
+     frontend'): the commit-options capability
+     urn:v6n:osvbng:netconf:capability:commit-options:1.0 augments
+     commit and edit-config with the two parameters every osvbng commit
+     carries (ADR 0022, CFG-45), in the shape rfc6243 section 5 gives
+     with-defaults; and the deviation that removes the partial-lock
+     case of ietf-netconf-monitoring, since rfc5717's :partial-lock
+     is not implemented; the deviations of ietf-subscribed-notifications
+     and ietf-yang-push for a publisher of dynamic subscriptions alone
+     (ADR 0061 point 12) and the frontend leaf on
+     netconf-config-change's changed-by. It defines no data node.";
+  osvbng:version "0.2.0";
+  revision 2026-11-20 {
+    description "Publication: the subscription modules' deviations and the frontend leaf on netconf-config-change.";
+    reference "ADR 0061 point 12, research/netconf.md Addendum";
+  }
+  revision 2026-11-19 {
+    description "Initial revision: the commit-options augmentation and the partial-lock deviation.";
+    reference "ADR 0061";
+  }
+
+  typedef impact-class {
+    type enumeration {
+      enum entity-disruptive {
+        description "The named entities drop and re-establish (ADR 0022).";
+      }
+      enum dataplane-restart {
+        description "A startup knob staged until a new dataplane process (ADR 0022, CFG-45).";
+      }
+    }
+    description "An impact class a principal may acknowledge; hitless needs none.";
+  }
+
+  grouping commit-options {
+    description "The two parameters every osvbng commit carries.";
+    leaf-list acknowledge-impact {
+      type impact-class;
+      description
+        "The impact classes the principal accepts for this commit. A
+         change of a class not listed is refused with error-app-tag
+         impact-unacknowledged and the entities that would drop in
+         error-info (ADR 0022). Nothing is acknowledged by default.";
+    }
+    leaf message {
+      type string { length "0..255"; }
+      description "The generation's message, shown in the history.";
+    }
+  }
+
+  augment "/nc:commit/nc:input" {
+    description "The osvbng commit parameters on commit.";
+    uses commit-options;
+  }
+
+  augment "/nc:edit-config/nc:input" {
+    description
+      "The osvbng commit parameters on an edit-config whose target is
+       running, which is one transaction (ADR 0061 point 4); on a
+       candidate target they are ignored, the commit carries them.";
+    uses commit-options;
+  }
+
+  deviation "/ncm:netconf-state/ncm:datastores/ncm:datastore/ncm:locks/ncm:lock-type/ncm:partial-lock" {
+    description "rfc5717's :partial-lock is not implemented; the global lock is the one lock.";
+    deviate not-supported;
+  }
+
+  // Publication (ADR 0061 point 12; research/netconf.md "Addendum",
+  // the choices): dynamic subscriptions only, so rfc8639's
+  // preconfigured filters are operational state that stays empty (a
+  // client's leafrefs into it, in the rpc inputs, keep their target:
+  // libyang refuses a module set where they dangle) and the
+  // by-reference cases of the subscriptions list go with them; the
+  // subscriptions list is operational state (rfc8639 2.8; the
+  // configured feature is off). The anydata filter leaves go because
+  // the datastore carries no anydata (NC-51); a subscription's entry
+  // lists everything but its filter's text.
+  deviation "/sn:filters" {
+    description "No preconfigured filters: subscriptions are dynamic (rfc8639 2.4) and carry their filter; the list is empty operational state.";
+    deviate replace { config false; }
+  }
+  deviation "/sn:filters/sn:stream-filter/sn:filter-spec/sn:stream-subtree-filter" {
+    description "anydata is not carried by the datastore (NC-51); the list is empty.";
+    deviate not-supported;
+  }
+  deviation "/sn:filters/yp:selection-filter/yp:filter-spec/yp:datastore-subtree-filter" {
+    description "anydata is not carried by the datastore (NC-51); the list is empty.";
+    deviate not-supported;
+  }
+  deviation "/sn:subscriptions" {
+    description "Dynamic subscriptions are operational state (rfc8639 2.8); the configured feature is not supported.";
+    deviate replace { config false; }
+  }
+  deviation "/sn:subscriptions/sn:subscription/sn:target/sn:stream/sn:stream-filter/sn:by-reference" {
+    description "No filters container to reference.";
+    deviate not-supported;
+  }
+  deviation "/sn:subscriptions/sn:subscription/sn:target/sn:stream/sn:stream-filter/sn:within-subscription/sn:filter-spec/sn:stream-subtree-filter" {
+    description "anydata is not carried by the datastore (NC-51); the filter is applied, not listed.";
+    deviate not-supported;
+  }
+  deviation "/sn:subscriptions/sn:subscription/sn:target/yp:datastore/yp:selection-filter/yp:by-reference" {
+    description "No filters container to reference.";
+    deviate not-supported;
+  }
+  deviation "/sn:subscriptions/sn:subscription/sn:target/yp:datastore/yp:selection-filter/yp:within-subscription/yp:filter-spec/yp:datastore-subtree-filter" {
+    description "anydata is not carried by the datastore (NC-51); the filter is applied, not listed.";
+    deviate not-supported;
+  }
+
+  augment "/ncn:netconf-config-change/ncn:changed-by" {
+    description
+      "The frontend the change came through (gnmi, netconf, the mi
+       service and the CLI as cli, the datastore's own revert as
+       datastore), beside rfc6470's session parameters, which name a
+       non-NETCONF session only by session-id zero (rfc6470 2.1).";
+    leaf frontend {
+      type string;
+      description "The frontend that committed the generation.";
+    }
+  }
+}

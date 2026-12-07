@@ -1,0 +1,176 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Lab suites on the hardware test hosts (#361, ADR 0053, context
+# design/test-hosts.md). Self-hosted runners on osvbng only, so no
+# Actions minutes are spent and no other repository reaches the hosts.
+# A PR runs only when labelled hw: the label is the approval, since
+# only a writer can add it and the Free plan offers no required
+# reviewers on a private repo; the nightly runs main; workflow_dispatch
+# runs named suites on a named host. Each host builds VPP and the lab
+# images itself from the checked-out tree (build volumes persist on
+# the host), so every run tests exactly the commit it names. The perf
+# job (ADR 0063 point 6) measures the release binary on both hosts on
+# a release tag and by dispatch, never per plugin PR: the Clocks/Packet
+# rig and the debug build with four workers, the logs as artifacts for
+# the release's as-built records.
+
+name: hw
+
+on:
+  pull_request:
+    types: [labeled, synchronize]
+  schedule:
+    - cron: "0 2 * * *"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      host:
+        description: Host label
+        type: choice
+        options: [hw-x520, hw-mlx5]
+      suites:
+        description: Suites, space separated (empty runs none)
+        type: string
+        default: 22-dpdk-vdev
+      perf:
+        description: Run the perf rig and the debug build as well
+        type: boolean
+        default: false
+
+# The suites each host runs unless dispatch names others. A suite joins
+# when it proves something only real NICs can, on the hosts whose NICs
+# it names: 23-hw-x520 is the X520's alone, 44-hw-mlx5 the ConnectX-5's,
+# and 49-box-compose (the box under compose) runs on the ConnectX-5.
+env:
+  HW_SUITES_X520: 22-dpdk-vdev 23-hw-x520
+  HW_SUITES_MLX5: 22-dpdk-vdev 44-hw-mlx5 49-box-compose
+
+concurrency:
+  group: hw-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suites:
+    # A PR runs when hw is added and on each push while it carries hw;
+    # adding any other label does not rerun the hosts. A fork's PR never
+    # runs here, labelled or not: its code would run on our hosts (ADR
+    # 0094 point 1).
+    if: >-
+      (github.event_name != 'pull_request' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, 'hw') &&
+        (github.event.action == 'synchronize' || github.event.label.name == 'hw'))) &&
+      (github.event_name != 'workflow_dispatch' || inputs.suites != '')
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
+    runs-on: [self-hosted, osvbng-hw, "${{ matrix.host }}"]
+    timeout-minutes: 240
+    steps:
+      # The suites run containerlab and tcpdump under sudo and leave
+      # root-owned files in the workspace, which checkout cannot clean.
+      - name: Reclaim workspace
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v4
+      # context/ and vpp/ are public submodules, fetched over https.
+      - name: Submodules
+        run: git submodule update --init
+      - name: Build VPP
+        run: make vpp-build
+      - name: Build images
+        run: tests/build-images.sh
+      - name: Suites
+        env:
+          SUITES: ${{ github.event_name == 'workflow_dispatch' && inputs.suites || '' }}
+        run: |
+          case "${{ matrix.host }}" in
+            hw-x520) default=$HW_SUITES_X520 ;;
+            hw-mlx5) default=$HW_SUITES_MLX5 ;;
+          esac
+          rc=0
+          for suite in ${SUITES:-$default}; do
+            make lab suite="$suite" || rc=1
+          done
+          exit $rc
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hw-${{ matrix.host }}-logs
+          path: tests/out/
+          retention-days: 14
+      # A cancelled or timed-out job skips Robot's suite teardown, and
+      # a lab left up keeps VPP's workers polling at 100 percent CPU.
+      # The host is dedicated to these runs, so every lab on it is
+      # ours to destroy.
+      - name: Teardown
+        if: always()
+        run: |
+          sudo containerlab destroy --all --cleanup || true
+          # tests/23 rebinds the X520; give it back to ixgbe.
+          if [ "${{ matrix.host }}" = hw-x520 ]; then
+            sudo tests/lib/hw-x520.sh reset || true
+          fi
+          # tests/44 moves the ConnectX-5's port 0 into its k3s node and
+          # from there into up1's pod (it is back once the lab is gone,
+          # under the pod's name for it), narrows both ports to 100G and
+          # bridges port 1; give the card its names and the bridge back.
+          if [ "${{ matrix.host }}" = hw-mlx5 ]; then
+            sudo tests/lib/hw-mlx5.sh reset || true
+            sudo ip link del osvbng-acc 2>/dev/null || true
+          fi
+
+  # The release's numbers (ADR 0063 point 6): the perf rig on the
+  # release build and the debug build's assertions under four workers,
+  # on both hosts, from the tagged commit. A runner takes one job at a
+  # time, so the suites job and this one never share a host's build
+  # volume at once.
+  perf:
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.perf)
+    strategy:
+      fail-fast: false
+      matrix:
+        host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
+    runs-on: [self-hosted, osvbng-hw, "${{ matrix.host }}"]
+    timeout-minutes: 240
+    steps:
+      - name: Reclaim workspace
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: git submodule update --init
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build VPP
+        run: make vpp-build
+      - name: Perf rig on the release build
+        run: |
+          mkdir -p perf-out
+          make vpp-perf 2>&1 | tee perf-out/${{ matrix.host }}-release.log
+      # bng_l2tp's rows on real cores (ADR 0079 point 16; design/l2tp.md
+      # "The measurement"): both underlays on the main thread, where the
+      # budget's rows are read, then with four workers for the handoff.
+      - name: L2TP scenarios on the release build
+        run: |
+          for s in l2tp l2tp6; do
+            PERF_SCENARIO=$s-baseline.sh make vpp-perf 2>&1 | tee perf-out/${{ matrix.host }}-$s.log
+            PERF_SCENARIO=$s-baseline.sh WORKERS=4 make vpp-perf 2>&1 | tee perf-out/${{ matrix.host }}-$s-workers.log
+          done
+      - name: Debug build with four workers
+        run: |
+          VPP_DEV_BUILD=debug make vpp-dev
+          VPP_BUILD_DIR=build-vpp_debug-native WORKERS=4 make vpp-perf 2>&1 | tee perf-out/${{ matrix.host }}-debug.log
+      - name: Perf logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-${{ matrix.host }}
+          path: perf-out/
+          retention-days: 90

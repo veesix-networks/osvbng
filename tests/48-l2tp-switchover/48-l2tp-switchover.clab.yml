@@ -1,0 +1,281 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# L2TP resilience, the exit test of ADR 0069 point 10 and ADR 0021
+# (vbng #564, design/l2tp.md "The lab" and "Resilience contract").
+#
+# Two resilience groups on four user planes. srg-lac is the LAC's: its
+# PPPoE circuits are on the access bridge of up1 and up2. srg-lns is the
+# LNS's: its tunnel groups have no port, and its members up3 and up4
+# reach the bridge only through the core. The two groups never share a
+# member. Every member owns each of its groups' local addresses
+# whatever the group's state (ADR 0069 point 2), so a member of both
+# would take our LAC's tunnel to the LNS address as its own, on its
+# backup copy, and drop it (ADR 0080 point 7): a LAC and an LNS of one
+# operator sit on different boxes, and so do they here.
+#
+# The core is tests/43's FRR router with four members: OSPF on the
+# links, iBGP from its loopback to each member's, each group's local
+# addresses and the LNS group's pools advertised with the group's
+# active or backup policy, and a default route back to every member,
+# which is how our LAC on up1 or up2 reaches the LNS group on up3 or
+# up4 and back. No route is programmed by hand.
+#
+# The peers. `subscribers` is bngblaster as PPPoE client and as LNS
+# (10.100.0.10, its only L2TP role) behind the core: srg-lac's tunnel
+# to it. `own` is a second bngblaster, PPPoE client only, whose two
+# sessions our LAC sends to our LNS, one over each underlay family; its
+# network interface is the far end of their flows. `lac` is xl2tpd with
+# pppd (tests/46's image and pppd files), dialling srg-lns's IPv4 local
+# address.
+#
+# The control plane is tests/29's pair: two replicas electing the
+# shard's leader through a Lease on the k3s node, the configuration in
+# its Secrets, the UPs dialling both. The suite makes the service
+# account (tests/29's Deploy Takeover Lab).
+#
+# The bridge and host veth names differ from the other suites so they
+# can be deployed side by side.
+
+name: osvbng-l2tp-switchover
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    k3s:
+      kind: linux
+      image: rancher/k3s:v1.36.5-k3s1
+      image-pull-policy: IfNotPresent
+      mgmt-ipv4: 172.31.100.240
+      cmd: >-
+        server --disable=coredns,servicelb,traefik,local-storage,metrics-server
+        --secrets-encryption
+        --tls-san=172.31.100.240
+        --kubelet-arg=eviction-hard=nodefs.available<1%,imagefs.available<1%,memory.available<100Mi
+        --kubelet-arg=image-gc-high-threshold=100
+        --kubelet-arg=image-gc-low-threshold=99
+      binds:
+        - /tmp/osvbng-lab/sa:/sa:ro
+      healthcheck:
+        test: ["CMD-SHELL", "test -s /sa/token"]
+        start-period: 5
+        interval: 2
+        timeout: 2
+        retries: 150
+
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 10m -redis 172.31.100.250:6379 -lease kubernetes -config-store kubernetes -replica-name cp -ship-listen :9503 -log-level debug
+      env:
+        KUBERNETES_SERVICE_HOST: 172.31.100.240
+        KUBERNETES_SERVICE_PORT_HTTPS: "6443"
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/sa:/var/run/secrets/kubernetes.io/serviceaccount:ro
+        - /tmp/osvbng-lab/cover/cp:/cover
+      stages:
+        create:
+          wait-for:
+            - node: k3s
+              stage: healthy
+
+    cp2:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.11
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 10m -redis 172.31.100.250:6379 -lease kubernetes -config-store kubernetes -replica-name cp2 -ship-listen :9503 -log-level debug
+      env:
+        KUBERNETES_SERVICE_HOST: 172.31.100.240
+        KUBERNETES_SERVICE_PORT_HTTPS: "6443"
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp2-data:/data
+        - /tmp/osvbng-lab/sa:/var/run/secrets/kubernetes.io/serviceaccount:ro
+        - /tmp/osvbng-lab/cover/cp2:/cover
+      stages:
+        create:
+          wait-for:
+            - node: k3s
+              stage: healthy
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500,cp2:9500
+        OSVBNG_CPRI: cp:9501,cp2:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 10m
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    up2:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500,cp2:9500
+        OSVBNG_CPRI: cp:9501,cp2:9501
+        OSVBNG_NODE_ID: node-lab-2
+        OSVBNG_LOGICAL_UP: up-lab-2
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 10m
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up2:/cover
+
+    # The LNS group's members: a core port alone.
+    up3:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500,cp2:9500
+        OSVBNG_CPRI: cp:9501,cp2:9501
+        OSVBNG_NODE_ID: node-lab-3
+        OSVBNG_LOGICAL_UP: up-lab-3
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:core0
+        OSVBNG_CP_FAULT_WINDOW: 10m
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up3:/cover
+
+    up4:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500,cp2:9500
+        OSVBNG_CPRI: cp:9501,cp2:9501
+        OSVBNG_NODE_ID: node-lab-4
+        OSVBNG_LOGICAL_UP: up-lab-4
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:core0
+        OSVBNG_CP_FAULT_WINDOW: 10m
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up4:/cover
+
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3 eth4 eth5 eth6 eth7
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers:/config:ro
+
+    own:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/own:/config:ro
+
+    # pppd as a PPPoE client of our LAC (tests/09's image), the client of
+    # the RENEGOTIATE case: bngblaster's client acks an LNS's new LCP
+    # Configure-Request on an Opened link without sending its own, so
+    # LCP never opens again with it. The suite starts pppd; the node
+    # sleeps with its VLAN made.
+    pppoe:
+      kind: linux
+      image: osvbng-pppd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN]
+      cmd: sleep infinity
+      exec:
+        - ip link set eth1 up
+        - ip link add link eth1 name eth1.300 type vlan id 300
+        - ip link set eth1.300 up
+        - sh -c "[ -c /dev/ppp ] || mknod /dev/ppp c 108 0"
+      binds:
+        - config/pppoe:/etc/ppp/peers:ro
+
+    # xl2tpd and pppd, tests/46's lac1: the userspace data path. The
+    # suite starts xl2tpd; the node sleeps.
+    lac:
+      kind: linux
+      image: osvbng-xl2tpd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW, SYS_ADMIN]
+      sysctls:
+        net.ipv6.conf.all.disable_ipv6: 0
+        net.ipv6.conf.default.disable_ipv6: 0
+      cmd: sleep infinity
+      exec:
+        - ip addr add 10.100.5.11/24 dev eth1
+        - ip route add 192.0.2.2/32 via 10.100.5.1
+        - sh -c "[ -c /dev/ppp ] || mknod /dev/ppp c 108 0"
+        - mkdir -p /var/run/xl2tpd
+      binds:
+        - config/lac/xl2tpd.conf:/etc/xl2tpd/xl2tpd.conf:ro
+        - ../46-l2tp-lns/config/lac1/l2tp-secrets:/etc/xl2tpd/l2tp-secrets:ro
+        - ../46-l2tp-lns/config/lac/options:/etc/ppp/options:ro
+        - ../46-l2tp-lns/config/lac/options.plain:/etc/ppp/options.plain:ro
+        - ../46-l2tp-lns/config/lac/dhcp6c.conf:/etc/wide-dhcpv6/dhcp6c.conf:ro
+        - ../lib/rs-send.py:/lib/rs-send.py:ro
+
+    osvbng-acc-l2s:
+      kind: bridge
+
+  links:
+    - endpoints: [up1:eth1, osvbng-acc-l2s:l2s-up1]
+      mtu: 1500
+    - endpoints: [up2:eth1, osvbng-acc-l2s:l2s-up2]
+      mtu: 1500
+    - endpoints: [subscribers:eth1, osvbng-acc-l2s:l2s-sub]
+      mtu: 1500
+    - endpoints: [own:eth1, osvbng-acc-l2s:l2s-own]
+      mtu: 1500
+    - endpoints: [pppoe:eth1, osvbng-acc-l2s:l2s-ppp]
+      mtu: 1500
+    - endpoints: [up1:eth2, core:eth1]
+      mtu: 1500
+    - endpoints: [up2:eth2, core:eth2]
+      mtu: 1500
+    - endpoints: [subscribers:eth2, core:eth3]
+      mtu: 1500
+    - endpoints: [up3:eth1, core:eth4]
+      mtu: 1500
+    - endpoints: [up4:eth1, core:eth5]
+      mtu: 1500
+    - endpoints: [lac:eth1, core:eth6]
+      mtu: 1500
+    - endpoints: [own:eth2, core:eth7]
+      mtu: 1500

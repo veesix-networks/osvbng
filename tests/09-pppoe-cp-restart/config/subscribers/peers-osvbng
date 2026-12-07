@@ -1,0 +1,29 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# pppd peer for tests/09-pppoe-cp-restart. The echo failure is three
+# misses at two seconds (v0 suite 33 ran 20 at 30 s and would not have
+# noticed a CP away for a restart): with the offload the UP answers
+# pppd's Echo-Requests whether or not the CP is up, and this is what
+# proves it. IPv6 is off until step 6; the interface name is the VLAN
+# the entrypoint creates.
+
+plugin pppoe.so
+eth1.200
+user user1
+password test
+noauth
+nodetach
+noipv6
+defaultroute
+usepeerdns
+persist
+maxfail 0
+holdoff 5
+lcp-echo-interval 2
+lcp-echo-failure 3
+mtu 1492
+mru 1492
+debug
+logfile /var/log/pppd.log

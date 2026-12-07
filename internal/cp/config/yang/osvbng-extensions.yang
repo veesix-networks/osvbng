@@ -1,0 +1,64 @@
+module osvbng-extensions {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:extensions";
+  prefix osvbng;
+
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The extension statements that bridge the osvbng schema to Go
+     (ADR 0019, context/design/cp-config-and-reconcile.md). The set is
+     deliberately minimal; a new extension needs a sentence in the
+     design doc saying what behavior it declares. The loader refuses
+     an extension statement nothing declares.";
+
+  osvbng:version "0.2.1";
+  revision 2026-12-02 {
+    description "Issue #541: sensitive restated, a secret is kept out of logs, events and audit lines and is read as stored by a principal that may write it; no statement changed.";
+    reference "ADR 0061, amendment of 2026-12-02";
+  }
+  revision 2026-10-17 {
+    description "The version extension (ADR 0030).";
+    reference "ADR 0030";
+  }
+  revision 2026-10-16 {
+    description "Initial revision.";
+    reference "ADR 0019";
+  }
+
+  extension validate {
+    argument name;
+    description
+      "Names a Go verifier registered by the component that owns the
+       node. The verifier sees the whole candidate tree and returns
+       errors naming paths; it never touches live state. This is how
+       cross-node rules are expressed, because must and when are not
+       accepted in osvbng modules (research/config-datastore.md, options).";
+  }
+
+  extension help {
+    argument text;
+    description
+      "A one-line summary for the CLI and gNMI descriptions. The
+       description statement beside it carries the long text.";
+  }
+
+  extension sensitive {
+    description
+      "The leaf holds a secret. It is never written to a log, an
+       event or an audit line. A principal that may write the
+       configuration reads the leaf as stored, over gNMI and NETCONF
+       alike, so that what is read can be written back; a principal
+       without write access does not read it (ADR 0061, amendment of
+       2026-12-02).";
+  }
+  extension version {
+    argument semver;
+    description
+      "The module's semantic version, moved with its content (ADR
+       0030, YM-17): a controller pins what it was written against,
+       and the public carve-out carries openconfig-version from the
+       same number. Required on every product module; the loader
+       refuses a module without it.";
+  }
+}

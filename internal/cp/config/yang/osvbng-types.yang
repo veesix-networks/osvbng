@@ -1,0 +1,131 @@
+module osvbng-types {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:types";
+  prefix osvbng-types;
+  import osvbng-extensions { prefix osvbng; }
+
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "Reusable types and groupings for osvbng modules. Typedefs and
+     groupings only, no data nodes: the header file of the schema.
+     Patterns are written for RE2, which the loader compiles and
+     anchors; a pattern RE2 cannot compile fails startup.";
+
+  osvbng:version "0.5.0";
+  revision 2026-12-07 {
+    description "vbng #633: route-distinguisher, moved here from osvbng-routing so a VXLAN terminator's EVPN RD and route targets share it.";
+    reference "ADR 0091 amendment of 2026-12-07 (vbng #633) point 1";
+  }
+  revision 2026-11-11 {
+    description "Issue #378: device-name, moved here from osvbng-radius so the HTTP AAA endpoint's bind-interface shares it.";
+    reference "research/radius-vrf.md RVRF-3, ADR 0054 point 5";
+  }
+  revision 2026-10-17 {
+    description "Versioned (ADR 0030); the timestamp typedef for the subscribers state tree.";
+    reference "ADR 0030";
+  }
+  revision 2026-10-16 {
+    description "Initial revision.";
+    reference "ADR 0019";
+  }
+
+  typedef name {
+    type string {
+      length "1..63";
+      pattern "[A-Za-z0-9][A-Za-z0-9._-]*";
+    }
+    description
+      "An operator-assigned identifier: a port role name, a group name,
+       a policy name. The CP-facing identity of rule 5 is always one of
+       these, never a dataplane handle.";
+  }
+
+  typedef device-name {
+    type string {
+      length "1..15";
+      pattern "[^/ \t]+";
+    }
+    description
+      "A network device of the CP's own network namespace, as
+       SO_BINDTODEVICE takes it (socket(7): an interface name of at
+       most IFNAMSIZ octets, the terminator included, so fifteen
+       characters). The shape is checked here; whether the device
+       exists is known at the socket's open, where its absence is
+       refused by name (research/radius-vrf.md Decisions 3).";
+  }
+
+  typedef ipv4-address {
+    type string {
+      pattern "(([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
+    }
+    description "Dotted-quad IPv4 address.";
+  }
+
+  typedef ipv4-prefix {
+    type string {
+      pattern "(([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])/([0-9]|[12][0-9]|3[0-2])";
+    }
+    description "IPv4 prefix in address/length form.";
+  }
+
+  typedef ipv6-address {
+    type string {
+      length "2..45";
+      pattern "[0-9A-Fa-f:.]+";
+    }
+    description
+      "IPv6 address in RFC 4291 text form. The pattern admits the
+       character set; a Go verifier checks the structure, which a
+       regular expression cannot do readably.";
+  }
+
+  typedef ipv6-prefix {
+    type string {
+      pattern "[0-9A-Fa-f:.]+/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])";
+    }
+    description "IPv6 prefix in address/length form.";
+  }
+
+  typedef mac-address {
+    type string {
+      pattern "[0-9a-f]{2}(:[0-9a-f]{2}){5}";
+    }
+    description "Lowercase colon-separated MAC address.";
+  }
+
+  typedef vlan-id {
+    type uint16 {
+      range "1..4094";
+    }
+    description "An IEEE 802.1Q VLAN identifier.";
+  }
+
+  typedef timestamp {
+    type uint64;
+    units "nanoseconds";
+    description
+      "An absolute instant as nanoseconds since the Unix epoch, the
+       form the journal records carry (ADR 0031: timers are rearmed
+       from absolute expiries, never durations). State leaves only.";
+  }
+
+  typedef generation {
+    type uint64;
+    description
+      "A configuration generation (ADR 0019): monotonic per datastore,
+       assigned at commit.";
+  }
+
+  typedef route-distinguisher {
+    type string {
+      pattern "([1-9][0-9]{0,9}|0):([0-9]{1,10})|(([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]):([0-9]{1,5})";
+    }
+    description
+      "A route distinguisher or a route target in the forms the stack
+       reads: AS:nn (a two or four byte AS number and a 32-bit assigned
+       number, rfc4364 4.2 types 0 and 2) or IP:nn (a dotted quad and a
+       16-bit assigned number, type 1). The numeric bounds beyond the
+       digit counts are the stack's to refuse.";
+  }
+}

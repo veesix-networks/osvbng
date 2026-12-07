@@ -1,0 +1,1 @@
+{"access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-1", "active-member": "up-lab-1"}}, {"config": {"name": "srg-2", "active-member": "up-lab-2"}}]}}}

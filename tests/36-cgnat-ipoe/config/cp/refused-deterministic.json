@@ -1,0 +1,42 @@
+{
+ "nat": {
+  "pools": {
+   "pool": [
+    {
+     "config": {
+      "name": "bad-ratio",
+      "id": 9,
+      "outside-network-instance": "default",
+      "block-size": 256,
+      "max-sessions-per-subscriber": 2000,
+      "max-sessions": 1000,
+      "mode": "DETERMINISTIC",
+      "description": "a deterministic pool whose ratio leaves no whole block: 65536 inside addresses over three outside addresses with blocks of 256 (rfc7422 2 step 2; v0 defect 14)"
+     },
+     "outside-prefixes": {
+      "outside-prefix": [
+       {
+        "config": {
+         "prefix": "100.64.9.0/30",
+         "excluded": [
+          "100.64.9.0"
+         ]
+        }
+       }
+      ]
+     },
+     "inside-prefixes": {
+      "inside-prefix": [
+       {
+        "config": {
+         "prefix": "10.9.0.0/16",
+         "network-instance": "default"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,1078 @@
+module osvbng-nat {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:nat";
+  prefix osvbng-nat;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-network-instances { prefix osvbng-ni; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-access { prefix osvbng-access; }
+  import osvbng-routing-policy { prefix osvbng-rp; }
+  import osvbng-user-planes { prefix osvbng-up; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The nat root (ADR 0062; context/design/cgnat.md): the CGNAT pools
+     a service profile names, in the RFCs' vocabulary (rfc4787
+     sections 4 and 5, rfc6888 section 3, rfc7857 sections 4 to 7),
+     and the port block allocation of TR-459.2's CP-centric model
+     (section 3.3.1): the CP allocates every subscriber a block of
+     outside ports from the pool's outside prefixes and the user plane
+     translates on it, so every behaviour here is the operator's
+     choice and nothing is derived (rule 8a). The service profile's
+     nat container names the pool; RADIUS names one per session with
+     Veesix-Nat-Pool (ADR 0062 point 10). The subscriber's state
+     carries its mapping and the user plane's counters for it; the
+     pool's state the allocator's occupancy (rfc7659 3.3.6) and each
+     user plane's last report.";
+  osvbng:version "0.3.0";
+  revision 2026-11-24 {
+    description "Issue #458: nat/logging (the observation domain id, the retention, the IPFIX collectors over UDP and TCP), nat/static-mappings (the standalone user plane's mappings, pinned or allocated), the collector and static mapping state.";
+    reference "ADR 0062 points 12, 13; research/cgnat.md CGN-39, CGN-76 to CGN-88, CGN-95; rfc7011 sections 3.1, 8.4, 10.3, 10.4; rfc8158 sections 4.6, 5; rfc7422 section 3";
+  }
+  revision 2026-11-23 {
+    description "Issue #457: the deterministic mode's variables and derived state, the inside-prefix list keyed by instance and prefix, utilisation-alarm-percent and its state, the no-translate destinations matched, the reverse action, the bypassed counter.";
+    reference "ADR 0062 points 2, 9; research/cgnat.md CGN-33, CGN-69 to CGN-75; rfc7422 sections 2 and 3; rfc6888 REQ-6; rfc6598 section 4";
+  }
+  revision 2026-11-21 {
+    description "Issue #455: the pool list, the service profile's nat container, the subscriber's nat counters, the core's nat counters.";
+    reference "ADR 0062 points 1, 3, 4, 9, 10, 11; research/cgnat.md CGN-1 to CGN-3, CGN-29 to CGN-32, CGN-34, CGN-37, CGN-40 to CGN-45, CGN-56, CGN-89, CGN-90";
+  }
+
+  identity NAT_MODE {
+    description "The base of how blocks are allocated to subscribers.";
+  }
+  identity PBA {
+    base NAT_MODE;
+    description "Port block allocation (TR-459.2 3.3.1; rfc7422 is not used): the CP allocates the first free block of the first address with one, paired (rfc4787 REQ-2), and the next block from the same address on exhaustion when the pool allows.";
+  }
+  identity DETERMINISTIC {
+    base NAT_MODE;
+    description
+      "Deterministic allocation (rfc7422 section 2): a subscriber's
+       block follows from its inside address by the pool's variables,
+       so a disclosure request is answered from configuration alone
+       (the reverse action). The CP computes the block; the user plane
+       sees the same mapping as under PBA (ADR 0062 point 2). A
+       subscriber that uses more than its range draws overflow blocks
+       from the dynamic range when dynamic-factor is above 0, each
+       logged as a PBA block is (rfc7422 2 step 4).";
+  }
+
+  identity NAT_FILTERING {
+    description "The base of the filtering behaviours (rfc4787 section 5; rfc7857 section 6).";
+  }
+  identity ENDPOINT_INDEPENDENT {
+    base NAT_FILTERING;
+    description "rfc4787 REQ-8's recommendation and rfc6888 REQ-7: an inbound packet to an open mapping is admitted from any remote endpoint.";
+  }
+  identity ADDRESS_DEPENDENT {
+    base NAT_FILTERING;
+    description "An inbound packet to an open mapping is admitted only from a remote address the mapping has a session to (rfc4787 section 5). Address-and-port-dependent filtering is not offered (ADR 0062 point 4).";
+  }
+
+  grouping pool-binding {
+    description "The group that advertises the pool's outside prefixes (ADR 0038 point 4's shape, osvbng-ipam's pool-binding).";
+    leaf resilience-group {
+      type leafref { path "/osvbng-access:access/osvbng-access:resilience-groups/osvbng-access:resilience-group/osvbng-access:config/osvbng-access:name"; }
+      osvbng:validate "nat-pool";
+      osvbng:help "The group whose active member advertises the outside prefixes to the core (TR-459 4.4.11, ADR 0062 point 14)";
+      description
+        "The resilience group that owns the pool's outside prefixes: the
+         CP projects each as the group's SrgPrefix in the outside
+         instance to every member, the active member advertises it and
+         the group's switchover moves the advertisement (TR-459 4.4.10,
+         4.4.11, 6.7.7; ADR 0062 point 14). Unset, nobody advertises
+         them. The outside instance must run BGP on every member.";
+    }
+    leaf active-policy {
+      type leafref { path "/osvbng-rp:routing-policy/osvbng-rp:policy-definitions/osvbng-rp:policy-definition/osvbng-rp:config/osvbng-rp:name"; }
+      osvbng:validate "nat-pool";
+      osvbng:help "Policy the active member advertises the prefixes with (TR-459 6.7.7 active prefix tag)";
+      description "The routing policy the active member advertises the prefixes with (TR-459 6.7.7 BBF Active Prefix Tag); unset, the UP's default advertisement.";
+    }
+    leaf backup-policy {
+      type leafref { path "/osvbng-rp:routing-policy/osvbng-rp:policy-definitions/osvbng-rp:policy-definition/osvbng-rp:config/osvbng-rp:name"; }
+      osvbng:validate "nat-pool";
+      osvbng:help "Policy a backup member advertises the prefixes with when the group advertises when backup";
+      description "The routing policy a backup member advertises the prefixes with when the group's advertise-when-backup is set (TR-459 6.7.7 BBF Backup Prefix Tag); unset, the UP's default.";
+    }
+  }
+
+  grouping pool-config {
+    description "One CGNAT pool.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Pool name, selected by a service profile or by Veesix-Nat-Pool";
+      description "The pool name a service profile's nat/config/pool or an Accept's or CoA's Veesix-Nat-Pool selects it by.";
+    }
+    leaf id {
+      type uint32 { range "1..max"; }
+      mandatory true;
+      osvbng:validate "nat-pool";
+      osvbng:help "The pool's number, the IPFIX natInstanceID (rfc8158 4.5), unique";
+      description "The pool's numeric identity on the user planes and in the IPFIX export (rfc8158 4.5 natInstanceID); unique across the pools.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf mode {
+      type identityref { base NAT_MODE; }
+      default "PBA";
+      osvbng:validate "nat-pool";
+      osvbng:help "PBA (port block allocation) or DETERMINISTIC (rfc7422)";
+      description "How blocks are allocated (ADR 0062 point 2). Under DETERMINISTIC the deterministic container's variables apply and a change of mode, like a change of them, invalidates every block allocated under the old shape.";
+    }
+    leaf outside-network-instance {
+      type leafref { path "/osvbng-ni:network-instances/osvbng-ni:network-instance/osvbng-ni:config/osvbng-ni:name"; }
+      mandatory true;
+      osvbng:validate "nat-pool";
+      osvbng:help "The instance the outside prefixes are routed in";
+      description "The network instance the outside prefixes are routed in and the translated flows reach the core through (ADR 0062 point 9).";
+    }
+    leaf block-size {
+      type uint16 { range "1..64512"; }
+      mandatory true;
+      osvbng:validate "nat-pool";
+      osvbng:help "Ports per block; must divide the port range (TR-459.2 Appendix I)";
+      description "The ports in one block. It divides port-range-end minus port-range-start plus one, so every block is whole (TR-459.2 Appendix I's dimensioning). A block serves its ports once per protocol: a UDP port, a TCP port and an ICMP identifier of one number are held separately, so a block of n ports carries n flows of each.";
+    }
+    leaf max-blocks-per-subscriber {
+      type uint8 { range "1..16"; }
+      default 1;
+      osvbng:help "Blocks one subscriber may hold under PBA; the next comes from the same address (TR-459.2 3.3.3)";
+      description "How many blocks one subscriber may hold at once under PBA; the CP allocates the next from the same outside address when the user plane reports the current ones exhausted (TR-459.2 3.3.3; rfc7857 section 4 paired pooling). Not read under DETERMINISTIC, where deterministic/max-ports bounds the overflow blocks (rfc7422 2 step 4).";
+    }
+    leaf max-sessions-per-subscriber {
+      type uint32 { range "1..max"; }
+      mandatory true;
+      osvbng:help "Translation sessions one subscriber may hold (rfc6888 REQ-4); the next is dropped, never an eviction";
+      description "The translation sessions one subscriber may hold at once (rfc6888 REQ-4; CGN-31); a new flow beyond it is dropped and counted, never admitted by evicting another (REQ-11).";
+    }
+    leaf session-rate-limit {
+      type uint32 { range "1..max"; }
+      osvbng:help "New sessions per second one subscriber may create (rfc6888 REQ-4 c); unset, none";
+      description "New translation sessions per second one subscriber may create (rfc6888 REQ-4 c; CGN-32), a token bucket on the user plane; unset, no limit.";
+    }
+    leaf max-sessions {
+      type uint32 { range "1..max"; }
+      mandatory true;
+      osvbng:help "Translation sessions the pool may hold on one user plane; a change clears the pool's sessions (ADR 0062 point 11)";
+      description
+        "The translation sessions this pool may hold on one user plane,
+         divided across its workers (ADR 0062 point 11). Changing it
+         re-creates the per-worker session pools: the pool's
+         translation sessions are cleared and re-created by traffic,
+         every flow resuming with the same outside port (the keyed
+         port choice); the commit is acknowledged as entity-disruptive.
+         A value below the sessions a worker holds is refused by the
+         user plane and the pool stays unconverged naming it.";
+    }
+    leaf port-reuse-timeout {
+      type uint32 { range "0..max"; }
+      units "seconds";
+      default 120;
+      osvbng:help "Seconds a released UDP or ICMP port rests before reuse (rfc6888 REQ-8)";
+      description "How long a released UDP or ICMP port rests before it is handed to a new flow, and every port of a block after a state loss (rfc6888 REQ-8; CGN-35); a TCP port whose session closed through the state machine is reusable at once (REQ-8 a).";
+    }
+    leaf port-range-start {
+      type uint16 { range "1024..65535"; }
+      default 1024;
+      osvbng:validate "nat-pool";
+      osvbng:help "First usable outside port (TR-459.2 Appendix I)";
+      description "The first outside port blocks are carved from; the well-known range below 1024 is never used.";
+    }
+    leaf port-range-end {
+      type uint16 { range "1024..65535"; }
+      default 65535;
+      osvbng:validate "nat-pool";
+      osvbng:help "Last usable outside port, inclusive";
+      description "The last outside port blocks are carved from, inclusive; at or above port-range-start.";
+    }
+    leaf filtering {
+      type identityref { base NAT_FILTERING; }
+      default "ENDPOINT_INDEPENDENT";
+      osvbng:help "ENDPOINT_INDEPENDENT (rfc6888 REQ-7) or ADDRESS_DEPENDENT";
+      description "The filtering behaviour (rfc4787 section 5, rfc7857 section 6; ADR 0062 point 4). Endpoint-independent mapping and paired pooling are the only mapping and pooling behaviours and have no leaf.";
+    }
+    leaf utilisation-alarm-percent {
+      type uint8 { range "1..100"; }
+      osvbng:validate "nat-pool";
+      osvbng:help "Usage percent above which the CP logs an alarm once, and its clearing once (rfc7422 2.2)";
+      description
+        "The allocator's usage above which the CP logs a warning once
+         when it is crossed upward and once when it is crossed back
+         (rfc7422 2.2's utilisation alarm, CGN-71; Brandon 2026-11-23),
+         with utilisation-alarm-raised in state. The usage is the
+         pool's usage-percent: blocks allocated over blocks total under
+         PBA, the dynamic range's blocks under DETERMINISTIC, so it is
+         refused on a deterministic pool whose dynamic-factor is 0
+         (nothing to measure). Unset, no alarm (rule 8a).";
+    }
+    uses pool-binding;
+  }
+
+  grouping inside-prefix-config {
+    description "One inside prefix of a pool.";
+    leaf prefix {
+      type vt:ipv4-prefix;
+      osvbng:validate "nat-pool";
+      osvbng:help "The subscriber addresses translated, in their instance";
+      description
+        "A prefix of inside (subscriber) addresses the pool translates
+         (rfc6598's shared space or any private range), listed once per
+         network instance, so two instances sharing one prefix are two
+         entries (rfc6598 section 4, CGN-74). Two pools may list
+         overlapping prefixes in one instance: a session's pool is its
+         profile's or the Accept's, never found by its address
+         (Brandon, 2026-11-23). Under DETERMINISTIC the inside
+         prefixes, in (network-instance, prefix) order with every
+         address of each, are rfc7422's inside range I, the
+         enumeration the block is computed from.";
+    }
+    leaf network-instance {
+      type vt:name;
+      mandatory true;
+      osvbng:validate "nat-pool";
+      osvbng:help "The instance the inside prefix is routed in";
+      description "The network instance the inside prefix's sessions are routed in (ADR 0062 point 9). A name, not a leafref, because it is a list key (the datastore keys through one leafref only, the access member's shape); the verifier refuses one no network-instance holds.";
+    }
+  }
+
+  grouping outside-prefix-config {
+    description "One outside prefix of a pool.";
+    leaf prefix {
+      type vt:ipv4-prefix;
+      osvbng:validate "nat-pool";
+      osvbng:help "Public addresses blocks are allocated from (rfc6888 REQ-3)";
+      description "A prefix of outside addresses blocks are allocated from, contiguous with the pool's others or not (rfc6888 REQ-3; CGN-30); never shared with another pool, never a gateway or interface address.";
+    }
+    leaf-list excluded {
+      type vt:ipv4-address;
+      osvbng:validate "nat-pool";
+      osvbng:help "Addresses inside the prefix never allocated from";
+      description "Addresses inside the prefix the allocator never uses (an address the operator reserves); each lies inside prefix.";
+    }
+  }
+
+  grouping timeouts-config {
+    description "The idle timeouts (rfc4787 REQ-5, rfc5382 REQ-5, rfc5508 REQ-2, rfc7857 2.1); the minimums are the RFCs' floors, the defaults VPP's.";
+    leaf udp {
+      type uint32 { range "120..max"; }
+      units "seconds";
+      default 300;
+      osvbng:help "UDP idle timeout, at least 120 (rfc4787 REQ-5), default 300";
+      description "Seconds a UDP session may be idle before it expires (rfc4787 REQ-5: not less than two minutes, five recommended; CGN-44).";
+    }
+    leaf tcp-established {
+      type uint32 { range "7440..max"; }
+      units "seconds";
+      default 7440;
+      osvbng:help "Established TCP idle timeout, at least 7440 (rfc5382 REQ-5)";
+      description "Seconds an established TCP session may be idle before it expires (rfc5382 REQ-5: not less than 2 hours 4 minutes; CGN-56).";
+    }
+    leaf tcp-transitory {
+      type uint32 { range "240..max"; }
+      units "seconds";
+      default 240;
+      osvbng:help "Transitory TCP idle timeout, at least 240 (rfc5382 REQ-5)";
+      description "Seconds a TCP session in any state but established may be idle before it expires (rfc5382 REQ-5: not less than 4 minutes; rfc7857 2.1).";
+    }
+    leaf icmp {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      default 60;
+      osvbng:help "ICMP query idle timeout, at least 60 (rfc5508 REQ-2)";
+      description "Seconds an ICMP query session may be idle before it expires (rfc5508 REQ-2: not less than 60; CGN-59).";
+    }
+  }
+
+  grouping deterministic-config {
+    description
+      "The deterministic allocation's variables (rfc7422 section 2),
+       read when mode is DETERMINISTIC; a set leaf under PBA is refused
+       as a contradiction. The CP derives the rest: C, the compression
+       ratio, is the inside addresses over the usable outside
+       addresses rounded up; S, the ports per subscriber, is the port
+       range over C plus D rounded down to whole blocks of block-size
+       (refused when none fits: v0 crash-looped on a zero); R, the
+       reserved ports, is every port outside the port range.";
+    leaf dynamic-factor {
+      type uint32 { range "0..max"; }
+      default 0;
+      osvbng:validate "nat-pool";
+      osvbng:help "D, the dynamic address pool factor added to the compression ratio (rfc7422 2); 0 disables the dynamic range";
+      description
+        "rfc7422's D, the dynamic address pool factor added to the
+         compression ratio C: each subscriber gets 1/(C+D) of the port
+         range and the rest of every address's range is the dynamic
+         range overflow blocks are drawn from (rfc7422 2 step 2). 0
+         disables the dynamic range, which 'eliminates the need for
+         per-subscriber logging at the expense of limiting the number
+         of concurrent connections that power users can initiate'
+         (rfc7422 2 step 2 note).";
+    }
+    leaf max-ports {
+      type uint16 { range "1..64512"; }
+      osvbng:validate "nat-pool";
+      osvbng:help "M, the ports one subscriber may hold in all, range and overflow blocks (rfc7422 2); unset, the range alone";
+      description
+        "rfc7422's M, the maximum ports per subscriber: the
+         deterministic range S plus the overflow blocks drawn from the
+         dynamic range, floor((M - S) / block-size) of them (rfc7422 2
+         step 4). Unset, the range alone. A dynamic-factor above 0 with
+         M unset or at or below S, or of 0 with M above S, is refused
+         as a contradiction, as is M below S.";
+    }
+    leaf algorithm {
+      type enumeration {
+        enum SEQUENTIAL {
+          description "rfc7422 2's algorithm 0: inside address n of the enumeration maps to outside address n div C and ports port-range-start + (n mod C) * S to + (n mod C + 1) * S - 1.";
+        }
+      }
+      default SEQUENTIAL;
+      osvbng:validate "nat-pool";
+      osvbng:help "A, the address assignment algorithm: SEQUENTIAL (rfc7422 2); the others arrive when a customer names them";
+      description "rfc7422's A, the address assignment algorithm; SEQUENTIAL is the one built (ADR 0062 point 2). Within the subscriber's range the user plane picks the port by the keyed choice (ADR 0062 point 7), which is rfc7422 2 step 3's random choice within the range.";
+    }
+  }
+
+  grouping deterministic-state {
+    description "What the CP derived from the variables (rfc7422 section 2), so an operator can compute a block by hand and check the reverse action against it.";
+    leaf compression-ratio {
+      type uint32;
+      description "C: the inside addresses of the enumeration over the usable outside addresses, rounded up.";
+    }
+    leaf ports-per-subscriber {
+      type uint32;
+      description "S: the ports of each subscriber's range, a whole number of blocks.";
+    }
+    leaf dynamic-range-start {
+      type uint16;
+      description "The first port of every address's dynamic range, port-range-start + C * S; absent when dynamic-factor is 0.";
+    }
+    leaf inside-addresses {
+      type uint32;
+      description "The enumeration's length: every address of every inside prefix.";
+    }
+  }
+
+  grouping destination-config {
+    description "One destination the pool does not translate (rfc6888 REQ-6).";
+    leaf prefix {
+      type vt:ipv4-prefix;
+      osvbng:validate "nat-pool";
+      osvbng:help "Destination prefix forwarded untranslated (rfc6888 REQ-6)";
+      description "A destination prefix in the inside instance whose traffic is forwarded untranslated (an operator's own servers, a CDN; rfc6888 REQ-6, CGN-33): the user plane matches it for a flow with no translation session and passes the packet, so no session is made for the flow. Never inside the pool's outside prefixes (that destination is hairpinned). At most 32 per pool.";
+    }
+    leaf port-start {
+      type uint16;
+      osvbng:validate "nat-pool";
+      osvbng:help "First destination port, 0 with port-end 0 for any port and any protocol";
+      description "The first destination port the bypass matches; 0 with port-end 0 matches any port and any protocol. With a range, only a TCP or UDP datagram whose destination port lies in it.";
+    }
+    leaf port-end {
+      type uint16;
+      osvbng:validate "nat-pool";
+      osvbng:help "Last destination port, inclusive";
+      description "The last destination port the bypass matches, inclusive; at or above port-start, both set or both 0.";
+    }
+  }
+
+  grouping user-plane-pool-state {
+    description "One user plane's last report of the pool (rfc7659 3.3), summed over its workers since the pool was programmed there.";
+    leaf sessions {
+      type uint64;
+      description "Translation sessions live on the user plane.";
+    }
+    leaf max-sessions {
+      type uint64;
+      description "The capacity the user plane holds for the pool.";
+    }
+    leaf translations-in2out {
+      type uint64;
+      description "Packets translated inside to outside.";
+    }
+    leaf translations-out2in {
+      type uint64;
+      description "Packets translated outside to inside.";
+    }
+    leaf sessions-created {
+      type uint64;
+      description "Translation sessions created.";
+    }
+    leaf sessions-expired {
+      type uint64;
+      description "Translation sessions ended by their idle timer.";
+    }
+    leaf port-exhaustion-drops {
+      type uint64;
+      description "Inside packets dropped because the subscriber's blocks had no free port (rfc6888 REQ-11).";
+    }
+    leaf session-limit-drops {
+      type uint64;
+      description "Inside packets dropped at max-sessions-per-subscriber.";
+    }
+    leaf rate-limit-drops {
+      type uint64;
+      description "Inside packets dropped at session-rate-limit.";
+    }
+    leaf handoffs {
+      type uint64;
+      description "Packets handed to their owner worker.";
+    }
+    leaf handoff-congestion-drops {
+      type uint64;
+      description "Packets dropped at a full handoff queue.";
+    }
+    leaf no-mapping-drops {
+      type uint64;
+      description "Outside packets to a block or port no flow holds, and inside packets of an address with no mapping in a translated instance.";
+    }
+    leaf icmp-unsupported-drops {
+      type uint64;
+      description "ICMP packets of a type neither query nor error, and errors that failed rfc5508 REQ-3's checksum and inner packet checks (ADR 0062 issue 2).";
+    }
+    leaf icmp-error-no-mapping-drops {
+      type uint64;
+      description "ICMP errors about a packet no mapping holds (rfc5508 REQ-4, REQ-5).";
+    }
+    leaf icmp-errors-translated {
+      type uint64;
+      description "ICMP errors translated by their inner packet, both directions (rfc5508 4).";
+    }
+    leaf hairpinned {
+      type uint64;
+      description "Packets from one subscriber to another's outside endpoint, translated twice (rfc4787 REQ-9).";
+    }
+    leaf fragments {
+      type uint64;
+      description "Fragments translated after the shallow reassembly, both directions (rfc4787 REQ-14).";
+    }
+    leaf bypassed {
+      type uint64;
+      description "Inside packets to one of the pool's no-translate destinations, passed untranslated (rfc6888 REQ-6).";
+    }
+  }
+
+  grouping pool-state {
+    description "The allocator's view of the pool (rfc7659 3.3.6) and whether its port key exists.";
+    leaf addresses {
+      type uint32;
+      description "The usable outside addresses: the outside prefixes less the excluded addresses.";
+    }
+    leaf blocks-total {
+      type uint32;
+      description "Blocks the pool can allocate: the usable addresses times the blocks per address under PBA, the dynamic range's blocks under DETERMINISTIC (the deterministic ranges are configuration, never allocated).";
+    }
+    leaf blocks-allocated {
+      type uint32;
+      description "Blocks allocated to subscribers now (under DETERMINISTIC, the overflow blocks).";
+    }
+    leaf subscribers {
+      type uint32;
+      description "Subscribers holding a mapping.";
+    }
+    leaf usage-percent {
+      type uint8;
+      description "Allocated ports over available ports, in whole percent (rfc7659 3.3.6 natPoolUsage): blocks-allocated over blocks-total.";
+    }
+    leaf utilisation-alarm-raised {
+      type boolean;
+      description "Whether usage-percent is above utilisation-alarm-percent (rfc7422 2.2); false when the leaf is unset.";
+    }
+    leaf port-key-set {
+      type boolean;
+      description "Whether the pool's port choice key exists (ADR 0062 point 7); the key itself is never shown.";
+    }
+  }
+
+  grouping logging-config {
+    description "The IPFIX export's settings shared by every collector (ADR 0062 point 12; design/cgnat.md, the fourth section).";
+    leaf observation-domain-id {
+      type uint32;
+      osvbng:validate "nat-logging";
+      osvbng:help "The IPFIX Observation Domain ID in every message's header (rfc7011 3.1); mandatory once a collector exists";
+      description
+        "The Observation Domain ID every message carries (rfc7011 3.1):
+         how a collector tells this CP apart from other exporters
+         (rfc8158 5.1). The operator's, since the CP has no stable
+         numeric identity of its own; required once a collector is
+         configured. A change is a new observation domain to a
+         collector, so the templates are sent again.";
+    }
+    leaf retention {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      default 86400;
+      osvbng:help "How long an unsent event is kept for a collector that is unreachable, then dropped and counted";
+      description
+        "How long an event waits for a collector that cannot be reached
+         before it is dropped for that collector and counted (rfc7011
+         10.4.1: dropped records MUST be accounted for). Events are
+         journal records kept until every collector has them or this
+         has passed (Brandon, 2026-11-24: a day by default).";
+    }
+  }
+
+  grouping collector-config {
+    description "One IPFIX collector (rfc7011 10; rfc8158 4.1).";
+    leaf name {
+      type vt:name;
+      description "The collector's name.";
+    }
+    leaf address {
+      type vt:ipv4-address;
+      mandatory true;
+      osvbng:validate "nat-logging";
+      osvbng:help "The collector's IPv4 address";
+      description "The collector's address. The CP reaches it through its own network, as it reaches a RADIUS server.";
+    }
+    leaf port {
+      type uint16 { range "1..65535"; }
+      default 4739;
+      osvbng:validate "nat-logging";
+      osvbng:help "The collector's port, 4739 by default (rfc7011 10.1)";
+      description "The collector's port; rfc7011 10.1 registers 4739 and says both ends MUST allow another.";
+    }
+    leaf transport {
+      type enumeration {
+        enum UDP {
+          description "IPFIX over UDP (rfc7011 10.3): the templates ahead of the data and refreshed every template-refresh, no reconnect, a message at most 512 octets.";
+        }
+        enum TCP {
+          description "IPFIX over TCP (rfc7011 10.4): the templates at every connect, a reconnect after a lost connection not more often than reconnect-interval.";
+        }
+      }
+      mandatory true;
+      osvbng:validate "nat-logging";
+      osvbng:help "UDP or TCP (SCTP, rfc7011 10.1's MUST, is deferred: ADR 0062 point 17)";
+      description "The transport (rfc7011 10). SCTP is deferred with its condition, a collector that needs it (ADR 0062 point 17).";
+    }
+    leaf source-address {
+      type vt:ipv4-address;
+      osvbng:validate "nat-logging";
+      osvbng:help "The local address the exporter binds; unset, the default";
+      description "The local address the exporter binds, the observation point the collector sees (Brandon, 2026-11-24: in place of a network instance, which the CP has none of). Unset, the default route's.";
+    }
+    leaf template-refresh {
+      type uint32 { range "1..86400"; }
+      units "seconds";
+      osvbng:validate "nat-logging";
+      osvbng:help "UDP: how often every template is retransmitted (rfc7011 8.4); mandatory under UDP, refused under TCP";
+      description
+        "Over UDP, how often every active template is retransmitted
+         (rfc7011 8.4's configurable interval; two copies go ahead of
+         the first data record of a transport session). Mandatory under
+         UDP; refused under TCP, where a value would be ignored.";
+    }
+    leaf reconnect-interval {
+      type uint32 { range "1..3600"; }
+      units "seconds";
+      osvbng:validate "nat-logging";
+      osvbng:help "TCP: the wait before a reconnect, 60 by default (rfc7011 10.4.4's floor on the default)";
+      description
+        "Over TCP, how long the exporter waits after a lost or refused
+         connection before the next attempt (rfc7011 10.4.4: in the
+         default configuration an exporter MUST NOT try more often than
+         once a minute; configurable, so a lab may go lower). Unset is
+         60. Refused under UDP, where a value would be ignored.";
+    }
+  }
+
+  grouping collector-state {
+    description "One collector's run.";
+    leaf connected {
+      type boolean;
+      description "Over TCP, the connection is up; over UDP, the socket is open.";
+    }
+    leaf last-export {
+      type vt:timestamp;
+      description "When the last message was sent.";
+    }
+    leaf cursor {
+      type string;
+      description "The journal key of the last event sent to this collector; the replay after an outage resumes after it.";
+    }
+    leaf sequence {
+      type uint32;
+      description "The next message's sequence number (rfc7011 3.1: data records counted per transport session modulo 2^32, templates not counted).";
+    }
+    leaf records-sent {
+      type uint64;
+      description "Data records sent.";
+    }
+    leaf messages-sent {
+      type uint64;
+      description "Messages sent carrying data records.";
+    }
+    leaf templates-sent {
+      type uint64;
+      description "Template messages sent (the copies ahead of the data, the refreshes, the reconnects).";
+    }
+    leaf dropped {
+      type uint64;
+      description "Events older than the retention when the collector came back, dropped for it and counted (rfc7011 10.4.1).";
+    }
+    leaf suppressed {
+      type uint64;
+      description "Exhaustion and quota records the CP's rate limit held back (rfc8158 5.2), the same count for every collector.";
+    }
+    leaf send-errors {
+      type uint64;
+      description "Sends that failed; the events stayed for the next attempt.";
+    }
+    leaf reconnects {
+      type uint64;
+      description "Connection attempts after the first, and lost connections.";
+    }
+  }
+
+  grouping static-mapping-config {
+    description "One static mapping (ADR 0062 points 10 and 13): an inside address translated without a session, the standalone user plane's subscriber.";
+    leaf network-instance {
+      type vt:name;
+      osvbng:validate "nat-static-mapping";
+      osvbng:help "The inside address's network instance";
+      description "The network instance the inside address is routed in. A name, not a leafref, because it is a list key (the inside-prefix list's shape); the verifier refuses one no network-instance holds.";
+    }
+    leaf inside-address {
+      type vt:ipv4-address;
+      osvbng:validate "nat-static-mapping";
+      osvbng:help "The inside address translated";
+      description "The inside address, inside one of the pool's inside prefixes in that instance. A live session on the same address refuses the commit; the mapping refuses a session on it.";
+    }
+    leaf pool {
+      type leafref { path "/osvbng-nat:nat/osvbng-nat:pools/osvbng-nat:pool/osvbng-nat:config/osvbng-nat:name"; }
+      mandatory true;
+      osvbng:validate "nat-static-mapping";
+      osvbng:help "The pool the block comes from";
+      description "The pool the mapping's block is allocated from, as a service profile names one for its sessions.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf outside-address {
+      type vt:ipv4-address;
+      osvbng:validate "nat-static-mapping";
+      osvbng:help "Pin the block to this outside address (a usable one of the pool); unset, the allocator's choice";
+      description "A pinned outside address, one of the pool's usable addresses; unset, the allocator chooses as it does for a session. Refused on a deterministic pool, whose range is computed.";
+    }
+    leaf port-start {
+      type uint16;
+      osvbng:validate "nat-static-mapping";
+      osvbng:help "With outside-address, the first port of the pinned block (a block boundary of the pool's range)";
+      description "With outside-address, the first port of the pinned block: a block boundary of the pool's port range. Unset with outside-address, the address's first free block. Refused without outside-address, and when another static mapping pins the same block.";
+    }
+  }
+
+  grouping static-mapping-state {
+    description "The mapping as allocated and where it is placed.";
+    container blocks {
+      description "The block allocated.";
+      list block {
+        key "outside-address port-start";
+        description "One block of outside ports.";
+        leaf outside-address {
+          type leafref { path "../state/outside-address"; }
+          description "The outside address.";
+        }
+        leaf port-start {
+          type leafref { path "../state/port-start"; }
+          description "The first port.";
+        }
+        container state {
+          description "The block.";
+          leaf outside-address {
+            type vt:ipv4-address;
+            description "The outside address.";
+          }
+          leaf port-start {
+            type uint16;
+            description "The first port of the block.";
+          }
+          leaf port-end {
+            type uint16;
+            description "The last port of the block, inclusive.";
+          }
+        }
+      }
+    }
+    leaf-list user-planes {
+      type vt:name;
+      description "The user planes the mapping is placed on: every one holding an interface in the inside instance (reading 1 of design/cgnat.md's fourth section).";
+    }
+  }
+
+  container nat {
+    description "CGNAT as a BNG service (ADR 0062): the pools and their state, the IPFIX export, the static mappings, and the reverse function.";
+    action reverse {
+      description
+        "rfc7422 2's reverse mapping function (CGN-69): the inside
+         address behind an outside address and port, answered from the
+         running configuration and the live mappings, so a disclosure
+         request is answered without a log. The pool is the one whose
+         outside prefix holds the address (outside prefixes are never
+         shared). A deterministic range answers DETERMINISTIC with the
+         computed subscriber, the live session if one holds it; a port
+         of the dynamic range, or any port of a PBA pool, answers
+         DYNAMIC with the live mapping holding it or NONE with the
+         reason (the allocation log is the record of the past, rfc7422
+         2 step 4). A reserved port, an address in no pool or excluded,
+         or a slot beyond the enumeration answers NONE with the
+         reason. Audit-logged as every action is (OS-33).";
+      input {
+        leaf outside-address {
+          type vt:ipv4-address;
+          mandatory true;
+          description "The outside address seen by the content provider.";
+        }
+        leaf port {
+          type uint16;
+          mandatory true;
+          description "The outside port seen by the content provider.";
+        }
+      }
+      output {
+        leaf pool {
+          type string;
+          description "The pool whose outside prefix holds the address; empty when none.";
+        }
+        leaf allocation {
+          type enumeration {
+            enum DETERMINISTIC {
+              description "The port lies in a subscriber's deterministic range: the answer is computed (rfc7422 2 step 2).";
+            }
+            enum DYNAMIC {
+              description "The port lies in a block a live mapping holds: an overflow block (rfc7422 2 step 4) or a PBA block.";
+            }
+            enum NONE {
+              description "No subscriber: reason says why.";
+            }
+          }
+          description "How the answer was found.";
+        }
+        leaf network-instance {
+          type string;
+          description "The subscriber's network instance.";
+        }
+        leaf inside-address {
+          type vt:ipv4-address;
+          description "The subscriber's inside address.";
+        }
+        leaf session-id {
+          type string;
+          description "The live session holding the mapping, when one does.";
+        }
+        leaf circuit {
+          type string;
+          description "The live session's attachment circuit, when one does.";
+        }
+        leaf reason {
+          type string;
+          description "Why the allocation is NONE, or why a DETERMINISTIC answer has no live session.";
+        }
+      }
+    }
+    container pools {
+      description "The CGNAT pools.";
+      list pool {
+        key "name";
+        description "One pool: the outside prefixes in an outside instance, the inside prefixes in theirs, the block shape, the behaviours and timeouts, the capacity.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The pool name.";
+        }
+        container config {
+          description "Configuration of the pool.";
+          uses pool-config;
+        }
+        container state {
+          config false;
+          description "The applied pool settings, the allocator's occupancy and each user plane's last report.";
+          uses pool-config;
+          uses pool-state;
+          container user-planes {
+            description "The pool as each user plane last reported it.";
+            list user-plane {
+              key "name";
+              description "One user plane's report.";
+              leaf name {
+                type leafref { path "../state/name"; }
+                description "The user plane.";
+              }
+              container state {
+                description "The last report.";
+                leaf name {
+                  type vt:name;
+                  description "The logical user plane name.";
+                }
+                uses user-plane-pool-state;
+              }
+            }
+          }
+        }
+        container inside-prefixes {
+          description "The inside prefixes the pool translates, once per instance.";
+          list inside-prefix {
+            key "network-instance prefix";
+            description "One inside prefix in one instance (rfc6598 section 4: the same prefix in two instances is two entries).";
+            leaf network-instance {
+              type leafref { path "../config/network-instance"; }
+              description "The instance.";
+            }
+            leaf prefix {
+              type leafref { path "../config/prefix"; }
+              description "The prefix.";
+            }
+            container config {
+              description "Configuration of the inside prefix.";
+              uses inside-prefix-config;
+            }
+            container state {
+              config false;
+              description "The applied inside prefix.";
+              uses inside-prefix-config;
+            }
+          }
+        }
+        container outside-prefixes {
+          description "The outside prefixes blocks are allocated from.";
+          list outside-prefix {
+            key "prefix";
+            description "One outside prefix with its excluded addresses.";
+            leaf prefix {
+              type leafref { path "../config/prefix"; }
+              description "The prefix.";
+            }
+            container config {
+              description "Configuration of the outside prefix.";
+              uses outside-prefix-config;
+            }
+            container state {
+              config false;
+              description "The applied outside prefix.";
+              uses outside-prefix-config;
+            }
+          }
+        }
+        container timeouts {
+          description "The idle timeouts.";
+          container config {
+            description "Configuration of the timeouts.";
+            uses timeouts-config;
+          }
+          container state {
+            config false;
+            description "The applied timeouts.";
+            uses timeouts-config;
+          }
+        }
+        container deterministic {
+          description "The deterministic allocation's variables (rfc7422 section 2), read under mode DETERMINISTIC; under PBA a set leaf is refused as a contradiction.";
+          container config {
+            description "Configuration of the deterministic variables.";
+            uses deterministic-config;
+          }
+          container state {
+            config false;
+            description "The applied variables and what the CP derived from them.";
+            uses deterministic-config;
+            uses deterministic-state;
+          }
+        }
+        container no-translate-destinations {
+          description "The destinations the pool forwards untranslated (rfc6888 REQ-6): matched by the user plane for a flow with no translation session, in the inside instance.";
+          list destination {
+            key "prefix";
+            description "One destination.";
+            leaf prefix {
+              type leafref { path "../config/prefix"; }
+              description "The destination prefix.";
+            }
+            container config {
+              description "Configuration of the destination.";
+              uses destination-config;
+            }
+            container state {
+              config false;
+              description "The applied destination.";
+              uses destination-config;
+            }
+          }
+        }
+      }
+    }
+    container logging {
+      description "The IPFIX export of the block events (ADR 0062 point 12; rfc8158 over rfc7011): the CP exports from its journal, at least once, with the event's own time.";
+      container config {
+        description "The export's settings.";
+        uses logging-config;
+      }
+      container state {
+        config false;
+        description "The applied settings.";
+        uses logging-config;
+      }
+      container collectors {
+        description "The collectors every event is sent to (rfc8158 4: a device MAY log to several).";
+        list collector {
+          key "name";
+          description "One collector.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The collector's name.";
+          }
+          container config {
+            description "Configuration of the collector.";
+            uses collector-config;
+          }
+          container state {
+            config false;
+            description "The applied settings and the collector's run.";
+            uses collector-config;
+            uses collector-state;
+          }
+        }
+      }
+    }
+    container static-mappings {
+      description "The static mappings (ADR 0062 point 13): inside addresses translated with no session, the standalone CGNAT user plane's subscribers, placed on every user plane of their inside instance.";
+      list static-mapping {
+        key "network-instance inside-address";
+        description "One static mapping.";
+        leaf network-instance {
+          type leafref { path "../config/network-instance"; }
+          description "The instance.";
+        }
+        leaf inside-address {
+          type leafref { path "../config/inside-address"; }
+          description "The inside address.";
+        }
+        container config {
+          description "Configuration of the mapping.";
+          uses static-mapping-config;
+        }
+        container state {
+          config false;
+          description "The applied settings, the block allocated and the user planes it is placed on.";
+          uses static-mapping-config;
+          uses static-mapping-state;
+        }
+      }
+    }
+  }
+
+  grouping service-profile-nat-config {
+    description "The pool a service profile's sessions are translated through.";
+    leaf pool {
+      type leafref { path "/osvbng-nat:nat/osvbng-nat:pools/osvbng-nat:pool/osvbng-nat:config/osvbng-nat:name"; }
+      osvbng:validate "nat-service-profile";
+      osvbng:help "The pool the profile's sessions draw a port block from; unset, the sessions are not translated";
+      description "The CGNAT pool the profile's sessions are allocated a block from at admission (ADR 0062 point 8); an Accept's or a CoA's Veesix-Nat-Pool overrides it for one session (point 10). Unset, the sessions forward untranslated.";
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:service-profiles/osvbng-sm:service-profile" {
+    description "The service profile's CGNAT (ADR 0062 point 8).";
+    container nat {
+      description "The pool the profile's sessions are translated through; absent, they are not.";
+      container config {
+        description "Configuration of the profile's NAT.";
+        uses service-profile-nat-config;
+      }
+      container state {
+        config false;
+        description "The applied NAT settings.";
+        uses service-profile-nat-config;
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscribers/osvbng-sm:subscriber/osvbng-sm:state/osvbng-sm:counters" {
+    description "The session's NAT mapping and its counters (CGN-89, CGN-91; TR-459.2 5.3.3).";
+    container nat {
+      description "The mapping the CP allocated the session and the forwarding member's last report of it, never accounted; absent while the session has no mapping.";
+      leaf pool {
+        type string;
+        description "The pool the blocks come from.";
+      }
+      container blocks {
+        description "The blocks allocated, every one from the same outside address (paired pooling).";
+        list block {
+          key "outside-address port-start";
+          description "One block of outside ports.";
+          leaf outside-address {
+            type leafref { path "../state/outside-address"; }
+            description "The outside address.";
+          }
+          leaf port-start {
+            type leafref { path "../state/port-start"; }
+            description "The first port.";
+          }
+          container state {
+            description "The block.";
+            leaf outside-address {
+              type vt:ipv4-address;
+              description "The outside address.";
+            }
+            leaf port-start {
+              type uint16;
+              description "The first port of the block.";
+            }
+            leaf port-end {
+              type uint16;
+              description "The last port of the block, inclusive.";
+            }
+          }
+        }
+      }
+      leaf active-sessions {
+        type uint32;
+        description "Translation sessions live on the forwarding member.";
+      }
+      leaf ports-in-use {
+        type uint32;
+        description "Outside ports held by a session, counted per protocol, so the count can exceed the ports of the subscriber's blocks.";
+      }
+      leaf translations-in2out {
+        type uint64;
+        description "Packets translated inside to outside.";
+      }
+      leaf translations-out2in {
+        type uint64;
+        description "Packets translated outside to inside.";
+      }
+      leaf port-exhaustion-drops {
+        type uint64;
+        description "Inside packets dropped because the blocks had no free port (rfc6888 REQ-11).";
+      }
+      leaf session-limit-drops {
+        type uint64;
+        description "Inside packets dropped at the pool's max-sessions-per-subscriber.";
+      }
+      leaf portless-drops {
+        type uint64;
+        description "The subscriber's packets of a protocol with no port, dropped and answered with ICMP Protocol Unreachable at a bound (ADR 0062 point 4).";
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:statistics/osvbng-sm:state/osvbng-sm:counters" {
+    description "The core's NAT counters (ADR 0062).";
+    leaf nat-pool-refused {
+      type uint64;
+      description "Admissions refused because a member of the circuit's placement does not advertise the CP-centric NAT mode while the profile names a pool (ADR 0062 point 8, ADR 0032 point 5).";
+    }
+    leaf nat-pool-exhausted {
+      type uint64;
+      description "Block allocations refused because the pool had no free block, at admission (the admission refused, rfc6888 REQ-11's Addresses Exhausted event) or on a subscriber's exhaustion report (the subscriber keeps its blocks).";
+    }
+    leaf nat-session-limit {
+      type uint64;
+      description "Session-limit reports from the user planes: a subscriber at its pool's max-sessions-per-subscriber refused a flow (rfc6888 REQ-4 a; the per-user quota record of rfc8158 4.6.7.3).";
+    }
+  }
+}

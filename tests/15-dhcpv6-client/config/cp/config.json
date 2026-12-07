@@ -1,0 +1,58 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "core0"}}]}}
+  ]},
+  "network-instances": {"network-instance": [
+    {"config": {"name": "default", "type": "DEFAULT_INSTANCE"}, "interfaces": {"interface": [
+      {"config": {"id": "ci-lo0", "user-plane": "up-lab-1", "type": "LOOPBACK", "ipv4-address": ["10.1.1.1/24"], "ipv6-address": ["2001:db8:1::1/64"]}},
+      {"config": {"id": "ci-core0", "user-plane": "up-lab-1", "type": "UPLINK", "port": "core0", "ipv4-address": ["10.100.0.1/24"]}}
+    ]}}
+  ]},
+  "subscriber-management": {
+    "service-profiles": {"service-profile": [{"config": {"name": "basic"}}]},
+    "ipv4-pools": {"ipv4-pool": [{"config": {"name": "homes", "prefix": "10.1.1.0/24", "range-start": "10.1.1.10", "range-end": "10.1.1.99", "dns-server": ["9.9.9.9"]}}]},
+    "ipv6-pools": {"ipv6-pool": [
+      {"config": {"name": "homes6", "prefix": "2001:db8:2::/64"}},
+      {"config": {"name": "tiny6", "prefix": "2001:db8:3::/126"}}
+    ]},
+    "pd-pools": {"pd-pool": [{"config": {"name": "homes-pd", "prefix": "2001:db8:100::/40", "delegated-length": 56}}]},
+    "aaa": {
+      "policies": {"policy": [{"config": {"name": "mac", "authentication-provider": "ACCEPT_ALL", "username-format": "$mac-address$"}}]}
+    },
+    "subscriber-profiles": {"subscriber-profile": [
+      {"config": {"name": "homes", "aaa-policy": "mac", "service-profile": "basic", "ipv4-pool": ["homes"], "ipv6-pool": ["homes6"], "pd-pool": ["homes-pd"]}},
+      {"config": {"name": "pd-only", "aaa-policy": "mac", "service-profile": "basic", "pd-pool": ["homes-pd"]}},
+      {"config": {"name": "tiny", "aaa-policy": "mac", "service-profile": "basic", "ipv6-pool": ["tiny6"]}}
+    ]},
+    "ipoe": {"profiles": {"profile": [
+      {"config": {"name": "dual", "mode": "SERVER"},
+       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 300}},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 300, "valid-lifetime": 600, "ra-interval": 10, "dns-server": ["2001:db8::53"], "dns-search": ["lab.example"]}}},
+      {"config": {"name": "v6-only", "mode": "SERVER"},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 300, "valid-lifetime": 600, "ra-interval": 10, "dns-server": ["2001:db8::53"]}}}
+    ]}}
+  },
+  "access": {
+    "circuits": {"circuit": [
+      {"config": {"id": "ac-1", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "homes", "ipoe-profile": "dual"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 100, "tpid": "DOT1Q"}}, {"config": {"position": 2, "vid": 7}}]}}},
+      {"config": {"id": "ac-pd", "punt-protocol": ["DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "pd-only", "ipoe-profile": "v6-only"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 101, "tpid": "DOT1Q"}}]}}},
+      {"config": {"id": "ac-v6", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "homes", "ipoe-profile": "v6-only"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 102, "tpid": "DOT1Q"}}]}}},
+      {"config": {"id": "ac-tiny", "punt-protocol": ["DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "tiny", "ipoe-profile": "v6-only"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 103, "tpid": "DOT1Q"}}]}}},
+      {"config": {"id": "ac-any", "punt-protocol": ["DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "homes", "ipoe-profile": "v6-only"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 200, "tpid": "DOT1Q"}}, {"config": {"position": 2, "any": true}}]}}}
+    ]},
+    "resilience-groups": {"resilience-group": [
+      {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "gateway-ipv6-address": ["2001:db8:1::1"], "active-member": "up-lab-1"},
+       "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}]}}
+    ]}
+  }
+}

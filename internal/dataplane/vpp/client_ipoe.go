@@ -1,0 +1,253 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package vpp
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_ipoe"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/ethernet_types"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface_types"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/ip_types"
+)
+
+// ipoeDetail is one session as bng_ipoe holds it (ADR 0036), the add's
+// input and the dump's shape. Interface indices stay inside the driver.
+type ipoeDetail struct {
+	ClientMAC, LocalMAC string
+	EncapSwIfIndex      uint32
+	Outer, Inner, TPID  uint16
+	IPv4                string
+	// The IPv6 members (ADR 0042 point 1), "" for none: the IA_NA
+	// address, the delegated prefix with its length, the client's
+	// link-local (carried for the dump, never a lookup key).
+	IPv6            string
+	DelegatedPrefix string
+	LinkLocal       string
+	TableID         uint32
+	// The TCP MSS clamp per family as programmed (ADR 0043), 0 for none.
+	MSS4, MSS6 uint16
+	// The framed routes as framedRoutesText renders them (ADR 0038
+	// point 4), "" for none.
+	FramedRoutes string
+	// The policer per direction as programmed (ADR 0060), the zero
+	// value for none.
+	UpPolicer, DownPolicer policerArgs
+	// The downstream scheduler as programmed (ADR 0060 point 4), the
+	// zero value for none.
+	DownScheduler schedulerArgs
+}
+
+// ipoeKey is how the plugin names a session: the circuit it was learnt
+// on and the client's addresses, IPv4 and IPv6 ("" when absent; a
+// PD-only session is named by its prefix).
+type ipoeKey struct {
+	SwIfIndex       uint32
+	IPv4            string
+	IPv6            string
+	DelegatedPrefix string
+}
+
+// ipoeCounters is one session's cumulative counters as the plugin
+// holds them (rx what the subscriber sent through the filter, tx what
+// was encapsulated toward it, IP bytes both ways), by its key.
+type ipoeCounters struct {
+	ipoeKey
+	RxPackets, RxBytes, TxPackets, TxBytes     uint64
+	Rx6Packets, Rx6Bytes, Tx6Packets, Tx6Bytes uint64
+	// The policers' per-color counters (ADR 0060; QOS-43), zero for
+	// an unpoliced direction, and the scheduler's per class, zero for
+	// an unshaped session.
+	Up, Down policerCounters
+	Sched    schedulerCounters
+}
+
+// ip6Fields turns the detail's IPv6 members into the plugin's fields;
+// an empty member is the plugin's "none" (:: and length 0).
+func ip6Fields(s *ipoeDetail) (addr, ll ip_types.IP6Address, pd ip_types.IP6Prefix, err error) {
+	if s.IPv6 != "" {
+		if addr, err = ip_types.ParseIP6Address(s.IPv6); err != nil {
+			return addr, ll, pd, fmt.Errorf("ipoe session: ipv6 address %q: %w", s.IPv6, err)
+		}
+	}
+	if s.LinkLocal != "" {
+		if ll, err = ip_types.ParseIP6Address(s.LinkLocal); err != nil {
+			return addr, ll, pd, fmt.Errorf("ipoe session: link-local %q: %w", s.LinkLocal, err)
+		}
+	}
+	if s.DelegatedPrefix != "" {
+		if pd, err = ip_types.ParseIP6Prefix(s.DelegatedPrefix); err != nil {
+			return addr, ll, pd, fmt.Errorf("ipoe session: delegated prefix %q: %w", s.DelegatedPrefix, err)
+		}
+	}
+	return addr, ll, pd, nil
+}
+
+// ip6Text is the dump's side of ip6Fields.
+func ip6Text(addr ip_types.IP6Address, pd ip_types.IP6Prefix) (string, string) {
+	var ipv6, prefix string
+	if addr != (ip_types.IP6Address{}) {
+		ipv6 = addr.String()
+	}
+	if pd.Len != 0 {
+		prefix = pd.String()
+	}
+	return ipv6, prefix
+}
+
+func (c *govppClient) IpoeSessionAdd(ctx context.Context, s *ipoeDetail) error {
+	client, err := ethernet_types.ParseMacAddress(s.ClientMAC)
+	if err != nil {
+		return fmt.Errorf("ipoe session: client mac %q: %w", s.ClientMAC, err)
+	}
+	local, err := ethernet_types.ParseMacAddress(s.LocalMAC)
+	if err != nil {
+		return fmt.Errorf("ipoe session: local mac %q: %w", s.LocalMAC, err)
+	}
+	var ip ip_types.IP4Address
+	if s.IPv4 != "" {
+		if ip, err = ip_types.ParseIP4Address(s.IPv4); err != nil {
+			return fmt.Errorf("ipoe session: address %q: %w", s.IPv4, err)
+		}
+	}
+	addr, ll, pd, err := ip6Fields(s)
+	if err != nil {
+		return err
+	}
+	framed, err := framedRoutesArg(s.FramedRoutes)
+	if err != nil {
+		return fmt.Errorf("ipoe session: %w", err)
+	}
+	if _, err := c.ipoe.BngIpoeSessionAdd(ctx, &bng_ipoe.BngIpoeSessionAdd{
+		ClientMac: client, LocalMac: local,
+		EncapSwIfIndex: interface_types.InterfaceIndex(s.EncapSwIfIndex),
+		OuterVlan:      s.Outer, InnerVlan: s.Inner, OuterTpid: s.TPID,
+		ClientIP4: ip, ClientIP6: addr, DelegatedPrefix: pd, ClientLl: ll,
+		VrfID: s.TableID, Mss4: s.MSS4, Mss6: s.MSS6, FramedRoutes: framed,
+		UpPolicer: policerAPI(s.UpPolicer), DownPolicer: policerAPI(s.DownPolicer),
+		DownScheduler: schedulerAPI(s.DownScheduler),
+	}); err != nil {
+		return fmt.Errorf("bng_ipoe_session_add: %w", err)
+	}
+	return nil
+}
+
+// IpoeSessionDel deletes by the plugin's identity: the IPv4 address
+// when the session has one, else the IPv6 address or the delegated
+// prefix, as the add gave them.
+func (c *govppClient) IpoeSessionDel(ctx context.Context, k ipoeKey) error {
+	d := &ipoeDetail{EncapSwIfIndex: k.SwIfIndex, IPv4: k.IPv4, IPv6: k.IPv6, DelegatedPrefix: k.DelegatedPrefix}
+	var ip ip_types.IP4Address
+	var err error
+	if k.IPv4 != "" {
+		if ip, err = ip_types.ParseIP4Address(k.IPv4); err != nil {
+			return fmt.Errorf("ipoe session: address %q: %w", k.IPv4, err)
+		}
+	}
+	addr, _, pd, err := ip6Fields(d)
+	if err != nil {
+		return err
+	}
+	if _, err := c.ipoe.BngIpoeSessionDel(ctx, &bng_ipoe.BngIpoeSessionDel{
+		EncapSwIfIndex: interface_types.InterfaceIndex(k.SwIfIndex), ClientIP4: ip,
+		ClientIP6: addr, DelegatedPrefix: pd,
+	}); err != nil {
+		return fmt.Errorf("bng_ipoe_session_del: %w", err)
+	}
+	return nil
+}
+
+func (c *govppClient) IpoeInterfaceEnableDisable(ctx context.Context, swIfIndex uint32, enable bool) error {
+	if _, err := c.ipoe.BngIpoeInterfaceEnableDisable(ctx, &bng_ipoe.BngIpoeInterfaceEnableDisable{
+		SwIfIndex: interface_types.InterfaceIndex(swIfIndex), Enable: enable,
+	}); err != nil {
+		return fmt.Errorf("bng_ipoe_interface_enable_disable: %w", err)
+	}
+	return nil
+}
+
+// IpoeInterfaceDump is every interface the anti-spoof node runs on.
+func (c *govppClient) IpoeInterfaceDump(ctx context.Context) ([]uint32, error) {
+	stream, err := c.ipoe.BngIpoeInterfaceDump(ctx, &bng_ipoe.BngIpoeInterfaceDump{})
+	if err != nil {
+		return nil, fmt.Errorf("bng_ipoe_interface_dump: %w", err)
+	}
+	var out []uint32
+	for {
+		d, err := stream.Recv()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("bng_ipoe_interface_dump: %w", err)
+		}
+		out = append(out, uint32(d.SwIfIndex))
+	}
+}
+
+func (c *govppClient) IpoeSessionDump(ctx context.Context) ([]ipoeDetail, error) {
+	stream, err := c.ipoe.BngIpoeSessionDump(ctx, &bng_ipoe.BngIpoeSessionDump{})
+	if err != nil {
+		return nil, fmt.Errorf("bng_ipoe_session_dump: %w", err)
+	}
+	var out []ipoeDetail
+	for {
+		d, err := stream.Recv()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("bng_ipoe_session_dump: %w", err)
+		}
+		ipv6, prefix := ip6Text(d.ClientIP6, d.DelegatedPrefix)
+		det := ipoeDetail{
+			ClientMAC: d.ClientMac.String(), LocalMAC: d.LocalMac.String(),
+			EncapSwIfIndex: uint32(d.EncapSwIfIndex), Outer: d.OuterVlan, Inner: d.InnerVlan, TPID: d.OuterTpid,
+			IPv6: ipv6, DelegatedPrefix: prefix, TableID: d.VrfID, MSS4: d.Mss4, MSS6: d.Mss6,
+			FramedRoutes: framedRoutesOf(d.FramedRoutes),
+			UpPolicer:    policerOf(d.UpPolicer), DownPolicer: policerOf(d.DownPolicer),
+			DownScheduler: schedulerOf(d.DownScheduler),
+		}
+		if d.ClientIP4 != (ip_types.IP4Address{}) {
+			det.IPv4 = d.ClientIP4.String()
+		}
+		if d.ClientLl != (ip_types.IP6Address{}) {
+			det.LinkLocal = d.ClientLl.String()
+		}
+		out = append(out, det)
+	}
+}
+
+// IpoeSessionCounters reads every session's counters from the same
+// dump as IpoeSessionDump; the plugin's per-thread counters are summed
+// by the plugin before they reach the API.
+func (c *govppClient) IpoeSessionCounters(ctx context.Context) ([]ipoeCounters, error) {
+	stream, err := c.ipoe.BngIpoeSessionDump(ctx, &bng_ipoe.BngIpoeSessionDump{})
+	if err != nil {
+		return nil, fmt.Errorf("bng_ipoe_session_dump: %w", err)
+	}
+	var out []ipoeCounters
+	for {
+		d, err := stream.Recv()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("bng_ipoe_session_dump: %w", err)
+		}
+		ipv6, prefix := ip6Text(d.ClientIP6, d.DelegatedPrefix)
+		k := ipoeKey{SwIfIndex: uint32(d.EncapSwIfIndex), IPv6: ipv6, DelegatedPrefix: prefix}
+		if d.ClientIP4 != (ip_types.IP4Address{}) {
+			k.IPv4 = d.ClientIP4.String()
+		}
+		out = append(out, ipoeCounters{ipoeKey: k,
+			RxPackets: d.RxPackets, RxBytes: d.RxBytes, TxPackets: d.TxPackets, TxBytes: d.TxBytes,
+			Rx6Packets: d.Rx6Packets, Rx6Bytes: d.Rx6Bytes, Tx6Packets: d.Tx6Packets, Tx6Bytes: d.Tx6Bytes,
+			Up: policerCountersOf(d.UpCounters), Down: policerCountersOf(d.DownCounters),
+			Sched: schedulerCountersOf(d.DownSchedCounters)})
+	}
+}

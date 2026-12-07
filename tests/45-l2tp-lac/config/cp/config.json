@@ -1,0 +1,385 @@
+{
+ "user-planes": {
+  "user-plane": [
+   {
+    "config": {
+     "name": "up-lab-1"
+    },
+    "ports": {
+     "port": [
+      {
+       "config": {
+        "name": "access0"
+       }
+      },
+      {
+       "config": {
+        "name": "core0"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "network-instances": {
+  "network-instance": [
+   {
+    "config": {
+     "name": "default",
+     "type": "DEFAULT_INSTANCE"
+    },
+    "interfaces": {
+     "interface": [
+      {
+       "config": {
+        "id": "ci-lo0",
+        "user-plane": "up-lab-1",
+        "type": "LOOPBACK",
+        "ipv4-address": [
+         "10.1.1.1/24"
+        ]
+       }
+      },
+      {
+       "config": {
+        "id": "ci-core0",
+        "user-plane": "up-lab-1",
+        "type": "UPLINK",
+        "port": "core0",
+        "ipv4-address": [
+         "10.100.0.1/24"
+        ]
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "subscriber-management": {
+  "service-profiles": {
+   "service-profile": [
+    {
+     "config": {
+      "name": "basic"
+     }
+    }
+   ]
+  },
+  "ipv4-pools": {
+   "ipv4-pool": [
+    {
+     "config": {
+      "name": "homes",
+      "prefix": "10.1.1.0/24",
+      "range-start": "10.1.1.10",
+      "range-end": "10.1.1.99"
+     }
+    }
+   ]
+  },
+  "aaa": {
+   "policies": {
+    "policy": [
+     {
+      "config": {
+       "name": "local",
+       "authentication-provider": "LOCAL",
+       "username-format": "$peer-id$"
+      }
+     }
+    ]
+   },
+   "users": {
+    "user": [
+     {
+      "config": {
+       "username": "user1",
+       "enabled": true,
+       "password": "test"
+      }
+     },
+     {
+      "config": {
+       "username": "user2",
+       "enabled": true,
+       "password": "test"
+      }
+     }
+    ]
+   }
+  },
+  "subscriber-profiles": {
+   "subscriber-profile": [
+    {
+     "config": {
+      "name": "homes",
+      "aaa-policy": "local",
+      "service-profile": "basic",
+      "ipv4-pool": ["homes"]
+     }
+    }
+   ]
+  },
+  "pppoe": {
+   "profiles": {
+    "profile": [
+     {
+      "config": {
+       "name": "ppp-std",
+       "ac-name": "osvbng-lab",
+       "echo-interval": 5,
+       "echo-misses": 3
+      }
+     }
+    ]
+   }
+  },
+  "l2tp": {
+   "tunnel-profiles": {
+    "tunnel-profile": [
+     {
+      "config": {
+       "name": "lac",
+       "host-name": "osvbng-lac",
+       "max-retransmissions-not-established": 2,
+       "dead-time": 30,
+       "calling-number-format": "$mac-address$",
+       "called-number-format": "$svlan$.$cvlan$",
+       "sub-address-format": "$remote-id$",
+       "tx-connect-speed": 100000000,
+       "rx-connect-speed": 20000000
+      }
+     }
+    ]
+   },
+   "tunnel-sets": {
+    "tunnel-set": [
+     {
+      "config": {
+       "name": "lns-plain"
+      },
+      "tunnels": {
+       "tunnel": [
+        {
+         "config": {
+          "name": "lns-1",
+          "server-endpoint": "10.100.0.10"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "config": {
+       "name": "lns-auth"
+      },
+      "tunnels": {
+       "tunnel": [
+        {
+         "config": {
+          "name": "lns-2",
+          "server-endpoint": "10.100.0.11",
+          "secret": "lab-secret"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "config": {
+       "name": "lns-dead"
+      },
+      "tunnels": {
+       "tunnel": [
+        {
+         "config": {
+          "name": "silent",
+          "server-endpoint": "10.100.0.99",
+          "preference": 1
+         }
+        },
+        {
+         "config": {
+          "name": "lns-3",
+          "server-endpoint": "10.100.0.12",
+          "preference": 2
+         }
+        }
+       ]
+      }
+     }
+    ]
+   }
+  }
+ },
+ "access": {
+  "circuits": {
+   "circuit": [
+    {
+     "config": {
+      "id": "ac-lac",
+      "punt-protocol": [
+       "PPPOE_DISCOVERY",
+       "PPPOE_SESSION"
+      ],
+      "unnumbered-interface": "ci-lo0",
+      "subscriber-profile": "homes",
+      "pppoe-profile": "ppp-std"
+     },
+     "lac": {
+      "config": {
+       "tunnel-profile": "lac",
+       "network-instance": "default",
+       "tunnel-set": "lns-plain"
+      }
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 100,
+          "tpid": "DOT1Q"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "vid": 7
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "config": {
+      "id": "ac-auth",
+      "punt-protocol": [
+       "PPPOE_DISCOVERY",
+       "PPPOE_SESSION"
+      ],
+      "unnumbered-interface": "ci-lo0",
+      "subscriber-profile": "homes",
+      "pppoe-profile": "ppp-std"
+     },
+     "lac": {
+      "config": {
+       "tunnel-profile": "lac",
+       "network-instance": "default",
+       "tunnel-set": "lns-auth"
+      }
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 100,
+          "tpid": "DOT1Q"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "vid": 8
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "config": {
+      "id": "ac-dead",
+      "punt-protocol": [
+       "PPPOE_DISCOVERY",
+       "PPPOE_SESSION"
+      ],
+      "unnumbered-interface": "ci-lo0",
+      "subscriber-profile": "homes",
+      "pppoe-profile": "ppp-std"
+     },
+     "lac": {
+      "config": {
+       "tunnel-profile": "lac",
+       "network-instance": "default",
+       "tunnel-set": "lns-dead"
+      }
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 100,
+          "tpid": "DOT1Q"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "vid": 9
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "resilience-groups": {
+   "resilience-group": [
+    {
+     "config": {
+      "name": "srg-1",
+      "virtual-mac": "02:00:5e:00:01:01",
+      "gateway-ipv4-address": [
+       "10.1.1.1"
+      ],
+      "active-member": "up-lab-1"
+     },
+     "local-addresses": {
+      "local-address": [
+       {
+        "config": {
+         "network-instance": "default",
+         "address": "192.0.2.1"
+        }
+       }
+      ]
+     },
+     "members": {
+      "member": [
+       {
+        "config": {
+         "user-plane": "up-lab-1",
+         "logical-port": [
+          "access0"
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

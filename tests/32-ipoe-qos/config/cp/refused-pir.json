@@ -1,0 +1,1 @@
+{"qos": {"policers": {"policer": [{"config": {"name": "inverted", "cir": 8000000, "pir": 4000000, "bc": 16000, "be": 16000}}]}}}

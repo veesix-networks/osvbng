@@ -1,0 +1,161 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package vpp
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"go.fd.io/govpp/api"
+
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_punt"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/memclnt"
+)
+
+// standIn starts a process to play the attached VPP and reaps it as
+// launchVPP's waiter does, so its pid goes once it exits.
+func standIn(t *testing.T, script string) int {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", "-c", script)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	// Long enough for a trap to be set before the test signals.
+	time.Sleep(200 * time.Millisecond)
+	return cmd.Process.Pid
+}
+
+// ADR 0049 points 4 and 5: a driver that does not launch VPP refuses
+// the restart and advertises it cannot; one with nothing attached
+// refuses too; a failed control ping leaves the pid unknown.
+func TestRestartDataplaneRefusals(t *testing.T) {
+	off := New(slog.Default(), Config{}, nil)
+	mustFail(t, off.RestartDataplane(context.Background()), "does not launch")
+	if off.Capabilities().GetDataplaneRestart() {
+		t.Fatal("a driver that does not launch vpp advertised the restart")
+	}
+	on := New(slog.Default(), Config{LaunchVPP: true}, nil)
+	if !on.Capabilities().GetDataplaneRestart() {
+		t.Fatal("a launching driver did not advertise the restart")
+	}
+	mustFail(t, on.RestartDataplane(context.Background()), "no vpp attached")
+	on.learnPID(context.Background(), &fakeConn{invokeErr: errors.New("ping lost")})
+	mustFail(t, on.RestartDataplane(context.Background()), "no vpp attached")
+}
+
+// DPR-5: Run learns the attached VPP's pid from its control ping; the
+// restart sends it SIGTERM, waits for it to go and ends the attachment
+// at once, so Run returns for the caller's next Run to launch.
+func TestRestartDataplaneStopsTheAttachedVPP(t *testing.T) {
+	pid := standIn(t, "exec sleep 60")
+	f := newFakePlugin(t, 1, 8, 8, 512)
+	conn := &disconnectable{fakeConn: &fakeConn{reply: func(_, reply api.Message) {
+		switch r := reply.(type) {
+		case *bng_punt.BngPuntCapabilitiesGetReply:
+			r.ShmVersion, r.Ready = shmVersion, true
+		case *memclnt.ControlPingReply:
+			r.VpePID = uint32(pid)
+		}
+	}}}
+	scriptedVPP(t, conn, nil)
+	// A listener on the run directory's api socket is the live VPP
+	// ensureVPP attaches to instead of launching.
+	runDir := t.TempDir()
+	ln, err := net.Listen("unix", filepath.Join(runDir, "api.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cfg := f.config()
+	cfg.LaunchVPP = true
+	cfg.Launch = defaultLaunchConfig()
+	cfg.Launch.RunDir = runDir
+	cfg.APISocket = filepath.Join(runDir, "api.sock")
+	d := New(slog.Default(), cfg, map[uint32]string{1: "access0"})
+	done := make(chan error, 1)
+	go func() { done <- d.Run(context.Background()) }()
+	waitFor(t, "attach", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.att != nil && d.endAttach != nil
+	})
+	d.mu.Lock()
+	learned := d.vppPID
+	d.mu.Unlock()
+	if learned != pid {
+		t.Fatalf("learned pid %d, the stand-in is %d", learned, pid)
+	}
+	if err := d.RestartDataplane(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !waitExit(context.Background(), pid, 0) {
+		t.Fatal("the stand-in is still running")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errStoppedForRestart) {
+			t.Fatalf("Run = %v, want the restart", err)
+		}
+	case <-time.After(livenessInterval):
+		t.Fatal("the attachment outlived the restart")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.vppPID != 0 || d.endAttach != nil {
+		t.Fatal("the ended attachment's pid and end were kept")
+	}
+}
+
+// A VPP that ignores SIGTERM past the bound is killed; the attachment
+// still ends.
+func TestRestartDataplaneKillsAVPPThatIgnoresSigterm(t *testing.T) {
+	prev := stopTimeout
+	stopTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { stopTimeout = prev })
+	pid := standIn(t, `trap "" TERM; while :; do sleep 1; done`)
+	d := New(slog.Default(), Config{LaunchVPP: true}, nil)
+	ended := false
+	d.vppPID, d.endAttach = pid, func() { ended = true }
+	if err := d.RestartDataplane(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !ended || !waitExit(context.Background(), pid, 0) {
+		t.Fatalf("ended %v, the stand-in still running", ended)
+	}
+}
+
+// A pid that outlives SIGKILL (a dead VPP nobody reaps, a zombie) is
+// an error and the attachment is kept; so is a pid the agent may not
+// signal.
+func TestRestartDataplaneFailures(t *testing.T) {
+	prev := stopTimeout
+	stopTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { stopTimeout = prev })
+	cmd := exec.Command("/bin/sh", "-c", "exec sleep 60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	d := New(slog.Default(), Config{LaunchVPP: true}, nil)
+	ended := false
+	d.vppPID, d.endAttach = cmd.Process.Pid, func() { ended = true }
+	mustFail(t, d.RestartDataplane(context.Background()), "still running after sigkill")
+	if ended {
+		t.Fatal("the attachment ended with its vpp still there")
+	}
+	if os.Geteuid() != 0 { // as root the signal to pid 1 would be delivered
+		d.vppPID = 1
+		mustFail(t, d.RestartDataplane(context.Background()), "sigterm 1")
+	}
+}

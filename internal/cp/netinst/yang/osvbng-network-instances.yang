@@ -1,0 +1,197 @@
+module osvbng-network-instances {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:network-instances";
+  prefix osvbng-ni;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The network-instances root, shaped after openconfig-network-
+     instance (ADR 0030): the default instance and the L3 VRFs, each
+     placed on every UP of the shard, and the network-side interfaces
+     that belong to an instance, each on the UP that owns its port, or
+     on every UP for a loopback with no UP (the gateway address of a
+     resilience group needs the same loopback on every member, TR-459
+     4.4.6). OpenConfig's interfaces belong to one device; here the
+     interface carries the UP it lives on and whether it is a loopback
+     or an uplink on a port, which is the v6n augment ADR 0030 names.";
+  osvbng:version "0.3.0";
+  revision 2026-11-15 {
+    description "vbng #399: the mpls-enabled leaf of an interface.";
+    reference "ADR 0057 point 5";
+  }
+  revision 2026-11-06 {
+    description "vbng #341: an UPLINK's mtu checked against its port's.";
+    reference "ADR 0052 point 4";
+  }
+  revision 2026-10-17 {
+    description "ADR 0030 shape: network-instance list with interfaces, identities, config and state containers.";
+    reference "ADR 0030";
+  }
+  revision 2026-10-16 {
+    description "Initial revision.";
+    reference "ADR 0019";
+  }
+
+  identity NETWORK_INSTANCE_TYPE {
+    description "The base of network instance types.";
+  }
+  identity DEFAULT_INSTANCE {
+    base NETWORK_INSTANCE_TYPE;
+    description "The global routing table; at most one.";
+  }
+  identity L3VRF {
+    base NETWORK_INSTANCE_TYPE;
+    description "A VRF: its own IPv4 and IPv6 tables on every UP.";
+  }
+  identity INTERFACE_TYPE {
+    description "The base of network-side interface kinds.";
+  }
+  identity LOOPBACK {
+    base INTERFACE_TYPE;
+    description "A loopback that lends addressing to circuits (unnumbered).";
+  }
+  identity UPLINK {
+    base INTERFACE_TYPE;
+    description "An uplink on a port, optionally single-tagged.";
+  }
+
+  grouping network-instance-config {
+    description "One network instance.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Instance name; a VRF's id on every UP";
+      description "The instance name, the VRF id the UPs number their own tables under.";
+    }
+    leaf type {
+      type identityref { base NETWORK_INSTANCE_TYPE; }
+      mandatory true;
+      osvbng:validate "network-instance-type";
+      osvbng:help "DEFAULT_INSTANCE (one) or L3VRF";
+      description "The instance kind; one DEFAULT_INSTANCE at most.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+  }
+
+  grouping interface-config {
+    description "One network-side interface of an instance.";
+    leaf id {
+      type vt:name;
+      osvbng:help "Interface id, the CP-facing identity";
+      description "The interface id circuits refer to for unnumbered addressing.";
+    }
+    leaf user-plane {
+      type vt:name;
+      osvbng:validate "interface-user-plane";
+      osvbng:help "Logical UP this interface lives on; omitted on a loopback, it exists on every UP";
+      description
+        "The UP that holds this interface. Required for an UPLINK, which
+         names a port of one UP; a LOOPBACK without it is placed on
+         every UP of the shard (ADR 0029), the shape a resilience
+         group's gateway address needs on every member.";
+    }
+    leaf type {
+      type identityref { base INTERFACE_TYPE; }
+      mandatory true;
+      osvbng:help "LOOPBACK or UPLINK";
+      description "The interface kind.";
+    }
+    leaf port {
+      type vt:name;
+      osvbng:help "Port role name of an UPLINK";
+      description "The logical port an UPLINK rides; must be a port of the user-plane.";
+    }
+    leaf vlan {
+      type vt:vlan-id;
+      osvbng:help "Single tag of an UPLINK; untagged when unset";
+      description "The 802.1Q tag of an UPLINK sub-interface.";
+    }
+    leaf-list ipv4-address {
+      type vt:ipv4-prefix;
+      description "IPv4 addresses with prefix length.";
+    }
+    leaf-list ipv6-address {
+      type vt:ipv6-prefix;
+      description "IPv6 addresses with prefix length.";
+    }
+    leaf mtu {
+      type uint16 { range "68..9216"; }
+      description
+        "The L3 MTU. Unset, an UPLINK takes its port's mtu and a
+         LOOPBACK the UP's default. A tagged UPLINK's may not exceed its
+         port's; an untagged UPLINK is its port's own interface, so its
+         mtu, when set, is the port's.";
+      reference "ADR 0052 point 4";
+    }
+    leaf enabled {
+      type boolean;
+      default true;
+      description "Admin state; an interface is up unless an operator says otherwise, so the default is the operational need.";
+    }
+    leaf mpls-enabled {
+      type boolean;
+      default false;
+      osvbng:help "Carry MPLS on this interface; required on every LDP interface, legal on an UPLINK or a LOOPBACK";
+      description
+        "Enable MPLS on the interface. The driver enables MPLS on the
+         dataplane interface with one call and, at the first such
+         interface of a dataplane life, sizes the kernel's label table
+         in its namespace and creates the dataplane's MPLS table; a UP
+         that does not advertise the mpls capability
+         refuses the interface by name. Legal on an UPLINK or a LOOPBACK;
+         an LDP interface must carry it, an interface may carry it
+         without LDP.";
+      reference "ADR 0057 point 5";
+    }
+  }
+
+  grouping network-instances-top {
+    description "The network-instances root.";
+    container network-instances {
+      description "The default instance and the VRFs.";
+      list network-instance {
+        key "name";
+        description "A network instance and its interfaces.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The instance name.";
+        }
+        container config {
+          description "Configuration of the instance.";
+          uses network-instance-config;
+        }
+        container state {
+          config false;
+          description "The applied instance settings.";
+          uses network-instance-config;
+        }
+        container interfaces {
+          description "The network-side interfaces of this instance.";
+          list interface {
+            key "id";
+            description "A loopback or an uplink in this instance.";
+            leaf id {
+              type leafref { path "../config/id"; }
+              description "The interface id.";
+            }
+            container config {
+              description "Configuration of the interface.";
+              uses interface-config;
+            }
+            container state {
+              config false;
+              description "The applied interface settings.";
+              uses interface-config;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  uses network-instances-top;
+}

@@ -1,0 +1,121 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The DPDK ports' delivery (ADR 0052 point 2, DPP-7, DPP-9): the SR-IOV
+# network device plugin (Apache-2.0, k8snetworkplumbingwg, pinned by
+# tag) advertises one resource per role, and the kubelet hands the UP
+# pod that requests one the device's /dev/vfio group and its address in
+# PCIDEVICE_<RESOURCE>, which the driver's dpdk-ports reads. It never
+# binds a driver or creates a VF: dpdk-ports.sh does both at boot.
+#
+# The ConfigMap is the node's, one resource per role, the same per
+# hardware profile; edit it beside /etc/osvbng/dpdk-ports.conf. Every
+# selector names its functions (a PF's VFs by pfNames with a range, a
+# whole function by pciAddresses) and requires vfio-pci, so nothing on
+# a kernel driver, the management NIC first, is ever advertised. The
+# one exception is a Mellanox ConnectX port, which stays on its kernel
+# driver (ADR 0052 amendment of 2026-11-30): its resource names the
+# port by address on mlx5_core with isRdma, and the pod is handed the
+# address and the port's /dev/infiniband/uverbs device in place of a
+# vfio group (tests/44-hw-mlx5 on a ConnectX-5 PF: uverbs0 for
+# 0000:01:00.0 and not the other port's uverbs1):
+#   {"resourcePrefix": "veesix.net", "resourceName": "access1",
+#    "selectors": [{"drivers": ["mlx5_core"],
+#                   "pciAddresses": ["0000:5e:00.0"], "isRdma": true}]}
+# A resource name takes no hyphen (the plugin's rule); the UP chart's
+# ports[].resource is <resourcePrefix>/<resourceName>. The device's
+# NUMA node is advertised (excludeTopology unset) for the topology
+# manager (DPP-27). After a change, restart the DaemonSet.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sriovdp-config
+  namespace: kube-system
+data:
+  config.json: |
+    {
+      "resourceList": [
+        {
+          "resourcePrefix": "veesix.net",
+          "resourceName": "access0",
+          "selectors": [{"drivers": ["vfio-pci"], "pfNames": ["ens1f0#0-3"]}]
+        },
+        {
+          "resourcePrefix": "veesix.net",
+          "resourceName": "core0",
+          "selectors": [{"drivers": ["vfio-pci"], "pciAddresses": ["0000:3b:00.1"]}]
+        }
+      ]
+    }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sriov-device-plugin
+  namespace: kube-system
+---
+# Upstream's deployments/sriovdp-daemonset.yaml at v3.11.0, with the
+# image pinned, logs to stderr only, and every node tolerated. It runs
+# privileged as upstream ships it: node infrastructure reading sysfs
+# and the kubelet's device plugin sockets, not the UP, which stays
+# unprivileged (ADR 0050 point 10).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kube-sriov-device-plugin
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: sriov-device-plugin
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sriov-device-plugin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sriov-device-plugin
+    spec:
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      serviceAccountName: sriov-device-plugin
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: kube-sriovdp
+          image: ghcr.io/k8snetworkplumbingwg/sriov-network-device-plugin:v3.11.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 40Mi
+            limits:
+              memory: 200Mi
+          volumeMounts:
+            - name: devicesock
+              mountPath: /var/lib/kubelet/device-plugins
+            - name: plugins-registry
+              mountPath: /var/lib/kubelet/plugins_registry
+            - name: config-volume
+              mountPath: /etc/pcidp
+            - name: device-info
+              mountPath: /var/run/k8s.cni.cncf.io/devinfo/dp
+      volumes:
+        - name: devicesock
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - name: plugins-registry
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+        - name: device-info
+          hostPath:
+            path: /var/run/k8s.cni.cncf.io/devinfo/dp
+            type: DirectoryOrCreate
+        - name: config-volume
+          configMap:
+            name: sriovdp-config
+            items:
+              - key: config.json
+                path: config.json

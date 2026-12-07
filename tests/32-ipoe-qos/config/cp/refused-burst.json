@@ -1,0 +1,1 @@
+{"qos": {"policers": {"policer": [{"config": {"name": "tiny", "cir": 1000000, "pir": 1000000, "bc": 1000, "be": 16000}}]}}}

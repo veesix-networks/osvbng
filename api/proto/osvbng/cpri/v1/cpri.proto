@@ -1,0 +1,219 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0. The CPRi: punted control packets up, injected control packets
+// down, on a stream separate from the SCi with its own backpressure
+// (PPPoE storms must not head-of-line-block state programming). Which
+// protocols punt from which circuits is desired state on the SCi
+// (AttachmentCircuit.punt_protocols, TriggerRange); this channel only
+// moves frames. TR-459 CPRi in role; wire-level VXLAN compat is a
+// non-goal for now (context/questions.md).
+
+syntax = "proto3";
+
+package osvbng.cpri.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/cpri/v1;cpriv1";
+
+service ControlPacketRedirectService {
+  rpc Stream(stream UpFrame) returns (stream CpFrame);
+}
+
+// Circuit identity travels as metadata so the CP never re-derives it by
+// parsing VLANs: the UP already knows where the frame arrived.
+//
+// The arrival oneof mirrors AttachmentCircuit's transport kinds: a
+// subscriber frame can arrive on a port and VLANs, inside a VXLAN VNI,
+// or over a pseudowire, and a trigger punt that precedes any AC needs
+// its raw arrival context stated in the transport's own vocabulary
+// (TR-459 packet-triggered establishment). A UP only ever emits the
+// arrival kinds whose transports it advertises at Hello.
+message CircuitRef {
+  // Set when the frame matched an existing attachment circuit.
+  string ac_id = 1;
+
+  // Always set: the raw arrival context. HandoverArrival mirrors the
+  // composed transport (ADR 0028); the three legacy kinds stay accepted
+  // until the v1.0 freeze, and a UP emits VlanArrival for a port parent
+  // until then because the two say the same thing for a port.
+  oneof arrival {
+    VlanArrival vlan = 2;
+    VxlanArrival vxlan = 3;
+    PseudowireArrival pseudowire = 4;
+    HandoverArrival handover = 5;
+    // Contract v0.4 (ADR 0039 point 2): the CoreInterface id the frame
+    // arrived on, for a server-originated control packet redirected
+    // from the core side under CoreInterface.punt_protocols (TR-459
+    // R-55). ac_id is empty; the network instance is the interface's.
+    // The id is the CP's entity id, never a dataplane handle (rule 5):
+    // the UP resolves its own handle at its edge and drops what it
+    // cannot resolve.
+    string core_interface = 6;
+    // Contract v0.15 (ADR 0073 point 4): the frame arrived in an L2TP
+    // tunnel the UP holds, or is a first SCCRQ for an L2TP-transport
+    // circuit.
+    L2tpArrival l2tp = 7;
+  }
+}
+
+// L2tpArrival names what an L2TP arrival belongs to by the CP's entity
+// ids, never a dataplane handle (rule 5): the UP resolves its own
+// handle at its edge and drops what it cannot resolve. Three shapes.
+// A control message of a held tunnel (PROTOCOL_L2TP): tunnel_id, with
+// peer_address and peer_port saying where the datagram came from. The
+// port is how the CP learns the one an LNS answered from (rfc2661
+// section 8.1: "which may or may not be 1701"): L2tpTunnel.peer_port
+// is zero until then and the UP accepts the peer's address on any port
+// meanwhile. A PPP frame of an LNS session (PROTOCOL_PPP): tunnel_id
+// and session_id, no sender. A control message with tunnel id zero
+// that matched an L2TP-transport circuit (rfc2661 section 5.3;
+// L2tpTransport): CircuitRef.ac_id is that circuit, both ids are
+// empty, and peer_address and peer_port say who sent it, which is all
+// that tells one opening tunnel from another before the peer's
+// Assigned Tunnel ID is read.
+message L2tpArrival {
+  // The L2tpTunnel entity id.
+  string tunnel_id = 1;
+  // The L2tpSession entity id.
+  string session_id = 2;
+  // The source of the datagram that carried a control message: the
+  // peer's own address and UDP port, never a handle of the UP (rule 5).
+  // Empty and zero for a session's PPP frame.
+  string peer_address = 3;
+  uint32 peer_port = 4;
+}
+
+// HandoverArrival: the parent the frame arrived on and the tags it
+// carried, outermost first, with the TPID seen on the wire.
+message HandoverArrival {
+  oneof parent {
+    string port = 1;
+    string pseudowire_headend = 2;
+    string vxlan_terminator = 3;
+  }
+  repeated ArrivalTag tags = 4;
+}
+
+message ArrivalTag {
+  uint32 vid = 1;
+  // 0x8100 or 0x88a8 as seen; 0 when the UP did not record it.
+  uint32 tpid = 2;
+}
+
+// VlanArrival: the frame arrived on a dataplane port carrying zero,
+// one or two VLAN tags; an UNTAGGED arrival is a VlanArrival with both
+// vlans 0, exactly as an untagged AC is a VlanTransport with
+// outer_vlan 0. port is DataplanePort.name, never a dataplane handle
+// (modeling rule 2; CLAUDE.md rule 5).
+message VlanArrival {
+  string port = 1;
+  uint32 outer_vlan = 2;
+  uint32 inner_vlan = 3;
+}
+
+// VxlanArrival: the VNI the frame arrived in, plus any VLAN tags of the
+// inner payload (VxlanTransport carries the same inner tuple).
+message VxlanArrival {
+  uint32 vni = 1;
+  uint32 outer_vlan = 2;
+  uint32 inner_vlan = 3;
+}
+
+// PseudowireArrival: which pseudowire delivered the frame, plus inner
+// payload tags.
+message PseudowireArrival {
+  string neighbor = 1;
+  uint32 pw_id = 2;
+  uint32 outer_vlan = 3;
+  uint32 inner_vlan = 4;
+}
+
+// ARP and IPv6 ND are deliberately absent: they never ride the CPRi
+// (UP-local responder, drop pre-session; up-contract.md audit item 7).
+enum Protocol {
+  PROTOCOL_UNSPECIFIED = 0;
+  PROTOCOL_DHCPV4 = 1;
+  PROTOCOL_DHCPV6 = 2;
+  PROTOCOL_PPPOE_DISCOVERY = 3;
+  PROTOCOL_PPPOE_SESSION = 4;
+  // L2TP tunnel control (the T bit set, rfc2661 section 3.1), never a
+  // data message. Contract v0.15 (ADR 0073 point 6): the payload
+  // starts at the L2TP header in both directions.
+  PROTOCOL_L2TP = 5;
+  PROTOCOL_TRIGGER = 6;
+  // Contract v0.15 (ADR 0073 point 6): a PPP frame of a session whose
+  // PPP the CP terminates over something other than PPPoE (an LNS
+  // session today). The payload starts at the PPP protocol field in
+  // both directions; the UP strips and builds everything outside it.
+  PROTOCOL_PPP = 7;
+}
+
+// UpFrame: punted from the dataplane. Where the payload starts is the
+// protocol's: at the Ethernet header as received on the wire for
+// every protocol but the two below, at the L2TP header for
+// PROTOCOL_L2TP and at the PPP protocol field for PROTOCOL_PPP (ADR
+// 0073 point 6), the UP having verified and removed what is outside.
+message UpFrame {
+  CircuitRef circuit = 1;
+  Protocol protocol = 2;
+  bytes payload = 3;
+  // Monotonic UP-local receive timestamp (nanoseconds); for ordering and
+  // latency measurement, never for reconciliation.
+  uint64 rx_ns = 4;
+}
+
+// CpFrame: injected toward the subscriber. The payload starts at the
+// IP header: the CP is L2-IGNORANT by design (fixed with Brandon
+// 2026-08-09). The UP builds the Ethernet header at inject: destination
+// from client_mac (or broadcast when the IP destination is broadcast),
+// SOURCE from the circuit's own local identity, its port MAC, or the
+// SRG virtual MAC when the Srg entity it holds covers the circuit, and
+// VLAN tags from the circuit's encapsulation. A CP managing a thousand
+// UPs never knows any of their MACs; a standalone UP needs no identity
+// configuration at all.
+message CpFrame {
+  // Contract v0.4 (ADR 0039 point 2): where the payload goes. The
+  // circuit is the inject toward a subscriber described above. A
+  // network_instance is the Vrf entity id the UP routes the payload
+  // in, empty for the default instance (the convention of
+  // SubscriberAddressing.vrf_id and CoreInterface.vrf_id): the
+  // payload starts at the IPv4 header, its source is an address the
+  // UP holds in that instance (a relay's giaddr, TR-459 R-56) and the
+  // UP's FIB picks the uplink and the next hop; client_mac is ignored.
+  oneof target {
+    CircuitRef circuit = 1;
+    string network_instance = 5;
+    // Contract v0.15 (ADR 0073 point 6): the payload is addressed to
+    // an entity the UP holds, by its id. tunnel_entity is an
+    // L2tpTunnel and the payload a control message from the L2TP
+    // header (protocol is PROTOCOL_L2TP). session_entity is an
+    // L2tpSession and the payload a PPP frame from the protocol field
+    // (PROTOCOL_PPP). The UP builds what is outside the payload from
+    // the entity: IP and UDP with the checksum, and for a PPP frame
+    // the L2TP data header, the address and control octets and the
+    // Priority bit (rfc2661 section 3.1). client_mac and srg_id are
+    // ignored: the entity names its group. A frame for an entity the
+    // UP does not hold is refused by name.
+    string tunnel_entity = 7;
+    string session_entity = 8;
+  }
+  bytes payload = 2;
+  // Subscriber the frame addresses ("aa:bb:cc:dd:ee:ff").
+  string client_mac = 3;
+  // What the payload is, so the UP picks the ethertype: unspecified
+  // means an IP header (0x0800 or 0x86dd by the version nibble, the
+  // DHCP and IPoE case); PPPOE_DISCOVERY and PPPOE_SESSION mean the
+  // payload starts at the PPPoE header (rfc2516 sec 4) and the frame
+  // is 0x8863 or 0x8864. The CP stays L2-ignorant: nothing here names
+  // a MAC, a tag or a port.
+  Protocol protocol = 4;
+  // Contract v0.14 (ADR 0065 points 3 and 4): the Srg entity id of the
+  // group the reply belongs to, so the UP sources the frame from that
+  // group's virtual MAC when a port carries several groups (TR-459
+  // 4.4.8; the PADO and the OFFER carry the group's identity). Empty
+  // means the port's one active group, as before this field; a UP
+  // with several groups active on the port refuses an empty one and
+  // counts the drop. Ignored on a network_instance target.
+  string srg_id = 6;
+}

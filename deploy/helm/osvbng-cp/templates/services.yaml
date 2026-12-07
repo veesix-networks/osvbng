@@ -1,0 +1,95 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# SCi and CPRi, the UPs' two connections (ADR 0010), always across
+# the gRPC boundary even on one node (ADR 0003), and the dynamic
+# authorization port when enabled (ADR 0056 point 3). The selector
+# matches every replica and readiness narrows it to the leader (ADR
+# 0055 point 2). The DAC's source address selects its secret, so a
+# Service that leaves the cluster keeps it (externalTrafficPolicy
+# Local, not valid on ClusterIP).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "osvbng-cp.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if and .Values.das.enabled (ne .Values.service.type "ClusterIP") }}
+  externalTrafficPolicy: Local
+  {{- end }}
+  selector:
+    {{- include "osvbng-cp.selector" . | nindent 4 }}
+  ports:
+    - name: sci
+      port: {{ .Values.service.sciPort }}
+      targetPort: sci
+    - name: cpri
+      port: {{ .Values.service.cpriPort }}
+      targetPort: cpri
+    {{- if .Values.das.enabled }}
+    - name: das
+      port: {{ .Values.das.port }}
+      targetPort: das
+      protocol: UDP
+    {{- end }}
+---
+# The StatefulSet's governing Service, headless so every replica has a
+# record by its pod name whether or not it is ready: a follower dials
+# the Lease's holder by that name on the ship port, which is on this
+# Service alone (ADR 0055 point 3). No UP uses it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-replicas
+  labels:
+    {{- include "osvbng-cp.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "osvbng-cp.selector" . | nindent 4 }}
+  ports:
+    - name: sci
+      port: {{ .Values.service.sciPort }}
+      targetPort: sci
+    - name: ship
+      port: {{ .Values.service.shipPort }}
+      targetPort: ship
+{{- if include "osvbng-cp.gnmiTLS" . }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-gnmi
+  labels:
+    {{- include "osvbng-cp.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.gnmi.service.type }}
+  selector:
+    {{- include "osvbng-cp.selector" . | nindent 4 }}
+  ports:
+    - name: gnmi
+      port: {{ .Values.gnmi.port }}
+      targetPort: gnmi
+{{- end }}
+{{- if include "osvbng-cp.netconf" . }}
+---
+# The NETCONF over SSH listener (ADR 0061), the EMS's port 830.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-netconf
+  labels:
+    {{- include "osvbng-cp.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.netconf.service.type }}
+  selector:
+    {{- include "osvbng-cp.selector" . | nindent 4 }}
+  ports:
+    - name: netconf
+      port: {{ .Values.netconf.port }}
+      targetPort: netconf
+{{- end }}

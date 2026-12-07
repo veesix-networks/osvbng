@@ -1,0 +1,6 @@
+{
+  "DEV-1": {"version": 1, "accept": true, "ipv4_pool": "api-pool", "session_timeout": 86400, "idle_timeout": 40,
+            "ipv6_address": "2001:db8:2::100", "delegated_prefix": "2001:db8:100:aa00::/56", "ipv6_dns_servers": ["2001:db8::53"],
+            "class": ["bGFi"], "accounting_username": "dev-1@lab", "vendor_note": "a field the CP does not know"},
+  "DEV-2": {"version": 1, "accept": false, "reason": "unknown subscriber"}
+}

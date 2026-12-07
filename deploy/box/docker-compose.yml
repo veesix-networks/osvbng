@@ -1,0 +1,96 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# One box without Kubernetes (ADR 0088 point 4, ADR 0086): the control
+# plane and one user plane as their two images, with the shard's Redis.
+# The settings are the variables of `.env` beside this file (copy
+# env.example); README.md says what the host must have.
+#
+# The two programs stay separate containers, so either restarts without
+# the other: a CP restart leaves the dataplane forwarding, and the UP
+# is given its sessions again when it returns. They talk as they do in
+# every shape, over gRPC (the SCi and the CPRi), here on the host's
+# loopback.
+
+name: osvbng
+
+services:
+  cp:
+    image: ${OSVBNG_CP_IMAGE:?set OSVBNG_CP_IMAGE in .env}
+    # gNMI answers on the container's loopback in plaintext, which is
+    # where `docker compose exec cp osvbng ...` reaches it. Off loopback
+    # the CP refuses to start without a certificate and a credentials
+    # file.
+    command:
+      - -listen=:9500
+      - -cpri-listen=:9501
+      - -gnmi-listen=127.0.0.1:9339
+      - -gnmi-insecure-loopback
+      - -data=/data
+      - -shard=shard-0
+      - -redis=redis:6379
+      - -log-level=${OSVBNG_LOG_LEVEL:-info}
+    volumes:
+      - cp-data:/data
+    # The SCi and the CPRi carry no TLS yet, so they are published on
+    # the host's loopback and nowhere else.
+    ports:
+      - "127.0.0.1:9500:9500"
+      - "127.0.0.1:9501:9501"
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  # The shard's Redis (ADR 0031 point 3): the per-subscriber lock lives
+  # in it. Nothing durable: the journal under /data is the store, and a
+  # Redis loss costs re-establishment only.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  up:
+    image: ${OSVBNG_UP_IMAGE:?set OSVBNG_UP_IMAGE in .env}
+    # The host's network namespace: a DPDK port that stays on its
+    # kernel driver (a ConnectX port) needs its netdev beside it, and a
+    # kernel interface named in OSVBNG_HOST_PORTS is the host's. VPP's
+    # kernel mirror and FRR run in a namespace of the container's own
+    # making, not in the host's.
+    network_mode: host
+    # What VPP and the agent need and no more: interfaces and
+    # namespaces, locked hugepage memory, thread affinity, and raw
+    # sockets for af_packet ports and the mlx5 driver's probe.
+    cap_add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE, NET_RAW]
+    # Docker's default AppArmor profile denies every mount, and a named
+    # network namespace is a mount (`ip netns add`), whatever the
+    # capabilities. The container is not privileged.
+    security_opt:
+      - apparmor=unconfined
+    # VPP mirrors its interfaces into the kernel as taps (linux-cp),
+    # which FRR and the punt path's kernel side use.
+    devices:
+      - /dev/net/tun
+      - /dev/vhost-net
+    # The CPUs VPP runs on: the first is the main thread's, shared with
+    # the agent and FRR, the rest poll as workers. Keep the host's own
+    # work off them (isolcpus or a systemd CPUAffinity).
+    cpuset: ${OSVBNG_CPUS:?set OSVBNG_CPUS in .env}
+    ulimits:
+      memlock: -1
+    environment:
+      OSVBNG_CP: 127.0.0.1:9500
+      OSVBNG_CPRI: 127.0.0.1:9501
+      OSVBNG_NODE_ID: ${OSVBNG_NODE_ID:?set OSVBNG_NODE_ID in .env}
+      OSVBNG_LOGICAL_UP: ${OSVBNG_LOGICAL_UP:?set OSVBNG_LOGICAL_UP in .env}
+      OSVBNG_DPDK_PORTS: ${OSVBNG_DPDK_PORTS:-}
+      OSVBNG_HOST_PORTS: ${OSVBNG_HOST_PORTS:-}
+      OSVBNG_HUGEPAGE_SIZE: ${OSVBNG_HUGEPAGE_SIZE:-}
+      OSVBNG_HUGEPAGES: ${OSVBNG_HUGEPAGES:-}
+      OSVBNG_LOG_LEVEL: ${OSVBNG_LOG_LEVEL:-info}
+    volumes:
+      - up-data:/var/lib/osvbng-up
+    restart: unless-stopped
+
+volumes:
+  cp-data:
+  up-data:

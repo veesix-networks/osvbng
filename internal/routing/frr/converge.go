@@ -1,0 +1,273 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package frr
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+// When a network instance is connected (ADR 0066 point 2, amending ADR
+// 0038 point 8; research/switchover-readiness.md SWR-2, SWR-4, SWR-13;
+// context/design/access-handover-and-srg.md "Readiness").
+//
+// A route from a dynamic protocol in the instance's table says a
+// neighbor delivered something; it does not say the exchange is over.
+// A member that booted had its first OSPF route a second before the
+// core held its BGP paths on the smallest table there is, and a group
+// moved onto it in that second lost its upstream. So an instance is
+// connected when its table holds a dynamic route, as before, and each
+// dynamic protocol the CP configured in it on this UP has at least one
+// converged neighbor:
+//
+//   - OSPF and OSPFv3: a neighbor in Full.
+//   - BGP: a neighbor Established that has sent its End-of-RIB marker
+//     for an address family and been sent ours for the same one
+//     (rfc4724 section 2: the marker says the initial routing update
+//     is complete, recommended of every speaker, graceful restart or
+//     not).
+//
+// "At least one" is TR-459 6.7.5.4's own reading (neighbors not Idle):
+// one dead route reflector does not hold a member out. A BGP process
+// with no neighbor of its own, a VRF fed by the default instance's VPN
+// import (ADR 0057), has no neighbor to wait for; the dynamic route in
+// its table is its evidence.
+//
+// FRR pushes none of this, so the driver reads vtysh's JSON: on a
+// kernel route event while an instance is still waiting, and on the
+// period the daemon watch already runs at, since a session that
+// carried no route into the table leaves no kernel event when it
+// drops. The read runs on its own goroutine, never on the agent's
+// stream loop, and its answer is what InstanceStatuses reports until
+// the next one. No ZAPI client and no BMP decoder (ADR 0038 point 8).
+
+// waits is the dynamic protocols one VRF's connectivity waits for.
+type waits struct{ ospf, ospf6, bgp bool }
+
+// dynamicProtocols is every routed VRF with what it waits for. A VRF
+// with a process and nothing to wait for (a BGP process without a
+// neighbor) is present with no protocol set.
+func (d *Driver) dynamicProtocols() map[string]waits {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := map[string]waits{}
+	for _, o := range d.st.ospf {
+		w := out[o.GetVrfId()]
+		w.ospf = true
+		out[o.GetVrfId()] = w
+	}
+	for _, o := range d.st.ospf6 {
+		w := out[o.GetVrfId()]
+		w.ospf6 = true
+		out[o.GetVrfId()] = w
+	}
+	peered := map[string]bool{}
+	for _, n := range d.st.neighbors {
+		peered[n.GetInstanceId()] = true
+	}
+	for _, x := range d.st.instances {
+		w := out[x.GetVrfId()]
+		w.bgp = w.bgp || (x.GetBgp().GetAsn() != 0 && peered[x.GetId()])
+		out[x.GetVrfId()] = w
+	}
+	return out
+}
+
+// kick asks the convergence watcher for a read; never blocks, and one
+// pending request covers every event that arrives before it runs.
+func (d *Driver) kick() {
+	select {
+	case d.convKick <- struct{}{}:
+	default:
+	}
+}
+
+// waiting reports whether a read could still change an instance to
+// connected: nothing read yet, or an instance with a reason.
+func (d *Driver) waiting() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.convKnown {
+		return true
+	}
+	for _, reason := range d.conv {
+		if reason != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// watchConvergence runs one read per request until ctx ends and tells
+// the agent when an instance's status moved.
+//
+// While an instance is still waiting to connect every request is read
+// at once: that read is what ends a member's NOT_READY. Once all have
+// converged the requests are a table's withdrawals (onRoute) and the
+// period, and they are held readGap apart, so the churn of a full
+// table costs one read a second and never a vtysh per route.
+func (d *Driver) watchConvergence(ctx context.Context) {
+	var last time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-d.convKick:
+		}
+		if wait := d.readGap - time.Since(last); wait > 0 && !d.waiting() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+		last = time.Now()
+		d.readConvergence()
+		d.reportIfChanged()
+	}
+}
+
+// readConvergence asks each waited-for protocol of each routed VRF for
+// its neighbors and stores the answer. A vtysh run that fails (a
+// loaded box, a daemon restarting under watchfrr) is not an answer:
+// the last one stands, as checkDaemons holds its set, so a timeout
+// never flaps a group's readiness.
+func (d *Driver) readConvergence() {
+	want := d.dynamicProtocols()
+	got := make(map[string]string, len(want))
+	for _, vrf := range sortedKeys(want) {
+		reason, ok := d.vrfConvergence(vrf, want[vrf])
+		if !ok {
+			return
+		}
+		got[vrf] = reason
+	}
+	d.mu.Lock()
+	d.conv, d.convKnown = got, true
+	d.mu.Unlock()
+}
+
+// vrfConvergence is why one VRF's protocols have not converged, empty
+// when they have; false when a show could not be run.
+func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
+	in := ""
+	if vrf != "" {
+		in = " vrf " + vrf
+	}
+	var reasons []string
+	check := func(waited bool, cmd string, converged func(string) bool, reason string) bool {
+		if !waited {
+			return true
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := d.run(ctx, d.cfg.Vtysh, "-c", cmd)
+		if err != nil {
+			d.log.Warn("routing neighbors not read", "command", cmd, "err", err, "output", lastLines(out))
+			return false
+		}
+		if !converged(out) {
+			reasons = append(reasons, reason)
+		}
+		return true
+	}
+	ok := check(w.ospf, "show ip ospf"+in+" neighbor json", func(out string) bool { return ospfFull(out, vrf) },
+		"ospf has no neighbor in Full") &&
+		check(w.ospf6, "show ipv6 ospf6"+in+" neighbor json", ospf6Full,
+			"ospfv3 has no neighbor in Full") &&
+		check(w.bgp, "show bgp"+in+" neighbors json", bgpConverged,
+			"bgp has no neighbor Established with the End-of-RIB received and sent (rfc4724 section 2)")
+	return strings.Join(reasons, "; "), ok
+}
+
+// ospfNeighbors is `show ip ospf neighbor json` (FRR 10.7.1): the
+// neighbors by router id, one entry per adjacency.
+type ospfNeighbors struct {
+	Neighbors map[string][]struct {
+		Converged string `json:"converged"`
+	} `json:"neighbors"`
+}
+
+// ospfFull reports whether an OSPF neighbor is Full. The default
+// instance's answer is the neighbors object itself; a VRF's is keyed
+// by the VRF name. Output that does not parse (a daemon that is not
+// running answers with text) has no converged neighbor.
+func ospfFull(out, vrf string) bool {
+	var n ospfNeighbors
+	if vrf == "" {
+		if json.Unmarshal([]byte(out), &n) != nil {
+			return false
+		}
+	} else {
+		var byVrf map[string]ospfNeighbors
+		if json.Unmarshal([]byte(out), &byVrf) != nil {
+			return false
+		}
+		n = byVrf[vrf]
+	}
+	for _, adjacencies := range n.Neighbors {
+		for _, a := range adjacencies {
+			if a.Converged == "Full" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ospf6Full reports whether an OSPFv3 neighbor is Full, from `show
+// ipv6 ospf6 [vrf X] neighbor json` (FRR 10.7.1: a list, the same
+// shape with and without a VRF, empty output for a VRF with no
+// process).
+func ospf6Full(out string) bool {
+	var n struct {
+		Neighbors []struct {
+			State string `json:"state"`
+		} `json:"neighbors"`
+	}
+	if json.Unmarshal([]byte(out), &n) != nil {
+		return false
+	}
+	for _, a := range n.Neighbors {
+		if a.State == "Full" {
+			return true
+		}
+	}
+	return false
+}
+
+// bgpConverged reports whether a BGP neighbor is Established with the
+// End-of-RIB marker both received and sent for one address family
+// (rfc4724 section 2), from `show bgp [vrf X] neighbors json` (FRR
+// 10.7.1: an object keyed by peer address, each with bgpState and
+// gracefulRestartInfo.endOfRibSend and endOfRibRecv by family; the
+// two are empty objects until the session is up).
+func bgpConverged(out string) bool {
+	var peers map[string]json.RawMessage
+	if json.Unmarshal([]byte(out), &peers) != nil {
+		return false
+	}
+	for _, raw := range peers {
+		var p struct {
+			BgpState            string `json:"bgpState"`
+			GracefulRestartInfo struct {
+				EndOfRibSend map[string]bool `json:"endOfRibSend"`
+				EndOfRibRecv map[string]bool `json:"endOfRibRecv"`
+			} `json:"gracefulRestartInfo"`
+		}
+		// A value that is not a peer object is not a peer.
+		if json.Unmarshal(raw, &p) != nil || p.BgpState != "Established" {
+			continue
+		}
+		for family, sent := range p.GracefulRestartInfo.EndOfRibSend {
+			if sent && p.GracefulRestartInfo.EndOfRibRecv[family] {
+				return true
+			}
+		}
+	}
+	return false
+}

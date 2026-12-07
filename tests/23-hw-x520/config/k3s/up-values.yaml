@@ -1,0 +1,29 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# up1 as the operator installs it (deploy/helm/README.md, "DPDK
+# ports"): the access role a DPDK port on one device of the
+# veesix.net/access0 resource, a VF in the VF phase and the whole PF in
+# the PF phase (the node's selectors decide, the values do not
+# change), the core role af_packet on the k3s node's eth1. The CP is
+# the containerlab node at its management address.
+logicalUp: up-lab-1
+cp:
+  sci: 172.31.100.241:9500
+  cpri: 172.31.100.241:9501
+image:
+  repository: library/osvbng-up
+  tag: local
+cpus: 3
+memory: 2Gi
+hugepages:
+  size: 2Mi
+  amount: 256Mi
+ports:
+  - role: access0
+    resource: veesix.net/access0
+  - role: core0
+    device: eth1
+logLevel: debug
+cpFaultWindow: 20s

@@ -1,0 +1,10 @@
+# v0 suite 29's fixture on suite 05's shape: every user authenticates
+# with the policy's password template ("secret") and draws its IPv4
+# address from the RADIUS pool; the IPv6 half is static (rfc3162 2.3,
+# rfc4818 3). No Idle-Timeout: the suite ends sessions by Disconnect
+# and RELEASE, never by silence.
+DEFAULT	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Framed-IPv6-Address := 2001:db8:2::100,
+	Delegated-IPv6-Prefix := 2001:db8:100:aa00::/56,
+	Session-Timeout := 86400

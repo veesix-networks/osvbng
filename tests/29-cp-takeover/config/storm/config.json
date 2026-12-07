@@ -1,0 +1,11 @@
+{
+  "interfaces": {
+    "access": [
+      {"interface": "eth1", "type": "ipoe", "vlan-mode": "N:1", "outer-vlan": 400}
+    ]
+  },
+  "sessions": {"count": 4000, "start-rate": 1000, "stop-rate": 1000},
+  "dhcp": {"enable": true, "retry": 30, "timeout": 5, "release-interval": 1, "release-retry": 1},
+  "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": true, "retry": 30, "timeout": 5},
+  "ipoe": {"ipv6": true}
+}

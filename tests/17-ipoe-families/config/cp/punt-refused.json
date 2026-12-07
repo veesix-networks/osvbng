@@ -1,0 +1,1 @@
+{"subscriber-management": {"ipoe": {"profiles": {"profile": [{"config": {"name": "v4-strict"}, "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng"}}}]}}}}

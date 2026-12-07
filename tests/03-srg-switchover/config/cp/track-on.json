@@ -1,0 +1,1 @@
+{"access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-1", "track-logical-port": true}}]}}}

@@ -1,0 +1,1 @@
+{"network-instances": {"network-instance": [{"config": {"name": "default"}, "protocols": {"protocol": [{"config": {"identifier": "BGP", "name": "bgp"}, "bgp": {"global": {"config": {"graceful-restart": true}}}}]}}]}}

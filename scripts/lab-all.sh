@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The release cycle's suites (ADR 0063 point 5): every suite directory
+# under tests/ in order, each run whatever the others did, the failed
+# ones listed at the end and the exit code theirs. The hardware hosts'
+# own suites are skipped here (tests/23 needs the X520, tests/44 and
+# tests/49 the ConnectX-5); the arguments
+# name more to skip. Run by the nightly after make vpp-build and
+# tests/build-images.sh; by hand: make lab-all SKIP="21-k3s-install".
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+skip=" 23-hw-x520 44-hw-mlx5 49-box-compose $* "
+failed=()
+for dir in tests/[0-9][0-9]-*/; do
+  suite=$(basename "$dir")
+  case "$skip" in *" $suite "*) echo "lab-all: skipping $suite"; continue ;; esac
+  echo "lab-all: $suite $(date -u +%H:%M:%S)"
+  if ! make lab suite="$suite"; then
+    failed+=("$suite")
+  fi
+done
+if [ ${#failed[@]} -gt 0 ]; then
+  echo "lab-all: failed: ${failed[*]}" >&2
+  exit 1
+fi
+echo "lab-all: every suite green"

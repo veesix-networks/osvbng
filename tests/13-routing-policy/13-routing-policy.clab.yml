@@ -1,0 +1,85 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# v0's 20-routing-policy (ADR 0038 points 3 and 13): one UP peering
+# eBGP over its uplink with an FRR core router in another AS that
+# announces allowed, bogon, blackhole-tagged and private-AS-pathed
+# prefixes; the UP's import policy filters and tags them, its export
+# policy prepends and strips, and its redistribution of connected routes
+# is filtered by policy. bngblaster behind the core holds one subscriber
+# so the exchanged routes are also forwarded on.
+
+name: osvbng-routing-policy
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    # The eBGP peer in AS 64501 (config/core/frr.conf): the link to the
+    # UP on eth1, the blaster's network on eth2, the test prefixes
+    # originated from blackhole statics.
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        # IPv4 alone: the suite's policies and its core are IPv4, and the
+        # 01 configuration runs dual stack since #203.
+        - config/subscribers/config-ipoe.json:/config/config.json:ro
+
+  links:
+    - endpoints: [up1:eth1, subscribers:eth1]
+      mtu: 1500
+    - endpoints: [up1:eth2, core:eth1]
+      mtu: 1500
+    - endpoints: [core:eth2, subscribers:eth2]
+      mtu: 1500

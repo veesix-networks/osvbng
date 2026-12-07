@@ -1,0 +1,44 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Feature
+description: A capability to build. Leads with the problem; research comes before code (ADR 0024).
+labels:
+  - feature
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: What breaks or who is blocked without this, in one or two sentences. Not the mechanism.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Spec sections
+      description: The standards and sections this feature implements (TR-459, RFCs, BBF), as they appear in the corpus. "None" is a valid answer only for pure tooling.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: v0 behavior and known defects
+      description: What osvbng v0 did here and what the surveys and audits found wrong with it. The rewrite must not reproduce a listed defect.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Research note
+      description: Path of the research note in context/research/ once written, or "to write" with the issue that tracks it. No note, no code.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Exit
+      description: The suites and tests that close this issue, by name, and the resilience assertion (rule 10).
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Decisions needed
+      description: Anything that needs an ADR before or during the work, or "none".
+    validations:
+      required: false

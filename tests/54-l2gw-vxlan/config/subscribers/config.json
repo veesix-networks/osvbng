@@ -1,0 +1,18 @@
+{
+  "interfaces": {
+    "a10nsp": [
+      {"interface": "eth2", "qinq": false}
+    ],
+    "access": [
+      {"interface": "acc0", "a10nsp-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 10, "outer-vlan-max": 10, "inner-vlan-min": 100, "inner-vlan-max": 100},
+      {"interface": "acc0", "a10nsp-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 100, "outer-vlan-max": 101, "inner-vlan-min": 10, "inner-vlan-max": 10}
+    ]
+  },
+  "sessions": {"count": 3},
+  "dhcp": {"enable": true, "retry": 30},
+  "dhcpv6": {"enable": false},
+  "ipoe": {"ipv4": true, "ipv6": false},
+  "session-traffic": {"ipv4-pps": 10}
+}

@@ -1,0 +1,26 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The second pppd subscriber of tests/40-cgnat-icmp: a 1300 MRU, so a
+# downstream packet of the core's 1400 fits the core link and not the
+# session, and the UP's encap answers with Fragmentation Needed (DF
+# set) or fragments (DF clear).
+
+plugin pppoe.so
+eth1.201
+user user2
+password test
+noauth
+nodetach
+noipv6
+defaultroute
+persist
+maxfail 0
+holdoff 3
+lcp-echo-interval 5
+lcp-echo-failure 3
+mtu 1300
+mru 1300
+debug
+logfile /var/log/pppd.log

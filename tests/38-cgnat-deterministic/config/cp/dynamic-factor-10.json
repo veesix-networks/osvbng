@@ -1,0 +1,18 @@
+{
+ "nat": {
+  "pools": {
+   "pool": [
+    {
+     "config": {
+      "name": "det-1"
+     },
+     "deterministic": {
+      "config": {
+       "dynamic-factor": 10
+      }
+     }
+    }
+   ]
+  }
+ }
+}

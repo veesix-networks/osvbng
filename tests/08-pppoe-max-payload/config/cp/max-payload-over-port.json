@@ -1,0 +1,7 @@
+{
+  "subscriber-management": {
+    "pppoe": {"profiles": {"profile": [
+      {"config": {"name": "ppp-1500", "max-payload": 1593}}
+    ]}}
+  }
+}

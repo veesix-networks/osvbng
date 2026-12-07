@@ -1,0 +1,393 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package vpp
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// DPDK ports (ADR 0052 points 2, 6 to 10; research/dataplane-port.md).
+// The node binds a role to a device: the SR-IOV device plugin hands the
+// pod one PF or VF per role's resource, pre-bound to vfio-pci, and puts
+// its PCI address in PCIDEVICE_<RESOURCE> (DPP-7, DPP-8, DPP-10). VPP's
+// dpdk plugin attaches devices only at its start (DPP-4), so a DPDK
+// port is rendered into startup.conf named by its role (`dev <pci> {
+// name <role> }`, DPP-5) and found by that name in every VPP life,
+// launched or adopted. From there it is a port like an af_packet one:
+// down until its DataplanePort applies, its MTU from the entity, its
+// link in the table links.go keeps, from VPP's interface events
+// instead of the kernel carrier (DPP-18).
+//
+// The lab runs the same path over DPDK's net_af_packet virtual device
+// on a veth (ADR 0052 point 11). A vdev takes no `dev { name }`; VPP
+// names it af_packet<port id>, and the driver renames it to its role
+// after the launch, finding it by the MAC the PMD copies from its
+// kernel interface (Brandon, 2026-11-07, issue #342): an observed fact,
+// not DPDK's probe order. Once renamed it is found by role like a PCI
+// port.
+
+// dpdkPort is one role the node binds to a DPDK device: a PCI address
+// from the device plugin, or for the lab a kernel interface under a
+// net_af_packet vdev.
+type dpdkPort struct {
+	Role  string
+	PCI   string // "dddd:bb:dd.f"; empty for a vdev
+	Iface string // the vdev's kernel interface; empty for a PCI port
+	// Kernel is the kernel driver the device is bound to when the
+	// agent starts ("vfio-pci", "mlx5_core"), empty when sysfs does
+	// not say. Read on this node and used here only: it never leaves
+	// the driver (rule 5).
+	Kernel string
+}
+
+func (p dpdkPort) vdev() bool { return p.PCI == "" }
+
+// mlx5RxDesc is the receive descriptors of one queue of an mlx5 port
+// (ADR 0052 point 7 as amended 2026-12-03). VPP configures a port for
+// its 9000 octet default MTU with scatter over 2048 octet buffers, and
+// the mlx5 PMD then reserves a power of two of descriptors for every
+// packet whatever its length: 8 here (mlx5_rxq.c, "Determine the
+// number of SGEs needed for a full packet and round it to the next
+// power of two"; a queue holds elts_n / sges_n packets). VPP's default
+// of 1024 descriptors is therefore a ring of 128 packets, measured on
+// hw-mlx5 with VPP stopped across a burst, and what it drops is in no
+// counter before ConnectX-7 (nic-mlx5.md, "out_of_buffer statistics
+// are not available"). 8192 is the 1024 packets a vfio port's default
+// ring holds.
+const (
+	mlx5KernelDriver = "mlx5_core"
+	mlx5RxDesc       = 8192
+)
+
+func (p dpdkPort) mlx5() bool { return p.Kernel == mlx5KernelDriver }
+
+// pciKernelDriver names the kernel driver a PCI device is bound to,
+// from the driver link sysfs keeps for it; empty when there is none to
+// read. A variable so a test names a driver without a device.
+var pciKernelDriver = func(addr string) string {
+	link, err := os.Readlink("/sys/bus/pci/devices/" + addr + "/driver")
+	if err != nil {
+		return ""
+	}
+	return filepath.Base(link)
+}
+
+// rxRingBuffers is the packet buffers the receive rings of the ports
+// hold at all times: every descriptor of every queue of an mlx5 port
+// owns one. The vfio and vdev ports keep VPP's default ring, which the
+// default pool has always carried, and are not counted.
+func rxRingBuffers(ports []dpdkPort, workers uint32) uint32 {
+	var n uint32
+	for _, p := range ports {
+		if p.mlx5() {
+			n += max(workers, 1) * mlx5RxDesc
+		}
+	}
+	return n
+}
+
+// lookupEnv is the pod's environment; a variable so a test resolves a
+// resource without setting the process's.
+var lookupEnv = os.LookupEnv
+
+// pciAddress is the form the device plugin writes and VPP's
+// unformat_vlib_pci_addr reads: domain, bus, device, function.
+var pciAddress = regexp.MustCompile(`^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$`)
+
+// resourceEnv names the variable the device plugin sets for a
+// resource: PCIDEVICE_ and the resource name capitalised with "." and
+// "/" as "_" (sriov-network-device-plugin.md, "Pod device
+// information").
+func resourceEnv(resource string) string {
+	r := strings.NewReplacer(".", "_", "/", "_").Replace(resource)
+	return "PCIDEVICE_" + strings.ToUpper(r)
+}
+
+// parseDPDKPorts reads "access0:veesix.net/access0;core0:veesix.net/
+// core0", role to device plugin resource, and resolves each resource's
+// address; "access0:0000:3b:00.0" names the device itself, for a node
+// with no device plugin. A role whose variable holds no address, more than one, or
+// something that is not a PCI address is not rendered: it is refused,
+// with the reason, when its DataplanePort arrives (ADR 0052 point 2),
+// which is how the CP learns this member cannot serve it. A malformed
+// setting fails the agent.
+func parseDPDKPorts(spec string) ([]dpdkPort, map[string]string, error) {
+	var ports []dpdkPort
+	unbound := map[string]string{}
+	if strings.TrimSpace(spec) == "" {
+		return ports, unbound, nil
+	}
+	for _, pair := range strings.Split(spec, ";") {
+		role, resource, ok := strings.Cut(strings.TrimSpace(pair), ":")
+		if !ok || role == "" || resource == "" {
+			return nil, nil, fmt.Errorf("want port-name:resource or port-name:pci-address, got %q", pair)
+		}
+		// A node with no device plugin (one box under compose, ADR 0088
+		// point 4) names the device itself: the operator who prepared
+		// it knows its address, and a resource name can never have this
+		// shape (a resource holds no ":").
+		if pciAddress.MatchString(resource) {
+			addr := strings.ToLower(resource)
+			ports = append(ports, dpdkPort{Role: role, PCI: addr, Kernel: pciKernelDriver(addr)})
+			continue
+		}
+		env := resourceEnv(resource)
+		val, _ := lookupEnv(env)
+		var addrs []string
+		for _, a := range strings.Split(val, ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				addrs = append(addrs, a)
+			}
+		}
+		switch {
+		case len(addrs) != 1:
+			unbound[role] = fmt.Sprintf("resource %s gave this pod %d devices in %s, the role takes exactly one",
+				resource, len(addrs), env)
+		case !pciAddress.MatchString(addrs[0]):
+			unbound[role] = fmt.Sprintf("%s holds %q, not a pci address", env, addrs[0])
+		default:
+			addr := strings.ToLower(addrs[0])
+			ports = append(ports, dpdkPort{Role: role, PCI: addr, Kernel: pciKernelDriver(addr)})
+		}
+	}
+	return ports, unbound, nil
+}
+
+// parseDPDKVdevs reads "eth1:access0;eth2:core0" as host-ports does:
+// kernel interface to role, each a net_af_packet vdev (the lab). Sorted
+// by interface so a render numbers the vdevs the same every time; the
+// map's order made tests/22's render case pass by chance (#344).
+func parseDPDKVdevs(spec string) ([]dpdkPort, error) {
+	m, err := parseHostPorts(spec)
+	if err != nil {
+		return nil, err
+	}
+	var ports []dpdkPort
+	for ifname, role := range m {
+		ports = append(ports, dpdkPort{Role: role, Iface: ifname})
+	}
+	sort.Slice(ports, func(i, j int) bool { return ports[i].Iface < ports[j].Iface })
+	return ports, nil
+}
+
+// dpdkFilePrefix is the EAL's --file-prefix for this UP: VPP's default
+// is the fixed "vpp", which a second VPP on the node shares (DPP-24).
+// The hostname is the pod's name, unique on the node.
+func dpdkFilePrefix() string {
+	h, _ := os.Hostname()
+	h = regexp.MustCompile(`[^A-Za-z0-9_-]`).ReplaceAllString(h, "-")
+	if h == "" { // covskip: every host has a name
+		h = "up"
+	}
+	return "osvbng-" + h
+}
+
+// renderDPDK writes the dpdk block for the ports (ADR 0052 point 7).
+// uio-driver vfio-pci keeps VPP's bind pass off a device the node
+// already bound (DPP-8); with no PCI port at all, no-pci, since VPP
+// with no device listed probes and binds every Intel Ethernet device
+// on the host (init.c dpdk_bind_devices_to_uio: the allowlist is the
+// listed devices, none listed means all; found reading it for the vdev
+// lab). One receive queue per worker, at least one (DPP-15); a vdev
+// takes the queues from dev default and its own qpairs, which bound
+// what the PMD offers. A 100 ms link poll for R-117 (DPP-19). No RSS
+// or strip option (DPP-23, DPP-28), and one descriptor option: an mlx5
+// port's receive ring (mlx5RxDesc, MLX-15).
+func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix string) {
+	queues := max(workers, 1)
+	pci := false
+	for _, p := range ports {
+		if !p.vdev() {
+			pci = true
+		}
+	}
+	b.WriteString("dpdk {\n")
+	if pci {
+		b.WriteString("  uio-driver vfio-pci\n")
+	} else {
+		b.WriteString("  no-pci\n")
+	}
+	fmt.Fprintf(b, "  file-prefix %s\n", prefix)
+	b.WriteString("  link-state-poll-interval 0.1\n")
+	vdevs := 0
+	for _, p := range ports {
+		if p.vdev() {
+			vdevs++
+			continue
+		}
+		if p.mlx5() {
+			fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d num-rx-desc %d }\n", p.PCI, p.Role, queues, mlx5RxDesc)
+			continue
+		}
+		fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d }\n", p.PCI, p.Role, queues)
+	}
+	if vdevs > 0 {
+		fmt.Fprintf(b, "  dev default { num-rx-queues %d }\n", queues)
+		n := 0
+		for _, p := range ports {
+			if p.vdev() {
+				fmt.Fprintf(b, "  vdev net_af_packet%d,iface=%s,qpairs=%d\n", n, p.Iface, queues)
+				n++
+			}
+		}
+	}
+	b.WriteString("}\n")
+}
+
+// hostInterfaceMAC is a kernel interface's address, in the agent's own
+// namespace where the vdev's PMD opened it; a variable so a test claims
+// a vdev without the interface.
+var hostInterfaceMAC = func(ifname string) (net.HardwareAddr, error) {
+	ifi, err := net.InterfaceByName(ifname)
+	if err != nil {
+		return nil, err
+	}
+	return ifi.HardwareAddr, nil
+}
+
+// establishDPDK registers this epoch's DPDK ports from the interfaces
+// VPP holds (byName, refreshed by a rename). A port VPP does not hold
+// failed its setup or lost a name collision at launch, which VPP
+// survives with the port missing (DPP-6): its DataplanePort is refused
+// with that, and the other ports carry on. A port found admin up was
+// named in an earlier agent life and counts as named, as an adopted
+// af_packet port does. Nothing here touches a port's state.
+func (d *Driver) establishDPDK(ctx context.Context, api apiClient, ifs []ifDetail, rep *adoptReport) error {
+	byName := make(map[string]ifDetail, len(ifs))
+	for _, det := range ifs {
+		byName[det.Name] = det
+	}
+	for _, p := range d.cfg.Launch.DPDK {
+		det, ok := byName[p.Role]
+		if !ok && p.vdev() {
+			var err error
+			if det, ok, err = d.claimVdev(ctx, api, ifs, p); err != nil {
+				return err
+			}
+		}
+		if !ok {
+			why := fmt.Sprintf("dpdk device %s is not in vpp: its setup failed at launch or its name collided, vpp's log has the reason", p.PCI)
+			if p.vdev() {
+				why = fmt.Sprintf("the net_af_packet device on %s is not in vpp: its setup failed at launch, vpp's log has the reason", p.Iface)
+			}
+			d.circuits.setPortFault(p.Role, why)
+			d.log.Error("dataplane port missing", "port", p.Role, "reason", why)
+			continue
+		}
+		if p.vdev() {
+			// A vdev carries its kernel interface's MAC by the PMD's
+			// own choice, so the kernel's stack leaves that interface
+			// as it leaves an af_packet port's (adopt.go
+			// createHostPort, vbng #608).
+			if _, err := takeHostInterface(p.Iface); err != nil {
+				return fmt.Errorf("dpdk vdev %s (%s): %w", p.Iface, p.Role, err)
+			}
+		}
+		d.circuits.addParent(det.Index, p.Role, det.MAC)
+		d.circuits.setPortMTU(p.Role, det.MTU)
+		d.circuits.setNamed(p.Role, det.AdminUp)
+		d.linkMu.Lock()
+		d.links[p.Role] = det.LinkUp
+		d.linkMu.Unlock()
+		rep.PortsAdopted++
+		d.log.Info("dpdk port", "port", p.Role, "pci", p.PCI, "vdev_if", p.Iface,
+			"sw_if_index", det.Index, "mac", det.MAC.String(), "admin_up", det.AdminUp, "link_up", det.LinkUp)
+	}
+	return nil
+}
+
+// claimVdev finds the vdev on a kernel interface by that interface's
+// MAC and renames it to the role. Only a dpdk hardware interface is a
+// candidate, so nothing the node or another plugin made is ever
+// renamed; its VPP name is not relied on (dpdk driver.c maps "AF_PACKET
+// PMD" to an af_packet prefix, but DPDK 26.03 reports net_af_packet, so
+// the pinned VPP names it Ethernet<port id>, found by suite 22). More
+// than one candidate is refused rather than guessed.
+func (d *Driver) claimVdev(ctx context.Context, api apiClient, ifs []ifDetail, p dpdkPort) (ifDetail, bool, error) {
+	mac, err := hostInterfaceMAC(p.Iface)
+	if err != nil {
+		return ifDetail{}, false, fmt.Errorf("dpdk vdev %s (%s): %w", p.Iface, p.Role, err)
+	}
+	var found []ifDetail
+	for _, det := range ifs {
+		if det.Index == det.Sup && det.DevType == "dpdk" &&
+			det.MAC.String() == mac.String() {
+			found = append(found, det)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return ifDetail{}, false, nil
+	case 1:
+	default:
+		return ifDetail{}, false, fmt.Errorf("dpdk vdev %s (%s): %d interfaces carry its mac %s", p.Iface, p.Role, len(found), mac)
+	}
+	det := found[0]
+	if err := api.SetInterfaceName(ctx, det.Index, p.Role); err != nil {
+		return ifDetail{}, false, fmt.Errorf("dpdk vdev %s (%s): %w", p.Iface, p.Role, err)
+	}
+	d.log.Info("dpdk vdev named by role", "port", p.Role, "was", det.Name, "vdev_if", p.Iface)
+	det.Name = p.Role
+	return det, true, nil
+}
+
+// isDPDK reports whether the node binds the role to a DPDK device.
+func (d *Driver) isDPDK(role string) bool {
+	for _, p := range d.cfg.Launch.DPDK {
+		if p.Role == role {
+			return true
+		}
+	}
+	return false
+}
+
+// watchDPDKLinks follows the DPDK ports' links from VPP's interface
+// events for the life of the attachment (DPP-18, ADR 0038 point 9):
+// VPP polls each port every 100 ms (renderDPDK) and raises an event
+// when the hardware link flag moves. An event for anything but a DPDK
+// port's own interface is ignored; the dump after registering re-reads
+// every port, so a change between the epoch's seed and the
+// registration is not missed.
+func (d *Driver) watchDPDKLinks(ctx context.Context, api apiClient) {
+	if len(d.cfg.Launch.DPDK) == 0 || api == nil {
+		return
+	}
+	events, err := api.WatchInterfaceEvents(ctx)
+	if err != nil {
+		d.log.Error("dpdk port links cannot be followed, port status and tracking are off", "err", err)
+		return
+	}
+	go func() {
+		for ev := range events {
+			d.dpdkLinkEvent(ev.SwIfIndex, ev.LinkUp)
+		}
+	}()
+	ifs, err := api.DumpInterfaces(ctx)
+	if err != nil {
+		d.log.Error("dpdk port links not re-read after the watch began", "err", err)
+		return
+	}
+	for _, det := range ifs {
+		d.dpdkLinkEvent(det.Index, det.LinkUp)
+	}
+}
+
+func (d *Driver) dpdkLinkEvent(swIfIndex uint32, up bool) {
+	role, ok := d.circuits.PortName(swIfIndex)
+	if !ok || !d.isDPDK(role) {
+		return
+	}
+	if idx, ok := d.circuits.PortIndex(role); !ok || idx != swIfIndex {
+		return
+	}
+	d.portLinkChanged(role, up)
+}

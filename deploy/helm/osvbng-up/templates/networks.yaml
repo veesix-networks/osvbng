@@ -1,0 +1,24 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# One host-device attachment per port with a device (HLM-16,
+# cni-host-device.md): an af_packet port, or an mlx5 port's kernel
+# netdev beside its resource. A DPDK port on vfio-pci has none (ADR
+# 0052 point 2):
+# the node's device moves into the pod's namespace while the pod runs
+# and back when it is deleted. Multus and the NetworkAttachmentDefinition
+# CRD are a node prerequisite (deploy/helm/README.md).
+{{- range .Values.ports }}
+{{- if .device }}
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name .role }}
+  labels:
+    {{- include "osvbng-up.labels" $ | nindent 4 }}
+spec:
+  config: {{ dict "cniVersion" "1.0.0" "type" "host-device" "device" .device | toJson | quote }}
+{{- end }}
+{{- end }}

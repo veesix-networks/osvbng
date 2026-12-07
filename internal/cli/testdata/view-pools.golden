@@ -1,0 +1,9 @@
+ipv4-pool
+name  prefix         network-instance  resilience-group  allocated  free
+p4    100.64.0.0/24  internet          srg-1             1          252
+
+ipv6-pool
+name  prefix  network-instance  resilience-group  allocated  free
+
+pd-pool
+name  prefix  network-instance  resilience-group  allocated  free

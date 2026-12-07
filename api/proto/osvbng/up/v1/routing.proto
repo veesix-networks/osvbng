@@ -1,0 +1,477 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0.3 (ADR 0038, context/design/routing.md). Routing intent per
+// UP as typed entities a routing driver renders into whatever stack
+// the UP runs (FRR first). Nothing here names a daemon, a kernel
+// device or a table id: interfaces are CoreInterface ids, VRFs are
+// Vrf ids (empty for the default instance, as CoreInterface has it),
+// policies and sets are names, the UP numbers its own tables (rule 5).
+// The subscriber prefix is not an entity of this file: it rides the
+// Srg (SrgPrefix, srg.proto) per TR-459 6.7.7.
+//
+// A UP advertises the protocols it runs in Capabilities.routing_
+// protocols; the CP places nothing a UP did not advertise.
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+enum RoutingProtocol {
+  ROUTING_PROTOCOL_UNSPECIFIED = 0;
+  ROUTING_PROTOCOL_STATIC = 1;
+  ROUTING_PROTOCOL_BGP = 2;
+  ROUTING_PROTOCOL_OSPF = 3;
+  ROUTING_PROTOCOL_OSPFV3 = 4;
+  ROUTING_PROTOCOL_ISIS = 5;
+  ROUTING_PROTOCOL_LDP = 6;
+}
+
+// AddressFamily is the BGP AFI/SAFI pair the entities activate and
+// carry policy for. Only the unicast families are placed at step 8;
+// the VPN and EVPN families arrive with suite 25 and M3.
+enum AddressFamily {
+  ADDRESS_FAMILY_UNSPECIFIED = 0;
+  ADDRESS_FAMILY_IPV4_UNICAST = 1;
+  ADDRESS_FAMILY_IPV6_UNICAST = 2;
+  ADDRESS_FAMILY_IPV4_VPN = 3;
+  ADDRESS_FAMILY_IPV6_VPN = 4;
+  ADDRESS_FAMILY_L2VPN_EVPN = 5;
+}
+
+// RedistributeSource is a route source redistributed into a protocol.
+enum RedistributeSource {
+  REDISTRIBUTE_SOURCE_UNSPECIFIED = 0;
+  REDISTRIBUTE_SOURCE_CONNECTED = 1;
+  REDISTRIBUTE_SOURCE_STATIC = 2;
+  REDISTRIBUTE_SOURCE_BGP = 3;
+  REDISTRIBUTE_SOURCE_OSPF = 4;
+  REDISTRIBUTE_SOURCE_OSPFV3 = 5;
+  REDISTRIBUTE_SOURCE_ISIS = 6;
+}
+
+message Redistribute {
+  RedistributeSource source = 1;
+  // RoutePolicy name filtering what is redistributed; empty is all.
+  string policy = 2;
+}
+
+// RoutingInstance is the routing process of one network instance on
+// this UP: its router id and, when asn is set, its BGP process. One
+// per instance per UP the instance's BGP lists (design: placement).
+message RoutingInstance {
+  // The network-instance name; also what the other entities of the
+  // instance carry as instance_id.
+  string id = 1;
+  // Vrf.id; empty is the default instance.
+  string vrf_id = 2;
+  // This UP's router id for the instance, dotted quad.
+  string router_id = 3;
+  Bgp bgp = 4;
+}
+
+message Bgp {
+  uint32 asn = 1;
+  // ADR 0038 point 11: off unless the operator turns it on, so a dead
+  // dataplane is withdrawn within the hold time rather than kept at
+  // the core for the restart time.
+  bool graceful_restart = 2;
+  repeated BgpAddressFamily address_families = 3;
+}
+
+message BgpAddressFamily {
+  AddressFamily family = 1;
+  repeated Redistribute redistribute = 2;
+  // The VPN export of a VRF's unicast family (ADR 0057 point 1,
+  // rfc4364 4.1 and 4.3.1): the route distinguisher (AS:nn or IP:nn)
+  // every route the family exports carries, the route targets attached
+  // on export and matched on import. Set on an instance with a vrf_id
+  // only; the label is the stack's own allocation (FRR: `label vpn
+  // export auto`), never a field here. Export happens when the RD and
+  // an export target are set, import when an import target is.
+  string route_distinguisher = 3;
+  repeated string import_route_targets = 4;
+  repeated string export_route_targets = 5;
+}
+
+// The per-family neighbor settings a peer group or a neighbor carries.
+message BgpNeighborFamily {
+  AddressFamily family = 1;
+  bool next_hop_self = 2;
+  enum SendCommunity {
+    SEND_COMMUNITY_UNSPECIFIED = 0;
+    SEND_COMMUNITY_STANDARD = 1;
+    SEND_COMMUNITY_EXTENDED = 2;
+    SEND_COMMUNITY_LARGE = 3;
+    SEND_COMMUNITY_ALL = 4;
+  }
+  SendCommunity send_community = 3;
+  // RoutePolicy names applied inbound and outbound; empty is none.
+  string import_policy = 4;
+  string export_policy = 5;
+}
+
+message BgpPeerGroup {
+  // "<instance>/<name>", unique on the UP.
+  string id = 1;
+  string instance_id = 2;
+  string name = 3;
+  uint32 remote_asn = 4;
+  string password = 5;
+  bool bfd = 6;
+  string description = 7;
+  repeated BgpNeighborFamily address_families = 8;
+}
+
+message BgpNeighbor {
+  // "<instance>/<address>", unique on the UP.
+  string id = 1;
+  string instance_id = 2;
+  // Peer address, IPv4 or IPv6.
+  string address = 3;
+  // BgpPeerGroup.name in the same instance; empty is none.
+  string peer_group = 4;
+  uint32 remote_asn = 5;
+  // CoreInterface id whose address the session is sourced from;
+  // empty lets the stack pick.
+  string update_source_interface_id = 6;
+  string password = 7;
+  bool bfd = 8;
+  string description = 9;
+  repeated BgpNeighborFamily address_families = 10;
+}
+
+enum PolicyAction {
+  POLICY_ACTION_UNSPECIFIED = 0;
+  POLICY_ACTION_PERMIT = 1;
+  POLICY_ACTION_DENY = 2;
+}
+
+// PrefixSet is a named list of prefix matches, one address family.
+message PrefixSet {
+  string id = 1;
+  string name = 2;
+  repeated PrefixSetEntry entries = 3;
+}
+
+message PrefixSetEntry {
+  uint32 sequence = 1;
+  string prefix = 2;
+  PolicyAction action = 3;
+  // Mask length bounds; 0 is unset.
+  uint32 ge = 4;
+  uint32 le = 5;
+}
+
+message CommunitySet {
+  string id = 1;
+  string name = 2;
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_STANDARD = 1;
+    KIND_EXTENDED = 2;
+    KIND_LARGE = 3;
+  }
+  Kind kind = 3;
+  repeated string members = 4;
+}
+
+message AsPathSet {
+  string id = 1;
+  string name = 2;
+  repeated AsPathSetEntry entries = 3;
+}
+
+message AsPathSetEntry {
+  uint32 sequence = 1;
+  string regex = 2;
+  PolicyAction action = 3;
+}
+
+// RoutePolicy is an ordered list of statements, each a match block
+// and a set block (a route map). Set names refer to the set entities.
+message RoutePolicy {
+  string id = 1;
+  string name = 2;
+  repeated RoutePolicyStatement statements = 3;
+}
+
+message RoutePolicyStatement {
+  uint32 sequence = 1;
+  PolicyAction action = 2;
+  string match_prefix_set = 3;
+  string match_community_set = 4;
+  string match_as_path_set = 5;
+  uint32 match_metric = 6;
+  uint32 match_tag = 7;
+  uint32 set_local_preference = 8;
+  // The instance a leaked route came from, as the stack names it: a
+  // VRF's vrf_id, or "default" for a route imported from the VPN peers
+  // into any instance (ADR 0058 amendment of 2026-11-16). A route that
+  // was not leaked matches nothing.
+  string match_source_network_instance = 20;
+  uint32 set_metric = 9;
+  uint32 set_weight = 10;
+  string set_community = 11;
+  bool set_community_additive = 12;
+  // CommunitySet name whose members are removed.
+  string set_community_delete = 13;
+  string set_large_community = 14;
+  bool set_large_community_additive = 15;
+  string set_as_path_prepend = 16;
+  enum Origin {
+    ORIGIN_UNSPECIFIED = 0;
+    ORIGIN_IGP = 1;
+    ORIGIN_EGP = 2;
+    ORIGIN_INCOMPLETE = 3;
+  }
+  Origin set_origin = 17;
+  uint32 set_tag = 18;
+  string set_next_hop = 19;
+}
+
+// StaticRoute is one static route in one instance on this UP.
+message StaticRoute {
+  // "<instance>/<prefix>", unique on the UP.
+  string id = 1;
+  string vrf_id = 2;
+  string prefix = 3;
+  // Exactly one of next_hop, interface_id or blackhole; the CP's
+  // verifier guarantees it.
+  string next_hop = 4;
+  string interface_id = 5;
+  bool blackhole = 6;
+  uint32 distance = 7;
+  uint32 tag = 8;
+}
+
+enum OspfNetworkType {
+  OSPF_NETWORK_TYPE_UNSPECIFIED = 0;
+  OSPF_NETWORK_TYPE_BROADCAST = 1;
+  OSPF_NETWORK_TYPE_NON_BROADCAST = 2;
+  OSPF_NETWORK_TYPE_POINT_TO_MULTIPOINT = 3;
+  OSPF_NETWORK_TYPE_POINT_TO_POINT = 4;
+}
+
+enum OspfAuthentication {
+  OSPF_AUTHENTICATION_UNSPECIFIED = 0;
+  OSPF_AUTHENTICATION_NONE = 1;
+  OSPF_AUTHENTICATION_SIMPLE = 2;
+  OSPF_AUTHENTICATION_MESSAGE_DIGEST = 3;
+}
+
+// OspfInstance is the OSPFv2 process of one instance on this UP with
+// the areas and the interfaces of that UP in them.
+message OspfInstance {
+  // The network-instance name.
+  string id = 1;
+  string vrf_id = 2;
+  string router_id = 3;
+  bool log_adjacency_changes = 4;
+  uint32 reference_bandwidth_mbps = 5;
+  uint32 maximum_paths = 6;
+  uint32 default_metric = 7;
+  uint32 distance = 8;
+  repeated Redistribute redistribute = 9;
+  OspfDefaultInformation default_information = 10;
+  repeated OspfArea areas = 11;
+}
+
+message OspfDefaultInformation {
+  bool originate = 1;
+  bool always = 2;
+  uint32 metric = 3;
+  uint32 metric_type = 4;
+}
+
+message OspfArea {
+  // Dotted quad.
+  string id = 1;
+  OspfAuthentication authentication = 2;
+  repeated OspfInterface interfaces = 3;
+}
+
+message OspfInterface {
+  // CoreInterface id.
+  string interface_id = 1;
+  bool passive = 2;
+  uint32 cost = 3;
+  OspfNetworkType network_type = 4;
+  bool bfd = 5;
+  uint32 hello_interval_seconds = 6;
+  uint32 dead_interval_seconds = 7;
+  bool mtu_ignore = 8;
+  uint32 priority = 9;
+  // Interface authentication; UNSPECIFIED inherits the area's.
+  OspfAuthentication authentication = 10;
+  string authentication_key = 11;
+  uint32 authentication_key_id = 12;
+}
+
+// Ospf6Instance is the OSPFv3 process of one instance on this UP, the
+// shape v0's ospf6 template renders; its YANG arrives with the IPv6
+// lab (design/routing.md, open items).
+message Ospf6Instance {
+  string id = 1;
+  string vrf_id = 2;
+  string router_id = 3;
+  bool log_adjacency_changes = 4;
+  uint32 reference_bandwidth_mbps = 5;
+  uint32 maximum_paths = 6;
+  uint32 distance = 7;
+  repeated Redistribute redistribute = 8;
+  OspfDefaultInformation default_information = 9;
+  repeated Ospf6Area areas = 10;
+}
+
+message Ospf6Area {
+  string id = 1;
+  repeated Ospf6Interface interfaces = 2;
+}
+
+message Ospf6Interface {
+  string interface_id = 1;
+  bool passive = 2;
+  uint32 cost = 3;
+  OspfNetworkType network_type = 4;
+  bool bfd = 5;
+  uint32 hello_interval_seconds = 6;
+  uint32 dead_interval_seconds = 7;
+  bool mtu_ignore = 8;
+  uint32 priority = 9;
+  // rfc7166 authentication trailer: key id, hash algorithm, key.
+  uint32 authentication_key_id = 10;
+  string authentication_hash = 11;
+  string authentication_key = 12;
+}
+
+// IsisInstance is the IS-IS process on this UP (default instance
+// only, as v0 rendered it); its YANG arrives with an IS-IS lab.
+message IsisInstance {
+  string id = 1;
+  string net = 2;
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_1 = 1;
+    LEVEL_2 = 2;
+    LEVEL_1_2 = 3;
+  }
+  Level level = 3;
+  enum MetricStyle {
+    METRIC_STYLE_UNSPECIFIED = 0;
+    METRIC_STYLE_NARROW = 1;
+    METRIC_STYLE_WIDE = 2;
+    METRIC_STYLE_TRANSITION = 3;
+  }
+  MetricStyle metric_style = 4;
+  bool log_adjacency_changes = 5;
+  bool dynamic_hostname = 6;
+  bool set_overload_bit = 7;
+  uint32 lsp_mtu = 8;
+  uint32 lsp_gen_interval_seconds = 9;
+  uint32 lsp_refresh_interval_seconds = 10;
+  uint32 max_lsp_lifetime_seconds = 11;
+  uint32 spf_interval_seconds = 12;
+  string area_password = 13;
+  string domain_password = 14;
+  repeated Redistribute redistribute = 15;
+  bool default_information_originate = 16;
+  repeated IsisInterface interfaces = 17;
+}
+
+message IsisInterface {
+  string interface_id = 1;
+  bool passive = 2;
+  uint32 metric = 3;
+  bool point_to_point = 4;
+  bool bfd = 5;
+  IsisInstance.Level circuit_level = 6;
+  uint32 hello_interval_seconds = 7;
+  uint32 hello_multiplier = 8;
+  uint32 priority = 9;
+}
+
+// LdpInstance is the LDP process on this UP (rfc5036), the shape v0's
+// ldp template renders, placed from the LDP protocol entry of the
+// default network instance (ADR 0057 point 6).
+message LdpInstance {
+  string id = 1;
+  string router_id = 2;
+  uint32 discovery_hello_holdtime_seconds = 3;
+  uint32 discovery_hello_interval_seconds = 4;
+  bool ordered_control = 5;
+  bool dual_stack_prefer_ipv4 = 6;
+  repeated LdpAddressFamily address_families = 7;
+  repeated LdpNeighbor neighbors = 8;
+}
+
+message LdpAddressFamily {
+  AddressFamily family = 1;
+  // The transport address this UP advertises in its Hellos for the
+  // family (rfc5036 2.5.2, 3.5.2: one per label space, so one per UP),
+  // an address without a prefix length; the CP resolves it from the
+  // transport interface the operator names (a loopback of this UP).
+  // Empty leaves the stack's default (ldpd: the router id for IPv4).
+  string transport_address = 2;
+  // CoreInterface ids LDP discovers on.
+  repeated string interface_ids = 3;
+}
+
+message LdpNeighbor {
+  string address = 1;
+  string password = 2;
+  uint32 session_holdtime_seconds = 3;
+}
+
+// RoutingShowQuery is the CP's on-demand read of state a UP's driver
+// holds (ADR 0038 point 8: peer-level detail is a show behind the
+// driver interface, never polled and never a control input). The
+// answer is the driver's own JSON for the operator's eyes; the CP
+// interprets none of it. Since ADR 0044 point 5 the kinds cover the
+// dataplane's shows too (its groups' counters, its PPPoE sessions and
+// backup gate, its node error counters), the dumps the agent's
+// dataplane driver passes through; the message keeps its name because
+// a rename is a breaking change this contract version does not take.
+message RoutingShowQuery {
+  // Correlates the reply; the CP's own.
+  string id = 1;
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_BGP_SUMMARY = 1;
+    KIND_BGP_NEIGHBORS = 2;
+    KIND_OSPF_NEIGHBORS = 3;
+    // The dataplane's shows (ADR 0044 point 5), answered by the
+    // dataplane driver, instance_id ignored.
+    KIND_SRG = 4;
+    KIND_PPPOE_SESSIONS = 5;
+    // Retired at contract v0.14 (ADR 0065 point 4): the PPPoE backup
+    // gate is per group, not per interface, and KIND_PPPOE_GROUPS shows
+    // it. Kept so the value is never reused; a UP answers it as an
+    // unknown show.
+    KIND_PPPOE_INTERFACES = 6;
+    KIND_ERRORS = 7;
+    // The UP's punt leg between the dataplane and the CPRi stream: its
+    // queue and what it shed (vbng #301, ADR 0010).
+    KIND_PUNT = 8;
+    // The OSPFv3 process's neighbors (ADR 0059 point 6).
+    KIND_OSPFV3_NEIGHBORS = 9;
+    // Contract v0.14: the PPPoE plugin's groups with their backup gate
+    // and session counts (bng_pppoe 2.0, ADR 0065 point 4).
+    KIND_PPPOE_GROUPS = 10;
+  }
+  Kind kind = 2;
+  // RoutingInstance.id; empty is the default instance.
+  string instance_id = 3;
+}
+
+message RoutingShowReply {
+  string id = 1;
+  // The stack's JSON document, empty on error.
+  string json = 2;
+  // Why there is no answer: no routing stack, an unknown kind, the
+  // stack's own refusal.
+  string error = 3;
+}

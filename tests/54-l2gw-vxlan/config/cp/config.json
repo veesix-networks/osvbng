@@ -1,0 +1,639 @@
+{
+ "user-planes": {
+  "user-plane": [
+   {
+    "config": {
+     "name": "up-lab-1"
+    },
+    "ports": {
+     "port": [
+      {
+       "config": {
+        "name": "core0",
+        "mtu": 9000
+       }
+      }
+     ]
+    }
+   },
+   {
+    "config": {
+     "name": "up-lab-2"
+    },
+    "ports": {
+     "port": [
+      {
+       "config": {
+        "name": "core0",
+        "mtu": 9000
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "network-instances": {
+  "network-instance": [
+   {
+    "config": {
+     "name": "default",
+     "type": "DEFAULT_INSTANCE"
+    },
+    "interfaces": {
+     "interface": [
+      {
+       "config": {
+        "id": "ci-lo0",
+        "type": "LOOPBACK",
+        "ipv4-address": [
+         "10.1.1.1/24"
+        ],
+        "ipv6-address": [
+         "2001:db8:1::1/64"
+        ]
+       }
+      },
+      {
+       "config": {
+        "id": "ci-lo-1",
+        "user-plane": "up-lab-1",
+        "type": "LOOPBACK",
+        "ipv4-address": [
+         "10.254.0.1/32"
+        ],
+        "ipv6-address": [
+         "2001:db8:fe::1/128"
+        ]
+       }
+      },
+      {
+       "config": {
+        "id": "ci-lo-2",
+        "user-plane": "up-lab-2",
+        "type": "LOOPBACK",
+        "ipv4-address": [
+         "10.254.0.2/32"
+        ],
+        "ipv6-address": [
+         "2001:db8:fe::2/128"
+        ]
+       }
+      },
+      {
+       "config": {
+        "id": "ci-core-1",
+        "user-plane": "up-lab-1",
+        "type": "UPLINK",
+        "port": "core0",
+        "ipv4-address": [
+         "10.100.1.1/24"
+        ],
+        "ipv6-address": [
+         "2001:db8:ffff:1::1/64"
+        ],
+        "mtu": 9000,
+        "vlan": 10
+       }
+      },
+      {
+       "config": {
+        "id": "ci-core-2",
+        "user-plane": "up-lab-2",
+        "type": "UPLINK",
+        "port": "core0",
+        "ipv4-address": [
+         "10.100.2.1/24"
+        ],
+        "ipv6-address": [
+         "2001:db8:ffff:2::1/64"
+        ],
+        "mtu": 9000,
+        "vlan": 10
+       }
+      }
+     ]
+    },
+    "protocols": {
+     "protocol": [
+      {
+       "config": {
+        "identifier": "BGP",
+        "name": "bgp"
+       },
+       "bgp": {
+        "global": {
+         "config": {
+          "as": 65000
+         }
+        },
+        "user-planes": {
+         "user-plane": [
+          {
+           "config": {
+            "user-plane": "up-lab-1",
+            "router-id": "10.254.0.1"
+           }
+          },
+          {
+           "config": {
+            "user-plane": "up-lab-2",
+            "router-id": "10.254.0.2"
+           }
+          }
+         ]
+        },
+        "address-families": {
+         "address-family": [
+          {
+           "config": {
+            "afi-safi": "IPV4_UNICAST"
+           }
+          },
+          {
+           "config": {
+            "afi-safi": "IPV6_UNICAST"
+           }
+          },
+          {
+           "config": {
+            "afi-safi": "L2VPN_EVPN"
+           }
+          }
+         ]
+        },
+        "peer-groups": {
+         "peer-group": [
+          {
+           "config": {
+            "name": "core",
+            "remote-as": 65000,
+            "password": "ibgp-md5",
+            "description": "the core router's loopback"
+           },
+           "address-families": {
+            "address-family": [
+             {
+              "config": {
+               "afi-safi": "IPV4_UNICAST"
+              }
+             },
+             {
+              "config": {
+               "afi-safi": "IPV6_UNICAST"
+              }
+             },
+             {
+              "config": {
+               "afi-safi": "L2VPN_EVPN"
+              }
+             }
+            ]
+           }
+          }
+         ]
+        },
+        "neighbors": {
+         "neighbor": [
+          {
+           "config": {
+            "address": "10.254.0.100",
+            "user-plane": "up-lab-1",
+            "peer-group": "core",
+            "update-source": "ci-lo-1"
+           },
+           "address-families": {
+            "address-family": [
+             {
+              "config": {
+               "afi-safi": "IPV6_UNICAST",
+               "export-policy": "nh6-up1"
+              }
+             }
+            ]
+           }
+          },
+          {
+           "config": {
+            "address": "10.254.0.100",
+            "user-plane": "up-lab-2",
+            "peer-group": "core",
+            "update-source": "ci-lo-2"
+           },
+           "address-families": {
+            "address-family": [
+             {
+              "config": {
+               "afi-safi": "IPV6_UNICAST",
+               "export-policy": "nh6-up2"
+              }
+             }
+            ]
+           }
+          }
+         ]
+        }
+       }
+      },
+      {
+       "config": {
+        "identifier": "OSPF",
+        "name": "ospf"
+       },
+       "ospf": {
+        "user-planes": {
+         "user-plane": [
+          {
+           "config": {
+            "user-plane": "up-lab-1",
+            "router-id": "10.254.0.1"
+           }
+          },
+          {
+           "config": {
+            "user-plane": "up-lab-2",
+            "router-id": "10.254.0.2"
+           }
+          }
+         ]
+        },
+        "areas": {
+         "area": [
+          {
+           "config": {
+            "id": "0.0.0.0",
+            "authentication": "MESSAGE_DIGEST"
+           },
+           "interfaces": {
+            "interface": [
+             {
+              "config": {
+               "id": "ci-lo-1",
+               "passive": true
+              }
+             },
+             {
+              "config": {
+               "id": "ci-lo-2",
+               "passive": true
+              }
+             },
+             {
+              "config": {
+               "id": "ci-core-1",
+               "network-type": "POINT_TO_POINT",
+               "hello-interval": 1,
+               "dead-interval": 4,
+               "authentication-key": "ospf-md5",
+               "authentication-key-id": 1
+              }
+             },
+             {
+              "config": {
+               "id": "ci-core-2",
+               "network-type": "POINT_TO_POINT",
+               "hello-interval": 1,
+               "dead-interval": 4,
+               "authentication-key": "ospf-md5",
+               "authentication-key-id": 1
+              }
+             }
+            ]
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "routing-policy": {
+  "policy-definitions": {
+   "policy-definition": [
+    {
+     "config": {
+      "name": "pref-high"
+     },
+     "statements": {
+      "statement": [
+       {
+        "config": {
+         "sequence": 10,
+         "set-local-preference": 200
+        }
+       }
+      ]
+     }
+    },
+    {
+     "config": {
+      "name": "pref-low"
+     },
+     "statements": {
+      "statement": [
+       {
+        "config": {
+         "sequence": 10,
+         "set-local-preference": 50
+        }
+       }
+      ]
+     }
+    },
+    {
+     "config": {
+      "name": "nh6-up1"
+     },
+     "statements": {
+      "statement": [
+       {
+        "config": {
+         "sequence": 10,
+         "set-next-hop": "2001:db8:fe::1"
+        }
+       }
+      ]
+     }
+    },
+    {
+     "config": {
+      "name": "nh6-up2"
+     },
+     "statements": {
+      "statement": [
+       {
+        "config": {
+         "sequence": 10,
+         "set-next-hop": "2001:db8:fe::2"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ "subscriber-management": {
+  "service-profiles": {
+   "service-profile": [
+    {
+     "config": {
+      "name": "lines",
+      "acct-interim-interval": 60,
+      "idle-timeout": 30
+     }
+    }
+   ]
+  },
+  "aaa": {
+   "radius": {
+    "server-groups": {
+     "server-group": [
+      {
+       "config": {
+        "name": "g1",
+        "nas-identifier": "osvbng-lab",
+        "dead-time": 5
+       },
+       "servers": {
+        "server": [
+         {
+          "config": {
+           "address": "172.31.100.20",
+           "secret-key": "testing123",
+           "source-address": "172.31.100.10",
+           "timeout": 1,
+           "retransmit-attempts": 2
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "dynamic-authorization": {
+     "config": {
+      "enabled": true,
+      "listen-address": "172.31.100.10"
+     },
+     "clients": {
+      "client": [
+       {
+        "config": {
+         "address": "172.31.100.20",
+         "secret-key": "coasecret",
+         "server-group": "g1"
+        }
+       }
+      ]
+     }
+    }
+   },
+   "policies": {
+    "policy": [
+     {
+      "config": {
+       "name": "lines",
+       "authentication-provider": "RADIUS",
+       "username-format": "$circuit$.$svlan$.$cvlan$"
+      },
+      "radius": {
+       "config": {
+        "authentication-group": "g1",
+        "accounting-group": "g1",
+        "password": "wholesale"
+       }
+      }
+     }
+    ]
+   }
+  },
+  "subscriber-profiles": {
+   "subscriber-profile": [
+    {
+     "config": {
+      "name": "lines",
+      "aaa-policy": "lines",
+      "service-profile": "lines"
+     }
+    }
+   ]
+  },
+  "l2gw": {
+   "handoff-groups": {
+    "handoff-group": [
+     {
+      "config": {
+       "name": "isp-blue",
+       "parent-type": "VXLAN_TERMINATOR",
+       "vxlan-terminator": "vx-isp",
+       "outer-tpid": "DOT1Q",
+       "svlan-first": 200,
+       "svlan-last": 299,
+       "keep-cvlan": true
+      }
+     },
+     {
+      "config": {
+       "name": "isp-green",
+       "parent-type": "VXLAN_TERMINATOR",
+       "vxlan-terminator": "vx-isp",
+       "outer-tpid": "DOT1Q"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "access": {
+  "vxlan-terminators": {
+   "vxlan-terminator": [
+    {
+     "config": {
+      "name": "vx-an1",
+      "vni": 10101,
+      "resilience-group": "srg-1",
+      "local-address": "10.254.1.1",
+      "remote-address": "10.100.0.2",
+      "mtu": 1600
+     }
+    },
+    {
+     "config": {
+      "name": "vx-isp",
+      "vni": 20202,
+      "resilience-group": "srg-1",
+      "local-address": "10.254.1.1",
+      "evpn": true,
+      "mtu": 1600
+     }
+    }
+   ]
+  },
+  "circuits": {
+   "circuit": [
+    {
+     "config": {
+      "id": "st"
+     },
+     "l2gw": {
+      "config": {
+       "mode": "STATIC",
+       "handoff-group": "isp-green"
+      }
+     },
+     "handover": {
+      "config": {
+       "parent-type": "VXLAN_TERMINATOR",
+       "vxlan-terminator": "vx-an1"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 10,
+          "vid-last": 19,
+          "tpid": "DOT1Q"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "any": true
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "config": {
+      "id": "dh",
+      "subscriber-profile": "lines"
+     },
+     "l2gw": {
+      "config": {
+       "mode": "DHCP",
+       "handoff-group": "isp-blue"
+      }
+     },
+     "handover": {
+      "config": {
+       "parent-type": "VXLAN_TERMINATOR",
+       "vxlan-terminator": "vx-an1"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 100,
+          "vid-last": 199,
+          "tpid": "DOT1Q"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "any": true
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "resilience-groups": {
+   "resilience-group": [
+    {
+     "config": {
+      "name": "srg-1",
+      "virtual-mac": "02:00:5e:00:01:01",
+      "active-member": "up-lab-1",
+      "advertise-when-backup": true
+     },
+     "members": {
+      "member": [
+       {
+        "config": {
+         "user-plane": "up-lab-1",
+         "logical-port": [
+          "vx-an1",
+          "vx-isp"
+         ]
+        }
+       },
+       {
+        "config": {
+         "user-plane": "up-lab-2",
+         "logical-port": [
+          "vx-an1",
+          "vx-isp"
+         ]
+        }
+       }
+      ]
+     },
+     "local-addresses": {
+      "local-address": [
+       {
+        "config": {
+         "network-instance": "default",
+         "address": "10.254.1.1",
+         "advertise-when-backup": true,
+         "active-policy": "pref-high",
+         "backup-policy": "pref-low"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

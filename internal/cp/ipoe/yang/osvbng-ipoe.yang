@@ -1,0 +1,840 @@
+module osvbng-ipoe {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:ipoe";
+  prefix osvbng-ipoe;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-access { prefix osvbng-access; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The ipoe frontend's module (ADR 0030,
+     context/design/subscriber-management.md, research/dhcpv4-ipoe.md,
+     research/dhcpv6-ipoe.md): the IPOE access protocol, its profiles
+     with one container per address family, the binding of a circuit
+     to one profile, and the DHCPv4 evidence a session carries. A
+     profile holds delivery and admission knobs only; who
+     authenticates, what service and which pool are the circuit's
+     subscriber profile, shared with every other protocol on the
+     circuit. This is the shape a second access protocol copies: one
+     identity, one profile list, one binding on the circuit, one block
+     of session state, all by augment (YM-20). Every profile value is
+     the operator's choice or a spec default with its section cited;
+     the pipeline refuses a circuit with no profile rather than assuming
+     one (rule 8a).";
+  osvbng:version "0.9.2";
+  revision 2026-11-02 {
+    description "Issue #316: the option-82 and DHCPv6 relay option formats' separator rule stated, text between two variables written only between two values that rendered.";
+    reference "research/radius.md Template separators, rfc3046 3.1 and 3.2";
+  }
+  revision 2026-10-28 {
+    description
+      "Issue #229 (ADR 0044 point 7, OS-38): the ipv4 and ipv6 server
+       leaf-lists become servers/server[address] lists with the relay's
+       per-server counters in their state; the frontend's statistics
+       counters and drops list. Issue #279: offer-timeout defaults to
+       60 seconds.";
+    reference "ADR 0044 point 7, design/operational-state.md The ipoe profile's servers, the frontends' counters, the drops lists; research/dhcpv4-ipoe.md DH4-3";
+  }
+  revision 2026-10-27 {
+    description
+      "Issue #205: the DHCPv6 server timers and the RA leaves of the
+       ipv6 container come from osvbng-subscriber-management's
+       dhcpv6-server-config and ipv6-ra-config groupings; the tree is
+       unchanged.";
+    reference "ADR 0040 point 1, design/pppoe-and-radius.md IPv6 over PPP";
+  }
+  revision 2026-10-26 {
+    description
+      "Step 6 part 3 (ADR 0040 points 8 to 10): the relay leaves under
+       ipv6 (server, transaction-timeout, remote-id, subscriber-id,
+       client-link-layer-address, client-lease) and the dhcpv6-mode
+       verifier; the circuit's untrusted leaf is rfc6221 6.1.2's trust
+       for DHCPv6 too.";
+    reference "ADR 0040, design/dhcpv6-ipoe.md, research/dhcpv6-ipoe.md DH6-135 to DH6-149, DH6-182 to DH6-191, DH6-234 to DH6-266";
+  }
+  revision 2026-10-25 {
+    description
+      "Step 6 part 2 (ADR 0040 points 4 to 7): the DHCPv6 server leaves
+       under ipv6 (server-duid, preferred-lifetime, valid-lifetime,
+       renewal-time, rebinding-time, rapid-commit, offer-timeout,
+       decline-hold), the session's dhcpv6 evidence, the ipoe-punt
+       verifier. The subscriber key is the circuit plus the client MAC
+       for both families (ADR 0040 point 2).";
+    reference "ADR 0040, design/dhcpv6-ipoe.md, research/dhcpv6-ipoe.md DH6-1 to DH6-227";
+  }
+  revision 2026-10-24 {
+    description
+      "Step 6 part 1 (ADR 0040 point 3, ADR 0041 point 3): the ipv4 and
+       ipv6 presence containers, the DHCPv4 leaves moved under ipv4, the
+       Router Advertisement leaves under ipv6 (ra-interval,
+       router-lifetime, hop-limit, mtu, dns-server, dns-search), a
+       profile with neither family refused. The DHCPv6 leaves join
+       ipv6 at part 2.";
+    reference "ADR 0040, ADR 0041, design/dhcpv6-ipoe.md, research/dhcpv6-ipoe.md DH6-335 to DH6-347, DH6-437 to DH6-441";
+  }
+  revision 2026-10-23 {
+    description
+      "Step 5 (ADR 0039): the profile's mode (SERVER, RELAY, PROXY),
+       the upstream servers, max-hops, transaction-timeout, the option
+       82 insertion formats and the proxy's client-lease; the circuit's
+       untrusted leaf.";
+    reference "ADR 0039, design/dhcpv4-relay-and-proxy.md, research/dhcpv4-ipoe.md DH4-31 to DH4-64";
+  }
+  revision 2026-10-18 {
+    description "max-sessions-per-client removed: one client identity on one circuit is one session by the subscriber key's construction (Brandon, 2026-10-18).";
+    reference "design/subscriber-management.md, the session records";
+  }
+  revision 2026-10-17 {
+    description "Initial revision; the profile holds DHCPv4 delivery only.";
+    reference "ADR 0030";
+  }
+
+  identity IPOE {
+    base osvbng-sm:ACCESS_PROTOCOL;
+    description "IP over Ethernet: sessions admitted by DHCPv4 (rfc2131) and DHCPv6 (rfc9915).";
+  }
+  identity ADDRESS_MODEL {
+    description "The base of IPv4 address models a profile chooses from.";
+  }
+  identity CONNECTED_SUBNET {
+    base ADDRESS_MODEL;
+    description "The client is given the pool's mask and the circuit's gateway as its router (rfc2132 3.3, 3.5).";
+  }
+  identity UNNUMBERED_PTP {
+    base ADDRESS_MODEL;
+    description "The client is given a /32 and its default route by classless static route option 121 (rfc3442 3, 4), with the router option beside it for clients that ignore 121.";
+  }
+  identity DHCPV4_MODE {
+    description "The base of the modes the ipoe frontend runs a profile's circuits in (ADR 0039 point 4), one mode for both families (ADR 0040 point 1).";
+  }
+  identity SERVER {
+    base DHCPV4_MODE;
+    description "The CP is the DHCP server: addresses from the subscriber profile's pool (rfc2131 4.3).";
+  }
+  identity RELAY {
+    base DHCPV4_MODE;
+    description
+      "The CP relays to the profile's servers through the user plane
+       (rfc1542 4.1, TR-459 4.5.6.1): giaddr is the group's gateway,
+       every request goes to every server, the client sees the
+       upstream as its server and the upstream allocates.";
+  }
+  identity PROXY {
+    base DHCPV4_MODE;
+    description
+      "TR-459's relay-proxy (4.5.3): relayed as RELAY, but the client
+       sees the group's gateway as its server, holds the profile's
+       client-lease capped at the upstream's, and renews against the CP
+       until the upstream's T1 (ADR 0039 point 7).";
+  }
+
+  grouping ipv4-config {
+    description "The DHCPv4 half of a profile.";
+    leaf enabled {
+      type boolean;
+      default false;
+      osvbng:validate "ipoe-families";
+      osvbng:validate "ipoe-punt";
+      osvbng:help "Serve IPv4 by DHCPv4 on the profile's circuits";
+      description
+        "The family enable (ADR 0040 point 3, as YM-14 models it):
+         true, clients on the profile's circuits are admitted by DHCPv4
+         with these leaves; false, a DISCOVER is dropped and counted.
+         Clearing it while sessions live frees their IPv4 lease at the
+         commit (the next renewal is NAKed, rfc2131 4.3.2) and leaves
+         IPv6 forwarding; that is the effect named, so the change is
+         hitless. A profile needs at least one family enabled.";
+    }
+    leaf address-model {
+      type identityref { base ADDRESS_MODEL; }
+      osvbng:validate "ipoe-families";
+      osvbng:help "CONNECTED_SUBNET or UNNUMBERED_PTP; required when enabled";
+      description
+        "How the client is told its mask and route
+         (research/dhcpv4-ipoe.md, address models). Required when the
+         family is enabled, no default (rule 8a); the verifier holds
+         it, since a mandatory leaf would make the container itself
+         mandatory on a v6-only profile.";
+    }
+    leaf lease-time {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      default 3600;
+      osvbng:validate "dhcpv4-timers";
+      osvbng:help "Lease offered when the client asks for none (rfc2132 9.2)";
+      description
+        "The lease time offered (rfc2131 4.3.1: the configured default
+         when the client has no address and asks for none). rfc2131
+         gives no value; 3600 is the operational default v0 shipped and
+         every lab client renews under, so a profile that does not
+         choose gets it.";
+    }
+    leaf renewal-time {
+      type uint32;
+      units "seconds";
+      osvbng:help "T1 (rfc2132 9.11); unset, half the lease with fuzz (rfc2131 4.4.5)";
+      description "The renewal time sent as option 58; unset, 0.5 of the lease as rfc2131 4.4.5 defaults it.";
+    }
+    leaf rebinding-time {
+      type uint32;
+      units "seconds";
+      osvbng:help "T2 (rfc2132 9.12); unset, 0.875 of the lease (rfc2131 4.4.5)";
+      description "The rebinding time sent as option 59; unset, 0.875 of the lease as rfc2131 4.4.5 defaults it.";
+    }
+    leaf lease-grace {
+      type uint32;
+      units "seconds";
+      osvbng:help "How long after lease expiry the session is kept; unset, terminated at expiry";
+      description "The session is terminated this long after its lease expires without a renewal (DH4-17); unset, at expiry.";
+    }
+    leaf offer-timeout {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 60;
+      osvbng:help "How long an offered address stays reserved for the client (rfc2131 4.3.1)";
+      description
+        "An offered address is reserved until the client selects a
+         server or this long passes (rfc2131 4.3.1 leaves it to the
+         server). 60 seconds outlives a REQUEST lost once or twice: a
+         client retransmits at about 4, 8 and 16 seconds (rfc2131 4.1),
+         and the earlier 10 NAKed a client whose first REQUEST was
+         dropped, which some clients never recover from (vbng #279's
+         storm; research/dhcpv4-ipoe.md DH4-3).";
+    }
+    leaf decline-hold {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 600;
+      osvbng:help "How long a declined address is withheld (rfc2131 4.3.3)";
+      description
+        "A declined address is withheld from allocation this long and
+         the decline is logged (rfc2131 4.3.3 marks it unavailable and
+         leaves the time to the server). 600 seconds is the research
+         note's choice (DH4-13).";
+    }
+    leaf domain-name {
+      type string { length "1..253"; }
+      osvbng:help "Domain name offered (rfc2132 3.17)";
+      description "The domain name offered as option 15.";
+    }
+    leaf max-hops {
+      type uint8 { range "1..16"; }
+      default 4;
+      osvbng:help "Requests whose hops field exceeds this are dropped (rfc1542 4.1.1)";
+      description
+        "rfc1542 4.1.1: a relay MUST discard a request whose hops
+         exceeds 16 and SHOULD let the threshold be configured, the
+         SHOULD's own default being 4. The one default the section
+         itself states.";
+    }
+    leaf transaction-timeout {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 10;
+      osvbng:help "How long a forwarded request waits for the servers' replies";
+      description
+        "A forwarded request's transaction (the record that matches the
+         servers' replies to the client, design/dhcpv4-relay-and-proxy
+         .md) lives this long in Redis; a reply after it is dropped and
+         counted and the client retransmits. 10 seconds is the research
+         note's choice, the offer timeout's reasoning (step 5 (e)).";
+    }
+    leaf option-82-circuit-id {
+      type string { length "1..255"; }
+      osvbng:validate "dhcpv4-mode";
+      osvbng:help "Our agent circuit id format, e.g. $port$:$svlan$.$cvlan$; unset, not added";
+      description
+        "Our own relay agent information (rfc3046 2.1, ADR 0039 point
+         6): sub-option 1, added only on a request that carries no
+         option 82 and only when this format is set, off by default
+         per sub-option. The access node's option is forwarded
+         untouched. An opaque value the server matches exactly,
+         qualified by giaddr (rfc3046 3.1). Variables are portable
+         names only (rule 5, DH4-48): $circuit$ (the circuit id),
+         $port$ (the port's role name), $svlan$ and $cvlan$ (the
+         arrival's tags, empty when absent) and $mac-address$ (the
+         client's). Text between two variables is a separator, written
+         only between two values that rendered, so
+         $port$:$svlan$.$cvlan$ is 'access0' untagged, 'access0:300'
+         single-tagged and 'access0:100.7' double-tagged; text before
+         the first variable and after the last is always kept.";
+    }
+    leaf option-82-remote-id {
+      type string { length "1..255"; }
+      osvbng:validate "dhcpv4-mode";
+      osvbng:help "Our agent remote id format, e.g. $mac-address$; unset, not added";
+      description
+        "Sub-option 2 of our own relay agent information (rfc3046 3.2):
+         MUST be globally unique, so it names the client, never only
+         the port. The same variables and the same rules as
+         option-82-circuit-id.";
+    }
+    leaf client-lease {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      osvbng:validate "dhcpv4-mode";
+      osvbng:validate "dhcpv4-timers";
+      osvbng:help "PROXY: the lease the client is given, capped at the upstream's remaining lease";
+      description
+        "Under PROXY the client holds this lease and renews it against
+         the CP, which answers from the lease record until the
+         upstream's T1 has passed (ADR 0039 point 7, DH4-57, DH4-58);
+         capped at the upstream's remaining lease so the client never
+         outlives the upstream's grant. Required under PROXY, refused
+         under SERVER and RELAY; renewal-time and rebinding-time apply
+         to it as they do to lease-time.";
+    }
+  }
+
+  grouping ipv6-config {
+    description
+      "The IPv6 half of a profile: at step 6 part 1 the Router
+       Advertisement the user plane sends on every circuit bound to the
+       profile (ADR 0041 point 3; rfc4861 6.2.1's variables as the
+       design narrows them). The DHCPv6 server leaves join here at
+       part 2 (ADR 0040 points 4 to 7). M=1 and O=1 are not leaves: the
+       RA carries them whenever the profile serves IPv6 (rfc7084 WAA-6,
+       WPD-4).";
+    leaf enabled {
+      type boolean;
+      default false;
+      osvbng:validate "ipoe-families";
+      osvbng:validate "ipoe-punt";
+      osvbng:help "Serve IPv6 on the profile's circuits: the RA with M and O, DHCPv6 with these leaves";
+      description
+        "The family enable (ADR 0040 point 3, as YM-14 models it):
+         true, every circuit bound to the profile advertises itself as
+         the IPv6 router with these leaves and M=1 O=1 (ADR 0041) and
+         admits clients by DHCPv6; false, the circuit sends no RA and a
+         Solicit is dropped and counted. Clearing it while sessions
+         live ends their IPv6 addressing at the commit (the next Renew
+         is answered with lifetimes 0, rfc9915 18.3.4) and leaves IPv4
+         forwarding; that is the effect named, so the change is
+         hitless. A profile needs at least one family enabled.";
+    }
+    leaf server-duid {
+      type string { length "1..128"; }
+      osvbng:validate "ipoe-families";
+      osvbng:help "The server's DUID-EN identifier under the veesix ::networks enterprise number; required when enabled";
+      description
+        "The identifier of the server's DUID-EN (rfc9915 11.3: type 2,
+         enterprise number 66471, this string), the Server Identifier
+         of every Advertise and Reply and what a Request, Renew,
+         Release or Decline must name (16.4 to 16.9). Operator
+         configuration, so it is identical on every CP replica and
+         across a switchover with nothing generated or persisted (ADR
+         0040 point 4). Required when the family is enabled; the
+         verifier holds it, since a mandatory leaf would force the
+         container on a v4-only profile.";
+    }
+    uses osvbng-sm:dhcpv6-server-config;
+    leaf transaction-timeout {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 10;
+      osvbng:help "How long a forwarded DHCPv6 message waits for the servers' Relay-replies";
+      description
+        "A forwarded message's transaction (the record that matches the
+         servers' Relay-replies to the client, design/dhcpv6-ipoe.md)
+         lives this long in Redis; a reply after it is dropped and
+         counted and the client retransmits. The DHCPv4 leaf's
+         reasoning.";
+    }
+    leaf remote-id {
+      type string { length "1..255"; }
+      osvbng:validate "dhcpv6-mode";
+      osvbng:help "Our Remote-ID format (rfc4649), e.g. $mac-address$; unset, not added";
+      description
+        "Our own Remote-ID option (rfc4649; ADR 0040 point 8): added at
+         our relay level only when this format is set, with the veesix
+         ::networks enterprise number; an access node's own is forwarded
+         untouched. Variables are portable names only (rule 5):
+         $circuit$, $port$, $svlan$, $cvlan$ and $mac-address$, under
+         option-82-circuit-id's separator rule.";
+    }
+    leaf subscriber-id {
+      type string { length "1..255"; }
+      osvbng:validate "dhcpv6-mode";
+      osvbng:help "Our Subscriber-ID format (rfc4580), e.g. $circuit$; unset, not added";
+      description
+        "Our own Subscriber-ID option (rfc4580; ADR 0040 point 8): added
+         at our relay level only when this format is set. The same
+         variables and rules as remote-id.";
+    }
+    leaf client-link-layer-address {
+      type boolean;
+      default true;
+      osvbng:help "Add the client's MAC as the Client Link-Layer Address option (rfc6939) at our relay level";
+      description
+        "rfc6939's Client Link-Layer Address option at our relay level
+         when the forwarded message is the client's own (rfc9915 19.1.1:
+         the relay SHOULD insert it; a nested Relay-forward never gets
+         one, rfc6939 5). On by default: its value is a fact the relay
+         knows, not operator identity (ADR 0040 point 8).";
+    }
+    leaf client-lease {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      osvbng:validate "dhcpv6-mode";
+      osvbng:help "PROXY: the client's valid lifetime, capped at the upstream's remaining lifetime";
+      description
+        "Under PROXY the client holds this valid lifetime (its preferred
+         lifetime is preferred-lifetime capped at it) and renews against
+         the CP, which answers from the lease record until the
+         upstream's T1 has passed (ADR 0040 point 10); capped at the
+         upstream's remaining lifetimes so the client never outlives the
+         upstream's grant. Required under PROXY, refused under SERVER
+         and RELAY.";
+    }
+    uses osvbng-sm:ipv6-ra-config;
+  }
+
+  grouping relay-server4-config {
+    description "One upstream DHCPv4 server of a relaying profile.";
+    leaf address {
+      type vt:ipv4-address;
+      osvbng:validate "dhcpv4-mode";
+      osvbng:help "Upstream DHCP server under RELAY and PROXY; every request goes to every server listed";
+      description
+        "The server's address, reached through the user plane in the
+         circuit's network instance with giaddr the group's gateway
+         (TR-459 4.5.6.1, A.5.1; rfc1542 4.1.1). Every forwarded request
+         goes to every server listed and the client selects among the
+         offers (ADR 0039 point 5); there is no priority and no dead
+         detection, the per-server counters say who answers. The
+         server's pool must be the prefix the group advertises, or a
+         prefix the operator routes to the group: stated here, verified
+         nowhere (ADR 0039 consequences; link selection, rfc3527, waits
+         for the cp-d path). At least one server under RELAY and PROXY,
+         none under SERVER.";
+    }
+  }
+
+  grouping relay-server6-config {
+    description "One upstream DHCPv6 server of a relaying profile.";
+    leaf address {
+      type vt:ipv6-address;
+      osvbng:validate "dhcpv6-mode";
+      osvbng:help "Upstream DHCPv6 server under RELAY and PROXY; every message goes to every server listed";
+      description
+        "The server's address, reached through the user plane in the
+         circuit's network instance with the group's IPv6 gateway as
+         the Relay-forward's link-address and source (rfc9915 19.1.1;
+         TR-459 R-55; ADR 0040 point 8). Every forwarded message goes
+         to every server listed and the client selects among the
+         Advertises (ADR 0039 point 5 carried over). Unicast only:
+         rfc9915 19's All_DHCP_Servers default applies to a relay not
+         explicitly configured. The server's subnet must contain the
+         gateway or list it as a relay address (Kea selects by
+         link-address): stated here, verified nowhere. At least one
+         server under RELAY and PROXY, none under SERVER.";
+    }
+  }
+
+  grouping relay-server-state {
+    description "What the relay saw of one server (DH4-64; design/dhcpv4-relay-and-proxy.md Counters).";
+    leaf last-reply-at {
+      type vt:timestamp;
+      description "When this server last answered a forwarded request; absent until it does.";
+    }
+    container counters {
+      description "The relay's exchanges with this server since the CP started.";
+      leaf forwarded {
+        type uint64;
+        description "Requests forwarded to this server.";
+      }
+      leaf replies {
+        type uint64;
+        description "Replies from this server matched to a transaction and delivered to the client.";
+      }
+      leaf timeouts {
+        type uint64;
+        description "Transactions this server never answered within transaction-timeout.";
+      }
+    }
+  }
+
+  grouping relay-servers4 {
+    description "The upstream DHCPv4 servers of a relaying profile.";
+    container servers {
+      description "The upstream servers, in the order listed; every request goes to every one (ADR 0039 point 5).";
+      list server {
+        key "address";
+        ordered-by user;
+        description "One upstream server.";
+        leaf address {
+          type leafref { path "../config/address"; }
+          description "The server's address.";
+        }
+        container config {
+          description "Configuration of the server.";
+          uses relay-server4-config;
+        }
+        container state {
+          config false;
+          description "The applied address and the relay's counters for this server.";
+          uses relay-server4-config;
+          uses relay-server-state;
+        }
+      }
+    }
+  }
+
+  grouping relay-servers6 {
+    description "The upstream DHCPv6 servers of a relaying profile.";
+    container servers {
+      description "The upstream servers, in the order listed; every message goes to every one (ADR 0040 point 8).";
+      list server {
+        key "address";
+        ordered-by user;
+        description "One upstream server.";
+        leaf address {
+          type leafref { path "../config/address"; }
+          description "The server's address.";
+        }
+        container config {
+          description "Configuration of the server.";
+          uses relay-server6-config;
+        }
+        container state {
+          config false;
+          description "The applied address and the relay's counters for this server.";
+          uses relay-server6-config;
+          uses relay-server-state;
+        }
+      }
+    }
+  }
+
+  grouping ipoe-counters {
+    description "What the ipoe frontend counted (ADR 0044 point 7), both families; the open-ended refusals and drops are the drops list beside it.";
+    container counters {
+      description "The frontend's counters since the CP started.";
+      leaf dhcpv4-offers {
+        type uint64;
+        description "OFFERs the CP's server sent (rfc2131 4.3.1).";
+      }
+      leaf dhcpv4-acks {
+        type uint64;
+        description "ACKs the CP's server sent (rfc2131 4.3.2 to 4.3.5).";
+      }
+      leaf dhcpv4-naks {
+        type uint64;
+        description "NAKs the CP's server sent (rfc2131 4.3.2).";
+      }
+      leaf dhcpv4-relayed-offers {
+        type uint64;
+        description "OFFERs relayed from an upstream server to the client (ADR 0039).";
+      }
+      leaf dhcpv4-relayed-acks {
+        type uint64;
+        description "ACKs relayed from an upstream server to the client.";
+      }
+      leaf dhcpv4-relayed-naks {
+        type uint64;
+        description "NAKs relayed from an upstream server to the client.";
+      }
+      leaf dhcpv4-releases {
+        type uint64;
+        description "RELEASEs acted on (rfc2131 4.3.4), served or relayed.";
+      }
+      leaf dhcpv4-declines {
+        type uint64;
+        description "DECLINEs acted on (rfc2131 4.3.3), served or relayed.";
+      }
+      leaf dhcpv4-proxy-answered-locally {
+        type uint64;
+        description "Renewals under PROXY answered from the lease record before the upstream's T1 (ADR 0039 point 7).";
+      }
+      leaf dhcpv4-option-82-inserted {
+        type uint64;
+        description "Requests the CP's own relay agent information was inserted into (rfc3046 2.1, ADR 0039 point 6).";
+      }
+      leaf dhcpv4-forward-failures {
+        type uint64;
+        description "Forwards to an upstream server the user plane refused to route.";
+      }
+      leaf dhcpv6-advertises {
+        type uint64;
+        description "Advertises the CP's server sent (rfc9915 18.3.1).";
+      }
+      leaf dhcpv6-replies {
+        type uint64;
+        description "Replies the CP's server sent (rfc9915 18.3).";
+      }
+      leaf dhcpv6-relayed-advertises {
+        type uint64;
+        description "Advertises relayed from an upstream server to the client (ADR 0040 point 8).";
+      }
+      leaf dhcpv6-relayed-replies {
+        type uint64;
+        description "Replies relayed from an upstream server to the client.";
+      }
+      leaf dhcpv6-releases {
+        type uint64;
+        description "Releases acted on (rfc9915 18.3.7), served or relayed.";
+      }
+      leaf dhcpv6-declines {
+        type uint64;
+        description "Declines acted on (rfc9915 18.3.8), served or relayed.";
+      }
+      leaf dhcpv6-proxy-answered-locally {
+        type uint64;
+        description "Renews under PROXY answered from the lease record before the upstream's T1 (ADR 0040 point 10).";
+      }
+      leaf dhcpv6-proxy-retired {
+        type uint64;
+        description "Proxied arms retired because the upstream stayed silent past the record's lifetimes.";
+      }
+      leaf dhcpv6-relay-options-inserted {
+        type uint64;
+        description "Relay-forwards the CP's own Remote-ID, Subscriber-ID or Client Link-Layer Address options were added to (ADR 0040 point 8).";
+      }
+      leaf dhcpv6-forward-failures {
+        type uint64;
+        description "Relay-forwards to an upstream server the user plane refused to route.";
+      }
+      leaf install-failures {
+        type uint64;
+        description "Sessions the core refused to install at the ACK or the Reply.";
+      }
+      leaf inject-failures {
+        type uint64;
+        description "Replies the user plane refused to inject toward the client.";
+      }
+      leaf grant-failures {
+        type uint64;
+        description "Upstream grants the allocator refused to record (an address another client holds, rule 8a).";
+      }
+      leaf bind-failures {
+        type uint64;
+        description "Leases the allocator refused to bind at the ACK or the Reply.";
+      }
+      leaf sessions-ended {
+        type uint64;
+        description "Sessions this frontend ended through the one routine (a RELEASE, a DECLINE, an upstream NAK, the last family released).";
+      }
+      leaf ipv4-families-ended {
+        type uint64;
+        description "IPv4 families ended on a live session (the profile's ipv4 cleared; ADR 0040 point 3).";
+      }
+      leaf ipv6-families-ended {
+        type uint64;
+        description "IPv6 families ended on a live session (the profile's ipv6 cleared; ADR 0040 point 3).";
+      }
+    }
+  }
+
+  grouping profile-config {
+    description "One ipoe profile.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Profile name, bound to circuits";
+      description "The profile name a circuit is bound to.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf mode {
+      type identityref { base DHCPV4_MODE; }
+      mandatory true;
+      osvbng:validate "dhcpv4-mode";
+      osvbng:validate "dhcpv6-mode";
+      osvbng:validate "ipoe-families";
+      osvbng:help "SERVER, RELAY or PROXY";
+      description
+        "Whether the CP serves clients on the profile's circuits from
+         its pools, relays them to the servers below, or proxies them
+         (ADR 0039 point 4), for both families (ADR 0040 point 1).
+         Mandatory: a profile states its mode, no default
+         (research/dhcpv4-ipoe.md, step 5 (b)).";
+    }
+  }
+
+  grouping circuit-binding {
+    description "The circuit's ipoe profile.";
+    leaf untrusted {
+      type boolean;
+      default false;
+      osvbng:help "Discard a request carrying option 82 with giaddr zero (rfc3046 2.1) or a DHCPv6 Relay-forward (rfc6221 6.1.2)";
+      description
+        "rfc3046 2.1's circuit trust, and rfc6221 6.1.2's for DHCPv6.
+         Access circuits are trusted by default: the access node inserts
+         option 82 or wraps the client's DHCPv6 in a Relay-forward (an
+         LDRA) and the CP consumes and forwards it (DH4-21, ADR 0039
+         point 6, ADR 0040 point 9). On an untrusted circuit a request
+         with giaddr zero that already carries option 82 is discarded
+         and counted (DH4-42), and so is any DHCPv6 Relay-forward
+         (DH6-253).";
+    }
+    leaf ipoe-profile {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipoe:ipoe/osvbng-ipoe:profiles/osvbng-ipoe:profile/osvbng-ipoe:config/osvbng-ipoe:name"; }
+      osvbng:validate "ipoe-punt";
+      osvbng:help "The ipoe profile clients on this circuit are admitted under";
+      description
+        "The delivery profile for every client on this circuit, both
+         families; the circuit's subscriber-profile says who admits them
+         and what they get. A circuit that punts DHCPV4 or DHCPV6
+         without one refuses every admission and counts it; there is no
+         default profile (rule 8a, YM-19).";
+    }
+  }
+
+  grouping dhcpv4-session-state {
+    description "The DHCPv4 evidence a session was admitted with.";
+    leaf profile {
+      type vt:name;
+      description "The profile the session was admitted under, as bound at the time.";
+    }
+    leaf client-identifier {
+      type string;
+      description "Option 61 as the client sent it, hex encoded; empty when the client is identified by chaddr (rfc2131 4.2).";
+    }
+    leaf hostname {
+      type string;
+      description "Option 12 as the client sent it (rfc2132 3.14).";
+    }
+    leaf vendor-class {
+      type string;
+      description "Option 60 as the client sent it (rfc2132 9.13); recorded, never used to select parameters.";
+    }
+    leaf agent-circuit-id {
+      type string;
+      description "Option 82 sub-option 1 as the access node inserted it (rfc3046 3.1): identification evidence, never the circuit.";
+    }
+    leaf agent-remote-id {
+      type string;
+      description "Option 82 sub-option 2 as the access node inserted it (rfc3046 3.2).";
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management" {
+    description "The IPoE protocol's profiles.";
+    container ipoe {
+      description "IP over Ethernet: the profiles.";
+      container profiles {
+        description "The ipoe profiles.";
+        list profile {
+          key "name";
+          description "An ipoe profile: what clients on a circuit bound to it are offered, per family, and who admits them.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The profile name.";
+          }
+          container config {
+            description "Configuration of the profile.";
+            uses profile-config;
+          }
+          container state {
+            config false;
+            description "The applied profile settings.";
+            uses profile-config;
+          }
+          container ipv4 {
+            osvbng:help "IPv4 by DHCPv4; not enabled, a DISCOVER on the profile's circuits is dropped and counted";
+            description
+              "The DHCPv4 half (ADR 0040 point 3): enabled, clients on
+               the profile's circuits are admitted by DHCPv4 with these
+               leaves; otherwise a DISCOVER is dropped and counted. A
+               profile needs at least one family enabled.";
+            container config {
+              description "The DHCPv4 half.";
+              uses ipv4-config;
+            }
+            container state {
+              config false;
+              description "The applied DHCPv4 half.";
+              uses ipv4-config;
+            }
+            uses relay-servers4;
+          }
+          container ipv6 {
+            osvbng:help "IPv6: the circuits' Router Advertisement with M and O set; not enabled, no RA and no DHCPv6";
+            description
+              "The IPv6 half (ADR 0040 point 3): enabled, every circuit
+               bound to the profile advertises itself as the IPv6 router
+               with these leaves and M=1 O=1 (ADR 0041); otherwise the
+               circuit sends no RA. A profile needs at least one family
+               enabled.";
+            container config {
+              description "The IPv6 half.";
+              uses ipv6-config;
+            }
+            container state {
+              config false;
+              description "The applied IPv6 half.";
+              uses ipv6-config;
+            }
+            uses relay-servers6;
+          }
+        }
+      }
+      container statistics {
+        config false;
+        description "The frontend's counters (ADR 0044 point 7); a container of its own because the ipoe root has no configuration of its own to pair a state with (YM-11).";
+        container state {
+          description "The frontend's state.";
+          uses ipoe-counters;
+        }
+      }
+      uses osvbng-sm:drops-top;
+    }
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:config" {
+    description "The circuit's binding to an ipoe profile.";
+    uses circuit-binding;
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:state" {
+    description "The applied binding.";
+    uses circuit-binding;
+  }
+
+  grouping dhcpv6-session-state {
+    description "The DHCPv6 evidence a session was admitted with (ADR 0040 point 2).";
+    leaf profile {
+      type vt:name;
+      description "The profile the IPv6 family was admitted under, as bound at the time.";
+    }
+    leaf duid {
+      type string;
+      description "The client's DUID as hex (rfc9915 21.2); opaque, compared for equality only (11).";
+    }
+    leaf iaid-na {
+      type uint32;
+      description "The IAID of the client's IA_NA (rfc9915 21.4).";
+    }
+    leaf iaid-pd {
+      type uint32;
+      description "The IAID of the client's IA_PD (rfc9915 21.21).";
+    }
+    leaf link-local {
+      type vt:ipv6-address;
+      description "The client's link-local address, the source of its Solicit: the delegated prefix's next hop and the unicast RA's destination (ADR 0042 point 1).";
+    }
+    leaf hostname {
+      type string;
+      description "The Client FQDN option's name as the client sent it (rfc4704 4.1); evidence, never used to select parameters.";
+    }
+    leaf vendor-class {
+      type string;
+      description "The Vendor Class option's first field as text (rfc9915 21.16); recorded, never used to select parameters.";
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscribers/osvbng-sm:subscriber/osvbng-sm:state" {
+    description "The session's DHCP evidence, one container per family it was admitted by.";
+    container dhcpv4 {
+      description "What the DHCPv4 exchange said about the session; absent for a session without an IPv4 family.";
+      uses dhcpv4-session-state;
+    }
+    container dhcpv6 {
+      description "What the DHCPv6 exchange said about the session; absent for a session without an IPv6 family.";
+      uses dhcpv6-session-state;
+    }
+  }
+}

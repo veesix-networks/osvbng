@@ -1,0 +1,286 @@
+module osvbng-aaa {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:aaa";
+  prefix osvbng-aaa;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-ipam { prefix osvbng-ipam; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The aaa component's module (ADR 0030,
+     context/design/subscriber-management.md): the subscriber AAA
+     policies that name an authentication provider and build the
+     username, and the local user store the LOCAL provider answers
+     from. A provider is an identity; RADIUS arrives at step 4 as its
+     own module with its own identity and server groups shaped after
+     openconfig-aaa, augmenting this container (YM-20). Accepting every
+     subscriber is a named policy, never a default (rule 8a).";
+  osvbng:version "0.6.0";
+  revision 2026-12-07 {
+    description "Issue #634: username-format's $circuit$, the access circuit's id.";
+    reference "ADR 0091 point 5, design/l2gw.md";
+  }
+  revision 2026-11-01 {
+    description "Issue #295: username-format's separator rule stated, text between two variables written only between two values that rendered.";
+    reference "research/radius.md Template separators";
+  }
+  revision 2026-10-27 {
+    description "Issue #205: the user's slaac-prefix and slaac-pool, the local forms of Framed-IPv6-Prefix and Framed-IPv6-Pool as rfc6911 2.1 and 2.4 read them.";
+    reference "design/pppoe-and-radius.md IPv6 over PPP, research/pppoe.md PP-108, PP-109";
+  }
+  revision 2026-10-18 {
+    description "The user's optional ipv4-netmask and dns-server override the pool's defaults; a static address is no longer bound to the pool's prefix. The user's optional password for PAP and CHAP, and $peer-id$ in the username format.";
+    reference "design/subscriber-management.md, precedence; design/pppoe-and-radius.md, the pppoe profile";
+  }
+  revision 2026-10-17 {
+    description "Initial revision; the policy on the subscriber profile.";
+    reference "ADR 0030";
+  }
+
+  identity AUTHENTICATION_PROVIDER {
+    description "The base of authenticators (cp-admission-pipeline.md stage 3).";
+  }
+  identity LOCAL {
+    base AUTHENTICATION_PROVIDER;
+    description "The local user store: the username the policy builds must name an enabled user, whose attributes the session takes.";
+  }
+  identity ACCEPT_ALL {
+    base AUTHENTICATION_PROVIDER;
+    description "Every username is accepted with no attributes; the protocol profile's pool and service profile apply.";
+  }
+
+  grouping policy-config {
+    description "One AAA policy.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Policy name, selected by a protocol profile";
+      description "The policy name a protocol profile selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf authentication-provider {
+      type identityref { base AUTHENTICATION_PROVIDER; }
+      mandatory true;
+      osvbng:help "LOCAL or ACCEPT_ALL; a RADIUS module adds its own";
+      description "Who answers the Authenticate stage for sessions under this policy.";
+    }
+    leaf username-format {
+      type string { length "1..255"; }
+      mandatory true;
+      osvbng:validate "username-format";
+      osvbng:help "Username template: $circuit$, $mac-address$, $svlan$, $cvlan$, $circuit-id$, $remote-id$, $hostname$, $peer-id$";
+      description
+        "The username built for every session from the arrival context
+         and the protocol's evidence: $circuit$ (the access circuit's
+         id), $mac-address$, $svlan$ and $cvlan$ (the outer and inner
+         tag ids, empty when the circuit has none),
+         $circuit-id$ and $remote-id$ (rfc3046 3.1, 3.2 as the access
+         node inserted them, the rfc4679 vendor tags for PPPoE),
+         $hostname$ (rfc2132 3.14) and $peer-id$ (the PAP Peer-ID or
+         CHAP Name, rfc1334 2.2.1, rfc1994 4.1; empty for a protocol
+         without one). Text between two variables is a separator,
+         written only between two values that rendered ('$svlan$.$cvlan$'
+         is '300' on a single-tagged circuit); text before the first
+         variable and after the last is always kept. An unknown
+         variable is refused at commit.";
+    }
+  }
+
+  grouping user-config {
+    description "One local subscriber.";
+    leaf username {
+      type string { length "1..253"; }
+      osvbng:help "The username a policy builds, as the LOCAL provider matches it";
+      description "The username, compared whole with what the policy's format produced.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf enabled {
+      type boolean;
+      default true;
+      description
+        "A disabled user is refused at admission; an established
+         session is not touched, which is the operator's clear. The
+         default is the operational need: a user is created to be
+         admitted.";
+    }
+    leaf service-profile {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-sm:service-profiles/osvbng-sm:service-profile/osvbng-sm:config/osvbng-sm:name"; }
+      osvbng:help "Service profile for this user, over the protocol profile's";
+      description "The service profile this user's sessions take, ahead of the protocol profile's choice.";
+    }
+    leaf ipv4-address {
+      type vt:ipv4-address;
+      osvbng:help "Static IPv4 address, ahead of any pool";
+      description
+        "A static assignment, the local form of Framed-IP-Address: used
+         ahead of allocation from any pool. Its subnet mask, DNS servers
+         and network instance are this user's ipv4-netmask and
+         dns-server where set, else the defaults of the pool this user
+         or the subscriber profile names; the address need not lie in
+         that pool's prefix.";
+    }
+    leaf ipv4-pool {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:ipv4-pools/osvbng-ipam:ipv4-pool/osvbng-ipam:config/osvbng-ipam:name"; }
+      osvbng:help "Pool for this user, over the subscriber profile's";
+      description
+        "The pool this user's sessions allocate from, ahead of the
+         subscriber profile's pool; the local form of Framed-Pool. With
+         a static ipv4-address it is the source of the defaults the
+         address inherits (subnet mask, DNS servers, network instance).";
+    }
+    leaf ipv4-netmask {
+      type vt:ipv4-address;
+      osvbng:help "Subnet mask for a static address, over the pool's";
+      description
+        "The subnet mask a static ipv4-address is given, the local form
+         of Framed-IP-Netmask; unset, the mask of the pool that applies.
+         A static address with neither is refused at admission.";
+    }
+    leaf-list dns-server {
+      type vt:ipv4-address;
+      ordered-by user;
+      osvbng:help "DNS servers for this user, over the pool's";
+      description "The DNS servers this user's sessions are given, in this order, ahead of the pool's.";
+    }
+    leaf ipv6-address {
+      type vt:ipv6-address;
+      osvbng:help "Static IA_NA address, ahead of any pool (the local Framed-IPv6-Address)";
+      description
+        "A static IA_NA address (ADR 0040 point 7), the local form of
+         Framed-IPv6-Address (rfc6911 3.1): served inside the pool this
+         user or the subscriber profile names when it lies there, else
+         on its own in the instance the user's pools name; refused when
+         nothing names an instance.";
+    }
+    leaf ipv6-pool {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:ipv6-pools/osvbng-ipam:ipv6-pool/osvbng-ipam:config/osvbng-ipam:name"; }
+      osvbng:help "IA_NA pool for this user, over the subscriber profile's (the local Stateful-IPv6-Address-Pool)";
+      description "The ipv6-pool this user's IA_NA addresses are allocated from, ahead of the subscriber profile's; the local form of Stateful-IPv6-Address-Pool (rfc6911 3.6).";
+    }
+    leaf delegated-prefix {
+      type vt:ipv6-prefix;
+      osvbng:help "Static delegated prefix, ahead of any pool (the local Delegated-IPv6-Prefix)";
+      description "A static IA_PD prefix at its own length, the local form of Delegated-IPv6-Prefix (rfc4818 3), served as a static ipv6-address is.";
+    }
+    leaf pd-pool {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:pd-pools/osvbng-ipam:pd-pool/osvbng-ipam:config/osvbng-ipam:name"; }
+      osvbng:help "IA_PD pool for this user, over the subscriber profile's (the local Delegated-IPv6-Prefix-Pool)";
+      description "The pd-pool this user's delegated prefixes are allocated from, ahead of the subscriber profile's; the local form of Delegated-IPv6-Prefix-Pool (rfc6911 3.5).";
+    }
+    leaf slaac-prefix {
+      type vt:ipv6-prefix;
+      osvbng:help "Static SLAAC /64 for this user's PPP sessions, ahead of any pool (the local Framed-IPv6-Prefix)";
+      description
+        "A static /64 a PPP session advertises with A=1 for the peer's
+         SLAAC address, the local form of Framed-IPv6-Prefix below /128
+         (rfc3162 2.3, rfc6911 2.1): served inside the pool this user or
+         the subscriber profile names when it lies there, else on its
+         own in the instance the user's pools name. Read by the pppoe
+         frontend alone (issue #205).";
+    }
+    leaf slaac-pool {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:pd-pools/osvbng-ipam:pd-pool/osvbng-ipam:config/osvbng-ipam:name"; }
+      osvbng:help "SLAAC pool for this user, over the subscriber profile's (the local Framed-IPv6-Pool)";
+      description "The pd-pool of delegated-length 64 this user's PPP sessions take their SLAAC prefix from, ahead of the subscriber profile's slaac-pool; the local form of Framed-IPv6-Pool (rfc6911 2.4).";
+    }
+    leaf-list ipv6-dns-server {
+      type vt:ipv6-address;
+      ordered-by user;
+      osvbng:help "IPv6 DNS servers for this user, over the ipoe profile's (the local DNS-Server-IPv6-Address)";
+      description "The DNS servers this user's DHCPv6 clients are given, in this order, ahead of the ipoe profile's dns-server list; the local form of DNS-Server-IPv6-Address (rfc6911 3.2).";
+    }
+    leaf password {
+      type string { length "1..255"; }
+      osvbng:sensitive;
+      osvbng:help "PAP password and CHAP secret; unset, the line identifies the user and CHAP is refused";
+      description
+        "The PAP password compared whole with the Authenticate-Request's
+         Password field (rfc1334 2.2.2) and the CHAP secret the Response
+         Value is recomputed from (rfc1994 4.1, at least one octet by
+         2.3). Optional because many deployments identify the line by
+         the Agent-Remote-Id in place of a password (Brandon,
+         2026-10-18): a user without one is admitted under PAP whatever
+         password the peer sent and under NONE, and a CHAP Response for
+         it is refused, since nothing can verify it. DHCP carries no
+         credential and never reads it. Stored plain: the local store
+         exists to spare a small deployment a database and stays that
+         minimal.";
+    }
+  }
+
+  grouping subscriber-profile-policy {
+    description "The policy a subscriber profile is admitted by.";
+    leaf aaa-policy {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-aaa:policies/osvbng-aaa:policy/osvbng-aaa:config/osvbng-aaa:name"; }
+      osvbng:help "The AAA policy every session under this subscriber profile is authenticated by";
+      description
+        "The AAA policy that admits every session under this subscriber
+         profile, whatever protocol it arrives by; nothing overrides it.
+         Unset, every admission under the profile is refused (rule 8a).";
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscriber-profiles/osvbng-sm:subscriber-profile/osvbng-sm:config" {
+    description "The subscriber profile's policy.";
+    uses subscriber-profile-policy;
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscriber-profiles/osvbng-sm:subscriber-profile/osvbng-sm:state" {
+    description "The applied policy.";
+    uses subscriber-profile-policy;
+  }
+
+  augment "/osvbng-sm:subscriber-management" {
+    description "Subscriber AAA.";
+    container aaa {
+      description "Subscriber authentication: the policies and the local users.";
+      container policies {
+        description "The AAA policies.";
+        list policy {
+          key "name";
+          description "An AAA policy: the provider and the username it builds.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The policy name.";
+          }
+          container config {
+            description "Configuration of the policy.";
+            uses policy-config;
+          }
+          container state {
+            config false;
+            description "The applied policy settings.";
+            uses policy-config;
+          }
+        }
+      }
+      container users {
+        description "The local user store.";
+        list user {
+          key "username";
+          description "A local subscriber and the attributes its sessions take.";
+          leaf username {
+            type leafref { path "../config/username"; }
+            description "The username.";
+          }
+          container config {
+            description "Configuration of the user.";
+            uses user-config;
+          }
+          container state {
+            config false;
+            description "The applied user settings.";
+            uses user-config;
+          }
+        }
+      }
+    }
+  }
+}

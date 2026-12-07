@@ -1,0 +1,25 @@
+{
+  "red":{
+    "vrfName":"red",
+    "vrfId":2,
+    "neighbors":{
+      "10.252.1.2":[
+        {
+          "nbrState":"Full\/DR",
+          "nbrPriority":1,
+          "converged":"Full",
+          "role":"DR",
+          "upTimeInMsec":3161,
+          "routerDeadIntervalTimerDueMsec":36839,
+          "upTime":"3.161s",
+          "deadTime":"36.839s",
+          "ifaceAddress":"10.251.2.12",
+          "ifaceName":"eth1:10.251.2.11",
+          "linkStateRetransmissionListCounter":1,
+          "linkStateRequestListCounter":0,
+          "databaseSummaryListCounter":0
+        }
+      ]
+    }
+  }
+}

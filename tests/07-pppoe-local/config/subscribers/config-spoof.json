@@ -1,0 +1,78 @@
+{
+  "interfaces": {
+    "network": [
+      {
+        "interface": "eth2",
+        "address": "10.100.0.2/24",
+        "gateway": "10.100.0.1",
+        "address-ipv6": "2001:db8:ffff::2/64",
+        "gateway-ipv6": "2001:db8:ffff::1"
+      }
+    ],
+    "access": [
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "1:1",
+        "outer-vlan-min": 100,
+        "outer-vlan-max": 100,
+        "inner-vlan-min": 7,
+        "inner-vlan-max": 7,
+        "authentication-protocol": "CHAP",
+        "stream-group-id": 1
+      }
+    ]
+  },
+  "sessions": {
+    "count": 1
+  },
+  "streams": [
+    {
+      "name": "spoofed-source",
+      "stream-group-id": 1,
+      "type": "ipv6",
+      "direction": "upstream",
+      "pps": 10,
+      "network-interface": "eth2",
+      "access-ipv6-source-address": "2001:db8:3:ffff::9"
+    }
+  ],
+  "pppoe": {
+    "reconnect": false,
+    "discovery-timeout": 5,
+    "discovery-retry": 10,
+    "host-uniq": true
+  },
+  "ppp": {
+    "authentication": {
+      "username": "user1",
+      "password": "test",
+      "timeout": 10,
+      "retry": 10
+    },
+    "lcp": {
+      "conf-request-timeout": 5,
+      "conf-request-retry": 10,
+      "keepalive-interval": 5,
+      "keepalive-retry": 5
+    },
+    "ipcp": {
+      "enable": true
+    },
+    "ip6cp": {
+      "enable": true
+    }
+  },
+  "dhcpv6": {
+    "enable": true,
+    "ia-na": false,
+    "ia-pd": true,
+    "rapid-commit": true,
+    "retry": 10
+  },
+  "access-line": {
+    "agent-circuit-id": "eth 0/1/{session-global}:{outer-vlan}.{inner-vlan}",
+    "agent-remote-id": "DEV-{session-global}"
+  }
+}

@@ -1,0 +1,33 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# /etc/ppp/options of both LACs of tests/46-l2tp-lns: what every pppd
+# xl2tpd starts reads first. A section's own file (pppoptfile) is read
+# after it and its values win.
+#
+# Left at pppd's defaults on purpose: ACFC and PFC are asked for (the
+# LNS accepts the first and rejects the second, ADR 0072 point 3, so on
+# the pty path the frames after LCP come without 0xFF 0x03), and Van
+# Jacobson compression is asked for in IPCP, which the LNS rejects
+# (L2TP-189).
+#
+# pppd's own Echo-Requests go to the LNS every two seconds: the UP
+# answers them (the echo offload), and five misses would drop the link.
+# +ipv6 asks for IPv6CP, which pppd does not without it.
+
+noauth
+noccp
+refuse-eap
+refuse-mschap
+refuse-mschap-v2
+noipdefault
+ipcp-accept-local
+ipcp-accept-remote
+nodefaultroute
++ipv6
+mtu 1400
+mru 1400
+lcp-echo-interval 2
+lcp-echo-failure 5
+debug

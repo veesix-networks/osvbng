@@ -1,0 +1,14 @@
+# The relay lab's users (ADR 0039 point 8, design/dhcpv4-relay-and-proxy
+# .md): the username is the access node's option 82 circuit id, which
+# bngblaster inserts as acc1:<outer vlan> (DH4-21). DHCP has no
+# credential, so the User-Password is the policy's ("secret", as in
+# tests/11). The proxied session on VLAN 400 carries a Framed-IP-Address
+# that disagrees with what Kea grants: under PROXY the upstream
+# allocates and the attribute is counted as a conflict, never applied
+# (ADR 0039 point 9, DH4-63). Every other line is accepted as is.
+acc1:400	Cleartext-Password := "secret"
+	Framed-IP-Address := 10.1.1.250,
+	Session-Timeout := 86400
+
+DEFAULT	Cleartext-Password := "secret"
+	Session-Timeout := 86400

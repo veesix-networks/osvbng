@@ -1,0 +1,19 @@
+# v0 suite 16's fixture: every IPoE subscriber authenticates by its
+# remote-id with the policy's password template (rfc2865 4.1; DHCP has
+# no credential) and draws its address from the RADIUS pool the Accept
+# names (Framed-Pool, rfc2869 5.18), which rides the group beside the
+# profile's pool (ADR 0038 point 5). The interim interval is the
+# service profile's (rfc2869 2.1).
+# DEV-1 alone carries an Idle-Timeout (rfc2865 5.28) shorter than the
+# last case's hold: with its member dead and nobody promoted to, the
+# idle verdict is withheld (ADR 0033 amendment of 2026-11-15 point 5)
+# and no Stop follows; while it forwards it outlives the timeout.
+DEV-1	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Class := "accept-class",
+	Idle-Timeout := 30,
+	Session-Timeout := 86400
+DEFAULT	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Class := "accept-class",
+	Session-Timeout := 86400

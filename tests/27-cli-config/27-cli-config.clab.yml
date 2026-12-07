@@ -1,0 +1,37 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# One CP with no user plane for the CLI's configuration verbs
+# (research/gnmi-listener.md Exit; v0 21's shape): the listener serves
+# TLS with two token principals so two operators can hold candidates
+# at once. The certificates under config/tls are made by the suite's
+# setup (tests/lib/lab-certs.sh) and never committed.
+
+name: osvbng-cli-config
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen :9339 -gnmi-cert /tls/server.pem -gnmi-key /tls/server.key -gnmi-users /users/users -data /data -shard shard-0 -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+        - config/tls:/tls:ro
+        - config/users:/users/users:ro
+        - config/cp/config.json:/config/config.json:ro
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250

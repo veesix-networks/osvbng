@@ -1,0 +1,14 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+version: v2
+inputs:
+  - directory: api/proto
+plugins:
+  - local: protoc-gen-go
+    out: gen
+    opt: module=github.com/veesix-networks/osvbng/gen
+  - local: protoc-gen-go-grpc
+    out: gen
+    opt: module=github.com/veesix-networks/osvbng/gen

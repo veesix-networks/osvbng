@@ -1,0 +1,4 @@
+# The phase 1 user store of tests/26-gnmi-tls: a password user and a
+# token principal, lab values that never leave the lab.
+lab:lab-password
+token:lab-token:controller

@@ -1,0 +1,675 @@
+{
+ "user-planes": {
+  "user-plane": [
+   {
+    "config": {
+     "name": "up-lab-1"
+    },
+    "ports": {
+     "port": [
+      {
+       "config": {
+        "name": "access0"
+       }
+      },
+      {
+       "config": {
+        "name": "core0"
+       }
+      },
+      {
+       "config": {
+        "name": "core1"
+       }
+      },
+      {
+       "config": {
+        "name": "core2"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "network-instances": {
+  "network-instance": [
+   {
+    "config": {
+     "name": "default",
+     "type": "DEFAULT_INSTANCE"
+    },
+    "interfaces": {
+     "interface": [
+      {
+       "config": {
+        "id": "ci-lo0",
+        "user-plane": "up-lab-1",
+        "type": "LOOPBACK",
+        "ipv4-address": [
+         "10.1.1.1/24"
+        ]
+       }
+      },
+      {
+       "config": {
+        "id": "ci-core0",
+        "user-plane": "up-lab-1",
+        "type": "UPLINK",
+        "ipv4-address": [
+         "10.100.0.1/24"
+        ],
+        "port": "core0"
+       }
+      }
+     ]
+    },
+    "protocols": {
+     "protocol": [
+      {
+       "config": {
+        "identifier": "BGP",
+        "name": "bgp"
+       },
+       "bgp": {
+        "global": {
+         "config": {
+          "as": 65000
+         }
+        },
+        "user-planes": {
+         "user-plane": [
+          {
+           "config": {
+            "user-plane": "up-lab-1",
+            "router-id": "10.100.0.1"
+           }
+          }
+         ]
+        },
+        "address-families": {
+         "address-family": [
+          {
+           "config": {
+            "afi-safi": "IPV4_UNICAST",
+            "route-distinguisher": "65000:1",
+            "export-route-target": [
+             "65000:1"
+            ]
+           }
+          },
+          {
+           "config": {
+            "afi-safi": "IPV4_VPN"
+           }
+          }
+         ]
+        },
+        "neighbors": {
+         "neighbor": [
+          {
+           "config": {
+            "address": "10.100.0.2",
+            "user-plane": "up-lab-1",
+            "remote-as": 65000
+           },
+           "address-families": {
+            "address-family": [
+             {
+              "config": {
+               "afi-safi": "IPV4_UNICAST"
+              }
+             }
+            ]
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "config": {
+     "name": "customer-a",
+     "type": "L3VRF"
+    },
+    "interfaces": {
+     "interface": [
+      {
+       "config": {
+        "id": "ci-lo-a",
+        "user-plane": "up-lab-1",
+        "type": "LOOPBACK",
+        "ipv4-address": [
+         "10.1.2.1/24",
+         "10.1.3.1/24"
+        ]
+       }
+      },
+      {
+       "config": {
+        "id": "ci-core1",
+        "user-plane": "up-lab-1",
+        "type": "UPLINK",
+        "ipv4-address": [
+         "10.100.1.1/24"
+        ],
+        "port": "core1"
+       }
+      }
+     ]
+    },
+    "protocols": {
+     "protocol": [
+      {
+       "config": {
+        "identifier": "BGP",
+        "name": "bgp"
+       },
+       "bgp": {
+        "global": {
+         "config": {
+          "as": 65000
+         }
+        },
+        "user-planes": {
+         "user-plane": [
+          {
+           "config": {
+            "user-plane": "up-lab-1",
+            "router-id": "10.100.1.1"
+           }
+          }
+         ]
+        },
+        "address-families": {
+         "address-family": [
+          {
+           "config": {
+            "afi-safi": "IPV4_UNICAST",
+            "route-distinguisher": "65000:100",
+            "import-route-target": [
+             "65000:100",
+             "65000:1"
+            ],
+            "export-route-target": [
+             "65000:100"
+            ]
+           }
+          }
+         ]
+        },
+        "neighbors": {
+         "neighbor": [
+          {
+           "config": {
+            "address": "10.100.1.2",
+            "user-plane": "up-lab-1",
+            "remote-as": 65000
+           },
+           "address-families": {
+            "address-family": [
+             {
+              "config": {
+               "afi-safi": "IPV4_UNICAST"
+              }
+             }
+            ]
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "config": {
+     "name": "customer-b",
+     "type": "L3VRF"
+    },
+    "interfaces": {
+     "interface": [
+      {
+       "config": {
+        "id": "ci-lo-b",
+        "user-plane": "up-lab-1",
+        "type": "LOOPBACK",
+        "ipv4-address": [
+         "10.1.2.2/24"
+        ]
+       }
+      },
+      {
+       "config": {
+        "id": "ci-core2",
+        "user-plane": "up-lab-1",
+        "type": "UPLINK",
+        "ipv4-address": [
+         "10.100.2.1/24"
+        ],
+        "port": "core2"
+       }
+      }
+     ]
+    },
+    "protocols": {
+     "protocol": [
+      {
+       "config": {
+        "identifier": "BGP",
+        "name": "bgp"
+       },
+       "bgp": {
+        "global": {
+         "config": {
+          "as": 65000
+         }
+        },
+        "user-planes": {
+         "user-plane": [
+          {
+           "config": {
+            "user-plane": "up-lab-1",
+            "router-id": "10.100.2.1"
+           }
+          }
+         ]
+        },
+        "address-families": {
+         "address-family": [
+          {
+           "config": {
+            "afi-safi": "IPV4_UNICAST",
+            "route-distinguisher": "65000:101",
+            "import-route-target": [
+             "65000:101",
+             "65000:1"
+            ],
+            "export-route-target": [
+             "65000:101"
+            ]
+           }
+          }
+         ]
+        },
+        "neighbors": {
+         "neighbor": [
+          {
+           "config": {
+            "address": "10.100.2.2",
+            "user-plane": "up-lab-1",
+            "remote-as": 65000
+           },
+           "address-families": {
+            "address-family": [
+             {
+              "config": {
+               "afi-safi": "IPV4_UNICAST"
+              }
+             }
+            ]
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "routing-policy": {
+  "policy-definitions": {
+   "policy-definition": [
+    {
+     "config": {
+      "name": "pref-high"
+     },
+     "statements": {
+      "statement": [
+       {
+        "config": {
+         "sequence": 10,
+         "set-local-preference": 200
+        }
+       }
+      ]
+     }
+    },
+    {
+     "config": {
+      "name": "pref-low"
+     },
+     "statements": {
+      "statement": [
+       {
+        "config": {
+         "sequence": 10,
+         "set-local-preference": 50
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ "nat": {
+  "pools": {
+   "pool": [
+    {
+     "config": {
+      "name": "cgn-vrf",
+      "id": 1,
+      "description": "one pool over two customer instances that share 10.1.2.0/24 (rfc6598 4): one outside address in blocks of 4096 over fifteen blocks, the alarm at 10 percent, the customers' server networks never translated (rfc6888 REQ-6)",
+      "mode": "PBA",
+      "outside-network-instance": "default",
+      "block-size": 4096,
+      "max-blocks-per-subscriber": 2,
+      "max-sessions-per-subscriber": 2000,
+      "max-sessions": 100000,
+      "port-range-start": 1024,
+      "port-range-end": 62463,
+      "filtering": "ENDPOINT_INDEPENDENT",
+      "utilisation-alarm-percent": 10,
+      "resilience-group": "srg-1",
+      "active-policy": "pref-high",
+      "backup-policy": "pref-low"
+     },
+     "inside-prefixes": {
+      "inside-prefix": [
+       {
+        "config": {
+         "prefix": "10.1.2.0/24",
+         "network-instance": "customer-a"
+        }
+       },
+       {
+        "config": {
+         "prefix": "10.1.2.0/24",
+         "network-instance": "customer-b"
+        }
+       }
+      ]
+     },
+     "outside-prefixes": {
+      "outside-prefix": [
+       {
+        "config": {
+         "prefix": "100.64.0.1/32"
+        }
+       }
+      ]
+     },
+     "no-translate-destinations": {
+      "destination": [
+       {
+        "config": {
+         "prefix": "10.100.11.0/24"
+        }
+       },
+       {
+        "config": {
+         "prefix": "10.100.12.0/24",
+         "port-start": 20000,
+         "port-end": 20999
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ },
+ "subscriber-management": {
+  "service-profiles": {
+   "service-profile": [
+    {
+     "config": {
+      "name": "nat"
+     },
+     "nat": {
+      "config": {
+       "pool": "cgn-vrf"
+      }
+     }
+    },
+    {
+     "config": {
+      "name": "plain"
+     }
+    }
+   ]
+  },
+  "ipv4-pools": {
+   "ipv4-pool": [
+    {
+     "config": {
+      "name": "customer-a",
+      "network-instance": "customer-a",
+      "prefix": "10.1.2.0/24",
+      "range-start": "10.1.2.10",
+      "range-end": "10.1.2.99",
+      "dns-server": [
+       "9.9.9.9"
+      ],
+      "resilience-group": "srg-1",
+      "active-policy": "pref-high",
+      "backup-policy": "pref-low"
+     }
+    },
+    {
+     "config": {
+      "name": "customer-b",
+      "network-instance": "customer-b",
+      "prefix": "10.1.2.0/24",
+      "range-start": "10.1.2.10",
+      "range-end": "10.1.2.99",
+      "dns-server": [
+       "9.9.9.9"
+      ],
+      "resilience-group": "srg-1",
+      "active-policy": "pref-high",
+      "backup-policy": "pref-low"
+     }
+    },
+    {
+     "config": {
+      "name": "customer-a-plain",
+      "network-instance": "customer-a",
+      "prefix": "10.1.3.0/24",
+      "range-start": "10.1.3.10",
+      "range-end": "10.1.3.99",
+      "dns-server": [
+       "9.9.9.9"
+      ],
+      "resilience-group": "srg-1",
+      "active-policy": "pref-high",
+      "backup-policy": "pref-low"
+     }
+    }
+   ]
+  },
+  "aaa": {
+   "policies": {
+    "policy": [
+     {
+      "config": {
+       "name": "mac",
+       "authentication-provider": "ACCEPT_ALL",
+       "username-format": "$remote-id$"
+      }
+     }
+    ]
+   }
+  },
+  "subscriber-profiles": {
+   "subscriber-profile": [
+    {
+     "config": {
+      "name": "customer-a",
+      "aaa-policy": "mac",
+      "service-profile": "nat",
+      "ipv4-pool": ["customer-a"]
+     }
+    },
+    {
+     "config": {
+      "name": "customer-b",
+      "aaa-policy": "mac",
+      "service-profile": "nat",
+      "ipv4-pool": ["customer-b"]
+     }
+    },
+    {
+     "config": {
+      "name": "customer-a-plain",
+      "aaa-policy": "mac",
+      "service-profile": "plain",
+      "ipv4-pool": ["customer-a-plain"]
+     }
+    }
+   ]
+  },
+  "ipoe": {
+   "profiles": {
+    "profile": [
+     {
+      "config": {
+       "name": "dhcp-std",
+       "mode": "SERVER"
+      },
+      "ipv4": {
+       "config": {
+        "enabled": true,
+        "address-model": "CONNECTED_SUBNET",
+        "lease-time": 120
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ "access": {
+  "circuits": {
+   "circuit": [
+    {
+     "config": {
+      "id": "ac-a",
+      "punt-protocol": [
+       "DHCPV4"
+      ],
+      "unnumbered-interface": "ci-lo-a",
+      "subscriber-profile": "customer-a",
+      "ipoe-profile": "dhcp-std"
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 200
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "config": {
+      "id": "ac-b",
+      "punt-protocol": [
+       "DHCPV4"
+      ],
+      "unnumbered-interface": "ci-lo-b",
+      "subscriber-profile": "customer-b",
+      "ipoe-profile": "dhcp-std"
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 300
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "config": {
+      "id": "ac-a-plain",
+      "punt-protocol": [
+       "DHCPV4"
+      ],
+      "unnumbered-interface": "ci-lo-a",
+      "subscriber-profile": "customer-a-plain",
+      "ipoe-profile": "dhcp-std"
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 400
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "resilience-groups": {
+   "resilience-group": [
+    {
+     "config": {
+      "name": "srg-1",
+      "virtual-mac": "02:00:5e:00:01:01",
+      "gateway-ipv4-address": [
+       "10.1.1.1",
+       "10.1.2.1",
+       "10.1.2.2",
+       "10.1.3.1"
+      ],
+      "active-member": "up-lab-1"
+     },
+     "members": {
+      "member": [
+       {
+        "config": {
+         "user-plane": "up-lab-1",
+         "logical-port": [
+          "access0"
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

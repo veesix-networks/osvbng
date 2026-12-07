@@ -1,0 +1,59 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Two CPs with no user plane for the listener suite (research/
+# gnmi-listener.md Exit; v0 28's shape): cp serves TLS with the lab's
+# user store, cp2 the same behind a client CA. The certificates under
+# config/tls are made by the suite's setup (tests/lib/lab-certs.sh)
+# before the deploy and never committed.
+
+name: osvbng-gnmi-tls
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      # The listener on every address with TLS and the user store, as
+      # the chart runs it behind its Service (ADR 0050 point 12).
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen :9339 -gnmi-cert /tls/server.pem -gnmi-key /tls/server.key -gnmi-users /users/users -data /data -shard shard-0 -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+        - config/tls:/tls:ro
+        - config/users:/users/users:ro
+
+    cp2:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.11
+      # The same with the client CA: every client presents a
+      # certificate the bundle covers (gNMI 3.1, GL-3).
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen :9339 -gnmi-cert /tls/server.pem -gnmi-key /tls/server.key -gnmi-client-ca /tls/ca.pem -gnmi-users /users/users -data /data -shard shard-1 -redis 172.31.100.251:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp2-data:/data
+        - /tmp/osvbng-lab/cover/cp2:/cover
+        - config/tls:/tls:ro
+        - config/users:/users/users:ro
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    redis2:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.251

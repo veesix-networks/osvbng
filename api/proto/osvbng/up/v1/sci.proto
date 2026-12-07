@@ -1,0 +1,231 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0. The SCi service: one bidirectional stream per (CP shard, UP)
+// association carrying capability handshake, desired-state application,
+// per-entity status, full resync and audit. Message shapes here are the
+// v0 sketch; backpressure, chunk sizing and association lifecycle details
+// are the queued SCi/CPRi wire-details ADR. Roles per ADR 0006: this is
+// the only writer to the dataplane.
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+import "osvbng/up/v1/attachment.proto";
+import "osvbng/up/v1/capability.proto";
+import "osvbng/up/v1/common.proto";
+import "osvbng/up/v1/interfaces.proto";
+import "osvbng/up/v1/nat.proto";
+import "osvbng/up/v1/policy.proto";
+import "osvbng/up/v1/reports.proto";
+import "osvbng/up/v1/routing.proto";
+import "osvbng/up/v1/session.proto";
+import "osvbng/up/v1/srg.proto";
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+service StateControlService {
+  // The UP dials the CP (dial-out from the node, like enrollment) and
+  // keeps exactly one association stream per shard.
+  rpc Associate(stream UpMessage) returns (stream CpMessage);
+}
+
+// Entity is the envelope for every desired-state object. Adding a type
+// here is a minor contract version; changing one is major.
+message Entity {
+  oneof kind {
+    DataplanePort dataplane_port = 1;
+    Vrf vrf = 2;
+    CoreInterface core_interface = 3;
+    // 4 and 5 were Ipv6RaProfile and MulticastRoute, deleted at v0.5
+    // (ADR 0040 point 11): read by nothing, ADR 0027.
+    AttachmentCircuit attachment_circuit = 6;
+    PuntPolicer punt_policer = 7;
+    // 8 was TriggerRange, deleted at v0.18 (ADR 0091 point 5): an
+    // L2GW circuit arms its own triggers (AttachmentCircuit.l2gw).
+    L2gwCircuit l2gw_circuit = 9;
+    // 10 was QosPolicy, deleted at v0.7 (ADR 0060 point 8): the policer
+    // rides the ServiceBundle inline, nothing named one.
+    SchedulerProfile scheduler_profile = 11;
+    Acl acl = 12;
+    IpoeSession ipoe_session = 13;
+    PppoeSession pppoe_session = 14;
+    L2tpTunnel l2tp_tunnel = 15;
+    L2tpSession l2tp_session = 16;
+    NatPool nat_pool = 17;
+    NatMapping nat_mapping = 18;
+    NatBypass nat_bypass = 19;
+    Srg srg = 20;
+    // Routing (ADR 0038, routing.proto), v0.3.
+    RoutingInstance routing_instance = 21;
+    BgpPeerGroup bgp_peer_group = 22;
+    BgpNeighbor bgp_neighbor = 23;
+    PrefixSet prefix_set = 24;
+    CommunitySet community_set = 25;
+    AsPathSet as_path_set = 26;
+    RoutePolicy route_policy = 27;
+    StaticRoute static_route = 28;
+    OspfInstance ospf_instance = 29;
+    Ospf6Instance ospf6_instance = 30;
+    IsisInstance isis_instance = 31;
+    LdpInstance ldp_instance = 32;
+    // The dataplane's launch settings (ADR 0048), v0.6.
+    DataplaneLaunch dataplane_launch = 33;
+    // A logical port's tree (ADR 0060 point 5), v0.9.
+    PortScheduler port_scheduler = 34;
+    // A VXLAN tunnel circuits sit inside (ADR 0091 point 2), v0.16.
+    VxlanTerminator vxlan_terminator = 35;
+  }
+  reserved 4, 5, 8, 10;
+  reserved "ipv6_ra_profile", "multicast_route", "trigger_range", "qos_policy";
+}
+
+// UP to CP.
+message UpMessage {
+  oneof kind {
+    Hello hello = 1;
+    EntityStatus entity_status = 2;
+    SyncAck sync_ack = 3;
+    AuditReport audit_report = 4;
+    Heartbeat heartbeat = 5;
+    SessionStatsReport session_stats = 6;
+    SessionEvent session_event = 7;
+    StatusReport status_report = 8;
+    // The answer to a RoutingShowQuery (routing.proto).
+    RoutingShowReply routing_show = 9;
+  }
+}
+
+// CP to CP-side of the UP.
+message CpMessage {
+  oneof kind {
+    Welcome welcome = 1;
+    Apply apply = 2;
+    SyncBegin sync_begin = 3;
+    SyncEnd sync_end = 4;
+    AuditRequest audit_request = 5;
+    Action action = 6;
+    Heartbeat heartbeat = 7;
+    StatsQuery stats_query = 8;
+    // An on-demand read of routing state (routing.proto), answered
+    // with a RoutingShowReply carrying the same id.
+    RoutingShowQuery routing_show = 9;
+  }
+}
+
+// Hello opens the association: identity from enrollment plus advertised
+// capabilities (capability.proto). The CP refuses config the UP cannot
+// place.
+message Hello {
+  string node_id = 1;
+  string logical_up_id = 2;
+  Shard shard = 3;
+  Capabilities capabilities = 4;
+  // Highest generation this UP has fully applied for the shard; lets the
+  // CP resume incrementally after an agent restart instead of full
+  // resync when its journal still covers the gap.
+  Generation applied_generation = 5;
+  // Epoch of the last association this UP completed (0 = never). The CP
+  // issues epochs in Welcome; a takeover by a newer association
+  // supersedes any older stream for the shard (ADR 0010).
+  uint64 association_epoch = 6;
+  // The UP's state epoch, the Recovery Time Stamp role of TR-459
+  // R-174 (ADR 0026): created with the UP's desired-state mirror and
+  // unchanged across agent and dataplane restarts that keep it. A
+  // change tells the CP this UP has lost its state.
+  uint64 state_epoch = 7;
+}
+
+message Welcome {
+  string cp_instance = 1;
+  string contract_version = 2;
+  // True: the CP will follow with SyncBegin (mark) ... entities ...
+  // SyncEnd (sweep). False: incremental Apply resumes from
+  // Hello.applied_generation.
+  bool full_sync = 3;
+  // Monotonic per (shard, logical UP); the UP abandons any stream with a
+  // lower epoch (ADR 0010 association takeover).
+  uint64 association_epoch = 4;
+  // The CP's state epoch, the Recovery Time Stamp role of TR-459
+  // R-173 (ADR 0026): created with the shard's journal and unchanged
+  // across CP restarts that keep it. A change tells the UP the CP has
+  // lost its state, so the UP deletes its session-class entities.
+  uint64 state_epoch = 5;
+  // The UP sends a Heartbeat at this interval for the life of the
+  // association, from outside the loop that applies the CP's batches,
+  // so a slow apply (a dataplane call, a synced mirror write) never
+  // reads as a dead UP; the CP declares the association down after its
+  // configured misses (ADR 0010, ADR 0046 amendment). Zero: none.
+  uint32 heartbeat_interval_ms = 6;
+}
+
+// Apply carries desired-state changes in generation order. Upserts and
+// deletes; deletes are ids plus type name so the UP needs no lookup of a
+// vanished entity's kind.
+message Apply {
+  Generation generation = 1;
+  repeated Entity upserts = 2;
+  repeated Deletion deletions = 3;
+  // Placement (ADR 0028, TR-459 4.4.4): the logical UP this batch is
+  // for, or empty for every UP of the shard. Journaled with the batch;
+  // a UP's sync is the shard-wide state with its own placements on
+  // top, so a group can be active on one member and backup on another
+  // under the same id. Not sent on the wire to the UP.
+  string logical_up = 4;
+}
+
+message Deletion {
+  string entity_type = 1;
+  string entity_id = 2;
+}
+
+// Full resync: mark-and-sweep. Everything streamed between SyncBegin and
+// SyncEnd is the complete truth for the shard; on SyncEnd the UP removes
+// any dataplane state not re-asserted (UP restart = reconcile from
+// scratch; HA standby = same state on a second UP).
+message SyncBegin {
+  Generation generation = 1;
+}
+
+message SyncEnd {
+  Generation generation = 1;
+  uint64 entity_count = 2;
+}
+
+message SyncAck {
+  Generation generation = 1;
+  uint64 applied = 2;
+  uint64 failed = 3;
+}
+
+message AuditRequest {
+  // Empty = all entity types.
+  repeated string entity_types = 1;
+}
+
+message AuditReport {
+  repeated Digest digests = 1;
+}
+
+// Action is a consumed-once operation, not desired state: things that are
+// events by nature. Kept deliberately rare.
+message Action {
+  string id = 1;
+  oneof kind {
+    SrgAnnounce srg_announce = 2;
+    DataplaneRestart dataplane_restart = 3;
+  }
+}
+
+// DataplaneRestart is the operator's restart of this UP's dataplane
+// (ADR 0049): the agent stops the dataplane process it launched and
+// the next launch takes the launch settings it holds (ADR 0048). The
+// agent, its association and the routing stack keep running; the CP
+// learns the outcome from the next StatusReport's dataplane_epoch.
+message DataplaneRestart {}
+
+message Heartbeat {
+  uint64 sequence = 1;
+}

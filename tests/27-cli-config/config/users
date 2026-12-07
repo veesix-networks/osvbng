@@ -1,0 +1,5 @@
+# The phase 1 user store of tests/27-cli-config: two token principals
+# for the CLI (alice and bob) and a password user for the reads.
+lab:lab-password
+token:alice-token:alice
+token:bob-token:bob

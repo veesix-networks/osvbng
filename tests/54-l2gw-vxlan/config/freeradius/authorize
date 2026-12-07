@@ -1,0 +1,20 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The lines, named $circuit$.$svlan$.$cvlan$ (L2GW-3), with the aaa
+# policy's password. dh.100.10 is told its handoff group and its egress
+# pair; dh.101.10 its group alone, so the allocator picks the pair; the
+# packet circuit's lines get nothing and take the circuit's group and
+# the allocator's pair (L2GW-4).
+dh.100.10	Cleartext-Password := "wholesale"
+	Veesix-L2GW-Handoff-Group := "isp-blue",
+	Veesix-L2GW-SVLAN := 250,
+	Veesix-L2GW-CVLAN := 10
+
+dh.101.10	Cleartext-Password := "wholesale"
+	Veesix-L2GW-Handoff-Group := "isp-blue"
+
+pk.300.10	Cleartext-Password := "wholesale"
+
+pk.301.10	Cleartext-Password := "wholesale"

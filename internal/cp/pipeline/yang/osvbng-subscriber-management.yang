@@ -1,0 +1,798 @@
+module osvbng-subscriber-management {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:subscriber-management";
+  prefix osvbng-sm;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-access { prefix osvbng-access; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The subscriber-management root (ADR 0030,
+     context/design/subscriber-management.md): what the pipeline core
+     owns of a subscriber's configuration and state, and the fixed
+     points every access protocol, allocator and authenticator module
+     augments. Subscribers are never configuration: a circuit reaches
+     its profiles by reference, AAA may select another by name, and a
+     session with no applicable profile is refused (YM-18). This module
+     holds the subscriber profiles (the protocol-neutral hub: who
+     authenticates, what service, which pool, selected once per circuit
+     whatever protocol the subscriber arrives by), the service profiles
+     (what a session is given once admitted), the circuit's binding to
+     its subscriber profile, and the subscribers state tree (every
+     session the shard holds, as the journal records say). The protocol
+     profile lists, the address pools and the AAA policies arrive by
+     augment from their own modules, so a second access protocol
+     touches nothing here (YM-20). A protocol profile carries delivery
+     knobs only; anything that applies to a PPPoE and an IPoE subscriber
+     alike belongs on the subscriber profile (Brandon, 2026-10-17).";
+  osvbng:version "0.9.0";
+  revision 2026-11-25 {
+    description "vbng #485 (ADR 0065 point 3): the Place stage's counters punts-dropped-not-the-groups-active, place-refused and pool-of-another-group-refused.";
+    reference "ADR 0065, context/design/access-handover-and-srg.md Placement";
+  }
+  revision 2026-11-19 {
+    description "Issue #430 (ADR 0060 point 5): the qos-hierarchy-refused counter.";
+    reference "ADR 0060, context/design/qos.md";
+  }
+  revision 2026-11-18 {
+    description "Issue #429 (ADR 0060 point 8): the qos-scheduler-refused counter.";
+    reference "ADR 0060, context/design/qos.md";
+  }
+  revision 2026-11-17 {
+    description "Issue #428 (ADR 0060 point 8): the qos-policer-refused counter.";
+    reference "ADR 0060, context/design/qos.md";
+  }
+  revision 2026-11-15 {
+    description "Issue #402 (ADR 0033 amendment of 2026-11-15, RAD-82): the baseline-folds-no-association counter.";
+    reference "ADR 0033, research/radius.md Appendix: the dead member";
+  }
+  revision 2026-11-11 {
+    description "Issue #369 (ADR 0038 point 4, FR-8, FR-12): the framed-routes-refused counter.";
+    reference "ADR 0038 point 4, research/framed-route.md";
+  }
+  revision 2026-10-30 {
+    description "Issue #231 (ADR 0044 point 9, OS-36): the session counts under statistics.";
+    reference "ADR 0044 point 9, design/operational-state.md The metrics component";
+  }
+  revision 2026-10-29 {
+    description "Issue #230 (ADR 0044 point 8, OS-32): the subscriber's clear action.";
+    reference "ADR 0044 point 8, design/operational-state.md The operator's actions";
+  }
+  revision 2026-10-28 {
+    description
+      "Issue #229 (ADR 0044 point 7, OS-38): the core's statistics
+       counters and drops list, and the drops-top grouping every module
+       with an open-ended discard set uses.";
+    reference "ADR 0044 point 7, design/operational-state.md The ipoe profile's servers, the frontends' counters, the drops lists";
+  }
+  revision 2026-10-26 {
+    description
+      "Issue #228 (ADR 0044 point 4): the service profile's
+       stats-interval, the operational push cadence folded into the
+       session's stats interval beside the interim interval and the
+       idle timeout; collected-at beside the subscriber's counters,
+       the UP's clock on the report they came from.";
+    reference "ADR 0044 point 4, design/operational-state.md The subscribers tree";
+  }
+  revision 2026-10-27 {
+    description
+      "Issue #205: the dhcpv6-server-config and ipv6-ra-config
+       groupings, moved here from osvbng-ipoe with their leaves, defaults
+       and descriptions unchanged, so the pppoe profile's ipv6
+       container and the ipoe profile's use one definition.";
+    reference "ADR 0040 point 1, ADR 0041 amendment, design/pppoe-and-radius.md IPv6 over PPP";
+  }
+  revision 2026-10-17 {
+    description "Initial revision; the subscriber profile as the protocol-neutral hub bound on the circuit.";
+    reference "ADR 0030";
+  }
+
+  identity ACCESS_PROTOCOL {
+    description
+      "The base of access protocols. A protocol module derives one
+       identity, augments subscriber-management with its profile list
+       and the session state with its own leaves (YM-20).";
+  }
+
+  grouping dhcpv6-server-config {
+    description
+      "The DHCPv6 server's timers and holds (ADR 0040 points 4 to 7),
+       shared by every protocol profile that serves IPv6 by DHCPv6 (the
+       ipoe profile's ipv6 container and, in-band over the PPP link,
+       the pppoe profile's; issue #205). The engine is frontend-neutral
+       (ADR 0040 point 1), so its leaves live here, in the hub, with one
+       meaning. The family enable and the server-duid stay each
+       profile's own, since their verifiers are the module's.";
+    leaf preferred-lifetime {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      default 3600;
+      osvbng:validate "dhcpv6-timers";
+      osvbng:help "The preferred lifetime of every address and prefix (rfc9915 21.6, 21.22)";
+      description
+        "The preferred lifetime of the IA_NA address and the IA_PD
+         prefix (rfc9915 21.6, 21.22), the same for both (18.1). 3600
+         is the DHCPv4 lease-time's default (ADR 0040 point 5); at or
+         below valid-lifetime, which the verifier holds (a client
+         discards an address whose preferred lifetime exceeds its
+         valid one).";
+    }
+    leaf valid-lifetime {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      default 7200;
+      osvbng:validate "dhcpv6-timers";
+      osvbng:help "The valid lifetime of every address and prefix; the lease ends then";
+      description
+        "The valid lifetime (rfc9915 21.6, 21.22): the client may use
+         the address until it ends and the arm is freed then. 7200 is
+         the Kea shape, an hour deprecated before invalid (ADR 0040
+         point 5). Never infinity by default (7.7).";
+    }
+    leaf renewal-time {
+      type uint32;
+      units "seconds";
+      osvbng:validate "dhcpv6-timers";
+      osvbng:help "T1 (rfc9915 21.4, 21.21); unset, half the preferred lifetime";
+      description "T1 on every IA; unset, 0.5 of the preferred lifetime as rfc9915 21.4 recommends; earlier than rebinding-time and the preferred lifetime.";
+    }
+    leaf rebinding-time {
+      type uint32;
+      units "seconds";
+      osvbng:validate "dhcpv6-timers";
+      osvbng:help "T2 (rfc9915 21.4, 21.21); unset, 0.8 of the preferred lifetime";
+      description "T2 on every IA; unset, 0.8 of the preferred lifetime as rfc9915 21.4 recommends.";
+    }
+    leaf rapid-commit {
+      type boolean;
+      default true;
+      osvbng:help "Answer a Solicit carrying Rapid Commit with a committed Reply (rfc9915 18.3.1)";
+      description
+        "True, a Solicit carrying the Rapid Commit option is answered
+         with a Reply and the leases committed (rfc9915 18.3.1, 21.14),
+         the two-message exchange, and a Rebind for a lost binding
+         recreates it (18.3.5); false, every Solicit is answered with
+         an Advertise. The BNG is the only server on a subscriber
+         circuit (21.14's deployment note), so true by default (ADR
+         0040 point 5).";
+    }
+    leaf offer-timeout {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 10;
+      osvbng:help "How long an advertised address or prefix stays reserved for the client";
+      description "An advertised address or prefix is reserved until the client Requests it or this long passes (rfc9915 18.3.9 commits nothing); the DHCPv4 leaf's reasoning (DH4-3).";
+    }
+    leaf decline-hold {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 600;
+      osvbng:help "How long a declined address is withheld (rfc9915 18.3.8)";
+      description "A declined address is withheld from allocation this long and the decline is logged (rfc9915 18.3.8 leaves the time to local policy); the DHCPv4 leaf's reasoning (DH4-13).";
+    }  }
+
+  grouping ipv6-ra-config {
+    description
+      "The Router Advertisement the user plane sends on an advertising
+       interface bound to the profile (ADR 0041 point 3; rfc4861 6.2.1's
+       variables as the design narrows them): a circuit for an ipoe
+       profile, the PPP link itself for a pppoe profile (ADR 0041
+       amendment point 1; issue #205). M and O are not leaves: an ipoe
+       profile advertises both whenever it serves IPv6 (rfc7084 WAA-6,
+       WPD-4) and a pppoe profile sets M only when the session has an
+       IA_NA source (ADR 0041 amendment point 2).";
+    leaf ra-interval {
+      type uint16 { range "4..1800"; }
+      units "seconds";
+      default 600;
+      osvbng:validate "ipv6-ra";
+      osvbng:help "MaxRtrAdvInterval (rfc4861 6.2.1): unsolicited RAs come at a random point between a third of this and this";
+      description
+        "MaxRtrAdvInterval: the unsolicited RA timer is reset after each
+         to a uniform random value between MinRtrAdvInterval and this
+         (rfc4861 6.2.4), MinRtrAdvInterval being 0.33 of it when it is
+         9 or more and equal to it otherwise (6.2.1's defaults, no
+         leaf). 600 is 6.2.1's default; the section bounds it to 4 and
+         1800.";
+    }
+    leaf router-lifetime {
+      type uint16 { range "0..9000"; }
+      units "seconds";
+      osvbng:validate "ipv6-ra";
+      osvbng:help "Router Lifetime; unset, 3 x ra-interval; 0 advertises no default router";
+      description
+        "The RA's Router Lifetime (rfc4861 4.2): how long the CPE keeps
+         the gateway as its default router after the last RA. Unset,
+         3 x ra-interval, 6.2.1's default; a set value is zero or
+         between ra-interval and 9000, which the verifier holds.";
+    }
+    leaf hop-limit {
+      type uint8;
+      default 64;
+      osvbng:help "Cur Hop Limit the CPE is told to use; 0 leaves it unspecified";
+      description "The RA's Cur Hop Limit (rfc4861 4.2); 64 is rfc8200 8.1's reference value, 0 means unspecified by this router.";
+    }
+    leaf mtu {
+      type uint32 { range "1280..65535"; }
+      osvbng:help "The MTU option; unset, the circuit's IPv6 payload MTU, which the user plane knows";
+      description
+        "The RA's MTU option (rfc4861 4.6.4): unset, the user plane
+         fills the circuit's IPv6 payload MTU (the port's MTU less its
+         tags); set, this value, for an access network whose MTU is
+         smaller than the port's.";
+    }
+    leaf-list dns-server {
+      type vt:ipv6-address;
+      ordered-by user;
+      max-elements 8;
+      osvbng:help "Recursive DNS servers advertised (RDNSS, rfc8106 5.1) and DHCPv6's DNS servers (rfc3646 3), in this order";
+      description
+        "The RA's RDNSS option (rfc8106 5.1), lifetime 3 x ra-interval,
+         and DHCPv6's DNS Recursive Name Server option (rfc3646 3) when
+         the client asks for it: one list, so the two cannot disagree.
+         The local user's or the Accept's IPv6 DNS servers override it
+         for DHCPv6.";
+    }
+    leaf-list dns-search {
+      type string { length "1..253"; }
+      ordered-by user;
+      osvbng:validate "ipv6-ra";
+      osvbng:help "DNS search domains advertised (DNSSL, rfc8106 5.2) and DHCPv6's Domain Search List (rfc3646 4)";
+      description
+        "The RA's DNSSL option (rfc8106 5.2), the names encoded as
+         rfc1035 3.1 labels, lifetime 3 x ra-interval, and DHCPv6's
+         Domain Search List option (rfc3646 4) when the client asks for
+         it: one list.";
+    }  }
+
+  grouping subscriber-profile-config {
+    description
+      "The protocol-neutral selection for every subscriber on a circuit:
+       the service profile here, the AAA policy and the pool added by the
+       aaa and ipam modules. A protocol profile never repeats these.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Subscriber profile name, bound to circuits";
+      description "The profile name a circuit is bound to.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf service-profile {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-sm:service-profiles/osvbng-sm:service-profile/osvbng-sm:config/osvbng-sm:name"; }
+      osvbng:help "The service profile a session takes unless the user or AAA names another";
+      description "The service profile applied when the user or the AAA reply names none; unset, such a session is refused.";
+    }
+  }
+
+  grouping circuit-binding {
+    description "The circuit's subscriber profile.";
+    leaf subscriber-profile {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-sm:subscriber-profiles/osvbng-sm:subscriber-profile/osvbng-sm:config/osvbng-sm:name"; }
+      osvbng:help "The subscriber profile every session on this circuit is admitted under, whatever its protocol";
+      description
+        "The subscriber profile every session on this circuit takes its
+         AAA policy, service profile and pool from, IPoE and PPPoE alike.
+         A circuit that punts a protocol without one refuses every
+         admission and counts it; there is no default (rule 8a, YM-19).";
+    }
+  }
+
+  grouping service-profile-config {
+    description "What an admitted session is given, independent of the protocol that admitted it.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Service profile name, selected by the protocol profile or by AAA";
+      description "The profile name a protocol profile or an AAA attribute selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf session-timeout {
+      type uint32;
+      units "seconds";
+      osvbng:help "Absolute session lifetime; unset, no limit";
+      description
+        "The session is terminated this long after establishment,
+         whatever the protocol says. Captured at admission as a journal
+         timer (ADR 0031); unset, the session lives until the protocol,
+         a lease or the operator ends it.";
+    }
+    leaf idle-timeout {
+      type uint32;
+      units "seconds";
+      osvbng:help "Terminate after this long without forwarded traffic; unset, never";
+      description
+        "The session is terminated after this long with no traffic in
+         either direction, judged from the UP's session stats reports.
+         Unset, idleness never ends a session.";
+    }
+    leaf stats-interval {
+      type uint32 { range "10..max"; }
+      units "seconds";
+      default 60;
+      osvbng:help "How often the user plane reports a session's counters for the state tree; the interim interval and the idle timeout shorten it";
+      description
+        "The operational cadence of the session's statistics reports
+         (ADR 0044 point 4; TR-459 4.5.46, R-99): the user plane pushes
+         the session's counters this often, and the subscribers tree
+         shows the last push with its collection time. The entity's
+         stats interval is the smallest of this, the accounting interim
+         interval and the idle timeout, so accounting and idleness never
+         wait on it and a session with neither still shows its traffic.
+         The floor keeps a profile from asking for sub-10-second pushes
+         of every session on a user plane.";
+    }
+    leaf install-timing {
+      type enumeration {
+        enum DELAYED { description "The session entity reaches the UP once, fully formed, after addressing and services resolve (TR-459 delayed creation)."; }
+        enum IMMEDIATE { description "A skeleton entity reaches the UP right after identification and is updated as the stages complete (TR-459 immediate creation)."; }
+      }
+      default DELAYED;
+      osvbng:help "When the session entity first reaches the UP (cp-admission-pipeline.md stage 6)";
+      description
+        "The pipeline's one timing knob. The default is the operational
+         need: TR-459's delayed creation is the flow every phase 1 suite
+         drives, and a profile that does not choose gets it.";
+    }
+  }
+
+  grouping tcp-mss-clamp-config {
+    description
+      "The TCP MSS clamp of the session's SYNs, both directions and
+       both families, applied by the user plane per session (ADR 0043;
+       research/pppoe.md PP-111 to PP-116). Unset values derive from
+       the subscriber link's MTU as the protocol learnt it: the
+       negotiated PPP MRU for PPPoE, Ethernet's 1500 for IPoE, less the
+       fixed headers (40 for IPv4, 60 for IPv6; rfc6691 sec 2).";
+    leaf enabled {
+      type boolean;
+      default true;
+      osvbng:help "Clamp the MSS of the session's SYNs; false for a path that does PMTUD end to end";
+      description
+        "Whether the user plane lowers an MSS option above the link's
+         capacity. The default is v0's and every BNG's: PMTUD black
+         holes on the public internet are the rule, and the clamp at
+         the link MTU less the fixed headers is the value PMTUD would
+         converge to, so it costs nothing where PMTUD works (rfc6691
+         5.1, 5.4).";
+    }
+    leaf ipv4-mss {
+      type uint16 { range "536..8960"; }
+      units "octets";
+      osvbng:help "Explicit IPv4 MSS, ahead of the derivation from the link MTU";
+      description
+        "The IPv4 clamp value, ahead of the link MTU minus 40; unset,
+         derived. The floor is rfc9293 3.7.1's default send MSS, the
+         ceiling a 9000 octet link less the headers.";
+    }
+    leaf ipv6-mss {
+      type uint16 { range "1220..8940"; }
+      units "octets";
+      osvbng:help "Explicit IPv6 MSS, ahead of the derivation from the link MTU";
+      description
+        "The IPv6 clamp value, ahead of the link MTU minus 60; unset,
+         derived. The floor is rfc9293 3.7.1's IPv6 default send MSS
+         (the 1280 minimum link MTU less 60, rfc8200 sec 5).";
+    }
+  }
+
+  grouping subscriber-state {
+    description "One session as the shard's journal records it (ADR 0031).";
+    leaf id {
+      type string { length "1..63"; }
+      description
+        "The session id, the identity of the session entity on every
+         member UP it is projected to (rule 5): CP-assigned, never a
+         dataplane handle.";
+    }
+    leaf access-protocol {
+      type identityref { base ACCESS_PROTOCOL; }
+      description "The protocol that admitted the session.";
+    }
+    leaf status {
+      type enumeration {
+        enum ADMITTING { description "An in-flight admission (an admission record with no session context yet)."; }
+        enum ESTABLISHED { description "The session entity is placed and its context recorded."; }
+        enum TERMINATING { description "The teardown routine has started and has not finished (ADR 0031, RS-12)."; }
+      }
+      description "Where the session is in its life, from the journal's records.";
+    }
+    leaf circuit {
+      type vt:name;
+      description "The circuit the session arrived on: the arrival context, never a port or a tag alone (rule 5).";
+    }
+    leaf resilience-group {
+      type vt:name;
+      description
+        "The resilience group of the circuit's logical ports, empty when
+         the circuit is not grouped (TR-459 4.4). The session is
+         projected to every member of it (rule 10).";
+    }
+    leaf forwarding-member {
+      type vt:name;
+      description
+        "The member UP forwarding the session now: the group's active
+         member, or the UP holding the circuit when ungrouped. The one
+         leaf of this entry that changes on a switchover.";
+    }
+    leaf mac-address {
+      type vt:mac-address;
+      description "The subscriber's MAC.";
+    }
+    leaf username {
+      type string;
+      description "The AAA username the policy built for the session.";
+    }
+    leaf subscriber-profile {
+      type vt:name;
+      description "The subscriber profile the circuit was bound to at admission; a later change to it does not reach this session.";
+    }
+    leaf aaa-policy {
+      type vt:name;
+      description "The AAA policy that admitted the session.";
+    }
+    leaf service-profile {
+      type vt:name;
+      description "The service profile applied at admission, the user's or AAA's choice ahead of the subscriber profile's.";
+    }
+    leaf ipv4-address {
+      type vt:ipv4-address;
+      description "The session's IPv4 address, from its lease or a static assignment.";
+    }
+    leaf established-at {
+      type vt:timestamp;
+      description "When the session reached ESTABLISHED.";
+    }
+    container counters {
+      description
+        "Forwarded traffic: the forwarding member's last session stats
+         report, folded across a switchover as accounting folds it (ADR
+         0044 point 4, ADR 0033 point 6), both families summed. Absent
+         until a member has reported.";
+      leaf collected-at {
+        type vt:timestamp;
+        description
+          "The user plane's clock when the counters were read (TR-459
+           R-115); the Notification that carries this block takes it as
+           its timestamp (gNMI 3.5.2.3).";
+      }
+      leaf in-octets {
+        type uint64;
+        description "Octets received from the subscriber.";
+      }
+      leaf in-packets {
+        type uint64;
+        description "Packets received from the subscriber.";
+      }
+      leaf out-octets {
+        type uint64;
+        description "Octets sent to the subscriber.";
+      }
+      leaf out-packets {
+        type uint64;
+        description "Packets sent to the subscriber.";
+      }
+    }
+  }
+
+  grouping drops-top {
+    description "The open-ended discard reasons of a module (ADR 0044 point 7).";
+    container drops {
+      config false;
+      description
+        "What the module dropped on the floor, by reason: a reason is a
+         short string the code names, never one that embeds a profile,
+         a circuit or a server, so the list's size is the code's. A drop
+         publishes no state.changed: read the list, or sample it (a
+         TARGET_DEFINED watch sees count on its heartbeat).";
+      list drop {
+        key "reason";
+        description "One reason and its count.";
+        leaf reason {
+          type leafref { path "../state/reason"; }
+          description "The reason.";
+        }
+        container state {
+          description "The reason and its count.";
+          leaf reason {
+            type string;
+            description "The reason as the code names it.";
+          }
+          leaf count {
+            type uint64;
+            description "How many times since the CP started.";
+          }
+        }
+      }
+    }
+  }
+
+  grouping core-counters {
+    description "What the admission pipeline's core counted outside the frontends (ADR 0044 point 7): the session events and the accounting folds by outcome.";
+    container counters {
+      description "The core's counters since the CP started.";
+      leaf keepalive-timeouts {
+        type uint64;
+        description "KEEPALIVE_TIMEOUT events from the active member that ended a session through the routine (TR-459 4.5.39, ADR 0032 point 4).";
+      }
+      leaf stops-from-final-report {
+        type uint64;
+        description "Accounting Stops whose counters came from the active member's final report (ADR 0033 point 5).";
+      }
+      leaf stops-from-baseline-no-report {
+        type uint64;
+        description "Stops sent from the folded baseline because no final report was expected (the member never reported, or the session was never installed).";
+      }
+      leaf accounting-given-up {
+        type uint64;
+        description "Pending Starts and Stops the operator's accounting clear gave up (ADR 0044 point 8).";
+      }
+      leaf framed-routes-refused {
+        type uint64;
+        description
+          "Admissions refused because an Accept's Framed-Route or
+           Framed-IPv6-Route was covered by no advertised prefix of the
+           circuit's resilience group in the session's instance, or was
+           held by another session (ADR 0038 point 4; the log line
+           'framed route refused' names the route and the reason).";
+      }
+      leaf qos-policer-refused {
+        type uint64;
+        description
+          "Admissions refused because the session's service profile
+           names a policer and a member of the circuit's group does not
+           advertise qos_policer (ADR 0060 point 8, ADR 0032 point 5's
+           pattern: a backup without it could not take the session
+           over; the log line names the user plane).";
+      }
+      leaf qos-scheduler-refused {
+        type uint64;
+        description
+          "Admissions refused because the session's service profile
+           names a downstream scheduler and a member of the circuit's
+           group does not advertise qos_scheduler (ADR 0060 point 8:
+           a backup without it could not take the session over shaped;
+           the log line names the user plane).";
+      }
+      leaf qos-hierarchy-refused {
+        type uint64;
+        description
+          "Admissions refused because the session's service profile
+           names a downstream scheduler, the circuit's logical port
+           carries a tree on a member of the circuit's group, and that
+           member does not advertise qos_hierarchy (ADR 0060 point 5:
+           a backup without it would shape the session outside the
+           tree; the log line names the port and the user plane).";
+      }
+      leaf stops-from-baseline-bound-passed {
+        type uint64;
+        description "Stops sent from the folded baseline because the final report's bound passed without one.";
+      }
+      leaf stops-waiting-final-report {
+        type uint64;
+        description "Endings whose Stop waited for the contributing member's final report after a switchover (ADR 0033 point 7).";
+      }
+      leaf stats-query-failures {
+        type uint64;
+        description "StatsQuery sends the SCi refused (the member not associated or its queue full).";
+      }
+      leaf stats-queries-for-missing-push {
+        type uint64;
+        description "StatsQuery sends because the member's periodic report was late for an interim.";
+      }
+      leaf baseline-folds {
+        type uint64;
+        description "Baselines folded at a switchover from the old active member's last report (ADR 0033 point 6).";
+      }
+      leaf baseline-folds-without-answer {
+        type uint64;
+        description "Baselines folded at the bound without the old active member's answer, from its last report seen.";
+      }
+      leaf baseline-folds-no-association {
+        type uint64;
+        description "Baselines folded at once from the old active member's last report because it had no association to be queried through (a member stopped dead and promoted away from; ADR 0033 amendment of 2026-11-15).";
+      }
+      leaf counter-resets-folded {
+        type uint64;
+        description "Reports below the member's base folded as a counter reset (a reinstalled session on the same member).";
+      }
+      leaf stats-from-backup-kept {
+        type uint64;
+        description "Reports from a non-active member kept as the member's last seen counters, not accounted.";
+      }
+      leaf punts-dropped-not-the-groups-active {
+        type uint64;
+        description "Frames of a placed subscriber dropped because the member that punted them is not the active member of the subscriber's resilience group: on a port in several groups every member active for one of them punts the frame, and the group's active member's copy is the one answered (ADR 0065 point 3).";
+      }
+      leaf place-refused {
+        type uint64;
+        description "Admissions refused at the Place stage because no candidate resilience group of the circuit has an active member that is associated with its logical ports up (TR-459 R-74).";
+      }
+      leaf pool-of-another-group-refused {
+        type uint64;
+        description "Admissions refused because the AAA reply or the local user named a pool bound to another resilience group than the one the session was placed in (ADR 0065 point 5).";
+      }
+      leaf idle-verdicts-withheld {
+        type uint64;
+        description "Idle timeout checks withheld because the active member had not reported since it became active (ADR 0033 point 9).";
+      }
+    }
+  }
+
+  grouping subscriber-management-top {
+    description "The subscriber-management root.";
+    container subscriber-management {
+      description "Profiles, pools, AAA and the sessions they admit.";
+      container subscriber-profiles {
+        description "The subscriber profiles.";
+        list subscriber-profile {
+          key "name";
+          description "What every subscriber on a circuit is admitted under, independent of its protocol.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The profile name.";
+          }
+          container config {
+            description "Configuration of the profile.";
+            uses subscriber-profile-config;
+          }
+          container state {
+            config false;
+            description "The applied profile settings.";
+            uses subscriber-profile-config;
+          }
+        }
+      }
+      container service-profiles {
+        description "The service profiles.";
+        list service-profile {
+          key "name";
+          description "What an admitted session is given.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The profile name.";
+          }
+          container config {
+            description "Configuration of the profile.";
+            uses service-profile-config;
+          }
+          container state {
+            config false;
+            description "The applied profile settings.";
+            uses service-profile-config;
+          }
+          container tcp-mss-clamp {
+            description "The TCP MSS clamp of the profile's sessions (ADR 0043); absent, enabled with both values derived from the link MTU.";
+            container config {
+              description "Configuration of the clamp.";
+              uses tcp-mss-clamp-config;
+            }
+            container state {
+              config false;
+              description "The applied clamp settings.";
+              uses tcp-mss-clamp-config;
+            }
+          }
+        }
+      }
+      container subscribers {
+        config false;
+        description "Every session the shard holds, rebuilt from the journal, never written by an operator.";
+        list subscriber {
+          key "id";
+          description "One session.";
+          leaf id {
+            type leafref { path "../state/id"; }
+            description "The session id.";
+          }
+          container state {
+            description "The session's state.";
+            uses subscriber-state;
+          }
+          action clear {
+            description
+              "Ends the session through the one terminate routine with
+               cause Admin Reset (rfc2866 5.10 value 6): the admission
+               withdrawn, the lease released, the entity deleted on every
+               member, the frontend's goodbye, the Stop. Answers what the
+               records say after the routine (ADR 0044 point 8, OS-32).";
+            input {
+              leaf message {
+                type string;
+                description "Why, for the audit line; never acted on.";
+              }
+            }
+            output {
+              leaf outcome {
+                type enumeration {
+                  enum TERMINATING { description "An accounted session whose Stop is pending: the entry lives until the acknowledgement deletes it."; }
+                  enum DELETED { description "The session, or the attempt in flight, is gone from the records."; }
+                }
+                description "What the records say after the routine.";
+              }
+            }
+          }
+        }
+      }
+      container statistics {
+        config false;
+        description "The core's counters (ADR 0044 point 7); a container of its own because the root has no configuration of its own to pair a state with (YM-11).";
+        container state {
+          description "The core's state.";
+          uses core-counters;
+        }
+        container sessions {
+          description
+            "The subscribers list counted by the keys above the session
+             (ADR 0044 point 9, design/operational-state.md The metrics
+             component): what a scrape and a dashboard read instead of
+             assembling every entry.";
+          list session-count {
+            key "status access-protocol resilience-group user-plane";
+            description
+              "The entries of the subscribers list that share these four
+               values, an empty string where the entry has no such leaf
+               (an admission knows only its status, an ungrouped circuit
+               has no group). The counts sum to the list's length.";
+            leaf status {
+              type leafref { path "../state/status"; }
+              description "The entries' status.";
+            }
+            leaf access-protocol {
+              type leafref { path "../state/access-protocol"; }
+              description "The entries' access protocol.";
+            }
+            leaf resilience-group {
+              type leafref { path "../state/resilience-group"; }
+              description "The entries' resilience group.";
+            }
+            leaf user-plane {
+              type leafref { path "../state/user-plane"; }
+              description "The entries' forwarding member.";
+            }
+            container state {
+              description "The combination and its count.";
+              leaf status {
+                type string;
+                description "The status leaf of the entries, ADMITTING, ESTABLISHED or TERMINATING.";
+              }
+              leaf access-protocol {
+                type string;
+                description "The access-protocol identity of the entries by name, empty for an admission in flight.";
+              }
+              leaf resilience-group {
+                type string;
+                description "The resilience-group leaf of the entries, empty when they have none.";
+              }
+              leaf user-plane {
+                type string;
+                description "The forwarding-member leaf of the entries, empty when they have none.";
+              }
+              leaf count {
+                type uint32;
+                description "Subscriber sessions with these values now.";
+              }
+            }
+          }
+        }
+      }
+      uses drops-top;
+    }
+  }
+
+  uses subscriber-management-top;
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:config" {
+    description "The circuit's binding to a subscriber profile.";
+    uses circuit-binding;
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:state" {
+    description "The applied binding.";
+    uses circuit-binding;
+  }
+}

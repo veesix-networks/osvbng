@@ -1,0 +1,5 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-compose-1"}, "dataplane": {"config": {"workers": 1}}}
+  ]}
+}

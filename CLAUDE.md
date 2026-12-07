@@ -1,0 +1,543 @@
+# osvbng - working notes for Claude
+
+**osvbng** (ADR 0085, ADR 0092): open source
+disaggregated BNG platform following TR-459 control and user plane
+separation (CUPS), free for anyone to run, with optional paid support.
+The control plane (CP) and the user planes (UP) are ordinary programs:
+they run together on one box, as a pair of boxes, or apart, on bare
+metal, in containers or under Kubernetes (ADR 0086). A UP is a thin agent
+colocated with a dataplane, VPP first, eventually hardware. Services
+are unbundled: BNG subscriber management, CGNAT, L2 gateway and future services
+are peer plugins over a shared attachment-circuit model, so someone can deploy
+standalone CGNAT without carrying BNG subscriber state.
+
+osvbng v0 (the `v0` branch of this repository) is the reference
+implementation and test oracle. This code is a deliberate rewrite, not a
+fork: code is ported module by module after a provenance check (see
+Licensing below), and v0's robot/containerlab suites remain the
+behavioral yardstick.
+
+osvbng is the properly architected successor to osvbng v0, the
+community effort that proved an open-source BNG could work. It was
+built privately and published with a fresh history at v1.0.0, v0
+moving to its branch (ADR 0085, ADR 0094). References like "vbng #634"
+name issues and pull requests of the private repositories it was
+written in. vBNG is the name of the supported offering and appears
+nowhere in the tree.
+
+**Who you are working for decides where a session starts.** A session
+of the maintainers at veesix ::networks has `../osvbng-internal` beside
+this checkout: read its `handoff.md`, `todo.md` and `test-hosts.md`
+first, and end the session with the handover there (ADR 0095). Any
+other contributor has no access to the Veesix test environment: start
+from CONTRIBUTING.md and the issue, and prove changes with `make ci`,
+the compose rig and the lab suites on your own Linux host.
+
+## Foundational rules (Brandon, 2026-08-08; these outrank preference)
+
+1. **Never over-engineer.** No speculative abstraction, no architecture
+   for its own sake, no flexibility nobody asked for. Always prefer the
+   simple design over the complicated one; complexity must buy its way
+   in with a concrete, current need. When two designs both work, ship
+   the one with less machinery.
+2. **Always know the problem being solved.** Every feature, fix and
+   refactor exists to solve a stated problem. If you cannot say in one
+   sentence what breaks or who is blocked without this change, stop and
+   find out before writing code. PRs and ADRs lead with the problem,
+   not the mechanism.
+3. **Never deviate from a standard, and never write protocol code
+   from memory.** This covers TR-459 AND every protocol RFC (DHCP,
+   PPPoE, L2TP, RADIUS, ...). The spec text lives in
+   `context/research/specs/` (fetch it there BEFORE writing the
+   handler; rfc2131/2132/3046 arrived 2026-08-09 after the first DHCP
+   pass was written from memory and got the NAK addressing rule and
+   RENEWING unicast wrong). Every behavioral branch in protocol code
+   cites the section it implements. Where the standard offers options,
+   we choose one and record it; where we extend beyond it, the
+   extension is documented and capability-advertised. Contradicting
+   required behavior never merges.
+4. **Hot-path code must ALWAYS be performant.** Anything on the packet
+   path is held to `context/research/vpp-dataplane-performance.md`:
+   single-writer state ownership, no locks, per-worker counters, branch
+   hints, cache-conscious layout, measured Clocks/Packet on release
+   builds. There is no "make it fast later" for the dataplane; slow hot
+   -path code does not merge.
+5. **Identity is NEVER node-local** (Brandon, 2026-08-09). Nothing that
+   names a subscriber, circuit, port or session outside one UP may be a
+   node-local handle: not sw_if_index, not a pool or vec index, not a
+   VPP interface name (`TenGigabitEthernet0/1/0` differs per box too),
+   not a PCI address. The CP-facing name is the operator-assigned role
+   name (`DataplanePort.name`, e.g. "access0"); each UP maps that to its
+   own local handle and keeps the mapping private. Apply the test before
+   writing the field, not after: **if an SRG moved this subscriber to
+   another UP right now, would this value still mean the same thing?**
+   If no, it must not cross the SCi or CPRi, must not be persisted, and
+   must not outlive a VPP restart in any cache. Where a dataplane hands
+   us a local handle anyway (a punt descriptor's sw_if_index), the
+   driver resolves it to the portable name at its own edge and DROPS
+   what it cannot resolve, with a counter; it never guesses and never
+   sends an empty identity. v0 leaked sw_if_index through every
+   southbound signature and paid for it in HA. Detail and consequences:
+   `context/design/up-contract.md`, "Port names are the HA-portable
+   identity".
+6. **Code lives with its domain; cmd/ is wiring only** (Brandon,
+   2026-08-09, after parseDhcpPool landed in cmd/osvbng-cp/main.go). A
+   main package contains flag declarations, construction and lifecycle
+   glue, nothing else: anything that parses, validates, transforms or
+   decides belongs to the package that owns the concept, where it has
+   tests. Domain boundaries on the CP side are the admission pipeline
+   design (cp-admission-pipeline.md): protocol frontends own protocol
+   FSMs and wire formats, the pipeline core owns subscriber-generic
+   logic (identity, AAA, IPAM, services, install, terminate), and
+   the two never blur; the leakage test is that a new access protocol
+   touches no core file. v0 kept these domains separate
+   (aaa/dhcp/ipoe/ppp/pppoe) and it was right. Enforced mechanically
+   where possible: internal/arch fails CI on substantial non-main
+   functions in cmd packages.
+7. **The CP is components on a bus, built for separation** (Brandon,
+   2026-08-09). v0's base architecture is the structural reference:
+   components with a managed lifecycle, providers behind interfaces,
+   an event bus between components, a cache layer. osvbng carries it
+   forward with the scale requirement stated up front: the bus
+   abstraction must admit an external broker so components can be
+   split into separate processes later without rework, and CP runtime
+   state that must be shared across instances goes to Redis, not
+   process memory. ADR 0016 and
+   context/design/cp-component-architecture.md govern; new CP work
+   lands as components in that shape, not as ad hoc wiring.
+8. **No invented policy, no scripted source edits.** Two behaviors
+   that caused real damage on 2026-08-09, banned by name: (a)
+   inventing operational policy inline because the design has a gap
+   (a hardcoded gateway MAC, then a made-up MAC derivation; the gap
+   goes to Brandon or an ADR, the code refuses the case honestly
+   until decided); (b) transforming Go source with python/sed/regex
+   heredocs, which silently half-applies and hides diffs. Source
+   changes go through the editing tools, file by file, reviewable.
+   The one exception was the rename to osvbng (ADR 0092 point 4).
+9. **No direction lock-in** (Brandon, 2026-10-16). v0 locked features
+   to the first implementation that worked: one access protocol's
+   assumptions in the core, VPP vocabulary in the southbound, one
+   handover shape in the config tree, policy hardcoded where the
+   design had a gap. Every later feature paid for it. Four questions
+   are asked of every change before it merges: could a second access
+   protocol (PPPoE, L2TP) be added without touching this code; could a
+   second transport (VXLAN, pseudowire headend, SR-MPLS, tags inside
+   any of them) be added without touching it; could a non-VPP UP
+   implement it; is any policy hardcoded that an operator, RADIUS or a
+   plugin should choose. The seams that make the answers yes are the
+   pipeline frontend interface, the contract's transport and arrival
+   oneofs with capability gating, the driver boundary, and rule 8a. A
+   no on any question is a design gap to fix before the feature,
+   never after. `context/design/phase1-ipoe-plan.md` applies this to
+   every phase 1 step.
+10. **Resilience is never a phase** (Brandon, 2026-10-16, ADR 0021).
+   v0 built HA half way through for one protocol, then bolted it onto
+   the rest, and never worked from the TR-459 model (section 4.4:
+   subscriber groups, virtual MAC per group, requested state, backup
+   strategy, UP independent action). Every feature carries its
+   resilience behavior from its first commit: session entities are
+   tagged with their SGRP and projected to every member UP, every
+   component states what it projects, what changes on SGRP state
+   change and what survives CP failover, and every step's exit test
+   includes a hitless switchover on a two-UP group. The fifth
+   question for every change: does this behave correctly with the
+   group Backup here and Active elsewhere, across a switchover in
+   both directions, with no protocol-specific HA path? There is no
+   HA work package to schedule later, for IPoE, PPPoE, L2TP or
+   anything else.
+
+11. **Research before code** (Brandon, 2026-10-16, ADR 0024). v0's
+   DHCP server and proxy went wrong because the research phase was
+   short; PPPoE AC-Name and the PPP and HDLC framing differences
+   between bngblaster and xl2tpd were learned on the rig. No protocol
+   or stack feature starts without a research note from
+   `context/research/0000-research-note-template.md`: the spec text
+   read and cited by section, every MUST and SHOULD in a requirement
+   ledger with a stable id, the options chosen and why, v0's
+   implementation and its audited defects, how the oracles and real
+   equipment behave, the rule 9 and rule 10 answers. The design doc
+   maps every ledger id to code and test; `make ledger-check` fails
+   the build on a done row without a real test. Building on the fly
+   is what v0 did; it is banned here.
+
+12. **The VPP side is idempotent, and a change is the fewest calls**
+   (Brandon, 2026-10-31, after #304). Every plugin binapi add of what
+   is already there succeeds and changes nothing, every delete of
+   what is absent succeeds, and an add that names an existing object
+   is its new shape in that one handler, never a delete and an add
+   from the driver. The driver issues one call per change and none
+   for an unchanged re-assert. A delete-then-add leaves a round trip
+   where the object is absent and the workers act on it: bng_ipoe's
+   filter dropped a DHCPv4 RELEASE in the gap of a family leaving,
+   which held the session until its lease ran out. Each extra call is
+   also a round trip the apply rate pays. New plugin messages and
+   driver paths are designed this way from the first commit; the
+   existing paths that are not are tracked (osvbng-vpp plugin guide,
+   "Binapi is idempotent").
+
+13. **Subagents are sized to the work, and the default is none**
+   (Brandon, 2026-12-05, after vbng #593: four readers and three
+   builders, about two million tokens, for one branch in a decap,
+   one small node and a function that mirrored 150 lines of the
+   pppoe frontend; two readers reported the same fact). The session
+   reads and builds inline. A subagent is spawned only when the
+   work does not fit one context: an issue of dozens of ledger rows
+   across several packages, or reading that would fill the session
+   with file dumps. Before spawning, size the issue from its own
+   text and a few greps (the files it names, their length, the
+   ledger rows), and say in one line what each agent is for and
+   roughly what it costs. One agent per question that cannot be
+   answered by a grep, never one per area by habit; never two
+   agents over the same files. The one standing exception is the
+   reviewer told only to find defects in new protocol code, briefed
+   on the diff alone. A pattern recorded in a session handover
+   for a large issue is not a template for the next one, and a
+   skill that fans out (`/research`, `/implement-spec`) is used
+   only where this rule allows it.
+
+## Feature lifecycle (ADR 0024)
+
+1. A GitHub issue from one of the templates (feature, research, work
+   item) leads with the problem. `ready` means an agent may pick it
+   up; Claude works one issue at a time and the PR closes it. An issue
+   is never a substitute for fixing a defect found mid-build.
+   **One issue per session** (Brandon, 2026-10-17, after a session
+   that did five and compacted): a session starts by reading the
+   handover (a maintainer's `../osvbng-internal/handoff.md`), then the
+   issue; it ends with that PR merged and, for a maintainer, the
+   handover and `todo.md` rewritten in osvbng-internal (state, what
+   waits on whom, the next issue, the gotchas learned). Anything found on the way becomes a new issue or a
+   handoff line, never a second feature in the same session.
+   **Decisions are asked, never handed over** (Brandon, 2026-10-18,
+   after two sessions handed back a "waiting on Brandon" list with
+   the next prompt): every choice made in his place and every open
+   question is put to him with a recommendation and answered before
+   the handover is written; what he decides lands in the same
+   session, as a follow-up PR when the code changes.
+   **After a compaction, continue; never wait** (Brandon, 2026-10-24,
+   after a session stopped dead at "continue?" twice). A context
+   compaction, automatic or `/compact`, is not a turn boundary and
+   not a reason to ask anything. The first action after one is to
+   re-read, in order: the handover (if you have one), the issue, the design
+   doc section being implemented, the session's task list, and the
+   working tree (`git status`, `git diff --stat`, the WIP commits on
+   the branch, the latest lab log under `tests/out`). Then the
+   in-progress step resumes exactly where it stopped, with no
+   acknowledgement of the compaction and no recap. Guard against
+   losing the thread before it happens: keep the task list current
+   (one task per lifecycle step, the current one in progress), make
+   a WIP commit before any long lab run, and write the one-line
+   state of a failing run into the task list, not only into memory.
+2. The research note (rule 11), reviewed before code.
+3. ADRs for every architecture, protocol or stack decision, in the
+   session that makes them.
+4. The design doc at full depth with the ledger mapping.
+5. The implementation PR citing spec sections per branch and naming
+   the ledger ids it closes.
+6. **The merge gate is the PR gate (ci.yml) plus the issue's own cases** (Brandon,
+   2026-11-24, ADR 0063, after a day in which every source fix cost
+   an image rebuild and a suite rerun). Two cycles, never mixed:
+   - Development, per change, under five minutes: edit, `make
+     lab-sync` (host-built binaries into the standing lab's
+     containers), `make lab-case suite=<nn-name> case=<glob>` for the
+     case that proves the change, `go test` of the package touched.
+     The PR body names the cases run and the log. A PR on a shared
+     path (the pipeline core, the driver, the agent, the shared
+     keyword files) also runs and names the suite most likely to
+     break. No suite rerun for coverage, no hardware perf per PR.
+   - Release, nightly on main and on a `v*` tag, never per PR: every
+     suite, the full coverage column and its bump PR, the hardware
+     perf and the debug build (nightly.yml on the dev box runner,
+     hw.yml's perf job). A red nightly on main is the first work of
+     the next session; a flake is fixed where it is found.
+
+## Design memory - context/ is the workflow, READ IT FIRST
+
+`context/` is the osvbng-context submodule (ADR 0025), shared with
+osvbng-vpp; run `git submodule update --init` in every clone and every
+worktree before reading it. A design change is a PR in osvbng-context,
+then a pin bump here. There is no external spec review; GitHub issues
+are the intake (ADR 0024), not the spec. All design work follows this
+pipeline:
+
+1. **Research and ideas** land in `context/research/` (one markdown file per
+   topic) or `context/ideas.md` (quick capture). Raw, exploratory, cheap.
+2. **Decisions** are Architecture Decision Records in `context/decisions/`:
+   one numbered file per significant or hard-to-reverse decision. Copy
+   `0000-adr-template.md`. ADRs are append-only; a changed decision gets a NEW
+   ADR and the old one is marked `Superseded by NNNN`.
+3. **Design docs** in `context/design/` are living documents for things being
+   built; they evolve with the implementation and cite the ADRs they satisfy.
+4. `context/README.md` indexes everything. Every new ADR and design doc gets
+   an index row in the same change that creates it.
+
+When you make an architectural decision in a session, WRITE THE ADR in that
+session. This is a standing instruction. Read the relevant ADRs before
+changing architecture; do not relitigate accepted ADRs without writing a
+superseding one.
+
+## Licensing and provenance (ADR 0085)
+
+osvbng is open source under AGPL-3.0-or-later. The product is free
+software; what is paid is optional support, never the product. There is
+no closed edition and no open-core split. Contributors keep their
+copyright and certify each commit with a Signed-off-by line (the
+Developer Certificate of Origin), which the PR gate checks
+(scripts/dco-check.sh). A `v*` tag is released by
+`.github/workflows/release.yml` (ADR 0093): the images
+`veesixnetworks/osvbng-cp` and `veesixnetworks/osvbng-up` on Docker Hub
+and ghcr.io, the charts on ghcr.io as OCI artifacts, the `osvbng` CLI
+binary on the GitHub release; `veesixnetworks/osvbng` is v0's. One box
+without Kubernetes is the two images under a compose file (ADR 0088
+point 4, `deploy/box`).
+
+- New file headers, current year for new files:
+  - Go/proto: `// Copyright 2026 The osvbng Authors`, then
+    `// Licensed under the GNU Affero General Public License v3.0 or later.`
+    and `// SPDX-License-Identifier: AGPL-3.0-or-later`.
+  - Shell/YAML/Makefile/Dockerfile/conf: the same three lines with `#`.
+  - JSON: skip (no comment syntax).
+- v0 is GPL-3.0-or-later and its code may be ported whoever wrote it.
+  When porting a v0 file, check `git log --follow` on it first: a file
+  that carries an external contributor's work keeps its
+  GPL-3.0-or-later header and that contributor's credit (GPLv3 section
+  13 lets it sit in an AGPL work). The external contributions to v0 so
+  far: Christopher Adigun (docker/Dockerfile dpdk line, #130), Saphal
+  (scripts/dev/ QEMU dev environment, #251), kbu9999 (parent-interface
+  promisc handling in pkg/southbound/vpp/interfaces.go, #301), nicko170
+  (plugins/community/cgnat-http-exporter, #284), Tim Raphael (osvbng
+  #426 and #434 across the QoS Go code, docs, suites 51 and 52 and
+  tests/qos_checks.py; osvbng-vpp 83e99f4 across the osvbng_qos_sched
+  plugin, cake_drr.h, cake_shaper.h and its tests/; osvbng-vpp 75a46a5,
+  the session teardown reorder and `sup_sw_if_index` parenting in
+  osvbng_pppoe.c).
+- The VPP plugin suite lives in osvbng-vpp (Apache-2.0, so GPL plugin
+  code is rewritten fresh there and never copied in) and is consumed
+  as the `vpp/` submodule and its
+  built artifact set (ADR 0025). osvbng carries no plugin source; plugin
+  work is a PR in osvbng-vpp, written for a public reader, and the
+  submodule pin moves afterwards. Plugins enter osvbng-vpp from its
+  `v0` branch one at a time, only after passing the performance review
+  bar and the plugin guide, rewritten where they do not; the `v0`
+  branches of osvbng-vpp and osvbng-context are study references, never
+  copied unreviewed.
+- A v0 GPL header is kept only on a file that carries an external
+  contributor's work; everything written here carries the AGPL lines.
+
+## Deployment model (ADR 0086)
+
+Anyone can run osvbng, and Kubernetes is one way to package it, not a
+requirement. The shapes every design must serve:
+
+- One box running the control plane and the user plane together: how
+  most small ISPs will run it.
+- A compact HA pair: two boxes, each running both.
+- More sites as standalone instances, each with its own CP and UP.
+- A centralised CP with UPs at the sites.
+
+Consequences that bind every design:
+
+- CP and UP are separate artifacts from day one, even when they share a
+  box. SCi and CPRi always cross the gRPC boundary, localhost or WAN alike.
+- Nothing in the CP or the UP may need Kubernetes to run. Where
+  Kubernetes is the packaging (the Helm charts), target vanilla
+  conformant APIs only; the reference single-node distro is k3s, RKE2
+  the documented hardened alternative (CIS/FIPS). Never depend on
+  anything distro-specific.
+- UP survivability while the CP is unreachable is a first-class requirement,
+  because a WAN will eventually sit between them.
+- Not built yet, and open work, not a plan to assume: CP failover
+  without Kubernetes. Leader election has one backend today, a
+  Kubernetes Lease (ADR 0055), and two boxes cannot hold a quorum by
+  themselves, so the compact pair's CP failover needs its research note
+  and ADR before any code. The UP side of the pair exists (a resilience
+  group across two UPs).
+
+## Conventions
+
+- **Comments are durable context; write them purposefully.** This deliberately
+  REVERSES v0's zero-comments rule (which still applies in the v0 repo).
+  There is no issue tracker here, so comments are how a future session
+  reconstructs intent at the point of use: why this approach, what invariant
+  must hold, what the code cannot express, and which ADR or design doc
+  governs (`see ADR 0003`, `see context/design/<doc>.md`). Never narrate what
+  a line does; explain what it cannot say.
+- **context/ references are allowed** in code, comments, commits and
+  PRs: the design memory is published with the project. Nothing may
+  read as machine-generated or carry an attribution marker, since all
+  of it will be read in public.
+- **No emdashes, no endashes, no arrow symbols, no emoji** anywhere: docs,
+  code, commits, UI copy. Plain ASCII, hyphens and commas.
+- **The brand is "veesix ::networks"** (Brandon, 2026-10-16), exactly that
+  styling, in everything outward: YANG organization statements, gNMI
+  Capabilities, docs, UI and CLI copy, READMEs. The legal name "Veesix
+  Networks Ltd." appears only where the law needs it, such as a support
+  agreement; never in a file header.
+- **Conventional Commits**, title only, no body, no attribution trailers,
+  and signed off (`git commit -s`): the PR gate fails a commit without
+  its author's Signed-off-by (scripts/dco-check.sh, ADR 0085 point 6).
+  Types: feat, fix, docs, refactor, perf, test, ci, chore, build. Scopes are
+  lowercase; description in imperative mood, no capital first letter, no
+  period. PR title = squash-merge commit = changelog entry.
+- **Branch from main before any edit** (`<type>/<short-description>`), never
+  edit main directly. Every worktree initializes the submodules
+  (`git submodule update --init`) before it is used.
+- **Claude has standing permission (granted 2026-08-08) to commit, push,
+  open PRs and merge them in this repo.** This differs from v0, where
+  Brandon does all git operations. Still always work through the PR flow
+  (branch, push, PR, squash merge with the PR title as the commit); announce
+  what was merged. Brandon can revoke or scope this at any time.
+
+## Build and CI
+
+Go monorepo (ADR 0004), module `github.com/veesix-networks/osvbng`. Protos
+live in `api/proto/osvbng/{up,cpri}/v1` (buf-canonical layout); generated Go
+is COMMITTED under `gen/` so builds never require buf. Make targets:
+
+- `make build` / `make test`: the Go tree (cmd/osvbng-cp, cmd/osvbng-up stubs).
+- `make proto`: regenerate `gen/` after editing protos; commit the result
+  (CI fails on drift via `make proto-drift`).
+- `make proto-lint` / `make proto-breaking`: buf lint and breaking-change
+  gate against origin/main. Contract changes that fail `proto-breaking`
+  need a deliberate major-version decision, not an override.
+- `make adr-check`: `context/README.md` index in sync with
+  `context/decisions/`; `make ledger-check`: requirement ledgers well
+  formed (ADR 0024).
+- `make vpp-build` / `vpp-dev` / `vpp-perf`: delegate to the `vpp/`
+  submodule (osvbng-vpp, ADR 0025); artifacts in `vpp/dist`. `make
+  binapi` regenerates the committed bindings from that build (ADR
+  0013). Builds run on the build host, never in the PR gate.
+- `make ci`: everything CI runs (.github/workflows/ci.yml).
+- `make fmt-check`: every tracked Go file is gofmt clean, the
+  generated ones included; `gofmt -w` on the files it prints.
+- `make dead-check`: dead code never merges (ADR 0027): deadcode and
+  staticcheck U1000, zero findings. Delete it, do not test it.
+- `make cover-check` / `make cover-update`: the coverage ratchet (ADR
+  0027, where it runs amended by ADR 0063). Per-package statement
+  coverage against `coverage-baseline.txt`, which only moves up. Not
+  in `make ci`: the nightly runs it with every suite's GOCOVERDIR
+  profile under `.cover/lab/` and opens the bump from `cover-update`
+  as a PR; a drop fails the nightly and is a defect to find. A lab
+  profile from a build older than a file it covers is refused, which
+  on the nightly means a suite ran on the wrong binary. Exclude a
+  block only with `// covskip: <reason>` for a branch no input can
+  reach.
+- `make lab-up suite=` / `lab-sync` / `lab-case suite= case=` /
+  `lab-down suite=`: the development cycle (ADR 0063). lab-up runs a
+  suite with `tests/rf-run.sh --keep` (KEEP_LAB) and without its
+  `slow` cases and leaves the topology standing with the state the
+  cases made; lab-sync builds the binaries on the host and puts them
+  into the running cp and up containers (the CP restarted on its
+  bound data, the UP agent respawned under a VPP that keeps
+  forwarding; `SYNC_ARGS=--plugins` adds the dev build's plugins and
+  restarts VPP); lab-case runs one case on the standing lab; lab-down
+  destroys the topology and its bridges. `make lab-all` is the
+  release cycle's every-suite run.
+- `go run ./cmd/yangtree [-dir d1,d2] [-model a.yang,b]`: print YANG
+  modules as RFC 8340 trees (pyang -f tree shape, no Python). No -dir
+  prints the modules built into osvbng-cp, which is what the CP image
+  ships as /usr/bin/yangtree; -dir reads any modules on disk, ours or
+  the OpenConfig and BBF corpus under context/research/specs/. -model
+  selects by module or file name; omitted prints every module loaded.
+- `make up` / `make down`: the compose software-integration rig
+  (deploy/compose/: CP plus mock-UP associating over the SCi).
+- `deploy/box/`: one box without Kubernetes (ADR 0088 point 4), the
+  CP, Redis and one UP under Docker Compose, the UP on the host's
+  network with its DPDK port named by PCI address
+  (`OSVBNG_DPDK_PORTS=access0:0000:01:00.0`). Not the rig above: this is
+  what an operator runs, and tests/49-box-compose proves it on hw-mlx5
+  (a ConnectX port and a kernel interface; a vfio-pci port under
+  compose waits for the X520 host).
+- `make tools`: install buf, protoc plugins and the dead-code tools
+  (pinned versions; generated code is byte-tied to the protoc plugins,
+  so never bump casually).
+
+**Lab suites are Robot Framework, always** (Brandon, 2026-10-17, after
+three suites landed as bash scripts). v0's tests/ layout is the
+reference: `tests/<nn>-<name>/<nn>-<name>.robot` beside its
+containerlab topology and configs, shared keywords in
+`tests/common.robot` (lab plumbing), `tests/osvbng.robot` (product
+observations) and `tests/bngblaster.robot` (the subscriber oracle), run
+with `make lab suite=<nn>-<name>` (tests/rf-run.sh, venv under
+tests/.venv, logs under tests/out). A lab assertion is a Robot test
+case with a name that states what it proves; a `run.sh` with
+assertions in it never merges again. Shell is allowed only as a
+keyword's implementation detail (tests/lib/*.sh, tests/lib-cover.sh).
+A suite's setup and teardown are the deploy and the destroy plus
+idempotent steps, so the suite runs on a standing lab (ADR 0063):
+`Deploy Topology`, `Destroy Topology`, the coverage reset and harvest,
+the bridge keywords and a teardown's `Stop BNG Blaster` honour
+KEEP_LAB; a setup that does more asks `Lab Is Standing` and returns;
+state a case needs is made by a case. A case whose wait is over
+fifteen seconds by design (a lease's T1, a retention window, a timer
+floor) carries `[Tags]    slow`.
+
+**The PR gate is the only job on a hosted runner** (ADR 0094 point 1).
+ci.yml (lint, drift, build, unit tests, dead code, the DCO sign-off,
+with cancel-in-progress and a hard timeout) runs on `ubuntu-latest`
+with no secrets, so a fork's pull request never reaches the project's
+own hosts; every other workflow names a self-hosted runner, and
+`make runner-check` (in `make ci`) fails anything else. Run `make ci`
+locally before pushing all the same. Heavy testing (robot/containerlab
+suites, dataplane, the coverage ratchet, anything long-running) stays
+off the PR gate, on the nightly and the hardware hosts. Never compile
+tools from source in CI (prebuilt binaries only). The runners are
+never org runners: the org's Default group admits public
+repositories.
+
+**Our own runners carry the release cycle** (ADR 0053, ADR 0063,
+`context/design/test-hosts.md`: the hosts by role, NICs, cabling,
+gotchas; their addresses and logins are the maintainers', in
+osvbng-internal). Three self-hosted runners on this repo only:
+`osvbng-lab` (the dev box, every suite and the ratchet in
+`.github/workflows/nightly.yml` at 01:00 UTC on main, on a `v*` tag
+and by dispatch with a suite list, and `release.yml` on a `v*` tag),
+`hw-x520` (the X520 host, an X520 loop with SR-IOV VFs) and `hw-mlx5`
+(the mlx5 host, a ConnectX-5 and two NUMA nodes).
+`.github/workflows/hw.yml` runs each hardware host's suites
+(`HW_SUITES_X520`, `HW_SUITES_MLX5`) on a PR from a branch of this
+repository labelled `hw` (only a writer can add it, and never on a
+fork's), nightly on main, and by workflow_dispatch with a
+host and suites, and its perf job (`make vpp-perf` and the debug build
+with four workers) on a `v*` tag and by dispatch; each run builds VPP
+and the images on the host from its commit and destroys every lab
+afterwards, whatever the outcome. A suite that proves something only
+real NICs can joins the lists of the hosts whose NICs it needs:
+tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is the
+X520's alone and the nightly skips it. The VPP build volumes are named
+and shared by every checkout on a box, so nothing builds VPP on the
+dev box while its nightly runs. A new host is tests/hw/host-setup.sh,
+tests/hw/runner-setup.sh with its label and a row in test-hosts.md.
+
+## The plan
+
+The phased plan and endgoal matrix live in
+`context/design/initial-plan-and-endgoal.md` (M0 walking skeleton, M1
+dual-stack IPoE plus PPPoE online, M2 shippable for a greenfield small ISP,
+M3 standalone CGNAT and wholesale/transports, M4 distribution). Repo layout
+is ADR 0004 (monorepo). Maintainers work the queue in
+`../osvbng-internal/todo.md` in order unless Brandon redirects;
+contributors pick from the issues.
+
+osvbng was wound down on 2026-08-16 (ADR 0017) and reopened on 2026-10-16
+(ADR 0018): the management plane is now M1-critical and lands before
+protocol breadth. Configuration is a YANG datastore with transactional
+commits realized by observed-state reconcilers (ADR 0019,
+`context/design/cp-config-and-reconcile.md`); every new CP component
+owns its YANG module, verifier and reconcilers from its first commit.
+
+## Skills (.claude/skills, adapted from github.com/mattpocock/skills, MIT)
+
+The session rituals above as invocable skills, each rewritten for this
+repo's rules: `/grilling` stress-tests a plan or decision in rounds
+before an ADR or design doc is written; `/research` writes the rule 11
+note from primary sources as a background agent; `/implement <issue>`
+runs one issue from its note to the squash merge; `/implement-spec
+<issue>` fans an issue's ledger rows out to implementer subagents on
+one integration branch; `/handoff` rewrites a maintainer's handoff.md and
+todo.md in osvbng-internal. A skill never relaxes a rule in this file.
+
+## Open decisions queue (each needs an ADR before the related work starts)
+
+- Broker choice at the first CP process split: NATS vs Redis Streams
+  (ADR 0016)

@@ -1,0 +1,10 @@
+{
+  "user-planes": {
+    "user-plane": [
+      {
+        "config": {"name": "up-lab-1"},
+        "dataplane": {"config": {"workers": 2}}
+      }
+    ]
+  }
+}

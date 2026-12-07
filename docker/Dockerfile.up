@@ -1,0 +1,63 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The VPP UP image: the ADR 0012 artifact set (VPP debs built from the
+# pinned tree with our plugins glued in, from the vpp/ submodule's dist,
+# ADR 0025) plus the osvbng-up agent. One image, one dataplane-and-driver
+# pair, which is the whole point of building VPP ourselves: the plugin
+# ABI in this image can never drift from the VPP under it.
+#
+# Build from the repo root AFTER make vpp-build has filled vpp/dist:
+#   docker build -f docker/Dockerfile.up -t osvbng-up:local .
+
+FROM golang:1.25 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=dev
+# GOFLAGS=-cover for the lab image (ADR 0027), empty for a release.
+ARG GOFLAGS=
+RUN CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -ldflags "-X main.version=${VERSION}" -o /out/osvbng-up ./cmd/osvbng-up
+
+FROM ubuntu:24.04
+# tini as a subreaper: VPP runs in its own session and outlives the
+# agent (ADR 0022), so something must reap it when it finally exits.
+# procps gives the recovery suite pkill.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libnuma1 libssl3t64 iproute2 tini procps \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install order matters: libvppinfra first, then vpp, then plugins.
+# vpp-plugin-dpdk carries the dpdk plugin with DPDK linked in; the
+# driver loads it only when the node binds a DPDK port (ADR 0052
+# point 7, DPP-25).
+COPY vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
+     vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb /tmp/debs/
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    /tmp/debs/libvppinfra_*.deb /tmp/debs/vpp_*.deb \
+    /tmp/debs/vpp-plugin-core_*.deb /tmp/debs/vpp-plugin-dpdk_*.deb \
+    && rm -rf /tmp/debs /var/lib/apt/lists/*
+
+# The routing stack (ADR 0038 point 2): FRR from its own apt
+# repository, pinned to one release so the lab image and the
+# production image run the same daemons, with frr-pythontools for
+# frr-reload.py. The daemons are started by the entrypoint under
+# watchfrr and never by the agent.
+ARG FRR_VERSION=10.7.1-0~ubuntu24.04.1
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+    && curl -fsSL https://deb.frrouting.org/frr/keys.gpg | gpg --dearmor -o /usr/share/keyrings/frrouting.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/frrouting.gpg] https://deb.frrouting.org/frr noble frr-10.7" \
+       > /etc/apt/sources.list.d/frr.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+       frr=${FRR_VERSION} frr-pythontools=${FRR_VERSION} \
+    && apt-get purge -y curl gnupg && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+COPY docker/frr-daemons /etc/frr/daemons
+COPY docker/frr-restart.sh /usr/bin/frr-restart
+
+COPY --from=build /out/osvbng-up /usr/bin/osvbng-up
+COPY docker/up-entrypoint.sh /usr/bin/up-entrypoint
+RUN chmod +x /usr/bin/up-entrypoint /usr/bin/frr-restart
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/bin/up-entrypoint"]

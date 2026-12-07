@@ -1,0 +1,18 @@
+{
+  "access": {
+    "circuits": {
+      "circuit": [
+        {
+          "config": {"id": "ac-qinq-8", "unnumbered-interface": "ci-lo0"},
+          "handover": {
+            "config": {"parent-type": "PORT", "port": "access0"},
+            "tags": {"tag": [
+              {"config": {"position": 1, "vid": 100, "tpid": "DOT1Q"}},
+              {"config": {"position": 2, "vid": 8}}
+            ]}
+          }
+        }
+      ]
+    }
+  }
+}

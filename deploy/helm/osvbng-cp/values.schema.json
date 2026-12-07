@@ -1,0 +1,112 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "osvbng-cp values",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "pullPolicy"],
+      "properties": {
+        "registry": {"type": "string"},
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "pullPolicy": {"enum": ["IfNotPresent", "Always", "Never"]}
+      }
+    },
+    "duration": {"type": "string", "pattern": "^(0|([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+)$"},
+    "resources": {"type": "object"},
+    "serviceType": {"enum": ["ClusterIP", "NodePort", "LoadBalancer"]}
+  },
+  "required": ["image", "shard", "config", "journal", "gnmi", "service", "redis"],
+  "properties": {
+    "image": {"$ref": "#/definitions/image"},
+    "shard": {"type": "string", "minLength": 1},
+    "replicas": {"type": "integer", "minimum": 1},
+    "logLevel": {"enum": ["debug", "info", "warn", "error"]},
+    "auditInterval": {"$ref": "#/definitions/duration"},
+    "upFaultWindow": {"$ref": "#/definitions/duration"},
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["retain"],
+      "properties": {
+        "retain": {"type": "integer", "minimum": 1},
+        "seed": {"type": "string"}
+      }
+    },
+    "journal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size"],
+      "properties": {
+        "size": {"type": "string", "minLength": 1},
+        "storageClass": {"type": "string"}
+      }
+    },
+    "gnmi": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port"],
+      "properties": {
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "tlsSecretName": {"type": "string"},
+        "usersSecretName": {"type": "string"},
+        "clientCASecretName": {"type": "string"},
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"type": {"$ref": "#/definitions/serviceType"}}
+        }
+      }
+    },
+    "netconf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port"],
+      "properties": {
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "hostKeySecretName": {"type": "string"},
+        "authorizedKeysSecretName": {"type": "string"},
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"type": {"$ref": "#/definitions/serviceType"}}
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sciPort", "cpriPort", "shipPort"],
+      "properties": {
+        "type": {"$ref": "#/definitions/serviceType"},
+        "sciPort": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "cpriPort": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "shipPort": {"type": "integer", "minimum": 1, "maximum": 65535}
+      }
+    },
+    "das": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "port"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535}
+      }
+    },
+    "resources": {"$ref": "#/definitions/resources"},
+    "redis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image"],
+      "properties": {
+        "image": {"$ref": "#/definitions/image"},
+        "resources": {"$ref": "#/definitions/resources"}
+      }
+    },
+    "nodeSelector": {"type": "object", "additionalProperties": {"type": "string"}},
+    "tolerations": {"type": "array"}
+  }
+}

@@ -1,0 +1,409 @@
+module osvbng-routing-policy {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:routing-policy";
+  prefix osvbng-rp;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "Routing policy in the openconfig-routing-policy shape (ADR 0038
+     point 12, context/design/routing.md): the defined sets (prefix,
+     community and as-path sets) and the policy definitions (ordered
+     statements with a match block and a set block) that neighbors,
+     redistribution and the subscriber prefixes name. Defined once,
+     placed on every UP that runs a routing instance; a UP's routing
+     driver renders them (FRR prefix-lists, community lists, as-path
+     lists and route maps first).";
+  osvbng:version "0.1.0";
+  revision 2026-10-20 {
+    description "Initial revision.";
+    reference "ADR 0038";
+  }
+
+  typedef policy-action {
+    type enumeration {
+      enum PERMIT { description "The route matches and continues or is accepted."; }
+      enum DENY { description "The route is rejected."; }
+    }
+    description "What a matching entry does.";
+  }
+
+  typedef ip-prefix {
+    type union {
+      type vt:ipv4-prefix;
+      type vt:ipv6-prefix;
+    }
+    description "An IPv4 or IPv6 prefix.";
+  }
+
+  typedef ip-address {
+    type union {
+      type vt:ipv4-address;
+      type vt:ipv6-address;
+    }
+    description "An IPv4 or IPv6 address.";
+  }
+
+  grouping prefix-set-config {
+    description "One prefix set.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Prefix set name";
+      description "The name a statement's match or a verifier refers to.";
+    }
+  }
+
+  grouping prefix-entry-config {
+    description "One prefix match.";
+    leaf sequence {
+      type uint32 { range "1..4294967294"; }
+      osvbng:help "Order of evaluation";
+      description "The entry's order; the first match wins.";
+    }
+    leaf prefix {
+      type ip-prefix;
+      mandatory true;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "The prefix matched; a set holds one address family";
+      description "The prefix matched. Every prefix of a set is of one address family, which the verifier checks.";
+    }
+    leaf action {
+      type policy-action;
+      default PERMIT;
+      description "PERMIT or DENY for a route matching this entry.";
+    }
+    leaf ge {
+      type uint8 { range "1..128"; }
+      osvbng:help "Shortest mask length matched beyond the prefix's own";
+      description "The minimum mask length a route needs to match; unset, the prefix's own.";
+    }
+    leaf le {
+      type uint8 { range "1..128"; }
+      osvbng:help "Longest mask length matched";
+      description "The maximum mask length a route may have to match; unset, the prefix's own.";
+    }
+  }
+
+  grouping community-set-config {
+    description "One community set.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Community set name";
+      description "The name a statement's match or delete refers to.";
+    }
+    leaf type {
+      type enumeration {
+        enum STANDARD { description "rfc1997 communities, AS:NN."; }
+        enum EXTENDED { description "rfc4360 extended communities."; }
+        enum LARGE { description "rfc8092 large communities, AS:NN:NN."; }
+      }
+      default STANDARD;
+      description "The community kind every member is.";
+    }
+    leaf-list member {
+      type string { length "1..64"; }
+      ordered-by user;
+      osvbng:help "The communities of the set, matched by value";
+      description "The communities in the set; a route matches when it carries any of them.";
+    }
+  }
+
+  grouping as-path-set-config {
+    description "One as-path set.";
+    leaf name {
+      type vt:name;
+      osvbng:help "AS-path set name";
+      description "The name a statement's match refers to.";
+    }
+  }
+
+  grouping as-path-entry-config {
+    description "One as-path regular expression.";
+    leaf sequence {
+      type uint32 { range "1..4294967294"; }
+      description "The entry's order; the first match wins.";
+    }
+    leaf regex {
+      type string { length "1..255"; }
+      mandatory true;
+      osvbng:help "AS-path regular expression, for example _64512_";
+      description "The regular expression matched against the AS path.";
+    }
+    leaf action {
+      type policy-action;
+      default PERMIT;
+      description "PERMIT or DENY for a route matching this entry.";
+    }
+  }
+
+  grouping policy-definition-config {
+    description "One policy.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Policy name, named by neighbors, redistribution and pools";
+      description "The policy name.";
+    }
+  }
+
+  grouping statement-config {
+    description "One statement: a match block, then a set block.";
+    leaf sequence {
+      type uint32 { range "1..65535"; }
+      description "The statement's order; the first matching statement decides.";
+    }
+    leaf action {
+      type policy-action;
+      default PERMIT;
+      description "PERMIT applies the set block and accepts; DENY rejects.";
+    }
+    leaf match-prefix-set {
+      type vt:name;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "Prefix set the route must match";
+      description "A prefix set the route's prefix must match.";
+    }
+    leaf match-community-set {
+      type vt:name;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "Community set the route must carry one of";
+      description "A community set the route must carry a member of.";
+    }
+    leaf match-as-path-set {
+      type vt:name;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "AS-path set the route's path must match";
+      description "An as-path set the route's AS path must match.";
+    }
+    leaf match-metric {
+      type uint32;
+      description "The MED the route must carry.";
+    }
+    leaf match-tag {
+      type uint32;
+      description "The route tag the route must carry.";
+    }
+    leaf match-source-network-instance {
+      type vt:name;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "Network instance a leaked route must have come from; the default instance names a route imported from the VPN peers";
+      description
+        "The network instance a route leaked through the VPN RIB must
+         have come from (rfc4364 4.3.6; ADR 0058): a VRF's name for
+         the routes it exported into this instance, the default
+         instance's for the routes the VPN peers advertised and this
+         instance imported. A route that was not leaked matches
+         nothing. A policy denying routes from the default instance on
+         the core peers' unicast families keeps a member from
+         re-advertising, in unicast, what a reflector handed it of the
+         other member's exports (ADR 0058 amendment of 2026-11-16).";
+      reference "FRR route-map match source-vrf; ADR 0058";
+    }
+    leaf set-local-preference {
+      type uint32;
+      osvbng:help "BGP local preference set on a match";
+      description "The local preference set on a matching route (TR-459 4.4.10's example of an active or backup policy).";
+    }
+    leaf set-metric {
+      type uint32;
+      description "The MED set on a matching route.";
+    }
+    leaf set-weight {
+      type uint32;
+      description "The local weight set on a matching route.";
+    }
+    leaf set-community {
+      type string { length "1..255"; }
+      osvbng:help "Communities set, space separated";
+      description "The standard communities set on a matching route, space separated.";
+    }
+    leaf set-community-additive {
+      type boolean;
+      default false;
+      description "Add the communities to those present instead of replacing them.";
+    }
+    leaf set-community-delete {
+      type vt:name;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "Community set whose members are removed";
+      description "A community set whose members are removed from a matching route.";
+    }
+    leaf set-large-community {
+      type string { length "1..255"; }
+      description "The large communities set on a matching route, space separated.";
+    }
+    leaf set-large-community-additive {
+      type boolean;
+      default false;
+      description "Add the large communities instead of replacing them.";
+    }
+    leaf set-as-path-prepend {
+      type string { length "1..255"; }
+      osvbng:help "ASNs prepended, space separated";
+      description "The AS numbers prepended to a matching route's path.";
+    }
+    leaf set-origin {
+      type enumeration {
+        enum IGP { description "Origin IGP."; }
+        enum EGP { description "Origin EGP."; }
+        enum INCOMPLETE { description "Origin incomplete."; }
+      }
+      description "The origin set on a matching route.";
+    }
+    leaf set-tag {
+      type uint32;
+      description "The route tag set on a matching route.";
+    }
+    leaf set-next-hop {
+      type ip-address;
+      description "The next hop set on a matching route.";
+    }
+  }
+
+  container routing-policy {
+    description "The defined sets and the policy definitions.";
+    container defined-sets {
+      description "The sets statements match against.";
+      container prefix-sets {
+        description "The prefix sets.";
+        list prefix-set {
+          key "name";
+          description "A named list of prefix matches.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The set name.";
+          }
+          container config {
+            description "Configuration of the set.";
+            uses prefix-set-config;
+          }
+          container state {
+            config false;
+            description "The applied set.";
+            uses prefix-set-config;
+          }
+          container prefixes {
+            description "The entries.";
+            list prefix {
+              key "sequence";
+              description "One prefix match.";
+              leaf sequence {
+                type leafref { path "../config/sequence"; }
+                description "The entry's order.";
+              }
+              container config {
+                description "Configuration of the entry.";
+                uses prefix-entry-config;
+              }
+              container state {
+                config false;
+                description "The applied entry.";
+                uses prefix-entry-config;
+              }
+            }
+          }
+        }
+      }
+      container community-sets {
+        description "The community sets.";
+        list community-set {
+          key "name";
+          description "A named set of communities of one kind.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The set name.";
+          }
+          container config {
+            description "Configuration of the set.";
+            uses community-set-config;
+          }
+          container state {
+            config false;
+            description "The applied set.";
+            uses community-set-config;
+          }
+        }
+      }
+      container as-path-sets {
+        description "The as-path sets.";
+        list as-path-set {
+          key "name";
+          description "A named list of AS-path regular expressions.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The set name.";
+          }
+          container config {
+            description "Configuration of the set.";
+            uses as-path-set-config;
+          }
+          container state {
+            config false;
+            description "The applied set.";
+            uses as-path-set-config;
+          }
+          container entries {
+            description "The entries.";
+            list entry {
+              key "sequence";
+              description "One regular expression.";
+              leaf sequence {
+                type leafref { path "../config/sequence"; }
+                description "The entry's order.";
+              }
+              container config {
+                description "Configuration of the entry.";
+                uses as-path-entry-config;
+              }
+              container state {
+                config false;
+                description "The applied entry.";
+                uses as-path-entry-config;
+              }
+            }
+          }
+        }
+      }
+    }
+    container policy-definitions {
+      description "The policies.";
+      list policy-definition {
+        key "name";
+        description "An ordered list of statements.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The policy name.";
+        }
+        container config {
+          description "Configuration of the policy.";
+          uses policy-definition-config;
+        }
+        container state {
+          config false;
+          description "The applied policy.";
+          uses policy-definition-config;
+        }
+        container statements {
+          description "The statements.";
+          list statement {
+            key "sequence";
+            description "One statement.";
+            leaf sequence {
+              type leafref { path "../config/sequence"; }
+              description "The statement's order.";
+            }
+            container config {
+              description "Configuration of the statement.";
+              uses statement-config;
+            }
+            container state {
+              config false;
+              description "The applied statement.";
+              uses statement-config;
+            }
+          }
+        }
+      }
+    }
+  }
+}

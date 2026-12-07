@@ -1,0 +1,354 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0. The attachment circuit: the layering keystone. Services attach
+// to attachment circuits and prefixes, never to subscriber sessions, which
+// is what lets CGNAT/l2gw deploy without BNG subscriber machinery
+// (research note, "layering"). Each transport is a way an AC reaches the
+// UP; new transport means every access technology gains it (initial plan,
+// endgoal matrix).
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+// AttachmentCircuit identifies one subscriber-facing logical circuit.
+// Line identity keys on the S/C VLAN tuple, not option-82
+// (v0 convention carried forward).
+message AttachmentCircuit {
+  string id = 1;
+
+  oneof transport {
+    // Contract v0.2 (ADR 0028): the composed form is the one new
+    // circuits use. The three legacy members stay accepted until the
+    // v1.0 freeze and are converted to a Handover at the driver's edge.
+    VlanTransport vlan = 2;
+    VxlanTransport vxlan = 3;
+    PseudowireTransport pseudowire = 4;
+    SrMplsTransport sr_mpls = 5;
+    Handover handover = 10;
+    // Contract v0.15 (ADR 0073 point 4): the circuit of an LNS tunnel
+    // group, whose subscribers arrive in L2TP sessions and on no port.
+    // Placed only on a UP that advertises TRANSPORT_L2TP.
+    L2tpTransport l2tp = 12;
+  }
+
+  // Which control protocols punt to the CP from this circuit, and session
+  // trigger behavior. Punt policers are node-level (see PuntPolicer).
+  repeated PuntProtocol punt_protocols = 6;
+
+  string description = 7;
+  bool enabled = 8;
+
+  // CoreInterface (loopback) this circuit borrows L3 from, v0's proven
+  // unnumbered model: IPoE establishment frames need the circuit
+  // IP-enabled before any session exists (a discover with no
+  // enablement dies in the dataplane before punt selection sees it),
+  // and gateway addressing lives on loopbacks/SRGs, never per circuit.
+  // Empty is valid for circuits that do not need L3 (PPPoE, L2GW).
+  string unnumbered_core_interface_id = 9;
+
+  // Contract v0.5 (ADR 0041 point 3): the circuit's Router
+  // Advertisement parameters, rendered from the ipoe profile's ipv6
+  // container. Absent, the circuit sends no RA and answers no RS; the
+  // UP's ND hygiene applies regardless. Realized on a UP that
+  // advertises Capabilities.nd_offload.
+  Ipv6Ra ipv6_ra = 11;
+
+  // Contract v0.18 (ADR 0091 point 5; design/l2gw.md): set, the
+  // circuit is an L2GW access circuit. The UP arms it in its gateway
+  // (never a sub-interface): a static circuit punts nothing and its
+  // line arrives as an L2gwCircuit; a dhcp or packet circuit redirects
+  // the first frame of a tuple with no line as PROTOCOL_TRIGGER naming
+  // the circuit (TR-459 R-46, R-47, R-52). Placed only on a UP that
+  // advertises ACCESS_TECHNOLOGY_L2GW; punt_protocols, ipv6_ra and
+  // unnumbered_core_interface_id are empty on such a circuit.
+  L2gwArming l2gw = 13;
+}
+
+// How an L2GW circuit's lines are made (design/l2gw.md).
+message L2gwArming {
+  L2gwMode mode = 1;
+  // A static circuit's map, which is configuration and lives with the
+  // circuit (a dynamic line is a session, L2gwCircuit, and goes with
+  // the CP's state; a static map must not, R-173): every S-VLAN of the
+  // circuit and every C-VLAN within crosses to this handoff, the inner
+  // tag as received (TR-101 2.5.1). Its stack is empty to keep each
+  // S-VLAN as it arrives, or one tag to translate a one-S circuit's.
+  // Unset on a dhcp or packet circuit.
+  Handover handoff = 2;
+  // The Srg entity id of the group whose state gates the static map;
+  // empty for a circuit in no group.
+  string srg_id = 3;
+}
+
+enum L2gwMode {
+  L2GW_MODE_UNSPECIFIED = 0;
+  // Every C-VLAN of each S-VLAN crosses to one handoff by configuration.
+  L2GW_MODE_STATIC = 1;
+  // A line per S and C pair on its first DHCPv4 or DHCPv6 message.
+  L2GW_MODE_DHCP = 2;
+  // A line per S and C pair on its first frame of any ethertype.
+  L2GW_MODE_PACKET = 3;
+}
+
+// Ipv6Ra is what the UP advertises on a circuit (rfc4861 6.2.1's
+// variables as the CP narrows them, design/dhcpv6-ipoe.md "The RA
+// sender"). The source is the circuit's link-local, which the UP
+// derives from the MAC the circuit speaks from (ADR 0041 point 4).
+message Ipv6Ra {
+  // MaxRtrAdvInterval, 4 to 1800 seconds; MinRtrAdvInterval is the
+  // UP's 0.33 of it (6.2.1's default), never carried.
+  uint32 max_interval_seconds = 1;
+  // Router Lifetime, zero or max_interval to 9000 seconds.
+  uint32 router_lifetime_seconds = 2;
+  // Cur Hop Limit.
+  uint32 hop_limit = 3;
+  // The MTU option; 0 means the circuit's IPv6 payload MTU, which the
+  // UP knows and the CP does not.
+  uint32 mtu = 4;
+  // The M and O flags (rfc4861 4.2).
+  bool managed = 5;
+  bool other = 6;
+  // RDNSS addresses and DNSSL names (rfc8106 5.1, 5.2), at most 8
+  // addresses and 240 encoded octets of names; the UP sets their
+  // lifetime to 3 x max_interval.
+  repeated string dns_servers = 7;
+  repeated string dns_search = 8;
+  // Prefix Information options (rfc4861 4.6.2). An IPoE circuit
+  // carries none (ADR 0041 point 3: no on-link prefix, no SLAAC); the
+  // list exists for the PPPoE SLAAC step and a UP refuses a non-empty
+  // list by name until then.
+  repeated Ipv6RaPrefix prefixes = 9;
+}
+
+message Ipv6RaPrefix {
+  string prefix = 1;
+  bool on_link = 2;
+  bool autonomous = 3;
+  uint32 valid_lifetime_seconds = 4;
+  uint32 preferred_lifetime_seconds = 5;
+}
+
+// VlanTransport: untagged, dot1q or qinq on a dataplane port.
+// outer_vlan 0 = untagged; inner_vlan 0 = single-tagged;
+// inner_vlan_any matches any inner tag (v0 InnerVLANAny).
+message VlanTransport {
+  string port = 1;
+  uint32 outer_vlan = 2;
+  uint32 inner_vlan = 3;
+  bool inner_vlan_any = 4;
+  // Outer TPID: 0 = default 0x8100 (or 0x88a8 for qinq).
+  uint32 tpid = 5;
+}
+
+// VxlanTransport: circuit arrives as a VXLAN VNI, statically configured or
+// EVPN-signaled (v0 proved dynamic VTEP discovery).
+message VxlanTransport {
+  uint32 vni = 1;
+  string local_ip = 2;
+  // Empty when EVPN-signaled: the UP learns VTEPs from the route stream.
+  string remote_ip = 3;
+  string vrf_id = 4;
+  // Inner VLAN tuple within the tunnel payload, same semantics as
+  // VlanTransport minus the port.
+  uint32 outer_vlan = 5;
+  uint32 inner_vlan = 6;
+  bool inner_vlan_any = 7;
+}
+
+// VxlanTerminator (contract v0.16, ADR 0091 point 2; design/vxlan.md):
+// a VXLAN tunnel a UP terminates, the parent a circuit names by
+// Handover.vxlan_terminator. Its frames decapsulate onto the circuits
+// inside it as a port's frames do, tags and all. The local address is a
+// local address of the group srg_id names (ADR 0069 point 2), held by
+// every member of that group, so the group's state alone decides which
+// member the remote's traffic reaches. Placed only on a UP that
+// advertises TRANSPORT_VXLAN; one that does not refuses it by name.
+message VxlanTerminator {
+  // The terminator's name, unique among the parents of the UP (its
+  // ports' names included), never a dataplane handle (rule 5).
+  string id = 1;
+  // 1 to 16777215 (rfc7348 5: 24 bits).
+  uint32 vni = 2;
+  // The VTEP: the outer source address sent and the outer destination
+  // received (rfc7348 5).
+  string local_address = 3;
+  // The Vrf entity id of the underlay, the local address's instance;
+  // empty for the default instance.
+  string network_instance = 4;
+  // The remote VTEP, of the local address's family. Empty only for a
+  // terminator whose remote is learned (evpn set), which forwards
+  // nothing until it has exactly one.
+  string remote_address = 5;
+  // The destination UDP port, 0 meaning 4789 (rfc7348 5).
+  uint32 udp_port = 6;
+  // The IP MTU of every circuit inside, whatever its tags: the UP adds
+  // the tags and the encapsulation itself.
+  uint32 mtu = 7;
+  // The Srg whose local address this is.
+  string srg_id = 8;
+  // Contract v0.17: set, the remote is learned from EVPN type-3 routes
+  // (rfc8365 9; ADR 0091 points 3 and 4) and remote_address is empty.
+  // Placed only on a UP that advertises vxlan_evpn.
+  VxlanEvpn evpn = 9;
+}
+
+// VxlanEvpn is how a terminator's VNI is announced and its remote
+// learned: an IMET route per VNI with ingress replication, the
+// VLAN-based service (rfc8365 5.1.3, 9). Each field left empty is the
+// stack's own choice: the RD rfc7432 7.9 generates, the targets rfc8365
+// 5.1.2.1 derives from the AS and the VNI.
+message VxlanEvpn {
+  // AS:nn or IP:nn (rfc4364 4.2), unique among the VNIs of the UP.
+  string route_distinguisher = 1;
+  repeated string import_route_targets = 2;
+  repeated string export_route_targets = 3;
+}
+
+// PseudowireTransport: circuit delivered over an MPLS pseudowire (PWHE).
+message PseudowireTransport {
+  string neighbor = 1;
+  uint32 pw_id = 2;
+  uint32 outer_vlan = 3;
+  uint32 inner_vlan = 4;
+  bool inner_vlan_any = 5;
+}
+
+// SrMplsTransport placeholder: fields firm up with the SR design.
+message SrMplsTransport {
+  string policy = 1;
+}
+
+// L2tpTransport: the circuit is reached over L2TPv2 tunnels that
+// peers open toward a local address (ADR 0073 point 4, ADR 0080
+// point 8). The UP redirects to the CP, as PROTOCOL_L2TP with an
+// L2tpArrival naming this circuit, an SCCRQ with tunnel id zero
+// (rfc2661 section 5.3: sent as zero where the peer has not yet
+// assigned one) whose destination is local_address in network_instance and
+// whose source is inside one of peers; every later message of the
+// tunnel is redirected by the L2tpTunnel the CP then applies (ADR
+// 0073 point 5).
+message L2tpTransport {
+  // The Vrf entity id, empty for the default instance.
+  string network_instance = 1;
+  // A local address of the circuit's group (Srg.local_addresses).
+  string local_address = 2;
+  // The prefixes a first SCCRQ may come from, IPv4 or IPv6.
+  repeated string peers = 3;
+  // The rate limit of the circuit's first SCCRQs, as
+  // L2tpTunnel.control_rate and control_burst: both zero, no limit of
+  // its own. Set only on a UP that advertises
+  // Capabilities.l2tp_control_rate_limit.
+  uint32 setup_rate = 4;
+  uint32 setup_burst = 5;
+}
+
+// Handover: the composed form (ADR 0028, research note transport-
+// composition-and-srg.md). A circuit's handover is a parent plus an
+// encapsulation stack. The parent is TR-459's logical port (2.3, 6.9.2:
+// an opaque name that never carries tags): a DataplanePort name today, a
+// pseudowire headend or VXLAN terminator entity later. Adding a parent
+// kind adds one member here and one entity; the stack, the arrival
+// context, the Srg's logical port reference and the YANG never change.
+message Handover {
+  oneof parent {
+    // DataplanePort.name, never a dataplane handle (modeling rule 2).
+    string port = 1;
+    // Ids of entities that arrive with their own steps; a UP that does
+    // not advertise the parent kind refuses the circuit.
+    string pseudowire_headend = 2;
+    string vxlan_terminator = 3;
+  }
+  // Outermost first, at most two. Empty is an untagged circuit on its
+  // parent.
+  repeated Tag stack = 4;
+}
+
+// One VLAN tag of a handover stack.
+message Tag {
+  // 1 to 4094 (TR-459 R-138); ignored when any is set.
+  uint32 vid = 1;
+  // Match any value in this position; allowed on the innermost tag only
+  // (v0's subscriber shape, N:1 keyed by the session).
+  bool any = 2;
+  // Unset means 802.1ad for the outer tag of a two-tag stack (TR-459
+  // R-139) and 802.1Q otherwise.
+  Tpid tpid = 3;
+  // Contract v0.18 (ADR 0091's amendment for vbng #634, point 1): the
+  // last VID of a range starting at vid, on the outer tag of an L2GW
+  // circuit only; 0 is no range. A UP refuses it anywhere else.
+  uint32 vid_last = 4;
+}
+
+enum Tpid {
+  TPID_UNSPECIFIED = 0;
+  TPID_DOT1Q = 1;
+  TPID_DOT1AD = 2;
+}
+
+// ARP and IPv6 ND are deliberately absent: they NEVER punt. The UP drops
+// them until a session is installed, then answers locally (gateway
+// ARP/NA/RA/ICMP echo, SGRP virtual MAC, active-state gated) per TR-459
+// R-109/R-110 and section 6.2.2 drop semantics. See
+// context/design/up-contract.md, audit item 7.
+enum PuntProtocol {
+  PUNT_PROTOCOL_UNSPECIFIED = 0;
+  PUNT_PROTOCOL_DHCPV4 = 1;
+  PUNT_PROTOCOL_DHCPV6 = 2;
+  PUNT_PROTOCOL_PPPOE_DISCOVERY = 3;
+  PUNT_PROTOCOL_PPPOE_SESSION = 4;
+  // Names the protocol of a PuntPolicer, the node's aggregate for
+  // redirected L2TP control (ADR 0080 point 8). From contract v0.15 it
+  // is refused in a circuit's and a core interface's punt_protocols
+  // (ADR 0073 point 5): the redirect is implied by the L2tpTunnel
+  // entities and the L2TP-transport circuits a UP holds, per tunnel
+  // (TR-459 R-52), never by interface.
+  PUNT_PROTOCOL_L2TP = 5;
+  // First frame of any ethertype (the l2gw trigger-snoop model,
+  // dampened plugin-side). Enables the TR-459 packet-trigger flows; an
+  // ARP frame arriving this way is circuit discovery, not ARP handling.
+  PUNT_PROTOCOL_ANY_TRIGGER = 6;
+}
+
+// PuntPolicer rate-limits one punted protocol node-wide. Day-one
+// requirement: punt storms traverse the management link when the CP is
+// remote (up-node-lifecycle: CPRi sizing).
+message PuntPolicer {
+  string id = 1;
+  PuntProtocol protocol = 2;
+  double rate_pps = 3;
+  uint32 burst = 4;
+}
+
+// L2gwCircuit (contract v0.18, ADR 0091 point 5; design/l2gw.md) is
+// one wholesale line a frame made: a session, its id the session id.
+// Frames of its access tuple cross to its handoff with the handoff's
+// tags, and back. A static map is the circuit's (L2gwArming.handoff).
+message L2gwCircuit {
+  string id = 1;
+  string access_ac_id = 2;
+  // 3 was handoff_ac_id: a handoff is a parent, not a circuit. 4 was
+  // transparent: a transparent map is a static circuit's arming.
+  reserved 3, 4;
+  reserved "handoff_ac_id", "transparent";
+  bool enabled = 5;
+  // The line's access tags: one S-VLAN of the circuit's outer range
+  // and, on a two-tag circuit, its C-VLAN (0 on a one-tag circuit).
+  uint32 access_outer_vlan = 6;
+  uint32 access_inner_vlan = 7;
+  // Where the line leaves: the parent (a port or a VXLAN terminator)
+  // and the egress stack, outermost first, one tag or two.
+  Handover handoff = 8;
+  // The Srg entity id of the group whose state gates the line: a
+  // member where it is backup forwards nothing either way.
+  string srg_id = 9;
+  // The trigger frame's source MAC (recorded, never the identity,
+  // L2GW-3): the source of the line's RARP announce out the handoff
+  // when its group becomes active here (ADR 0091's amendment for osvbng
+  // #634, point 2). Empty on a static map.
+  string client_mac = 10;
+}

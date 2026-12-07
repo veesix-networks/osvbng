@@ -1,0 +1,401 @@
+module osvbng-pppoe {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:pppoe";
+  prefix osvbng-pppoe;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-access { prefix osvbng-access; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-ppp { prefix osvbng-ppp; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The pppoe frontend's module (ADR 0030, ADR 0032,
+     context/design/pppoe-and-radius.md, research/pppoe.md): the PPPOE
+     access protocol, its profiles, the binding of a circuit to one
+     profile, and the PPPoE evidence a session carries. A pppoe profile
+     holds discovery and PPP delivery knobs only: who authenticates,
+     what service and which pool are the circuit's subscriber profile,
+     shared with every other protocol on the circuit, and the PAP or
+     CHAP credential is checked by the policy's provider. The shape is
+     osvbng-ipoe's: one identity, one profile list, one binding on the
+     circuit, one block of session state, all by augment (YM-20). Every
+     profile value is the operator's choice or a spec default with its
+     section cited; a circuit with no profile, or a profile with no
+     ac-name, refuses every PADI with a counter rather than inventing
+     one (rule 8a).";
+  osvbng:version "0.4.0";
+  revision 2026-12-03 {
+    description
+      "Issue #554: the PPP leaves of a profile (authentication, the
+       echo, the Restart timer and the three counters) and its ipv6
+       container come from osvbng-ppp's ppp-config and ppp-ipv6
+       groupings, and the PPP_AUTHENTICATION identities are osvbng-ppp's.
+       Names, types and defaults are unchanged; max-payload moves
+       ahead of authentication in a profile's order.";
+    reference "ADR 0072 point 4, ADR 0082, design/l2tp.md internal/cp/ppp";
+  }
+  revision 2026-11-09 {
+    description "Issue #357: max-payload is verified against the mtu of every port its circuits ride (rfc4638 5.1).";
+    reference "design/pppoe-and-radius.md, research/pppoe.md PP-18, ADR 0052 point 4";
+  }
+  revision 2026-10-28 {
+    description "Issue #229 (ADR 0044 point 7, OS-38): the frontend's statistics counters and drops list.";
+    reference "ADR 0044 point 7, design/operational-state.md The ipoe profile's servers, the frontends' counters, the drops lists";
+  }
+  revision 2026-10-27 {
+    description
+      "Issue #205: the profile's ipv6 container (enabled, server-duid,
+       the hub's dhcpv6-server-config and ipv6-ra-config groupings) and
+       the session's ipv6cp-opened, local-interface-id and
+       peer-interface-id.";
+    reference "ADR 0041 and ADR 0042 amendments, design/pppoe-and-radius.md IPv6 over PPP, research/pppoe.md PP-89 to PP-110";
+  }
+  revision 2026-10-18 {
+    description "Initial revision; the profile holds PPPoE discovery and PPP delivery only.";
+    reference "ADR 0030, ADR 0032, research/pppoe.md";
+  }
+
+  identity PPPOE {
+    base osvbng-sm:ACCESS_PROTOCOL;
+    description "PPP over Ethernet: sessions admitted by PPPoE discovery (rfc2516), LCP (rfc1661), PAP or CHAP (rfc1334, rfc1994), IPCP (rfc1332) and IPv6CP (rfc5072).";
+  }
+  identity SERVICE_NAME_POLICY {
+    description "The base of the two service-name policies rfc2516 section 9 names.";
+  }
+  identity ACCEPT_ANY {
+    base SERVICE_NAME_POLICY;
+    description "Every Service-Name is served and the PADO and PADS echo the TAG_VALUE sent; nothing else is advertised (rfc2516 sec 9, the RECOMMENDED policy).";
+  }
+  identity ACCEPT_LISTED {
+    base SERVICE_NAME_POLICY;
+    description "Only a listed or empty Service-Name is served; the PADO carries the listed names and a PADR naming another draws a PADS with Service-Name-Error (rfc2516 sec 5.4, 9). An empty list is the section's second policy, the zero-length name only.";
+  }
+
+  grouping profile-config {
+    description "One pppoe profile.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Profile name, bound to circuits";
+      description "The profile name a circuit is bound to.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf ac-name {
+      type string { length "1..255"; }
+      mandatory true;
+      osvbng:help "The AC-Name tag of every PADO and the CHAP Name of every Challenge (rfc2516 App A)";
+      description
+        "The AC-Name tag the PADO carries (rfc2516 5.2, App A 0x0102)
+         and the Name field of every CHAP Challenge (rfc1994 4.1).
+         Mandatory with no default (Brandon, 2026-10-18): the name is
+         visible in every subscriber's PPPoE client log and is the
+         operator's choice, never a hostname the product picks. It is
+         not the NAS identity RADIUS sees; that is the server group's
+         nas-identifier (osvbng-radius).";
+    }
+    leaf service-name-policy {
+      type identityref { base SERVICE_NAME_POLICY; }
+      default ACCEPT_ANY;
+      osvbng:help "ACCEPT_ANY (rfc2516 sec 9 RECOMMENDED) or ACCEPT_LISTED with service-names";
+      description
+        "Which of the two rfc2516 section 9 policies answers a PADI.
+         ACCEPT_ANY is the default because the section recommends it
+         and the alternative advertises the service list to
+         unauthenticated hosts (Brandon, 2026-10-18).";
+    }
+    leaf-list service-names {
+      type string { length "1..255"; }
+      ordered-by user;
+      osvbng:validate "pppoe-service-names";
+      osvbng:help "The services offered under ACCEPT_LISTED, in PADO order";
+      description
+        "The Service-Name tags a PADO advertises and a PADR may name
+         under ACCEPT_LISTED (rfc2516 5.2, 5.4). Refused under
+         ACCEPT_ANY, which reads no list: a list nothing reads is a
+         misconfiguration told at commit, never ignored.";
+    }
+    leaf max-payload {
+      type uint16 { range "1492..9000"; }
+      units "octets";
+      default 1492;
+      osvbng:help "PPP-Max-Payload the AC supports (rfc4638); 1492 never echoes the tag";
+      description
+        "The largest PPP payload the AC supports for rfc4638: a PADI or
+         PADR carrying PPP-Max-Payload above 1492 and at most this value
+         has the tag echoed and the LCP MRU cap raised to the lesser of
+         the tag and the parent port's MTU minus 8 (rfc4638 4, 5.1;
+         rfc2516 sec 7). The default keeps the rfc2516 1492 constraint,
+         so the tag is never echoed. A commit is refused when this
+         value plus the 8 octets of PPPoE header and PPP Protocol field
+         exceeds the mtu of a port a circuit bound to the profile rides
+         on any user-plane, so the lesser of the tag and this value is
+         always within the port's MTU minus 8.";
+      osvbng:validate "pppoe-max-payload";
+    }
+    // The PPP leaves, shared with every PPP-carrying frontend (ADR
+    // 0072 point 4): authentication, echo-interval, echo-misses,
+    // restart-timer, max-configure, max-terminate, max-failure.
+    uses osvbng-ppp:ppp-config;
+  }
+
+  grouping circuit-binding {
+    description "The circuit's pppoe profile.";
+    leaf pppoe-profile {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-pppoe:pppoe/osvbng-pppoe:profiles/osvbng-pppoe:profile/osvbng-pppoe:config/osvbng-pppoe:name"; }
+      osvbng:help "The pppoe profile hosts on this circuit are admitted under";
+      description
+        "The PPPoE delivery profile for every host on this circuit; the
+         circuit's subscriber-profile says who admits them and what
+         they get, exactly as for ipoe-profile. A circuit that punts
+         PPPOE_DISCOVERY without one answers no PADI and counts it;
+         there is no default profile (rule 8a, YM-19).";
+    }
+  }
+
+  grouping pppoe-session-state {
+    description "The PPPoE and PPP evidence a session was admitted with (research/pppoe.md, the pppoe profile module).";
+    leaf profile {
+      type vt:name;
+      description "The profile the session was admitted under, as bound at the time.";
+    }
+    leaf session-id {
+      type uint16;
+      description "The PPPoE SESSION_ID on the wire, unique per circuit identity and host MAC pair (rfc2516 sec 4, 5.4); the same on every member of a group (rule 5).";
+    }
+    leaf service-name {
+      type string;
+      description "The Service-Name tag the PADS accepted (rfc2516 5.4).";
+    }
+    leaf host-uniq {
+      type string;
+      description "The Host-Uniq tag as the host sent it, hex encoded (rfc2516 App A 0x0103); the duplicate-PADR discriminator.";
+    }
+    leaf agent-circuit-id {
+      type string;
+      description "The DSL Forum Vendor-Specific sub-option 1 as the access node inserted it (rfc4679 3.3.1): identification evidence, never the circuit.";
+    }
+    leaf agent-remote-id {
+      type string;
+      description "The DSL Forum Vendor-Specific sub-option 2 as the access node inserted it (rfc4679 3.3.2).";
+    }
+    leaf local-mru {
+      type uint16;
+      description "The MRU the AC requested and the peer acknowledged (rfc1661 6.1).";
+    }
+    leaf peer-mru {
+      type uint16;
+      description "The MRU the peer requested and the AC acknowledged; the entity's ppp_mtu (rfc1661 6.1, rfc2516 sec 7).";
+    }
+    leaf local-magic {
+      type uint32;
+      description "The AC's Magic-Number, the offload's tx_magic; zero when the peer Configure-Rejected the option (rfc1661 6.4, ADR 0032 point 6).";
+    }
+    leaf peer-magic {
+      type uint32;
+      description "The peer's Magic-Number, the offload's rx_magic; zero when absent (rfc1661 6.4, TR-459 6.9.8).";
+    }
+    leaf authentication-protocol {
+      type enumeration {
+        enum NONE { description "No Authentication phase (the profile said NONE)."; }
+        enum PAP { description "PAP (rfc1334 2.2)."; }
+        enum CHAP { description "CHAP with MD5 (rfc1994)."; }
+      }
+      description "The protocol the Authentication phase ran.";
+    }
+    leaf authentication-outcome {
+      type enumeration {
+        enum PENDING { description "The Authenticate stage has not answered."; }
+        enum ACCEPTED { description "Success or Authenticate-Ack was sent (rfc1994 4.2, rfc1334 2.2.2)."; }
+        enum REFUSED { description "Failure or Authenticate-Nak was sent and LCP termination follows (rfc1334 2.2.1 note)."; }
+      }
+      description "What the provider answered.";
+    }
+    leaf ipcp-opened {
+      type boolean;
+      description "IPCP reached Opened on both sides (rfc1332 sec 2), the instant the session entity was installed.";
+    }
+    leaf ipv6cp-opened {
+      type boolean;
+      description "IPv6CP reached Opened on both sides (rfc5072 sec 3): the link carries IPv6 and the session's RA is on it.";
+    }
+    leaf local-interface-id {
+      type string { length "16"; }
+      description "Our Interface-Identifier as 16 hex digits (rfc5072 4.1): the modified EUI-64 of the group's virtual MAC, so our link-local on the link is the group's (ADR 0041 amendment point 4).";
+    }
+    leaf peer-interface-id {
+      type string { length "16"; }
+      description "The peer's Interface-Identifier as 16 hex digits (rfc5072 4.1); fe80:: plus it is the peer's link-local, the delegated prefix's next hop and the RA's destination (rfc5072 sec 5).";
+    }
+  }
+
+  grouping pppoe-counters {
+    description "What the pppoe frontend counted (ADR 0044 point 7): discovery and PPP outcomes; the open-ended refusals and drops are the drops list beside it.";
+    container counters {
+      description "The frontend's counters since the CP started.";
+      leaf pado-sent {
+        type uint64;
+        description "PADOs sent in answer to a PADI the AC could serve (rfc2516 5.2).";
+      }
+      leaf pads-sent {
+        type uint64;
+        description "PADSs sent with a session id (rfc2516 5.4).";
+      }
+      leaf pads-repeated {
+        type uint64;
+        description "PADSs repeated for a PADR the client resent for a session already granted.";
+      }
+      leaf pads-service-name-errors {
+        type uint64;
+        description "PADSs sent with Service-Name-Error for a service the policy refuses (rfc2516 5.4, App A).";
+      }
+      leaf padt-received {
+        type uint64;
+        description "PADTs received from a client for a session on record (rfc2516 5.5).";
+      }
+      leaf padt-sent {
+        type uint64;
+        description "PADTs sent to end a session (rfc2516 5.5).";
+      }
+      leaf padt-answered-goodbye {
+        type uint64;
+        description "PADTs received that answered a goodbye in progress, ending it early.";
+      }
+      leaf sessions-installed {
+        type uint64;
+        description "Sessions installed on the user planes at the network phase.";
+      }
+      leaf sessions-rebuilt {
+        type uint64;
+        description "Session automata rebuilt from the record after a CP restart (RS-5).";
+      }
+      leaf client-restarts {
+        type uint64;
+        description "PADRs from a client whose session was still on record, treated as a restart (rfc2516 sec 8).";
+      }
+      leaf protocol-rejects {
+        type uint64;
+        description "LCP Protocol-Rejects sent for a PPP protocol the AC does not run (rfc1661 5.7).";
+      }
+      leaf terminate-requests-received {
+        type uint64;
+        description "LCP Terminate-Requests received from the peer (rfc1661 5.3).";
+      }
+      leaf ipcp-rejected-by-peer {
+        type uint64;
+        description "Links whose peer rejected IPCP with an LCP Protocol-Reject (rfc1661 5.7).";
+      }
+      leaf ipv6cp-rejected-by-peer {
+        type uint64;
+        description "Links whose peer rejected IPV6CP with an LCP Protocol-Reject; the link stays IPv4-only.";
+      }
+      leaf ipv6cp-opened {
+        type uint64;
+        description "IPV6CP negotiations that reached Opened (rfc5072 sec 3).";
+      }
+      leaf dhcpv6-advertises {
+        type uint64;
+        description "DHCPv6 Advertises sent over PPP (rfc9915 18.3.1).";
+      }
+      leaf dhcpv6-replies {
+        type uint64;
+        description "DHCPv6 Replies sent over PPP (rfc9915 18.3).";
+      }
+      leaf ncp-finished {
+        type uint64;
+        description "Network control protocols that reached Closed or Stopped (an IPCP or IPV6CP the peer rejected or closed).";
+      }
+      leaf goodbye-terminate-requests {
+        type uint64;
+        description "Endings begun with LCP Terminate-Requests (rfc1661 5.3).";
+      }
+      leaf goodbye-padts {
+        type uint64;
+        description "Endings begun with a PADT alone.";
+      }
+      leaf goodbye-padts-after-ack {
+        type uint64;
+        description "PADTs sent one Restart time after the peer's Terminate-Ack (rfc1661 3.7).";
+      }
+      leaf goodbye-none {
+        type uint64;
+        description "Endings that sent nothing because the peer's PADT ended the session (rfc2516 5.5).";
+      }
+      leaf install-failures {
+        type uint64;
+        description "Sessions the core refused to install.";
+      }
+      leaf inject-failures {
+        type uint64;
+        description "Frames the user plane refused to inject toward the client.";
+      }
+      leaf dhcpv6-releases {
+        type uint64;
+        description "DHCPv6 Releases over PPP acted on (rfc9915 18.3.7).";
+      }
+      leaf dhcpv6-declines {
+        type uint64;
+        description "DHCPv6 Declines over PPP acted on (rfc9915 18.3.8).";
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management" {
+    description "The PPPoE protocol's profiles, counters and drops.";
+    container pppoe {
+      description "PPP over Ethernet: the pppoe profiles, the frontend's counters and drops.";
+      container statistics {
+        config false;
+        description "The frontend's counters (ADR 0044 point 7); a container of its own because the pppoe root has no configuration of its own to pair a state with (YM-11).";
+        container state {
+          description "The frontend's state.";
+          uses pppoe-counters;
+        }
+      }
+      uses osvbng-sm:drops-top;
+      container profiles {
+        description "The pppoe profiles.";
+        list profile {
+          key "name";
+          description "A pppoe profile: how hosts on a circuit bound to it are discovered, negotiated and kept alive.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The profile name.";
+          }
+          container config {
+            description "Configuration of the profile.";
+            uses profile-config;
+          }
+          container state {
+            config false;
+            description "The applied profile settings.";
+            uses profile-config;
+          }
+          // The ipv6 container (issue #205), shared with every
+          // PPP-carrying frontend (ADR 0072 point 4).
+          uses osvbng-ppp:ppp-ipv6;
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:config" {
+    description "The circuit's binding to a pppoe profile.";
+    uses circuit-binding;
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:state" {
+    description "The applied binding.";
+    uses circuit-binding;
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscribers/osvbng-sm:subscriber/osvbng-sm:state" {
+    description "The session's PPPoE evidence.";
+    container pppoe {
+      description "What the discovery and PPP exchanges said about the session; absent for sessions of another protocol.";
+      uses pppoe-session-state;
+    }
+  }
+}

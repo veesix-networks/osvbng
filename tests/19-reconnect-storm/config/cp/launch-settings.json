@@ -1,0 +1,10 @@
+{
+  "user-planes": {
+    "user-plane": [
+      {
+        "config": {"name": "up-lab-1"},
+        "dataplane": {"config": {"heap-size": 1024, "packet-buffers": 65536}}
+      }
+    ]
+  }
+}

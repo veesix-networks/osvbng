@@ -1,0 +1,55 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "core0"}}]}}
+  ]},
+  "network-instances": {"network-instance": [
+    {"config": {"name": "default", "type": "DEFAULT_INSTANCE"}, "interfaces": {"interface": [
+      {"config": {"id": "ci-lo0", "user-plane": "up-lab-1", "type": "LOOPBACK", "ipv4-address": ["10.1.1.1/24", "10.1.2.1/24"], "ipv6-address": ["2001:db8:1::1/64"]}},
+      {"config": {"id": "ci-core0", "user-plane": "up-lab-1", "type": "UPLINK", "port": "core0", "ipv4-address": ["10.100.0.1/24"], "ipv6-address": ["2001:db8:ffff::1/64"]}}
+    ]}}
+  ]},
+  "subscriber-management": {
+    "service-profiles": {"service-profile": [{"config": {"name": "basic", "acct-interim-interval": 60, "stats-interval": 10}}]},
+    "ipv4-pools": {"ipv4-pool": [
+      {"config": {"name": "homes", "prefix": "10.1.1.0/24", "range-start": "10.1.1.10", "range-end": "10.1.1.99", "dns-server": ["9.9.9.9"]}},
+      {"config": {"name": "radius-pool", "prefix": "10.1.2.0/24", "range-start": "10.1.2.10", "range-end": "10.1.2.99", "dns-server": ["9.9.9.9"]}}
+    ]},
+    "aaa": {
+      "radius": {"server-groups": {"server-group": [
+        {"config": {"name": "g1", "nas-identifier": "osvbng-lab"},
+         "servers": {"server": [
+           {"config": {"address": "172.31.100.20", "secret-key": "testing123", "source-address": "172.31.100.10", "timeout": 1, "retransmit-attempts": 2}}
+         ]}}
+      ]}},
+      "policies": {"policy": [
+        {"config": {"name": "radius", "authentication-provider": "RADIUS", "username-format": "$remote-id$"},
+         "radius": {"config": {"authentication-group": "g1", "accounting-group": "g1", "password": "secret"}}},
+        {"config": {"name": "radius-nopass", "authentication-provider": "RADIUS", "username-format": "$remote-id$"},
+         "radius": {"config": {"authentication-group": "g1"}}}
+      ]}
+    },
+    "subscriber-profiles": {"subscriber-profile": [
+      {"config": {"name": "homes", "aaa-policy": "radius", "service-profile": "basic", "ipv4-pool": ["homes"]}},
+      {"config": {"name": "nopass", "aaa-policy": "radius-nopass", "service-profile": "basic", "ipv4-pool": ["homes"]}}
+    ]},
+    "ipoe": {"profiles": {"profile": [
+      {"config": {"name": "dhcp-std", "mode": "SERVER"},
+       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 300}},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 300, "valid-lifetime": 600, "ra-interval": 10, "dns-server": ["2001:db8::1"]}}}
+    ]}}
+  },
+  "access": {
+    "circuits": {"circuit": [
+      {"config": {"id": "ac-1", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "homes", "ipoe-profile": "dhcp-std"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 100, "tpid": "DOT1Q"}}, {"config": {"position": 2, "vid": 7}}]}}},
+      {"config": {"id": "ac-2", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "nopass", "ipoe-profile": "dhcp-std"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 100, "tpid": "DOT1Q"}}, {"config": {"position": 2, "vid": 8}}]}}}
+    ]},
+    "resilience-groups": {"resilience-group": [
+      {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1", "10.1.2.1"], "gateway-ipv6-address": ["2001:db8:1::1"], "active-member": "up-lab-1"},
+       "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}]}}
+    ]}
+  }
+}

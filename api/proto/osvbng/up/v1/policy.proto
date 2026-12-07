@@ -1,0 +1,119 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0. Named policy entities referenced from ServiceBundle. Definitions
+// are deliberately v0-thin; they firm up with the QoS and ACL designs.
+// QosPolicy and QosRule left at contract v0.7 (ADR 0060 point 8): a
+// policer's rates are per session, so the policer rides the
+// ServiceBundle inline (session.proto Policer) and no entity names one.
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+// SchedulerProfile is the shape of a subscriber's downstream scheduler
+// (contract v0.8, ADR 0060 points 4 and 8; context/design/qos.md,
+// "Scheduling"): the per-UP entity the config reconciler projects from
+// qos/scheduler-profiles, named by the profile's name. The rate is per
+// session and rides the ServiceBundle (session.proto
+// DownstreamScheduler) beside the id. The classes are rfc4594's
+// service classes (section 2.3, Figure 3) in four strict-priority
+// queues: voice (EF, CS5), video (AF4x, CS4, AF3x, CS3), best effort
+// (DF, CS6, CS2, AF2x, AF1x and every codepoint the RFC does not name)
+// and bulk (CS1). The queues run CoDel (rfc8289) at the target and
+// interval below. Units are OpenConfig's and the RFC's, no dataplane
+// word: a non-VPP UP implements the shape with whatever queues it has.
+message SchedulerProfile {
+  string id = 1;
+  // 2 to 4 were name, tin_mode and buffer_limit, draft fields nothing
+  // set, deleted with the profile's real shape (ADR 0060 point 8).
+  reserved 2, 3, 4;
+  reserved "name", "tin_mode", "buffer_limit";
+  enum ClassMode {
+    CLASS_MODE_UNSPECIFIED = 0;
+    // One queue for every codepoint.
+    CLASS_MODE_BEST_EFFORT = 1;
+    // Voice (with the video classes folded in), best effort, bulk.
+    CLASS_MODE_DIFFSERV3 = 2;
+    // Voice, video, best effort, bulk.
+    CLASS_MODE_DIFFSERV4 = 3;
+  }
+  ClassMode class_mode = 5;
+  // The token bucket's depth: what one visit of the UP's dequeue may
+  // release after a gap. At or above the port MTU (the verifier).
+  uint32 burst_bytes = 6;
+  // The L2 bytes one class may hold; a packet past it is dropped and
+  // counted as overflow. At or above the port MTU.
+  uint32 queue_limit_bytes = 7;
+  // Overhead compensation: bytes added to (negative: removed from) the
+  // L2 frame length the shaper is charged with, -64 to 256.
+  sint32 overhead_bytes = 8;
+  // The least length charged per packet, 0 for none, at most 256.
+  uint32 mpu_bytes = 9;
+  // Charge in whole 48 byte ATM cells of 53 bytes each.
+  bool atm = 10;
+  // rfc8289 TARGET and INTERVAL in microseconds (its 4.2 and 4.3: 5000
+  // and 100000 for the Internet); the target below the interval.
+  uint32 codel_target_us = 11;
+  uint32 codel_interval_us = 12;
+}
+
+// PortScheduler is a logical port's tree (contract v0.9, ADR 0060 points
+// 5 and 8; context/design/qos.md, "The port tree"; TR-101 5.2 R-196 to
+// R-203): the per-UP entity the config reconciler projects from the
+// port's qos container, named by the port's role name (rule 5). The
+// port's shaper is the root, each S-VLAN group a weighted child with
+// its own shaper, and every shaped session on the port is attached by
+// the UP from its circuit's outer tag, so no session carries the tree.
+// Units are the tree's (bits per second, bytes) and 802.1Q numbers; a
+// non-VPP UP builds the tree with whatever it has.
+message PortScheduler {
+  string id = 1;
+  // The root shaper and its token bucket depth.
+  uint64 rate_bps = 2;
+  uint32 burst_bytes = 3;
+  repeated SvlanGroup groups = 4;
+}
+
+// SvlanGroup is one S-VID group of a port tree (TR-101 R-200).
+message SvlanGroup {
+  string name = 1;
+  // The outer tags of the circuits under the group; no tag in two
+  // groups of one port.
+  repeated VlanRange svids = 2;
+  // The group's shaper, at or below the port's; 0 is a group with no
+  // shaper of its own, bounded by the port alone, and then burst_bytes
+  // is 0 too.
+  uint64 rate_bps = 3;
+  uint32 burst_bytes = 4;
+  // The share of the port against the sibling groups when the port is
+  // the constraint: a ratio, above zero.
+  uint32 weight = 5;
+}
+
+// VlanRange is an inclusive range of 802.1Q ids; low == high is one.
+message VlanRange {
+  uint32 low = 1;
+  uint32 high = 2;
+}
+
+message Acl {
+  string id = 1;
+  string name = 2;
+  repeated AclRule rules = 3;
+}
+
+message AclRule {
+  bool permit = 1;
+  bool ipv6 = 2;
+  string src_prefix = 3;
+  string dst_prefix = 4;
+  uint32 proto = 5;
+  uint32 src_port_lo = 6;
+  uint32 src_port_hi = 7;
+  uint32 dst_port_lo = 8;
+  uint32 dst_port_hi = 9;
+}

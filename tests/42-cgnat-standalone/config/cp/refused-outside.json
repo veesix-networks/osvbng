@@ -1,0 +1,15 @@
+{
+  "nat": {
+    "static-mappings": {
+      "static-mapping": [
+        {
+          "config": {
+            "network-instance": "inside",
+            "inside-address": "10.9.9.9",
+            "pool": "cgn-sa"
+          }
+        }
+      ]
+    }
+  }
+}

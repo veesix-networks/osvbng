@@ -1,0 +1,229 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+*** Comments ***
+One box without Kubernetes (ADR 0088 point 4, ADR 0086, issue #607):
+the CP, Redis and one UP brought up by deploy/box's compose file as an
+operator runs it, on the mlx5 host's ConnectX-5 (context design/
+test-hosts.md), run by hw.yml on the hw-mlx5 runner. Nothing of the
+product is a containerlab node here: the topology beside this file is
+what stands around the box: bngblaster and a core router.
+
+The UP is on the host's network namespace with the five capabilities
+of the compose file and no privilege. Its access0 is the card's port 0
+(0000:01:00.0) through DPDK's mlx5_pci, named in the box's settings by
+its PCI address with no device plugin, the device left on mlx5_core;
+port 1, the far end of the trunk, is a port of the access bridge
+beside bngblaster. Its core0 is af_packet over a veth whose other end
+is the core router's, reached by the box's static default routes, with
+bngblaster's network side behind it. The buffers are on the host's 2 MiB
+hugepages and VPP's threads are on the CPUs the settings name.
+
+The order is the operator's (deploy/box/README.md): the CP and Redis
+first, the configuration committed, then the UP, which launches VPP
+with the workers the configuration holds. One IPoE subscriber on a
+single tag and one PPPoE subscriber on a QinQ circuit, both dual
+stack, come online through the port with every flow verified, and
+each container is then restarted by itself: the CP with the dataplane
+forwarding throughout, and the UP, whose VPP dies with it and whose
+sessions the CP gives it again inside a CPE's echo tolerance
+(bngblaster gives a PPP session up after 3 unanswered echoes 10 s
+apart).
+
+Not proven here: a port on vfio-pci under compose (the X520 host), and
+a second box (the pair's CP failover is vbng #591).
+
+*** Settings ***
+Library             OperatingSystem
+Library             String
+Library             Process
+Library             Collections
+Resource            ../common.robot
+Resource            ../osvbng.robot
+Resource            ../bngblaster.robot
+Resource            ../gnmi.robot
+Resource            ../hw.robot
+
+Suite Setup         Deploy Box
+Suite Teardown      Destroy Box
+
+*** Variables ***
+${lab-name}         osvbng-box-compose
+${lab-file}         ${CURDIR}/49-box-compose.clab.yml
+${box}              ${CURDIR}/../../deploy/box
+${compose}          docker compose --env-file ${CURDIR}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml
+# The compose project's containers.
+${cp}               osvbng-cp-1
+${up}               osvbng-up-1
+${redis}            osvbng-redis-1
+${subscribers}      clab-${lab-name}-subscribers
+${bridge}           osvbng-acc-box
+${hw}               ${CURDIR}/../lib/hw-mlx5.sh
+${logical-up}       up-box-1
+${port-pci}         0000:01:00.0
+# box.env's OSVBNG_CPUS, 4-6: the main thread's, then the two workers'.
+@{cpus}             4    5    6
+# The compose file's capabilities and their bits in CapEff: NET_ADMIN
+# 12, NET_RAW 13, IPC_LOCK 14, SYS_ADMIN 21, SYS_NICE 23.
+@{capability-bits}  12    13    14    21    23
+# Paired with config/subscribers/config.json: one IPoE (session 1) and
+# one PPPoE (session 2), six flows each.
+${sessions}         2
+${flows}            6
+
+*** Test Cases ***
+The CP And Redis Come Up From The Compose File
+    Compose Should Succeed    up -d cp redis
+    Wait For Log Line    ${cp}    "msg":"gnmi serving"    30s
+
+Configuration Commits Over gNMI Before The UP Exists
+    [Documentation]    The operator's order: the UP's launch settings
+    ...    (two workers, and the packet buffers their receive rings on
+    ...    an mlx5 port need, MLX-15) are in the running configuration
+    ...    before its first VPP starts, so no dataplane restart is owed.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json
+
+The UP Comes Up And Attaches To Its Dataplane
+    Compose Should Succeed    up -d up
+    Wait For UP Attached    ${up}    90s
+
+The UP Is On The Host's Network With The Compose File's Capabilities And No Privilege
+    ${mode} =    Host Should Succeed    docker inspect -f "{{.HostConfig.NetworkMode}} {{.HostConfig.Privileged}}" ${up}
+    Should Be Equal    ${mode}    host false
+    ${eff} =    Docker Exec Should Succeed    ${up}    awk "/^CapEff:/ {print \\$2}" /proc/1/status
+    ${held} =    Evaluate    int($eff.strip(), 16)
+    FOR    ${bit}    IN    @{capability-bits}
+        Should Be True    ${held} >> ${bit} & 1    capability bit ${bit} is not held: ${eff}
+    END
+    # CAP_SYS_MODULE 16, CAP_SYS_RAWIO 17, CAP_SYS_BOOT 22: what a
+    # privileged container holds and this one does not.
+    FOR    ${bit}    IN    16    17    22
+        Should Be True    not (${held} >> ${bit} & 1)    capability bit ${bit} is held: ${eff}
+    END
+
+VPP Takes The Port By Its PCI Address Without A Bind Pass, Named By Role
+    [Documentation]    ADR 0088 point 4 with ADR 0052 points 2 and 7:
+    ...    the settings name the device, no PCIDEVICE_ variable exists,
+    ...    the render names the port by its role, and the device is
+    ...    still on mlx5_core.
+    ${rc}    ${env} =    Docker Exec    ${up}    sh -c "env | grep -c ^PCIDEVICE_"
+    Should Be Equal As Strings    ${env.strip()}    0
+    ${conf} =    Docker Exec Should Succeed    ${up}    cat /run/vpp/startup.conf
+    Should Contain    ${conf}    dev ${port-pci} { name access0
+    Log Line Present    ${up}    "msg":"dpdk port","port":"access0","pci":"${port-pci}"
+    ${driver} =    Host Should Succeed    basename $(readlink /sys/bus/pci/devices/${port-pci}/driver)
+    Should Be Equal    ${driver}    mlx5_core
+
+The Buffer Pool Is On The Host's Hugepages
+    ${physmem} =    Execute VPP Command    ${up}    show physmem
+    Should Match Regexp    ${physmem}    arena 'buffers-numa-0' pages \\d+ subpage-size 2M
+    ${fallbacks} =    Count Log Lines    ${up}    falling back to non-hugepage
+    Should Be Equal As Integers    ${fallbacks}    0
+
+VPP's Threads Are On The CPUs The Settings Name
+    [Documentation]    The compose file's cpuset is the container's, the
+    ...    main thread takes its first CPU and the configuration's two
+    ...    workers the rest.
+    ${main} =    VPP Thread CPU    ${up}    vpp_main
+    Should Be Equal As Strings    ${main}    ${cpus}[0]
+    ${wk0} =    VPP Thread CPU    ${up}    vpp_wk_0
+    ${wk1} =    VPP Thread CPU    ${up}    vpp_wk_1
+    ${workers} =    Create List    ${wk0}    ${wk1}
+    Sort List    ${workers}
+    Should Be Equal    ${workers}    ${cpus}[1:]
+
+The UP Converges And The CLI Shows It
+    [Documentation]    The operator's read: `docker compose exec cp osvbng
+    ...    show user-planes` on the CP's loopback listener.
+    Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
+    Wait For State Leaf    ${cp}    /user-planes/user-plane[name=${logical-up}]/state/associated    True
+    State Leaf Should Be    ${cp}    /user-planes/user-plane[name=${logical-up}]/state/pending-dataplane-restart    False
+    # An entity that arrives while VPP is still launching is refused
+    # once and retried; the launch settings are refused for good.
+    ${refused} =    Count Log Lines    ${cp}    launch settings refused
+    Should Be Equal As Integers    ${refused}    0    the UP refused its launch settings
+    ${access} =    VPP Interface    ${up}    access0
+    Should Be Equal    ${access}[state]    up
+    # An af_packet port keeps VPP's name for its kernel interface.
+    ${core} =    VPP Interface    ${up}    host-box-core0
+    Should Be Equal    ${core}[state]    up
+    ${out} =    Compose Should Succeed    exec -T cp osvbng show user-planes
+    Should Match Regexp    ${out}    (?m)^${logical-up}\\s+true
+
+An IPoE And A PPPoE Subscriber Come Online Through The Port With Every Flow Verified
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    ${sessions}
+    Wait For Traffic Flowing    ${subscribers}    ${sessions}    flows=${flows}
+    Wait For Sessions In VPP    ${up}    1
+    Wait For PPPoE Sessions In VPP    ${up}    1
+    ${table} =    Session Table    ${cp}
+    Length Should Be    ${table}    2
+
+A Restart Of The CP Container Leaves The Dataplane Forwarding
+    [Documentation]    The two programs are separate containers (ADR
+    ...    0088 point 4): the CP replays its journal from its volume,
+    ...    the UP re-associates over the host's loopback and VPP keeps
+    ...    its PID.
+    ${pid} =    VPP PID    ${up}
+    ${restores} =    Count Log Lines    ${cp}    "msg":"sessions restored"
+    Compose Should Succeed    restart cp
+    Wait For New Log Line    ${cp}    "msg":"sessions restored"    ${restores}    60s
+    Wait For State Leaf    ${cp}    /user-planes/user-plane[name=${logical-up}]/state/associated    True
+    ${new} =    VPP PID    ${up}
+    Should Be Equal    ${new}    ${pid}    VPP restarted across the CP restart
+    The Sessions Held
+
+A Restart Of The UP Container Brings The Sessions Back Without A Flap
+    [Documentation]    VPP dies with its container; the next one
+    ...    launches it again from the settings, reprograms it from the
+    ...    mirror on the UP's volume and takes the port again.
+    ${epochs} =    Count Log Lines    ${up}    dataplane epoch started
+    Compose Should Succeed    restart up
+    Wait For New Dataplane Epoch    ${up}    ${epochs}    90s
+    Wait For Sessions In VPP    ${up}    1
+    Wait For PPPoE Sessions In VPP    ${up}    1
+    The Sessions Held
+
+*** Keywords ***
+Compose Should Succeed
+    [Documentation]    One docker compose command on the box's files
+    ...    with the suite's settings; its output.
+    [Arguments]    ${command}
+    ${rc}    ${out} =    Run And Return Rc And Output    ${compose} ${command} 2>&1
+    Should Be Equal As Integers    ${rc}    0    docker compose ${command}: ${out}
+    RETURN    ${out}
+
+The Sessions Held
+    Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
+    Wait Until Keyword Succeeds    60s    2s
+    ...    Every Session Flow Moves    ${subscribers}    ${sessions}
+    Verify No Session Flaps    ${subscribers}
+    Sessions Established Should Be    ${subscribers}    ${sessions}
+    ${table} =    Session Table    ${cp}
+    Length Should Be    ${table}    2
+
+Deploy Box
+    ${standing} =    Lab Is Standing    ${lab-file}
+    IF    ${standing}    RETURN
+    # The card as host-setup.sh leaves it and no box from an earlier
+    # run, whatever a cancelled run left behind, then the access
+    # segment and the oracle. The box itself is brought up by the
+    # first cases.
+    Run And Return Rc And Output    ${compose} down -v
+    Host Should Succeed    ${hw} reset
+    Create Host Bridge    ${bridge}
+    Host Should Succeed    ${hw} segment ${bridge}
+    Deploy Topology    ${lab-file}
+
+Destroy Box
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    ${keep} =    Lab Is Kept
+    Create Directory    ${TEST_LOG_DIR}
+    FOR    ${container}    IN    ${cp}    ${up}    ${redis}
+        Run And Return Rc And Output    docker logs ${container} > ${TEST_LOG_DIR}/${lab-name}-${container}.log 2>&1
+    END
+    IF    not ${keep}    Run And Return Rc And Output    ${compose} down -v
+    Destroy Topology    ${lab-file}
+    Delete Host Bridge    ${bridge}
+    IF    not ${keep}    Run Keyword And Ignore Error    Host Should Succeed    ${hw} reset

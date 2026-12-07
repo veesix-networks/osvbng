@@ -1,0 +1,5 @@
+{"user-planes": {"user-plane": [
+  {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0"}, "qos": {"config": {"rate": 10000000, "burst": 16000}, "svlan-groups": {"svlan-group": [
+    {"config": {"name": "olt-100", "svids": ["100"], "rate": 3000000, "burst": 16000}}]}}}]}},
+  {"config": {"name": "up-lab-2"}, "ports": {"port": [{"config": {"name": "access0"}, "qos": {"config": {"rate": 10000000, "burst": 16000}, "svlan-groups": {"svlan-group": [
+    {"config": {"name": "olt-100", "svids": ["100"], "rate": 3000000, "burst": 16000}}]}}}]}}]}}

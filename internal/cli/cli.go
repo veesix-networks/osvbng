@@ -1,0 +1,222 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package cli is the osvbng command: a gNMI and mi client of the CP that
+// renders what the CP answers and computes nothing (ADR 0044 point 10,
+// OS-37; context/design/operational-state.md "The CLI"). show reads
+// with a Get and lays the answer out against the schema built into the
+// binary, a table for a list and a tree for anything else, so a new
+// module's lists render with no code here; the views and the verbs are
+// data. The configuration verbs (configure.go) are the mi service's
+// transaction RPCs one to one (ADR 0019), the candidate held in the CP
+// under the connection's principal.
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	gpb "github.com/openconfig/gnmi/proto/gnmi"
+
+	miv1 "github.com/veesix-networks/osvbng/gen/mi/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/config"
+)
+
+// callTimeout bounds a show or an action; a Get of the whole
+// subscribers list at 50k sessions answers in about a second
+// (BenchmarkSubscribersProvider), an action in milliseconds.
+const callTimeout = 60 * time.Second
+
+const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-token-file file | -user name] [-cert file -key file] <command>
+
+  show <path>                       the state at the path: a table for a list, else a tree
+  show <view>                       a view: %s
+  show osvbng-show:/<show>[user-plane=<name>]
+                                    a user plane's show, as its driver answers
+  watch <path>                      stream the changes under the path
+  clear subscriber <id> [-m text]   end the session (Admin Reset)
+  clear circuit <id> [-m text]      end every session on the circuit and release its bindings
+  announce <group> [-m text]        re-announce the group's gateways from its active members
+  nat reverse <address> <port>      the subscriber behind an outside address and port (rfc7422)
+  configure                         open a candidate configuration (a copy of running)
+  set <path> <value>                set a leaf to the value, or a node to a JSON document, in the candidate
+  delete <path>                     remove the node from the candidate
+  diff                              the candidate's changes against running, with their impact
+  commit [-m text] [-acknowledge class]...
+                                    make the candidate running; a disruptive class must be acknowledged
+  discard                           drop the candidate
+  help                              this text
+
+With no -ca, an address on loopback is the CP's plaintext dev listener,
+no credentials; anything else is TLS. -token-file sends a bearer token;
+-user sends the username alone, which the CP accepts only behind a
+client certificate (-cert and -key) it verified.
+`
+
+// Run is the command: flags, then the verb and its arguments. The exit
+// code is 0, 1 for a refusal or an error, 2 for a usage error.
+func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("osvbng", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var c Conn
+	fs.StringVar(&c.Addr, "addr", "127.0.0.1:9339", "the CP's gNMI listener")
+	fs.StringVar(&c.CA, "ca", "", "PEM file to verify the CP's certificate against (TLS)")
+	fs.StringVar(&c.ServerName, "server-name", "", "the name the CP's certificate is checked for")
+	fs.StringVar(&c.TokenFile, "token-file", "", "file holding the bearer token")
+	fs.StringVar(&c.User, "user", "", "the username, sent alone (needs a client certificate)")
+	fs.StringVar(&c.Cert, "cert", "", "PEM file holding the client certificate")
+	fs.StringVar(&c.Key, "key", "", "PEM file holding the client certificate's key")
+	fs.Usage = func() { fmt.Fprintf(stderr, usage, usageViews()) }
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cmd, err := parse(fs.Args())
+	if err != nil {
+		fmt.Fprintln(stderr, "osvbng:", err)
+		fs.Usage()
+		return 2
+	}
+	switch {
+	case cmd.listViews:
+		fmt.Fprintln(stdout, usageViews())
+		return 0
+	case cmd.name == "help":
+		fmt.Fprintf(stdout, usage, usageViews())
+		return 0
+	}
+	conn, err := c.Dial()
+	if err != nil {
+		fmt.Fprintln(stderr, "osvbng:", err)
+		return 1
+	}
+	defer conn.Close()
+	if cmd.name != "watch" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+	}
+	mi := miv1.NewManagementServiceClient(conn)
+	switch cmd.name {
+	case "show":
+		err = show(ctx, gpb.NewGNMIClient(conn), s, cmd.arg, stdout)
+	case "watch":
+		err = watch(ctx, gpb.NewGNMIClient(conn), s, cmd.arg, stdout)
+	case "configure":
+		err = configure(ctx, mi, stdout)
+	case "set":
+		err = set(ctx, mi, s, cmd.arg, cmd.value, stdout)
+	case "delete":
+		err = del(ctx, mi, s, cmd.arg, stdout)
+	case "diff":
+		err = diff(ctx, mi, stdout)
+	case "commit":
+		err = commit(ctx, mi, cmd.message, cmd.acknowledge, stdout)
+	case "discard":
+		err = discard(ctx, mi, stdout)
+	default:
+		err = invoke(ctx, mi, s, cmd.verb, cmd.args, cmd.message, stdout)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "osvbng:", errorText(err))
+		return 1
+	}
+	return 0
+}
+
+type command struct {
+	name        string // show, watch, help, a configuration verb, or action
+	arg         string
+	value       string
+	args        []string // an action's arguments: the entry's key or the input leaves
+	verb        verb
+	message     string
+	acknowledge []string
+	listViews   bool
+}
+
+// repeatable collects a flag given more than once.
+type repeatable []string
+
+func (r *repeatable) String() string     { return strings.Join(*r, ",") }
+func (r *repeatable) Set(v string) error { *r = append(*r, v); return nil }
+
+// parse reads the verb and its arguments; an action's -m follows its
+// argument, commit's flags follow the verb.
+func parse(args []string) (command, error) {
+	if len(args) == 0 {
+		return command{}, fmt.Errorf("no command")
+	}
+	switch args[0] {
+	case "show", "watch":
+		if len(args) == 1 && args[0] == "show" {
+			return command{listViews: true}, nil
+		}
+		if len(args) != 2 {
+			return command{}, fmt.Errorf("%s takes one path", args[0])
+		}
+		return command{name: args[0], arg: args[1]}, nil
+	case "help", "configure", "diff", "discard":
+		if len(args) != 1 {
+			return command{}, fmt.Errorf("%s takes no argument", args[0])
+		}
+		return command{name: args[0]}, nil
+	case "set":
+		if len(args) != 3 {
+			return command{}, fmt.Errorf("set takes a path and a value")
+		}
+		return command{name: "set", arg: args[1], value: args[2]}, nil
+	case "delete":
+		if len(args) != 2 {
+			return command{}, fmt.Errorf("delete takes one path")
+		}
+		return command{name: "delete", arg: args[1]}, nil
+	case "commit":
+		fs := flag.NewFlagSet("commit", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		msg := fs.String("m", "", "")
+		var ack repeatable
+		fs.Var(&ack, "acknowledge", "")
+		if err := fs.Parse(args[1:]); err != nil {
+			return command{}, err
+		}
+		if fs.NArg() > 0 {
+			return command{}, fmt.Errorf("unexpected %q", fs.Arg(0))
+		}
+		return command{name: "commit", message: *msg, acknowledge: ack}, nil
+	}
+	for _, v := range verbs {
+		n := 1
+		if v.words[1] != "" {
+			if len(args) < 2 || args[1] != v.words[1] {
+				continue
+			}
+			n = 2
+		}
+		if args[0] != v.words[0] {
+			continue
+		}
+		want := v.nargs()
+		if len(args) < n+want {
+			if v.key != "" {
+				return command{}, fmt.Errorf("%s needs its %s", args[0], v.key)
+			}
+			return command{}, fmt.Errorf("%s %s needs %s", v.words[0], v.words[1], strings.Join(v.inputs, " and "))
+		}
+		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		msg := fs.String("m", "", "")
+		if err := fs.Parse(args[n+want:]); err != nil {
+			return command{}, err
+		}
+		if fs.NArg() > 0 {
+			return command{}, fmt.Errorf("unexpected %q", fs.Arg(0))
+		}
+		return command{name: "action", args: args[n : n+want], verb: v, message: *msg}, nil
+	}
+	return command{}, fmt.Errorf("unknown command %q", args[0])
+}

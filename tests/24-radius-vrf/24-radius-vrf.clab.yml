@@ -1,0 +1,80 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# v0 suite 29 on the CUPS pair (research/radius-vrf.md Exit): the 11
+# topology with FreeRADIUS moved off the management network onto a
+# dedicated link to the CP. The suite's setup makes the VRF device
+# `mgmt` in the CP container's namespace and enslaves that link to it,
+# the lab's stand-in for the vrf CNI plugin of a Multus attachment
+# (RVRF-7), so the server is reachable through the VRF's table only;
+# the server accepts the VRF's address as its one client.
+
+name: osvbng-radius-vrf
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    freeradius:
+      kind: linux
+      image: freeradius/freeradius-server:3.2.7
+      mgmt-ipv4: 172.31.100.20
+      cmd: -X
+      binds:
+        - config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
+        - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
+        - config/freeradius/dictionary:/etc/freeradius/dictionary:ro
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config-ipoe.json:/config/config.json:ro
+
+  links:
+    - endpoints: [up1:eth1, subscribers:eth1]
+      mtu: 1500
+    - endpoints: [up1:eth2, subscribers:eth2]
+      mtu: 1500
+    # The management VRF's link: the server is reachable through it
+    # alone, never through the clab management network.
+    - endpoints: [cp:eth1, freeradius:eth1]
+      mtu: 1500

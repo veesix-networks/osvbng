@@ -1,0 +1,378 @@
+module osvbng-user-planes {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:user-planes";
+  prefix osvbng-up;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The user-planes root (ADR 0030): the logical UPs of this CP and
+     the logical ports each one holds under its operator role name,
+     the identity every circuit, interface and resilience group refers
+     to (rule 5, TR-459 2.3). OpenConfig models one device and has no
+     word for this; placement (ADR 0029) is expressed against these
+     names. The same role name on two UPs is what lets a group span
+     them.";
+  osvbng:version "0.8.0";
+  revision 2026-12-07 {
+    description "vbng #633: the vxlan-evpn capability.";
+    reference "ADR 0091 points 3 and 4 and its amendment of 2026-12-07";
+  }
+  revision 2026-11-24 {
+    description "vbng #458: the dataplane's profile leaf (BNG, CGNAT), the plugin set a user plane starts with.";
+    reference "ADR 0062 point 13";
+  }
+  revision 2026-11-06 {
+    description "vbng #341: the port's mtu, carried to its UP as a DataplanePort with the role name; a bound port forwards only once named.";
+    reference "ADR 0052 points 4 and 5";
+  }
+  revision 2026-11-03 {
+    description "vbng #324: the restart-dataplane action on a user-plane, the step that realizes a staged launch setting.";
+    reference "ADR 0049";
+  }
+  revision 2026-11-02 {
+    description "vbng #237: the dataplane container, the UP's launch settings, classified dataplane-restart.";
+    reference "ADR 0048";
+  }
+  revision 2026-10-26 {
+    description "Step 7, vbng #229: desired-generation, the shard's SCi generation every associated UP is driven towards.";
+    reference "ADR 0044 point 6, design/operational-state.md The user-plane state";
+  }
+  revision 2026-10-25 {
+    description "Step 7: the association, capability, drift, audit and pending-restart state of a UP, the link of its ports.";
+    reference "ADR 0044, ADR 0022";
+  }
+  revision 2026-10-17 {
+    description "Initial revision.";
+    reference "ADR 0030";
+  }
+
+  grouping user-plane-config {
+    description "One logical UP.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Logical UP name, the identity a UP associates under";
+      description "The logical UP name the agent presents in its Hello.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+  }
+
+  grouping dataplane-config {
+    description
+      "The UP's launch settings (ADR 0048): taken by its dataplane only
+       when it starts, so a change is accepted and staged, never
+       applied to a running dataplane (ADR 0022 point 3), and the UP
+       reports pending-dataplane-restart until a dataplane life
+       started with it runs. Core placement stays the node's. A UP
+       whose dataplane cannot be sized this way refuses the settings.";
+    leaf workers {
+      type uint16 { range "0..1024"; }
+      osvbng:help "Forwarding worker threads beside the main thread";
+      description
+        "Forwarding worker threads beside the main thread; 0 means the
+         main thread forwards. Unset is 0. Refused by a UP with fewer
+         CPUs than the workers and the main thread need.";
+    }
+    leaf packet-buffers {
+      type uint32 { range "1024..4194304"; }
+      osvbng:help "Packet buffers per NUMA node";
+      description "Packet buffers per NUMA node. Unset is 16384.";
+    }
+    leaf heap-size {
+      type uint32 { range "64..1048576"; }
+      units "megabytes";
+      osvbng:help "The dataplane's main memory in megabytes";
+      description "The dataplane's main memory. Unset is 512.";
+    }
+    leaf profile {
+      type enumeration {
+        enum BNG {
+          description "Every plugin: the session plugins (bng_ipoe, bng_pppoe), bng_punt, bng_srg, bng_qos and cgnat.";
+        }
+        enum CGNAT {
+          description "The standalone translator (ADR 0062 point 13): bng_punt, bng_srg, bng_qos and cgnat, no session plugin. Its mappings are nat/static-mappings; a circuit on it is refused at commit.";
+        }
+      }
+      default BNG;
+      osvbng:validate "dataplane-profile";
+      osvbng:help "Which plugins the dataplane loads: BNG (every plugin) or CGNAT (the standalone translator, no session plugin)";
+      description
+        "Which plugins the dataplane loads (ADR 0062 point 13;
+         design/cgnat.md, the fourth section): BNG is every plugin;
+         CGNAT is bng_punt, bng_srg, bng_qos and cgnat with neither
+         session plugin, the standalone CGNAT user plane whose
+         subscribers are nat/static-mappings. A startup setting like the
+         others: taken at the dataplane's next start, pending until then.
+         A CGNAT profile on a user plane holding a port an access circuit
+         rides is refused at commit, since the circuit could never come
+         up there.";
+    }
+  }
+
+  grouping port-config {
+    description "One logical port of a UP.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Port role name, for example access0";
+      description
+        "The operator role name of a dataplane port on this UP. The UP
+         maps it to its own handle and keeps the mapping private. Which
+         device carries the role is the node's binding (ADR 0052 point
+         1); a UP with no device bound to the role refuses the port, and
+         a bound port the CP does not name stays down.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf mtu {
+      type uint16 { range "68..9216"; }
+      osvbng:help "The port's L3 MTU; unset is 1500";
+      description
+        "The port's L3 MTU, taken by every interface riding the port
+         that sets none of its own. Unset is 1500. A change applies
+         live. The members of a resilience group carry the same MTU on
+         each of the group's logical ports. A UP whose port cannot carry
+         it refuses the port; an af_packet port's kernel interface is
+         sized to it, and refused when the kernel refuses.";
+      reference "ADR 0052 point 4";
+    }
+  }
+
+  grouping user-plane-state {
+    description
+      "What the CP knows of an associated UP (ADR 0044 point 6, ADR 0022
+       point 4). A UP that is not associated has no state container at
+       all (rfc8342 5.3.2: configuration for a missing resource does not
+       appear in operational), so associated reads true whenever it is
+       present; the report leaves are absent until the UP's first
+       StatusReport and the audit leaves until its first audit.";
+    leaf associated {
+      type boolean;
+      description "True while the UP holds a live SCi association.";
+    }
+    leaf association-epoch {
+      type uint64;
+      description "The CP's epoch of this association (ADR 0010).";
+    }
+    leaf dataplane {
+      type string;
+      description "The dataplane the UP's Hello named (vpp, mock).";
+    }
+    container capabilities {
+      description
+        "The Hello's capabilities the CP's gates read (TR-459 R-29).
+         What no CP decision reads (plugin versions, hardware, NAT
+         modes) stays on the wire.";
+      leaf contract-version {
+        type string;
+        description "The SCi contract version the agent speaks.";
+      }
+      leaf agent-version {
+        type string;
+        description "The agent's build version.";
+      }
+      leaf-list access-technology {
+        type string;
+        description "The access technologies the UP can terminate, by the contract's names (IPOE, PPPOE).";
+      }
+      leaf-list transport {
+        type string;
+        description "The handover transports the UP accepts, by the contract's names.";
+      }
+      leaf-list routing-protocol {
+        type string;
+        description "The routing protocols the UP's stack advertises, by the contract's names.";
+      }
+      leaf ipv6 {
+        type boolean;
+        description "IPv6 sessions (contract v0.5).";
+      }
+      leaf nd-offload {
+        type boolean;
+        description "Router Advertisements and Neighbor Advertisements answered on the UP (ADR 0041).";
+      }
+      leaf lcp-echo-offload {
+        type boolean;
+        description "LCP echo answered on the UP (ADR 0032 point 5).";
+      }
+      leaf mpls {
+        type boolean;
+        description "MPLS on a core interface and LDP: the UP can size the label table of its dataplane namespace (ADR 0057 point 7).";
+      }
+      leaf server-cpri {
+        type boolean;
+        description "A CPRi toward servers for the relay (ADR 0039).";
+      }
+      leaf srg-virtual-mac {
+        type boolean;
+        description "A virtual MAC per resilience group (TR-459 4.4).";
+      }
+      leaf max-sessions {
+        type uint64;
+        description "The sessions the UP says it can hold; 0 when it does not say.";
+      }
+      leaf dataplane-restart {
+        type boolean;
+        description "The agent can restart the UP's dataplane: restart-dataplane is served (ADR 0049).";
+      }
+      leaf vxlan-evpn {
+        type boolean;
+        description "A VXLAN terminator's remote may be learned by EVPN on the UP: its routing stack announces the VNI and learns the remote, and its dataplane holds a tunnel with no remote (contract v0.17, ADR 0091 points 3 and 4).";
+      }
+    }
+    leaf applied-generation {
+      type vt:generation;
+      description
+        "The SCi generation the UP reports fully applied; read against
+         system/components for drift (ADR 0022 point 4).";
+    }
+    leaf dataplane-epoch {
+      type uint64;
+      description
+        "The UP's count of dataplane lives; it advances when its
+         dataplane is new and the mirror is reprogrammed into it.";
+    }
+    leaf mirror-generation {
+      type vt:generation;
+      description "The highest generation the UP's desired-state mirror holds.";
+    }
+    leaf desired-generation {
+      type vt:generation;
+      description
+        "The shard's SCi generation: the newest Apply the CP journaled
+         for any UP of the shard, what every associated UP is driven
+         towards. The same number on every UP of the shard; read beside
+         applied-generation and mirror-generation for how far behind
+         this UP is.";
+    }
+    leaf last-audit-clean {
+      type boolean;
+      description "Whether the last digest audit of this association agreed (ADR 0010).";
+    }
+    leaf last-audit-at {
+      type vt:timestamp;
+      description "When the last audit of this association ran.";
+    }
+    leaf pending-dataplane-restart {
+      type boolean;
+      description
+        "True while the launch settings the UP holds differ from those
+         its running dataplane started with, as the UP reports it: the
+         restart that realizes a staged change has not happened
+         (UPS-17, ADR 0048 point 7). Never true on a UP that refused
+         the settings.";
+    }
+  }
+
+  grouping port-state {
+    description "The link of a port as the UP last reported it (TR-459 R-35).";
+    leaf link-up {
+      type boolean;
+      description "The port's link.";
+    }
+    leaf speed-mbps {
+      type uint32;
+      description "The port's speed; 0 when the dataplane does not say.";
+    }
+  }
+
+  grouping user-planes-top {
+    description "The user-planes root.";
+    container user-planes {
+      description "The logical UPs of this CP.";
+      list user-plane {
+        key "name";
+        description "A logical UP and the ports it holds.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The UP's name.";
+        }
+        container config {
+          description "Configuration of the UP.";
+          uses user-plane-config;
+        }
+        container state {
+          config false;
+          description "The applied UP settings and what the CP knows of the UP.";
+          uses user-plane-config;
+          uses user-plane-state;
+        }
+        action restart-dataplane {
+          description
+            "Restarts the UP's dataplane so it starts with the launch
+             settings the UP holds (ADR 0049). Refused for a UP whose
+             dataplane the agent does not launch, and, without
+             acknowledge-disruption, for a UP that forwards: a
+             resilience group it reports active or a circuit outside
+             every group placed on it. Switch the groups to another
+             member first. Answers when the UP reports its new
+             dataplane life.";
+          input {
+            leaf message {
+              type string;
+              description "Why, for the audit line; never acted on.";
+            }
+            leaf acknowledge-disruption {
+              type boolean;
+              default "false";
+              description
+                "Restart even though the UP forwards: what it carries
+                 stops forwarding until the new dataplane is
+                 programmed.";
+            }
+          }
+          output {
+            leaf dataplane-epoch {
+              type uint64;
+              description "The dataplane life the UP reported after the restart.";
+            }
+            leaf pending-dataplane-restart {
+              type boolean;
+              description "That report's pending bit: false when the held settings took.";
+            }
+          }
+        }
+        container dataplane {
+          description "The UP's launch settings (ADR 0048).";
+          container config {
+            description "The launch settings; a change is dataplane-restart.";
+            uses dataplane-config;
+          }
+          container state {
+            config false;
+            description "The launch settings as committed; pending-dataplane-restart says whether the running dataplane started with them.";
+            uses dataplane-config;
+          }
+        }
+        container ports {
+          description "The UP's logical ports.";
+          list port {
+            key "name";
+            description "A logical port by role name.";
+            leaf name {
+              type leafref { path "../config/name"; }
+              description "The port's role name.";
+            }
+            container config {
+              description "Configuration of the port.";
+              uses port-config;
+            }
+            container state {
+              config false;
+              description "The applied port settings and the link the UP reports.";
+              uses port-config;
+              uses port-state;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  uses user-planes-top;
+}

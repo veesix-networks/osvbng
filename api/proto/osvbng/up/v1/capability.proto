@@ -1,0 +1,194 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0. Capability advertisement: sent by the UP at association, the CP
+// refuses or degrades config the UP cannot place (research note, "capability
+// advertisement"; PFCP UP Function Features is the precedent). Also doubles
+// as the enrollment hardware inventory (context/design/up-node-lifecycle.md).
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+import "osvbng/up/v1/routing.proto";
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+enum AccessTechnology {
+  ACCESS_TECHNOLOGY_UNSPECIFIED = 0;
+  ACCESS_TECHNOLOGY_IPOE = 1;
+  ACCESS_TECHNOLOGY_PPPOE = 2;
+  ACCESS_TECHNOLOGY_L2TP_LAC = 3;
+  ACCESS_TECHNOLOGY_L2TP_LNS = 4;
+  // Contract v0.18 (ADR 0091 point 5): the UP holds L2GW circuits and
+  // L2gwCircuit lines (bng_l2gw loaded); the CP places them only here.
+  ACCESS_TECHNOLOGY_L2GW = 5;
+}
+
+enum Transport {
+  TRANSPORT_UNSPECIFIED = 0;
+  TRANSPORT_UNTAGGED = 1;
+  TRANSPORT_DOT1Q = 2;
+  TRANSPORT_QINQ = 3;
+  TRANSPORT_VXLAN = 4;
+  TRANSPORT_PSEUDOWIRE = 5;
+  TRANSPORT_SR_MPLS = 6;
+  // Contract v0.15 (ADR 0073 points 4 and 8): circuits reached over
+  // L2TPv2 tunnels (AttachmentCircuit's l2tp transport), tunnels and
+  // their sessions held, and the control redirect per tunnel.
+  TRANSPORT_L2TP = 7;
+}
+
+// IpFamily is an IP version a capability is advertised per.
+enum IpFamily {
+  IP_FAMILY_UNSPECIFIED = 0;
+  IP_FAMILY_IPV4 = 1;
+  IP_FAMILY_IPV6 = 2;
+}
+
+enum NatMode {
+  NAT_MODE_UNSPECIFIED = 0;
+  // CP-centric per TR-459.2 section 3.3.1: the CP allocates blocks and
+  // programs explicit subscriber mappings (ADR 0062 point 1). Answered
+  // from the cgnat plugin's own capability query, which says so only
+  // with the owner rule (bng_qos) loaded; the CP refuses an admission
+  // under a profile that names a pool on a member without it.
+  NAT_MODE_CP_CENTRIC = 1;
+  // UP-centric per TR-459.2 section 3.3.2: the UP allocates dynamically
+  // within CP-provided pools. Unbuilt (ADR 0062 point 17): the enum
+  // keeps the value, no UP advertises it.
+  NAT_MODE_UP_CENTRIC = 2;
+}
+
+message NicInfo {
+  string pci_address = 1;
+  string driver = 2;
+  string mac_address = 3;
+  uint32 link_speed_mbps = 4;
+  bool link_up = 5;
+  // Kernel interface name while unbound. Management NICs are reported but
+  // never eligible for a dataplane role (up-node-lifecycle: NIC roles).
+  string kernel_name = 6;
+  bool management = 7;
+}
+
+message HardwareInventory {
+  repeated NicInfo nics = 1;
+  uint32 total_cores = 2;
+  repeated uint32 isolated_cores = 3;
+  uint64 hugepage_bytes_free = 4;
+}
+
+message Capabilities {
+  // Semantic version of the contract the UP agent implements.
+  string contract_version = 1;
+  string agent_version = 2;
+  // Dataplane identity, e.g. "vpp/26.06" plus the loaded plugin suite with
+  // versions (ADR 0005 names: bng_pppoe, bng_ipoe, bng_l2tp, bng_qos,
+  // bng_srg, bng_punt, bng_tunnel, cgnat, l2gw).
+  string dataplane = 3;
+  map<string, string> plugin_versions = 4;
+
+  repeated AccessTechnology access_technologies = 5;
+  repeated Transport transports = 6;
+  repeated NatMode nat_modes = 7;
+
+  // Contract v0.8 (ADR 0060 points 4 and 8): the UP shapes a session's
+  // downstream into a SchedulerProfile's class queues
+  // (ServiceBundle.downstream_scheduler), the config reconciler
+  // projects SchedulerProfile to it, and the CP refuses a shaped
+  // profile at admission on a group with a member that lacks it.
+  // Answered from bng_qos's own capability query and every loaded
+  // session plugin's bit, never unconditionally.
+  bool qos_scheduler = 8;
+  bool mpls = 9;
+  bool srg_virtual_mac = 10;
+  bool multicast = 11;
+
+  // Hard limits the CP must respect when placing load.
+  uint64 max_sessions = 12;
+  uint64 max_nat_mappings = 13;
+
+  HardwareInventory hardware = 14;
+
+  // PPP keepalive offload (TR-459 R-29 advertisement).
+  bool lcp_echo_offload = 15;
+  // UsageQuota enforcement with QUOTA_EXHAUSTED events (R-22/R-23).
+  bool usage_quota = 16;
+  // The routing protocols the UP's routing driver runs (ADR 0038
+  // point 3); the CP places no routing entity a UP did not advertise.
+  repeated RoutingProtocol routing_protocols = 17;
+  // Contract v0.4 (ADR 0039 points 2 and 3): the UP redirects
+  // server-originated control packets from its core interfaces to the
+  // CP (CoreInterface.punt_protocols, the core_interface arrival) and
+  // routes a CpFrame addressed to a network instance (TR-459 R-55,
+  // R-56). The CP refuses a relayed or proxied admission on a group
+  // with a member that lacks it.
+  bool server_cpri = 18;
+  // Contract v0.5 (ADR 0040 point 11). ipv6: the UP forwards, filters
+  // and counts IPv6 for the access technologies it advertises, the
+  // IA_NA address and the delegated prefix routed to the subscriber
+  // and admitted as its sources (ADR 0042). nd_offload: the UP sends
+  // the Router Advertisement per circuit from AttachmentCircuit.ipv6_ra,
+  // answers Router Solicitations, and answers Neighbor Solicitations
+  // for the group's gateway addresses from the virtual MAC on the
+  // active member (ADR 0041; an extension beyond TR-459's CP-generated
+  // RA). The CP refuses a DHCPv6 admission on a group with a member
+  // that lacks either.
+  bool ipv6 = 19;
+  bool nd_offload = 20;
+  // The agent can restart this UP's dataplane on a DataplaneRestart
+  // Action (ADR 0049 point 5): true only where the agent launches the
+  // dataplane process itself. The CP refuses the operator's restart
+  // for a UP that lacks it.
+  bool dataplane_restart = 21;
+  // Contract v0.7 (ADR 0060 point 8): the UP polices a session per
+  // direction on the ServiceBundle's Policer, every type and action
+  // the message carries. The CP refuses an admission under a service
+  // profile that names a policer on a group with a member that lacks
+  // it (ADR 0032 point 5's pattern); the agent sets it only from its
+  // dataplane's own answer (bng_qos's capability query on VPP).
+  bool qos_policer = 22;
+  // Contract v0.9 (ADR 0060 points 5 and 8): the UP builds a logical
+  // port's tree from a PortScheduler entity (the port's shaper, S-VLAN
+  // groups as weighted children) and attaches every shaped session on
+  // the port to it from the session's circuit. The CP refuses a shaped
+  // admission whose circuit's port carries a tree on a group with a
+  // member that lacks it, and places no tree on a UP without it; the
+  // agent sets it only from its dataplane's own answer (bng_qos's
+  // hierarchy and every loaded session plugin's bit).
+  bool qos_hierarchy = 23;
+  // Contract v0.15 (ADR 0073 point 8, ADR 0069 point 2): the UP owns
+  // a group's Srg.local_addresses in their instances and advertises
+  // them by the group's state. A group with a local address is
+  // refused by name on a member that lacks it.
+  bool srg_local_addresses = 24;
+  // Contract v0.15 (ADR 0073 point 8; design/l2tp.md "The contract").
+  // Beside TRANSPORT_L2TP and the two ACCESS_TECHNOLOGY_L2TP values,
+  // each of these is what an L2TP entity may ask of the UP, and an
+  // entity that asks for one the UP lacks is refused by name.
+  // l2tp_data_sequencing: the UP writes Ns on a session's data
+  // messages when asked (L2tpSession.send_sequence, a bridged session
+  // following its LNS; rfc2661 section 5.4, ADR 0069 point 6).
+  bool l2tp_data_sequencing = 25;
+  // The UP rate limits redirected control per tunnel and first SCCRQs
+  // per circuit (L2tpTunnel.control_rate, L2tpTransport.setup_rate;
+  // ADR 0080 point 8, TR-459 R-54).
+  bool l2tp_control_rate_limit = 26;
+  // The UP writes the DSCP of the outer header (L2tpTunnel
+  // .control_dscp and the two session_dscp fields; rfc3308, ADR 0078
+  // point 9).
+  bool l2tp_dscp_marking = 27;
+  // The IP versions a tunnel's endpoints may have on this UP; a
+  // tunnel whose local_ip and peer_ip are of a family not listed is
+  // refused by name.
+  repeated IpFamily l2tp_underlay_families = 28;
+  // Contract v0.17 (ADR 0091 points 3 and 4, its amendment of
+  // 2026-12-07 for vbng #633): beside TRANSPORT_VXLAN, the UP learns a
+  // VxlanTerminator's remote from EVPN type-3 routes (its routing stack
+  // advertises the VNI and reports the remote VTEPs) and its dataplane
+  // holds a tunnel with no remote. The CP places a terminator with
+  // evpn set only on a member that advertises it.
+  bool vxlan_evpn = 29;
+}

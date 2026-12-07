@@ -1,0 +1,1 @@
+{"subscriber-management": {"service-profiles": {"service-profile": [{"config": {"name": "both"}, "qos": {"config": {"downstream-policer": "gold-down", "downstream-scheduler": "shaped", "downstream-rate": 6000000}}}]}}}

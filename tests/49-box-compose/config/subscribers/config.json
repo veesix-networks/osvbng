@@ -1,0 +1,30 @@
+{
+  "interfaces": {
+    "network": [
+      {"interface": "eth2", "address": "10.100.9.2/24", "gateway": "10.100.9.1", "address-ipv6": "2001:db8:fff9::2/64", "gateway-ipv6": "2001:db8:fff9::1"}
+    ],
+    "access": [
+      {"interface": "eth1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 200, "outer-vlan-max": 200},
+      {"interface": "eth1", "network-interface": "eth2", "type": "pppoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 100, "outer-vlan-max": 100, "inner-vlan-min": 7, "inner-vlan-max": 7,
+       "authentication-protocol": "CHAP"}
+    ]
+  },
+  "sessions": {"count": 2},
+  "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},
+  "dhcp": {"enable": true, "retry": 30, "access-line": true},
+  "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": true, "retry": 30},
+  "ipoe": {"ipv6": true},
+  "pppoe": {"reconnect": false, "discovery-timeout": 5, "discovery-retry": 10, "host-uniq": true},
+  "ppp": {
+    "authentication": {"username": "user1", "password": "test", "timeout": 10, "retry": 10},
+    "lcp": {"conf-request-timeout": 5, "conf-request-retry": 10, "keepalive-interval": 10, "keepalive-retry": 3},
+    "ipcp": {"enable": true},
+    "ip6cp": {"enable": true}
+  },
+  "access-line": {
+    "agent-circuit-id": "eth 0/1/{session-global}:{outer-vlan}",
+    "agent-remote-id": "DEV-{session-global}"
+  }
+}

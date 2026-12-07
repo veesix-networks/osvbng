@@ -1,0 +1,579 @@
+module osvbng-qos {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:qos";
+  prefix osvbng-qos;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-user-planes { prefix osvbng-up; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The qos root (ADR 0030 point 3, ADR 0060, context/design/qos.md):
+     the policer profiles a service profile names per direction, in
+     OpenConfig's vocabulary and units (openconfig-qos: a one-rate
+     two-color or two-rate three-color policer with cir and pir in
+     bits per second, bc and be in bytes, an action per color), the
+     service profile's qos container that names them, and the policer
+     counters on a subscriber's state. A policer is applied per
+     session by the user plane, upstream after decapsulation and
+     downstream before encapsulation (TR-459 5.1 Table 5, R-24; TR-178
+     7.1.2.1 R-305, 7.1.6 R-350; rfc2698). Nothing here is inline on a
+     subscriber (ADR 0030 point 4): a session's rates are its
+     profile's, or RADIUS's for that session alone. Bursts are the
+     operator's and never derived (rule 8a). The scheduler profiles
+     (ADR 0060 point 4; TR-178 7.1.4 R-318 to R-325) shape a
+     subscriber's downstream into rfc4594's service classes under
+     CoDel (rfc8289); a service profile names a downstream policer or
+     a scheduler, never both. The port tree (point 5; TR-101 5.2
+     R-196 to R-203) is a logical port's qos container: the port's
+     rate as the root, S-VLAN groups as weighted children each with a
+     rate of its own, every shaped session on the port attached by
+     the user plane from its circuit's outer tag.";
+  osvbng:version "0.3.0";
+  revision 2026-11-19 {
+    description "Issue #430: the logical port's qos container with its rate, burst and S-VLAN groups.";
+    reference "ADR 0060 point 5, research/qos.md, TR-101 5.2";
+  }
+  revision 2026-11-18 {
+    description "Issue #429: the scheduler-profile list, the service profile's downstream-scheduler and downstream-rate, the subscriber's scheduler counters.";
+    reference "ADR 0060 point 4, research/qos.md, rfc4594, rfc8289";
+  }
+  revision 2026-11-17 {
+    description "Issue #428: the policer list, the service profile's qos container, the subscriber's policer counters.";
+    reference "ADR 0060, research/qos.md";
+  }
+
+  identity POLICER_TYPE {
+    description "The base of policer algorithms (openconfig-qos-types' policer types).";
+  }
+  identity ONE_RATE_TWO_COLOR {
+    base POLICER_TYPE;
+    description
+      "One rate, two colors: a packet the committed bucket (cir, bc)
+       can cover conforms, any other violates. VPP's 1r2c.";
+  }
+  identity TWO_RATE_THREE_COLOR {
+    base POLICER_TYPE;
+    description
+      "rfc2698's two rate three color marker, color-blind (section 3):
+       a packet the peak bucket (pir, be) cannot cover violates, one
+       the committed bucket (cir, bc) cannot cover exceeds, the rest
+       conform.";
+  }
+
+  identity POLICER_ACTION {
+    description "The base of what a color does to a packet (rfc2698 section 5).";
+  }
+  identity TRANSMIT {
+    base POLICER_ACTION;
+    description "Forward the packet as it is.";
+  }
+  identity DROP {
+    base POLICER_ACTION;
+    description "Discard the packet and count it.";
+  }
+  identity MARK_DSCP {
+    base POLICER_ACTION;
+    description "Rewrite the packet's DSCP to the action's dscp and forward it (rfc2698 section 4: the color in the DS field).";
+  }
+
+  typedef dscp {
+    type uint8 { range "0..63"; }
+    description "A differentiated services code point (rfc2474 section 3).";
+  }
+
+  identity CLASS_MODE {
+    description "The base of a scheduler's class maps (ADR 0060 point 4).";
+  }
+  identity BEST_EFFORT {
+    base CLASS_MODE;
+    description "One queue for every codepoint: the shaper alone, with CoDel on it.";
+  }
+  identity DIFFSERV3 {
+    base CLASS_MODE;
+    description
+      "Three queues in strict priority: voice (rfc4594's Telephony EF
+       and Signaling CS5 with the video classes of DIFFSERV4 folded
+       in), best effort, bulk (Low-Priority Data CS1).";
+  }
+  identity DIFFSERV4 {
+    base CLASS_MODE;
+    description
+      "Four queues in strict priority by rfc4594 section 2.3, Figure 3:
+       voice (Telephony EF 46, Signaling CS5 40); video (Multimedia
+       Conferencing AF41 34, AF42 36, AF43 38, Real-Time Interactive CS4
+       32, Multimedia Streaming AF31 26, AF32 28, AF33 30, Broadcast
+       Video CS3 24); best effort (Standard DF 0, Network Control CS6
+       48, OAM CS2 16, Low-Latency Data AF21 18, AF22 20, AF23 22,
+       High-Throughput Data AF11 10, AF12 12, AF13 14, and every
+       codepoint the RFC does not name); bulk (Low-Priority Data CS1
+       8).";
+  }
+
+  grouping scheduler-profile-config {
+    description
+      "A scheduler profile: the shape of a subscriber's downstream
+       scheduler (ADR 0060 point 4; TR-178 7.1.4 R-318 to R-325), a
+       token-bucket shaper at the service profile's downstream-rate
+       over class queues under CoDel. The rate is the service
+       profile's, so one shape serves every plan.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Scheduler profile name, named by a service profile's downstream-scheduler";
+      description "The profile name a service profile selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf class-mode {
+      type identityref { base CLASS_MODE; }
+      default DIFFSERV4;
+      osvbng:help "BEST_EFFORT, DIFFSERV3 or DIFFSERV4: the DSCP to queue map";
+      description "How a packet's DSCP selects its queue (the identities' tables); rfc4594 section 2.3 expects three or four classes.";
+    }
+    leaf burst {
+      type uint32;
+      units "bytes";
+      osvbng:validate "qos-scheduler";
+      osvbng:help "The shaper's token bucket depth in bytes; required, at or above the largest port MTU";
+      description
+        "What one visit of the user plane's dequeue may release after
+         a gap. Required and at or above the largest mtu of any
+         logical port (1500 when none sets one): a bucket that cannot
+         hold one frame never sends. Never derived (rule 8a).";
+    }
+    leaf queue-limit {
+      type uint32;
+      units "bytes";
+      osvbng:help "The bytes one class queue may hold; required, at or above the largest port MTU";
+      description
+        "The L2 bytes one class may hold (TR-178 R-323: per class
+         queuing); a packet past it is dropped and counted as the
+         class's overflow. Required and at or above the largest port
+         MTU. Never derived (rule 8a).";
+    }
+    leaf overhead {
+      type int16 { range "-64..256"; }
+      units "bytes";
+      default 0;
+      osvbng:help "Bytes added to (negative: removed from) each frame the shaper is charged with";
+      description
+        "Overhead compensation: the frame as this user plane sends it
+         (Ethernet, tags, and for PPPoE its headers) plus this many
+         bytes, so the shaper's rate is the access line's.";
+    }
+    leaf mpu {
+      type uint16 { range "0..256"; }
+      units "bytes";
+      default 0;
+      osvbng:help "The least length the shaper charges per frame, 0 for none";
+      description "The minimum packet unit: a frame shorter than this is charged as this long.";
+    }
+    leaf atm {
+      type boolean;
+      default false;
+      osvbng:help "Charge the shaper in whole 48 byte ATM cells of 53 bytes";
+      description "A DSL line's cell tax: the compensated length rounded up to whole 48 byte cells, each charged 53.";
+    }
+    leaf codel-target {
+      type uint32 { range "1..max"; }
+      units "microseconds";
+      default 5000;
+      osvbng:help "rfc8289 TARGET in microseconds, 5000 for the Internet";
+      description "The acceptable persistent queue delay per class (rfc8289 section 4.3: SHOULD be 5 ms for normal Internet traffic); below codel-interval (osvbng:validate qos-scheduler).";
+    }
+    leaf codel-interval {
+      type uint32 { range "1..max"; }
+      units "microseconds";
+      default 100000;
+      osvbng:help "rfc8289 INTERVAL in microseconds, 100000 for the Internet";
+      description "The estimator's window per class (rfc8289 section 4.2: SHOULD be 100 ms for the terrestrial Internet).";
+    }
+  }
+
+  typedef class-name {
+    type enumeration {
+      enum VOICE;
+      enum VIDEO;
+      enum BEST_EFFORT;
+      enum BULK;
+    }
+    description "A scheduler's queue, in priority order.";
+  }
+
+  grouping class-counters {
+    description "One class queue's counters, packets and IP bytes, cumulative since the session's install on the forwarding member.";
+    leaf name {
+      type class-name;
+      description "The queue.";
+    }
+    leaf enqueued-packets { type uint64; description "Queued after encapsulation."; }
+    leaf enqueued-octets { type uint64; description "Their IP bytes."; }
+    leaf dequeued-packets { type uint64; description "Sent to the port."; }
+    leaf dequeued-octets { type uint64; description "Their IP bytes."; }
+    leaf overflow-packets { type uint64; description "Dropped at the class's queue-limit."; }
+    leaf overflow-octets { type uint64; description "Their IP bytes."; }
+    leaf codel-packets { type uint64; description "Dropped by the class's CoDel (rfc8289 5.5)."; }
+    leaf codel-octets { type uint64; description "Their IP bytes."; }
+  }
+
+  grouping policer-config {
+    description "A policer profile, openconfig-qos's scheduler of type one-rate or two-rate with its policer actions.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Policer name, named by a service profile per direction";
+      description "The profile name a service profile selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf type {
+      type identityref { base POLICER_TYPE; }
+      default TWO_RATE_THREE_COLOR;
+      osvbng:help "ONE_RATE_TWO_COLOR (cir, bc) or TWO_RATE_THREE_COLOR (cir, pir, bc, be)";
+      description "The algorithm. ONE_RATE_TWO_COLOR takes cir and bc alone; TWO_RATE_THREE_COLOR takes all four (osvbng:validate qos-policer).";
+    }
+    leaf cir {
+      type uint64;
+      units "bits per second";
+      osvbng:validate "qos-policer";
+      osvbng:help "Committed information rate in bits per second; required";
+      description
+        "The committed rate (rfc2698 section 2, cir; openconfig-qos
+         cir), metered on the IP packet length with link headers
+         excluded. Required, above zero. A RADIUS Veesix-Upstream-Rate
+         or Veesix-Downstream-Rate overrides it, and pir with it, for
+         that session (ADR 0060 point 7).";
+    }
+    leaf pir {
+      type uint64;
+      units "bits per second";
+      osvbng:help "Peak information rate in bits per second; required on a two-rate policer, at or above cir";
+      description "The peak rate (rfc2698 section 2: PIR at or above CIR). Required on TWO_RATE_THREE_COLOR, refused on ONE_RATE_TWO_COLOR.";
+    }
+    leaf bc {
+      type uint32;
+      units "bytes";
+      osvbng:help "Committed burst in bytes; required, at or above the largest port MTU";
+      description
+        "The committed burst (rfc2698 section 2, CBS; openconfig-qos
+         bc). Required, and at or above the largest mtu of any logical
+         port (1500 when none sets one), rfc2698 section 2's
+         recommendation that a burst hold the largest packet: a smaller
+         one never conforms a full packet. Never derived (rule 8a).";
+    }
+    leaf be {
+      type uint32;
+      units "bytes";
+      osvbng:help "Peak burst in bytes; required on a two-rate policer, at or above the largest port MTU";
+      description "The peak burst (rfc2698 section 2, PBS; openconfig-qos be), the same bound as bc. Required on TWO_RATE_THREE_COLOR, refused on ONE_RATE_TWO_COLOR.";
+    }
+    leaf conform-action {
+      type identityref { base POLICER_ACTION; }
+      default TRANSMIT;
+      osvbng:help "The green packet's action: TRANSMIT, DROP or MARK_DSCP";
+      description "What a conforming packet gets (rfc2698 section 5).";
+    }
+    leaf conform-dscp {
+      type dscp;
+      osvbng:help "The DSCP a MARK_DSCP conform-action writes";
+      description "The DSCP written when conform-action is MARK_DSCP; refused with any other action (osvbng:validate qos-policer).";
+    }
+    leaf exceed-action {
+      type identityref { base POLICER_ACTION; }
+      default TRANSMIT;
+      osvbng:help "The yellow packet's action, two-rate only";
+      description "What an exceeding packet gets; a one-rate policer has no yellow and refuses a value here.";
+    }
+    leaf exceed-dscp {
+      type dscp;
+      osvbng:help "The DSCP a MARK_DSCP exceed-action writes";
+      description "The DSCP written when exceed-action is MARK_DSCP.";
+    }
+    leaf violate-action {
+      type identityref { base POLICER_ACTION; }
+      default DROP;
+      osvbng:help "The red packet's action: DROP, TRANSMIT or MARK_DSCP";
+      description "What a violating packet gets; rfc2698 section 5's discard by default.";
+    }
+    leaf violate-dscp {
+      type dscp;
+      osvbng:help "The DSCP a MARK_DSCP violate-action writes";
+      description "The DSCP written when violate-action is MARK_DSCP.";
+    }
+  }
+
+  grouping service-profile-qos-config {
+    description "The policers a service profile gives its sessions.";
+    leaf upstream-policer {
+      type leafref { path "/osvbng-qos:qos/osvbng-qos:policers/osvbng-qos:policer/osvbng-qos:config/osvbng-qos:name"; }
+      osvbng:help "The policer of the subscriber's upstream; unset, unpoliced";
+      description "The policer applied to the subscriber's upstream after decapsulation (TR-459 Table 5); unset, that direction is unpoliced.";
+    }
+    leaf downstream-policer {
+      type leafref { path "/osvbng-qos:qos/osvbng-qos:policers/osvbng-qos:policer/osvbng-qos:config/osvbng-qos:name"; }
+      osvbng:validate "qos-service-profile";
+      osvbng:help "The policer of the subscriber's downstream; unset, unpoliced; never beside downstream-scheduler";
+      description "The policer applied to the packets routed to the subscriber before encapsulation (TR-178 4.4.3.1's rate-limited mode); unset, that direction is unpoliced. Refused beside downstream-scheduler (osvbng:validate qos-service-profile).";
+    }
+    leaf downstream-scheduler {
+      type leafref { path "/osvbng-qos:qos/osvbng-qos:scheduler-profiles/osvbng-qos:scheduler-profile/osvbng-qos:config/osvbng-qos:name"; }
+      osvbng:help "The scheduler profile shaping the subscriber's downstream at downstream-rate; unset, unshaped";
+      description "The scheduler profile the subscriber's downstream is shaped into after encapsulation (ADR 0060 point 4); requires downstream-rate and excludes downstream-policer (osvbng:validate qos-service-profile).";
+    }
+    leaf downstream-rate {
+      type uint64;
+      units "bits per second";
+      osvbng:help "The downstream scheduler's rate in bits per second; required with downstream-scheduler";
+      description "The rate the downstream-scheduler shapes to, charged on the compensated frame length; required with downstream-scheduler and refused without it. A RADIUS Veesix-Downstream-Rate overrides it for that session (ADR 0060 point 7).";
+    }
+  }
+
+  typedef vlan-set-entry {
+    type string {
+      pattern '[1-9][0-9]{0,3}(-[1-9][0-9]{0,3})?';
+    }
+    description "One S-VID or an inclusive range, N or N-M, 1 to 4094 with N at or below M (osvbng:validate qos-port).";
+  }
+
+  grouping port-qos-config {
+    description "A logical port's tree root (TR-101 R-198; ADR 0060 point 5).";
+    leaf rate {
+      type uint64;
+      units "bits per second";
+      osvbng:validate "qos-port";
+      osvbng:help "The port's shaping rate in bits per second; set, the port carries a tree";
+      description
+        "The root shaper: what the port sends toward the aggregation
+         network in all, charged on the sessions' overhead-compensated
+         frame lengths. Set, the port carries a tree (YM-14: the leaf
+         is the switch, there is no presence container); unset, the
+         port has none and lists no group. Every group's rate is at or
+         below it; the sum of the groups' rates may exceed it
+         (oversubscription).";
+    }
+    leaf burst {
+      type uint32;
+      units "bytes";
+      osvbng:help "The port shaper's token bucket depth in bytes; required with rate, at or above the port's MTU";
+      description
+        "The root shaper's bucket depth: what one visit of the user
+         plane's dequeue may release after a gap. At or above the
+         port's mtu (a bucket that cannot hold one frame releases
+         nothing); in practice the rate times the longest main-loop
+         iteration the user plane sees under load. Never derived
+         (rule 8a).";
+    }
+  }
+
+  grouping svlan-group-config {
+    description "One S-VLAN group of a port tree (TR-101 R-200): a set of outer tags with a share of the port and a rate of its own.";
+    leaf name {
+      type vt:name;
+      osvbng:help "The group's name";
+      description "The group's name, unique on its port.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf-list svids {
+      type vlan-set-entry;
+      min-elements 1;
+      osvbng:help "The outer tags under this group: values and N-M ranges, none in two groups of one port";
+      description
+        "The S-VIDs of the circuits under this group: the outer tag of
+         a circuit on this port names its group, and a circuit whose
+         outer tag no group lists hangs off the port directly. No tag
+         may be in two groups of one port (osvbng:validate qos-port).";
+    }
+    leaf rate {
+      type uint64;
+      units "bits per second";
+      osvbng:help "The group's shaping rate in bits per second, at or below the port's; unset, no shaper of its own";
+      description
+        "The group's shaper (the access node's uplink), at or below the
+         port's rate; unset, the group has no shaper of its own and is
+         bounded by the port alone. Requires burst.";
+    }
+    leaf burst {
+      type uint32;
+      units "bytes";
+      osvbng:help "The group shaper's bucket depth in bytes; required with rate, at or above the port's MTU";
+      description "The group shaper's bucket depth, the port's rule; required with rate and refused without it.";
+    }
+    leaf weight {
+      type uint16 { range "1..65535"; }
+      default 1;
+      osvbng:help "The group's share of the port against its siblings when the port is the constraint; a ratio";
+      description
+        "The group's share of the port when the port is the constraint
+         (R-200's weight), a ratio against the sibling groups: 6000,
+         3000, 3000 and 2, 1, 1 are the same tree. A session whose
+         outer tag no group lists shares the port beside the groups
+         with a millisecond of its own rate per round.";
+    }
+  }
+
+  grouping policer-counters {
+    description "One policer's packets and IP bytes per color (rfc2698 section 3's green, yellow, red), cumulative since the session's install on the forwarding member.";
+    leaf policer {
+      type vt:name;
+      description "The policer profile the direction is policed by, as the service profile named it.";
+    }
+    leaf conform-packets { type uint64; description "Green packets."; }
+    leaf conform-octets { type uint64; description "Their IP bytes."; }
+    leaf exceed-packets { type uint64; description "Yellow packets."; }
+    leaf exceed-octets { type uint64; description "Their IP bytes."; }
+    leaf violate-packets { type uint64; description "Red packets."; }
+    leaf violate-octets { type uint64; description "Their IP bytes."; }
+  }
+
+  container qos {
+    description "The QoS profiles (ADR 0060 point 6).";
+    container policers {
+      description "The policer profiles.";
+      list policer {
+        key "name";
+        description "One policer profile.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The profile name.";
+        }
+        container config {
+          description "Configuration of the policer.";
+          uses policer-config;
+        }
+        container state {
+          config false;
+          description "The applied policer settings.";
+          uses policer-config;
+        }
+      }
+    }
+    container scheduler-profiles {
+      description "The scheduler profiles (ADR 0060 point 4).";
+      list scheduler-profile {
+        key "name";
+        description "One scheduler profile.";
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The profile name.";
+        }
+        container config {
+          description "Configuration of the scheduler profile.";
+          uses scheduler-profile-config;
+        }
+        container state {
+          config false;
+          description "The applied scheduler profile.";
+          uses scheduler-profile-config;
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:service-profiles/osvbng-sm:service-profile" {
+    description "The service profile's QoS (ADR 0060 point 6).";
+    container qos {
+      description "The policers the profile's sessions are given, one per direction, and the downstream scheduler with its rate; absent, the sessions forward at line rate.";
+      container config {
+        description "Configuration of the profile's QoS.";
+        uses service-profile-qos-config;
+      }
+      container state {
+        config false;
+        description "The applied QoS settings.";
+        uses service-profile-qos-config;
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscribers/osvbng-sm:subscriber/osvbng-sm:state/osvbng-sm:counters" {
+    description "The session's policer counters (QOS-43; TR-459 4.2.2).";
+    container qos {
+      description "The policers' and the scheduler's counters from the forwarding member's last report, never accounted; absent while the session has no policer or scheduler or no member has reported.";
+      container upstream {
+        description "The upstream policer's counters.";
+        uses policer-counters;
+      }
+      container downstream {
+        description "The downstream policer's counters.";
+        uses policer-counters;
+      }
+      container scheduler {
+        description "The downstream scheduler's counters per class (QOS-43: queued and dropped per class).";
+        leaf profile {
+          type vt:name;
+          description "The scheduler profile, as the service profile named it.";
+        }
+        leaf rate {
+          type uint64;
+          units "bits per second";
+          description "The rate the session is shaped to: the profile's, or RADIUS's for this session.";
+        }
+        container classes {
+          description "The queues.";
+          list class {
+            key "name";
+            description "The four queues in priority order; a queue the class mode does not use stays at zero.";
+            leaf name {
+              type leafref { path "../state/name"; }
+              description "The queue.";
+            }
+            container state {
+              description "The queue's counters.";
+              uses class-counters;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-up:user-planes/osvbng-up:user-plane/osvbng-up:ports/osvbng-up:port" {
+    description "The logical port's tree (ADR 0060 point 5; TR-101 5.2 R-196 to R-203).";
+    container qos {
+      description
+        "The port's hierarchical scheduling (TR-101 R-196): with a rate
+         set the port carries a tree, shapes to the rate with the groups
+         below it, and every shaped session on the port is served under
+         them by one worker of the user plane; without one the port's
+         sessions are shaped alone and no group may be listed. A tree
+         appearing on or leaving a port with sessions is hitless: the
+         user plane moves the sessions' queues with their packets.";
+      container config {
+        description "Configuration of the port's tree.";
+        uses port-qos-config;
+      }
+      container state {
+        config false;
+        description "The applied tree.";
+        uses port-qos-config;
+      }
+      container svlan-groups {
+        description "The S-VLAN groups of the port (R-200): the middle tier.";
+        list svlan-group {
+          key "name";
+          description "An S-VLAN group by name.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The group's name.";
+          }
+          container config {
+            description "Configuration of the group.";
+            uses svlan-group-config;
+          }
+          container state {
+            config false;
+            description "The applied group settings.";
+            uses svlan-group-config;
+          }
+        }
+      }
+    }
+  }
+}

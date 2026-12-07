@@ -1,0 +1,14 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# lac1's `plain` section: CHAP only, ppp0. The linkname is the
+# section's name: the suite finds the call's pppd by
+# /var/run/ppp-plain.pid and reads its log below.
+
+user user1
+password test
+refuse-pap
+unit 0
+linkname plain
+logfile /var/log/pppd-plain.log

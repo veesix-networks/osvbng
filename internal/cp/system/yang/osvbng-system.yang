@@ -1,0 +1,199 @@
+module osvbng-system {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:system";
+  prefix osvbng-system;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "Instance-wide settings: the system root of
+     context/design/cp-config-and-reconcile.md, shaped after
+     openconfig-system (ADR 0030). Every later module augments one of
+     the fixed roots and never adds a new top-level node.";
+  osvbng:version "0.4.0";
+  revision 2026-11-12 {
+    description "The replica: this CP's place in the shard under the leader-election lock.";
+    reference "ADR 0055";
+  }
+  revision 2026-10-25 {
+    description "Step 7: converged and the components list from the reconcile drivers' status.";
+    reference "ADR 0044";
+  }
+  revision 2026-10-17 {
+    description "ADR 0030 shape: config and state containers.";
+    reference "ADR 0030";
+  }
+  revision 2026-10-16 {
+    description "Initial revision.";
+    reference "ADR 0019";
+  }
+
+  grouping system-config {
+    description "Settings that describe this CP instance as a whole.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Instance name; the gNMI path target this CP answers to";
+      description
+        "The operator-assigned name of this instance. It is the gNMI
+         path target (gNMI 2.2.2.1): a request naming another target
+         is refused so a misrouted controller fails loudly. Unset,
+         only the empty target is accepted.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      osvbng:help "Free text describing this instance";
+      description "Operator notes; shown, never interpreted.";
+    }
+  }
+
+  grouping system-top {
+    description "The system root.";
+    container system {
+      description "Settings that describe this CP instance as a whole.";
+      container config {
+        description "Configuration of the instance.";
+        uses system-config;
+      }
+      container state {
+        config false;
+        description "The applied instance settings.";
+        uses system-config;
+        leaf converged {
+          type boolean;
+          description
+            "True when every component reports the running generation
+             applied with an empty diff (ADR 0019, CFG-46): intent
+             matches running. The components list below says which one
+             does not when this is false.";
+        }
+        container replica {
+          description
+            "This CP replica's place in the shard (ADR 0055 point 8):
+             the shard's leader-election lock, a Kubernetes Lease, as
+             this replica last observed it. A CP started without a
+             Lease (-lease none) is single; a follower serves no gNMI,
+             so a reader only ever meets a leader or a single.";
+          leaf role {
+            type enumeration {
+              enum LEADER { description "This replica holds the Lease and serves the shard."; }
+              enum FOLLOWER { description "Another replica holds the Lease; this one serves only its metrics."; }
+              enum SINGLE { description "No Lease: the one replica of the shard leads at once."; }
+            }
+            description "The replica's role.";
+          }
+          leaf name {
+            type string;
+            description "This replica's name in the Lease (-replica-name, the pod name in the chart).";
+          }
+          leaf holder {
+            type string;
+            description
+              "The Lease's holder as last observed; absent when the
+               Lease is released or never read.";
+          }
+          leaf term {
+            type uint32;
+            description
+              "The Lease's transitions count at this replica's
+               acquisition (ADR 0055 point 4); absent unless leader.";
+          }
+          leaf acquired-at {
+            type vt:timestamp;
+            description "When this replica acquired the Lease; absent unless leader.";
+          }
+          container followers {
+            description
+              "The followers this leader ships its journal to (ADR 0055
+               point 3), one entry per open shipping stream; empty on a
+               follower and on a single.";
+            list follower {
+              key "name";
+              description "One follower with an open shipping stream.";
+              leaf name {
+                type leafref {
+                  path "../state/name";
+                }
+                description "The follower's replica name, as it opened the stream.";
+              }
+              container state {
+                description "The follower as the leader's shipper sees it.";
+                leaf name {
+                  type string;
+                  description "The follower's replica name.";
+                }
+                leaf acknowledged-generation {
+                  type uint64;
+                  description "The last journal generation the follower reported durable on its disk.";
+                }
+                leaf lag {
+                  type uint64;
+                  description "Generations committed here and not yet acknowledged by the follower.";
+                }
+                leaf last-ack-at {
+                  type vt:timestamp;
+                  description "When the follower last acknowledged; absent before its first.";
+                }
+              }
+            }
+          }
+        }
+      }
+      container components {
+        config false;
+        description
+          "Every component's reconcile driver as it reports itself
+           (CFG-46, ADR 0044 point 6): one place to read convergence.";
+        list component {
+          key "name";
+          description "One component.";
+          leaf name {
+            type leafref { path "../state/name"; }
+            description "The component's name.";
+          }
+          container state {
+            description "The driver's status after its last run.";
+            leaf name {
+              type vt:name;
+              description "The component's name as it registered.";
+            }
+            leaf applied-generation {
+              type vt:generation;
+              description "The generation of the last successful run.";
+            }
+            leaf desired-generation {
+              type vt:generation;
+              description "The latest generation signalled to the driver.";
+            }
+            leaf last-diff-size {
+              type uint32;
+              description
+                "Applies in the last successful run; a converged
+                 component reports zero.";
+            }
+            leaf last-error {
+              type string;
+              description
+                "The error of the last failed run, absent after a
+                 successful one.";
+            }
+            leaf last-run-at {
+              type vt:timestamp;
+              description "When the last run ended; absent before the first.";
+            }
+            leaf runs {
+              type uint64;
+              description "Runs since the CP started.";
+            }
+            leaf failures {
+              type uint64;
+              description "Failed runs since the CP started.";
+            }
+          }
+        }
+      }
+    }
+  }
+
+  uses system-top;
+}

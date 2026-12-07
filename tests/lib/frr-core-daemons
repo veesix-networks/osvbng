@@ -1,0 +1,24 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The lab core router's daemons (tests/lib/frr-core.sh): BGP toward the
+# members, OSPF on the links, statics for the originated test prefixes
+# of 13-routing-policy. zebra and staticd are always started.
+bgpd=yes
+ospfd=yes
+
+vtysh_enable=yes
+zebra_options="  -A 127.0.0.1 -s 90000000"
+bgpd_options="   -A 127.0.0.1"
+ospfd_options="  -A 127.0.0.1"
+staticd=yes
+staticd_options=" -A 127.0.0.1"
+# LDP for the label switched core of tests/25 (ADR 0057); idle on a
+# router whose frr.conf has no `mpls ldp`.
+ldpd=yes
+ldpd_options="   -A 127.0.0.1"
+# OSPFv3 for the IPv6 loopbacks and links of tests/25 and 31 (ADR
+# 0059); idle on a router whose frr.conf has no `router ospf6`.
+ospf6d=yes
+ospf6d_options=" -A ::1"

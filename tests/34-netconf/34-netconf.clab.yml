@@ -1,0 +1,83 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The 28 topology (one CUPS pair, blaster on both sides, one untagged
+# N:1 circuit) with the CP serving NETCONF over SSH on its management
+# address (ADR 0061): the host key, the key user's authorized_keys
+# directory and the known_hosts under config/ssh are made by the
+# suite's setup (tests/lib/lab-ssh.sh) and never committed; the
+# password users are config/users, the gNMI credentials file. gNMI
+# stays on loopback for the suite's own reads, with the same users.
+# netopeer2-cli (libnetconf2) is the second client for the hello, the
+# chunked framing and key authentication.
+
+name: osvbng-netconf
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -netconf-listen :830 -netconf-users /users/users -netconf-host-key /ssh/host_key -netconf-authorized-keys-dir /ssh/keys -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+        - config/users:/users/users:ro
+        - config/ssh:/ssh:ro
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config-ipoe.json:/config/config.json:ro
+
+    # The second NETCONF client: the image runs netopeer2-server by
+    # default, which the lab does not want; it sleeps and the suite runs
+    # netopeer2-cli in it.
+    netopeer2:
+      kind: linux
+      image: sysrepo/netopeer2:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.20
+      entrypoint: sleep
+      cmd: infinity
+      binds:
+        - config/ssh:/ssh:ro
+
+  links:
+    - endpoints: [up1:eth1, subscribers:eth1]
+      mtu: 1500
+    - endpoints: [up1:eth2, subscribers:eth2]
+      mtu: 1500

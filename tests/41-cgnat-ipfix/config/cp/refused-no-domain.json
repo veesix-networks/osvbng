@@ -1,0 +1,31 @@
+{
+  "nat": {
+    "logging": {
+      "config": {
+        "retention": 86400
+      },
+      "collectors": {
+        "collector": [
+          {
+            "config": {
+              "name": "col-udp",
+              "address": "172.31.100.30",
+              "port": 4739,
+              "transport": "UDP",
+              "template-refresh": 10
+            }
+          },
+          {
+            "config": {
+              "name": "col-tcp",
+              "address": "172.31.100.30",
+              "port": 4739,
+              "transport": "TCP",
+              "reconnect-interval": 5
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,188 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package userplanes
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
+	"github.com/veesix-networks/osvbng/internal/cp/config"
+)
+
+// fakePlacer is cp.Server's placement as the reconciler sees it.
+type fakePlacer struct {
+	mu   sync.Mutex
+	byUP map[string]map[string]*upv1.Entity
+	fail bool
+}
+
+func (f *fakePlacer) PlacedEntities(up string) []*upv1.Entity {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []*upv1.Entity
+	for _, e := range f.byUP[up] {
+		out = append(out, e)
+	}
+	return out
+}
+
+func (f *fakePlacer) PlacedUPs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for up := range f.byUP {
+		out = append(out, up)
+	}
+	return out
+}
+
+func (f *fakePlacer) ApplyTo(up string, upserts []*upv1.Entity, dels []*upv1.Deletion) (uint64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail {
+		return 0, errors.New("journal refused")
+	}
+	if f.byUP[up] == nil {
+		f.byUP[up] = map[string]*upv1.Entity{}
+	}
+	for _, e := range upserts {
+		typeName, id, _ := contract.EntityKey(e)
+		f.byUP[up][typeName+"/"+id] = e
+	}
+	for _, d := range dels {
+		delete(f.byUP[up], d.GetEntityType()+"/"+d.GetEntityId())
+	}
+	if len(f.byUP[up]) == 0 {
+		delete(f.byUP, up)
+	}
+	return 1, nil
+}
+
+func (f *fakePlacer) launch(up string) *upv1.DataplaneLaunch {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.byUP[up]["dataplane_launch/"+up].GetDataplaneLaunch()
+}
+
+// placingSource is the server as main hands it over: the source of
+// the UPs' state and the placer of their entities.
+type placingSource struct {
+	*fakeSource
+	*fakePlacer
+}
+
+func startPlaced(t *testing.T, p *fakePlacer) *config.Component {
+	t.Helper()
+	comp, err := config.New(slog.Default(), nil, config.ComponentOptions{Persistence: config.NewMemory(10)}, Registration(placingSource{&fakeSource{}, p}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := comp.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-comp.Ready()
+	return comp
+}
+
+func commit(t *testing.T, comp *config.Component, doc string, ack ...config.Impact) (*config.Generation, error) {
+	t.Helper()
+	d := comp.Datastore()
+	cand, err := d.Enter("op")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cand.Tree().MergeJSON(root, mustJSON(t, doc), false); err != nil {
+		t.Fatal(err)
+	}
+	g, err := d.Commit(config.CommitRequest{Principal: "op", Frontend: "test", Acknowledge: ack})
+	if err != nil {
+		d.Discard("op")
+	}
+	return g, err
+}
+
+// ULS-1, ULS-2: a launch setting is dataplane-restart naming its UP,
+// refused without the acknowledgement and staged with it; any other
+// change of a UP is hitless.
+func TestLaunchSettingsClassifiedDataplaneRestart(t *testing.T) {
+	comp := startPlaced(t, &fakePlacer{byUP: map[string]map[string]*upv1.Entity{}})
+	if _, err := commit(t, comp, twoUPs); err != nil {
+		t.Fatalf("ports and descriptions are hitless: %v", err)
+	}
+	doc := `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"workers":2}}}]}`
+	var imp *config.ErrImpact
+	if _, err := commit(t, comp, doc); !errors.As(err, &imp) || !strings.Contains(err.Error(), "dataplane-restart") ||
+		imp.Unacknowledged[0].Entity != "user-plane up1" {
+		t.Fatalf("unacknowledged: %v", err)
+	}
+	g, err := commit(t, comp, doc, config.DataplaneRestart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Staged) != 1 || g.Staged[0].Entity != "user-plane up1" {
+		t.Fatalf("staged %+v", g.Staged)
+	}
+}
+
+// ULS-4: one DataplaneLaunch per UP with a setting, placed on that UP
+// with the zeros of unset leaves; a change re-places it, removing the
+// settings deletes it, and a UP with none gets none.
+func TestLaunchEntityPlacedPerUP(t *testing.T) {
+	p := &fakePlacer{byUP: map[string]map[string]*upv1.Entity{}}
+	comp := startPlaced(t, p)
+	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"workers":2,"heap-size":1024}}},{"config":{"name":"up2"}}]}`, config.DataplaneRestart); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "placed", func() bool { return p.launch("up1") != nil })
+	if l := p.launch("up1"); l.GetWorkers() != 2 || l.GetHeapSizeMb() != 1024 || l.GetPacketBuffers() != 0 || l.GetProfile() != upv1.DataplaneLaunch_PROFILE_BNG {
+		t.Fatalf("up1 %v", l)
+	}
+	if p.launch("up2") != nil {
+		t.Fatal("up2 has no settings and got an entity")
+	}
+	// The profile alone is a setting (ADR 0062 point 13): placed as
+	// PROFILE_CGNAT with the other leaves at their defaults.
+	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up2"},"dataplane":{"config":{"profile":"CGNAT"}}}]}`, config.DataplaneRestart); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "up2's profile placed", func() bool { return p.launch("up2").GetProfile() == upv1.DataplaneLaunch_PROFILE_CGNAT })
+	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"packet-buffers":32768}}}]}`, config.DataplaneRestart); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "re-placed", func() bool { return p.launch("up1").GetPacketBuffers() == 32768 })
+
+	d := comp.Datastore()
+	cand, _ := d.Enter("op")
+	if err := cand.Tree().Delete(config.MustParsePath("/user-planes/user-plane[name=up1]/dataplane")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Commit(config.CommitRequest{Principal: "op", Frontend: "test", Acknowledge: []config.Impact{config.DataplaneRestart}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "deleted", func() bool { return p.launch("up1") == nil })
+
+	// A placement the journal refuses fails the run, for the driver's
+	// retry.
+	p.fail = true
+	r := &reconciler{placer: p}
+	if r.Name() != "sci-render" || r.Priority() != 0 {
+		t.Fatalf("reconciler %s %d", r.Name(), r.Priority())
+	}
+	running, _ := d.Running()
+	if err := running.MergeJSON(root, mustJSON(t, `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"workers":1}}}]}`), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Reconcile(context.Background(), running); err == nil || !strings.Contains(err.Error(), "journal refused") {
+		t.Fatalf("got %v", err)
+	}
+}

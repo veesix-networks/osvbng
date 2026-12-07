@@ -1,0 +1,199 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# DHCPv4 and DHCPv6 relay and relay-proxy lab (phase 1 steps 5 and 6,
+# ADR 0039, ADR 0040; design/dhcpv4-relay-and-proxy.md "The lab",
+# design/dhcpv6-ipoe.md "The lab (#204)"; v0 suites 07 and 26 on the
+# two-UP group of tests/03): two members of one resilience group, the
+# FRR core carrying both families, two Kea 3 servers (kea-dhcp4 and
+# kea-dhcp6) behind the core on their own links (fan-out, one paused),
+# FreeRADIUS on the management network with the access node's option
+# 82 as the username evidence, bngblaster dual stack inserting that
+# option, and the scripted clients on more circuits (untrusted, our own
+# insertion, plain, a proxied one, a local user with a static IPv6
+# address). The CP relays through the active member: giaddr is the
+# group gateway 10.1.1.1 and the Relay-forward's link-address the IPv6
+# gateway 2001:db8:1::1; Kea's replies route back over the core's best
+# path to whichever member advertises the pools. tests/16-dhcpv6-ldra
+# runs on this topology too, with bngblaster as an LDRA.
+#
+# The access bridge is a host Linux bridge (containerlab kind bridge);
+# the suite creates osvbng-acc before deploy and removes it after.
+
+name: osvbng-dhcp-relay-proxy
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    # The shard's Redis (ADR 0031 point 3): the lock and, at step 5,
+    # the relay's transaction records.
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    # FreeRADIUS as tests/11 runs it: the CP's management address is
+    # the client identity (clients.conf).
+    freeradius:
+      kind: linux
+      image: freeradius/freeradius-server:3.2.7
+      mgmt-ipv4: 172.31.100.20
+      cmd: -X
+      binds:
+        - config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
+        - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
+        - config/freeradius/dictionary:/etc/freeradius/dictionary:ro
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    up2:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-2
+        OSVBNG_LOGICAL_UP: up-lab-2
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up2:/cover
+
+    # The core router as in tests/03, plus eth4 and eth5 toward the two
+    # Kea servers as passive OSPF interfaces, so their networks reach
+    # the members and Kea's replies to giaddr follow the core's best
+    # path to the active member (ADR 0038, ADR 0039 point 1).
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3 eth4 eth5
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    # The upstream servers (ADR 0039 point 8, ADR 0040 point 8): Kea 3
+    # from tests/kea, kea-dhcp4 and kea-dhcp6, each on its own link to
+    # the core with a default route back through it in both families;
+    # each holds its own pools inside the group's prefixes and answers
+    # only for leases it holds (authoritative false). kea2 has no IPv6
+    # pd-pool, so its Advertise carries NoPrefixAvail inside the IA_PD
+    # (the relayed status case).
+    kea1:
+      kind: linux
+      image: osvbng-kea:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN]
+      binds:
+        - config/kea1/kea-dhcp4.conf:/etc/kea/kea-dhcp4.conf:ro
+        - config/kea1/kea-dhcp6.conf:/etc/kea/kea-dhcp6.conf:ro
+      exec:
+        - ip addr add 10.100.4.2/24 dev eth1
+        - ip link set eth1 up
+        - ip route add 10.0.0.0/8 via 10.100.4.1
+        - ip -6 addr add 2001:db8:fe:4::2/64 dev eth1
+        - ip -6 route add 2001:db8::/32 via 2001:db8:fe:4::1
+
+    kea2:
+      kind: linux
+      image: osvbng-kea:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN]
+      binds:
+        - config/kea2/kea-dhcp4.conf:/etc/kea/kea-dhcp4.conf:ro
+        - config/kea2/kea-dhcp6.conf:/etc/kea/kea-dhcp6.conf:ro
+      exec:
+        - ip addr add 10.100.5.2/24 dev eth1
+        - ip link set eth1 up
+        - ip route add 10.0.0.0/8 via 10.100.5.1
+        - ip -6 addr add 2001:db8:fe:5::2/64 dev eth1
+        - ip -6 route add 2001:db8::/32 via 2001:db8:fe:5::1
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config-ipoe.json:/config/config.json:ro
+        # tests/16-dhcpv6-ldra's bngblaster: the same sessions as an
+        # LDRA (rfc6221), started by that suite with -C.
+        - config/subscribers/config-ldra.json:/config/config-ldra.json:ro
+        # The scripted clients (tests/dhcpclient.robot,
+        # tests/dhcp6client.robot) beside blaster, as tests/01 mounts
+        # them: one kernel VLAN device per circuit they drive,
+        # promiscuous to receive replies unicast to their MACs.
+        - ../lib/dhcp-client.py:/lib/dhcp-client.py:ro
+        - ../lib/dhcp6-client.py:/lib/dhcp6-client.py:ro
+      exec:
+        - ip link add link eth1 name eth1.400 type vlan id 400
+        - ip link add link eth1 name eth1.450 type vlan id 450
+        - ip link add link eth1 name eth1.500 type vlan id 500
+        - ip link add link eth1 name eth1.600 type vlan id 600
+        - ip link add link eth1 name eth1.700 type vlan id 700
+        - ip link add link eth1 name eth1.750 type vlan id 750
+        - ip link set eth1.400 up promisc on
+        - ip link set eth1.450 up promisc on
+        - ip link set eth1.500 up promisc on
+        - ip link set eth1.600 up promisc on
+        - ip link set eth1.700 up promisc on
+        - ip link set eth1.750 up promisc on
+
+    osvbng-acc:
+      kind: bridge
+
+  links:
+    - endpoints: [up1:eth1, osvbng-acc:acc-up1]
+      mtu: 1500
+    - endpoints: [up2:eth1, osvbng-acc:acc-up2]
+      mtu: 1500
+    - endpoints: [subscribers:eth1, osvbng-acc:acc-sub]
+      mtu: 1500
+    - endpoints: [up1:eth2, core:eth1]
+      mtu: 1500
+    - endpoints: [up2:eth2, core:eth2]
+      mtu: 1500
+    - endpoints: [subscribers:eth2, core:eth3]
+      mtu: 1500
+    - endpoints: [kea1:eth1, core:eth4]
+      mtu: 1500
+    - endpoints: [kea2:eth1, core:eth5]
+      mtu: 1500

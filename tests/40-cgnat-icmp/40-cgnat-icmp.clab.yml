@@ -1,0 +1,120 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The ICMP, hairpin, fragment and portless cases of CGNAT (ADR 0062
+# issue 2, vbng #456; design/cgnat.md "The lab"; v0 suite 54's intent):
+# one UP, two pppd subscribers on 1:1 circuits behind a bridge (real
+# Linux stacks, so they originate ICMP errors, run traceroute, answer
+# Fragmentation Needed and open UDP sockets, which bngblaster cannot),
+# and a Linux host on the core side with two addresses. The pppd image
+# is tests/pppd's (osvbng-pppd:local) with traceroute, tcpdump and
+# python3; the same image is the core-side host. The second subscriber
+# negotiates an MRU of 1300 and the core link's MTU is 1400 (the core0
+# port's mtu in the tree: an untagged UPLINK is its port's own
+# interface and takes the port's MTU), so both directions have a hop
+# smaller than the sender's packet. The subscribers and the host turn
+# Linux's ICMP error rate limit off: the Port Unreachable the suite
+# waits for is one of many Linux would otherwise hold back.
+
+name: osvbng-cgnat-icmp
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    sub1:
+      kind: linux
+      image: osvbng-pppd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW]
+      sysctls:
+        net.ipv4.icmp_ratelimit: 0
+      entrypoint: /entrypoint.sh
+      env:
+        PPPOE_VLAN: "200"
+      binds:
+        - config/subscribers/entrypoint.sh:/entrypoint.sh:ro
+        - config/subscribers/peers-sub1:/etc/ppp/peers/osvbng:ro
+        - ../lib/udp-tool.py:/lib/udp-tool.py:ro
+
+    sub2:
+      kind: linux
+      image: osvbng-pppd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW]
+      sysctls:
+        net.ipv4.icmp_ratelimit: 0
+      entrypoint: /entrypoint.sh
+      env:
+        PPPOE_VLAN: "201"
+      binds:
+        - config/subscribers/entrypoint.sh:/entrypoint.sh:ro
+        - config/subscribers/peers-sub2:/etc/ppp/peers/osvbng:ro
+        - ../lib/udp-tool.py:/lib/udp-tool.py:ro
+
+    # The core side: a host with two addresses on the UP's core link
+    # (the second is the remote the subscribers never talk to, for the
+    # filtering cases) and a route to the pool through the UP.
+    internet:
+      kind: linux
+      image: osvbng-pppd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW]
+      sysctls:
+        net.ipv4.icmp_ratelimit: 0
+      cmd: sleep infinity
+      exec:
+        - ip addr add 10.100.0.2/24 dev eth1
+        - ip addr add 10.100.0.3/24 dev eth1
+        - ip route add 100.64.0.0/29 via 10.100.0.1
+      binds:
+        - ../lib/udp-tool.py:/lib/udp-tool.py:ro
+
+    osvbng-acc-icmp:
+      kind: bridge
+
+  links:
+    - endpoints: [up1:eth1, osvbng-acc-icmp:iacc-up1]
+      mtu: 1500
+    - endpoints: [sub1:eth1, osvbng-acc-icmp:iacc-sub1]
+      mtu: 1500
+    - endpoints: [sub2:eth1, osvbng-acc-icmp:iacc-sub2]
+      mtu: 1500
+    - endpoints: [up1:eth2, internet:eth1]
+      mtu: 1500

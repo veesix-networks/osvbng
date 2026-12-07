@@ -1,0 +1,149 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{- $hp := .Values.hugepages }}
+{{- if and (or $hp.size $hp.amount) (not (and $hp.size $hp.amount)) }}
+{{- fail "hugepages.size and hugepages.amount are set together or not at all" }}
+{{- end }}
+{{- /* A role is one port, and a resource one role's device: a second
+use of either would be one key twice in the pod's resources. */}}
+{{- $seen := dict }}
+{{- range .Values.ports }}
+{{- if hasKey $seen .role }}{{ fail (printf "ports: role %s is listed twice" .role) }}{{ end }}
+{{- $_ := set $seen .role true }}
+{{- if .resource }}
+{{- if hasKey $seen .resource }}{{ fail (printf "ports: resource %s is given to two roles" .resource) }}{{ end }}
+{{- $_ := set $seen .resource true }}
+{{- end }}
+{{- end }}
+{{- $networks := include "osvbng-up.networks" . }}
+{{- $dpdkPorts := include "osvbng-up.dpdkPorts" . }}
+# One UP per release on the node labelled for it (ADR 0050 point 5).
+# OnDelete: an upgrade changes the template and the running pod keeps
+# forwarding until the operator deletes it, after switching its groups
+# away (ADR 0049); nothing here restarts the dataplane (HLM-19).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "osvbng-up.labels" . | nindent 4 }}
+spec:
+  updateStrategy:
+    type: OnDelete
+  selector:
+    matchLabels:
+      {{- include "osvbng-up.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "osvbng-up.labels" . | nindent 8 }}
+      {{- if ne $networks "[]" }}
+      annotations:
+        k8s.v1.cni.cncf.io/networks: {{ $networks | quote }}
+      {{- end }}
+    spec:
+      nodeSelector:
+        osvbng.veesix.net/user-plane: {{ .Values.logicalUp }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      # The runtime's default AppArmor profile refuses the mount `ip
+      # netns add` needs (ADR 0050 point 10); the namespace carries the
+      # Privileged standard's label, the container no privileged flag.
+      securityContext:
+        appArmorProfile:
+          type: Unconfined
+      # One container, no probes (ADR 0050 points 6 and 7): tini and
+      # the entrypoint supervise the agent, the driver launches VPP and
+      # watchfrr keeps FRR, so an agent crash is respawned inside and
+      # VPP and FRR keep forwarding; a liveness failure would kill all
+      # three.
+      containers:
+        - name: osvbng-up
+          image: {{ include "osvbng-up.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            capabilities:
+              add: {{ include "osvbng-up.capabilities" . }}
+          env:
+            - name: OSVBNG_CP
+              value: {{ .Values.cp.sci | quote }}
+            - name: OSVBNG_CPRI
+              value: {{ .Values.cp.cpri | quote }}
+            # The node id is the node's (HLM-23); the logical UP is the
+            # release's.
+            - name: OSVBNG_NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: OSVBNG_LOGICAL_UP
+              value: {{ .Values.logicalUp | quote }}
+            - name: OSVBNG_HOST_PORTS
+              value: {{ include "osvbng-up.hostPorts" . | quote }}
+            {{- if $dpdkPorts }}
+            - name: OSVBNG_DPDK_PORTS
+              value: {{ $dpdkPorts | quote }}
+            {{- end }}
+            - name: OSVBNG_MAIN_CORE
+              value: {{ .Values.mainCore | quote }}
+            - name: OSVBNG_ROUTING
+              value: {{ .Values.routing | quote }}
+            - name: OSVBNG_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: OSVBNG_CP_FAULT_WINDOW
+              value: {{ .Values.cpFaultWindow | quote }}
+            {{- if $hp.size }}
+            # The driver's page size ("2M", "1G") and its budget in
+            # bytes, the limit as the kubelet granted it, readable only
+            # here because the container's hugetlb files read max.
+            - name: OSVBNG_HUGEPAGE_SIZE
+              value: {{ trimSuffix "i" $hp.size | quote }}
+            - name: OSVBNG_HUGEPAGES
+              valueFrom:
+                resourceFieldRef:
+                  containerName: osvbng-up
+                  resource: limits.hugepages-{{ $hp.size }}
+                  divisor: "1"
+            {{- end }}
+          # The kernel devices VPP's tap opens, linux-cp's mirror (ADR
+          # 0051), come from a device plugin as extended resources,
+          # since the runtime refuses /dev/vhost-net to an unprivileged
+          # container; a DPDK port's vfio group comes the same way, one
+          # device of its role's resource (ADR 0052 point 2), opened
+          # under IPC_LOCK, never privilege.
+          resources:
+            requests:
+              cpu: {{ .Values.cpus | quote }}
+              memory: {{ .Values.memory | quote }}
+              {{- if $hp.size }}
+              hugepages-{{ $hp.size }}: {{ $hp.amount | quote }}
+              {{- end }}
+              {{- include "osvbng-up.devices" . | nindent 14 }}
+            limits:
+              cpu: {{ .Values.cpus | quote }}
+              memory: {{ .Values.memory | quote }}
+              {{- if $hp.size }}
+              hugepages-{{ $hp.size }}: {{ $hp.amount | quote }}
+              {{- end }}
+              {{- include "osvbng-up.devices" . | nindent 14 }}
+          volumeMounts:
+            - name: mirror
+              mountPath: /var/lib/osvbng-up
+            {{- if $hp.size }}
+            - name: hugepages
+              mountPath: /hugepages
+            {{- end }}
+      volumes:
+        - name: mirror
+          hostPath:
+            path: {{ printf "%s/%s" .Values.mirrorDir .Values.logicalUp }}
+            type: DirectoryOrCreate
+        {{- if $hp.size }}
+        - name: hugepages
+          emptyDir:
+            medium: HugePages-{{ $hp.size }}
+        {{- end }}

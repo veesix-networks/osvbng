@@ -1,0 +1,4 @@
+2026-10-27T10:00:00Z /subscriber-management/subscribers/subscriber[id=s-1]/state/status ESTABLISHED
+sync
+2026-10-27T10:00:01Z /subscriber-management/subscribers/subscriber[id=s-1]/state/status TERMINATING
+2026-10-27T10:00:02Z /subscriber-management/subscribers/subscriber[id=s-1] deleted

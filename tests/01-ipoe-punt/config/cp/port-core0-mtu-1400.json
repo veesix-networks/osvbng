@@ -1,0 +1,5 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "core0", "mtu": 1400}}]}}
+  ]}
+}

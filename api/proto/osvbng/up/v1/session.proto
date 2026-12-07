@@ -1,0 +1,355 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0.1. Subscriber session entities. A session binds to an
+// attachment circuit by id and carries a ServiceBundle (QoS, ACLs, uRPF,
+// MSS, NAT, stats/quota) resolved by the CP from RADIUS/policy: the UP
+// never sees AAA, only its outcome. Compare v0 pkg/southbound/sessions.go
+// for the surface this replaces; per the porting discipline the fused
+// LAC/L2TP/LNS shapes are deliberately separated here. v0.1 folds in the
+// TR-459 audit items (design/up-contract.md): ACL chains, framed routes,
+// LCP echo offload, interim stats interval, usage quota.
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+import "osvbng/up/v1/attachment.proto";
+
+// Policer is one direction's policer of a session, resolved by the CP
+// from the service profile and the AAA rate layer and carried inline
+// with the same values on every member (ADR 0060 points 1, 6 and 8;
+// context/design/qos.md). OpenConfig's vocabulary and units: bits per
+// second as uint64, bytes; the UP converts to whatever its meter
+// takes. ONE_RATE_TWO_COLOR meters against cir with the burst bc
+// (conform, else violate); TWO_RATE_THREE_COLOR is rfc2698's trTCM
+// (red when the peak bucket cannot cover the packet, yellow when the
+// committed one cannot, green otherwise), color-blind. A burst is the
+// operator's, never derived (rule 8a). An absent Policer on the bundle
+// leaves that direction unpoliced.
+message Policer {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    TYPE_ONE_RATE_TWO_COLOR = 1;
+    TYPE_TWO_RATE_THREE_COLOR = 2;
+  }
+  Type type = 1;
+  uint64 cir_bps = 2;
+  // Two-rate only, at or above cir.
+  uint64 pir_bps = 3;
+  uint32 bc_bytes = 4;
+  // Two-rate only.
+  uint32 be_bytes = 5;
+  PolicerAction conform = 6;
+  PolicerAction exceed = 7;
+  PolicerAction violate = 8;
+}
+
+// PolicerAction is what happens to a packet of one color (rfc2698
+// section 5): forwarded as is, discarded and counted, or forwarded with
+// its DSCP rewritten to dscp.
+message PolicerAction {
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    TYPE_TRANSMIT = 1;
+    TYPE_DROP = 2;
+    TYPE_MARK_DSCP = 3;
+  }
+  Type type = 1;
+  uint32 dscp = 2;
+}
+
+// ServiceBundle is everything attached to a subscriber's forwarding.
+// References are to named entities (Acl, NatPool) so policy updates
+// re-resolve without touching every session; the policers are inline
+// because their rates are per session (ADR 0060 point 8).
+message ServiceBundle {
+  // 1 to 3 were ingress_qos_policy_id, egress_qos_policy_id and
+  // scheduler_rate_kbps, draft fields nothing set, deleted with the
+  // QosPolicy entity (ADR 0060 point 8); 4 was scheduler_profile_id,
+  // a draft string nothing set, replaced by downstream_scheduler so a
+  // bundle cannot carry the profile without its rate.
+  reserved 1, 2, 3, 4;
+  reserved "ingress_qos_policy_id", "egress_qos_policy_id", "scheduler_rate_kbps", "scheduler_profile_id";
+  // Ordered ACL chains, applied after SDF classification (TR-459 R-34,
+  // R-116).
+  repeated string ingress_acl_ids = 5;
+  repeated string egress_acl_ids = 6;
+  enum Urpf {
+    URPF_UNSPECIFIED = 0;
+    URPF_DISABLED = 1;
+    URPF_LOOSE = 2;
+    URPF_STRICT = 3;
+  }
+  Urpf urpf = 7;
+  MssClamp mss_clamp = 8;
+  // 9 and 10 were nat_pool_id and nat_block, draft fields nothing set,
+  // deleted at v0.10 (ADR 0062 point 8): a subscriber's NAT is the
+  // NatMapping entity installed beside the session (nat.proto), so a
+  // block change is one mapping upsert and the session entity never
+  // moves for it.
+  reserved 9, 10;
+  reserved "nat_pool_id", "nat_block";
+  // Interim stats push period (RADIUS Acct-Interim-Interval); 0 = no
+  // push, CP may still query. Reports ride the SCi (ADR 0006 amendment;
+  // TR-459 4.5.46).
+  uint32 stats_interval_seconds = 11;
+  UsageQuota usage_quota = 12;
+  // Contract v0.7 (ADR 0060 point 8): the policer of the subscriber's
+  // upstream, applied after decapsulation, and of its downstream,
+  // applied before encapsulation (TR-459 Table 5); absent, that
+  // direction is unpoliced. A session with either is placed only on
+  // members whose Capabilities carry qos_policer.
+  Policer upstream_policer = 13;
+  Policer downstream_policer = 14;
+  // Contract v0.8 (ADR 0060 point 4): the subscriber's downstream
+  // shaped into the named SchedulerProfile's class queues at the rate,
+  // queued after encapsulation; absent, unshaped. A profile names a
+  // downstream policer or a scheduler, never both (the verifier). A
+  // session with one is placed only on members whose Capabilities
+  // carry qos_scheduler and only once the profile is on the UP.
+  DownstreamScheduler downstream_scheduler = 15;
+}
+
+// DownstreamScheduler is a SchedulerProfile on this UP with the rate
+// this session is shaped to: the profile's downstream-rate, or the
+// session's Veesix-Downstream-Rate (ADR 0060 point 7), in bits per
+// second.
+message DownstreamScheduler {
+  string profile_id = 1;
+  uint64 rate_bps = 2;
+}
+
+// UsageQuota is the v0.1 credit-control sketch (TR-459 R-22/R-23): the UP
+// raises SessionEvent QUOTA_EXHAUSTED when cumulative volume crosses the
+// limit. Semantics firm up with the AAA design.
+message UsageQuota {
+  uint64 volume_bytes = 1;
+}
+
+// LcpEchoOffload moves PPP keepalive generation and processing onto the
+// UP (TR-459 R-27 to R-29, R-106/R-107; recommended mode per 4.2.2).
+// Failure raises SessionEvent KEEPALIVE_TIMEOUT. The UP MUST NOT generate
+// offloaded echoes for sessions whose SRG is in backup state (R-108).
+message LcpEchoOffload {
+  bool enabled = 1;
+  uint32 interval_seconds = 2;
+  uint32 max_missed = 3;
+  // The magic numbers the UP answers and verifies with (TR-459 6.9.8,
+  // ADR 0032 point 6; rfc1661 5.8, 6.4). tx_magic is ours, placed in
+  // every Echo-Request and Echo-Reply the UP generates; zero when the
+  // peer Configure-Rejected our Magic-Number. rx_magic is the peer's;
+  // zero means it negotiated none and the UP verifies nothing. Both
+  // ride the session-context record so a restored CP re-asserts them.
+  uint32 tx_magic = 4;
+  uint32 rx_magic = 5;
+}
+
+message MssClamp {
+  bool enabled = 1;
+  uint32 ipv4_mss = 2;
+  uint32 ipv6_mss = 3;
+}
+
+// Dual-stack addressing shared by IPoE and PPPoE sessions.
+message SubscriberAddressing {
+  string vrf_id = 1;
+  string ipv4_address = 2;
+  // Contract v0.5 (ADR 0040 point 11, ADR 0042 point 1): the IA_NA
+  // address, a /128 routed to the subscriber and admitted as its
+  // source. A session holds IPv4, IPv6 or both.
+  string ipv6_address = 3;
+  // The DHCPv6-PD delegated prefix with its length, routed to the
+  // subscriber at that exact length and admitted as its source
+  // (rfc8987 R-1 to R-3).
+  string delegated_prefix = 4;
+  // The subscriber's link-local address: the delegated prefix's next
+  // hop in rfc8987's terms and the unicast RA's destination at the
+  // install (ADR 0041 point 2); never a lookup key on the UP.
+  string ipv6_next_hop = 5;
+  // Additional per-subscriber access routes (RADIUS Framed-Route /
+  // Framed-IPv6-Route; TR-459 R-15). v4 and v6 prefixes mixed; the next
+  // hop is the session.
+  repeated string framed_routes = 6;
+  // Contract v0.6 (ADR 0042 amendment point 1): the SLAAC /64 of a PPP
+  // link, advertised with A=1 on the link's RA (PppoeSession.ipv6_ra),
+  // routed to the session and admitted whole as its source (a PPP peer
+  // forms its addresses with identifiers of its own, rfc5072 sec 5).
+  string slaac_prefix = 7;
+}
+
+message IpoeSession {
+  string id = 1;
+  string ac_id = 2;
+  string client_mac = 3;
+  // local_mac was field 4, removed 2026-08-09: the MAC a session
+  // answers with is UP-LOCAL identity the UP derives itself (its port
+  // MAC, or the SRG virtual MAC when the Srg entity it holds covers
+  // the AC). The CP never carries L2 identity for any UP
+  // (cp-component-architecture.md, gateway identity).
+  reserved 4;
+  reserved "local_mac";
+  SubscriberAddressing addressing = 5;
+  ServiceBundle services = 6;
+  // Contract v0.14 (ADR 0065 point 4; TR-459 4.4.3: a session is tagged
+  // with its SGRP at establishment, 4.4.8: the sessions of one logical
+  // port may be in different SGRPs): the Srg entity id of the group the
+  // CP placed this session in. The UP takes the session's local MAC
+  // from that group's virtual MAC, gates its offloaded control packets
+  // by that group's state (R-108) and announces it with that group. A
+  // group whose logical ports do not carry the session's circuit is
+  // refused by name (6.7.6's rejection rule). Empty means the
+  // circuit's one group, as before this field; a UP holding the circuit
+  // in several groups refuses an empty one by name.
+  string srg_id = 7;
+}
+
+message PppoeSession {
+  string id = 1;
+  string ac_id = 2;
+  // On-wire PPPoE session id negotiated by the CP over CPRi.
+  uint32 pppoe_session_id = 3;
+  string client_mac = 4;
+  // Same removal as IpoeSession field 4: L2 identity is UP-local.
+  reserved 5;
+  reserved "local_mac";
+  uint32 ppp_mtu = 6;
+  SubscriberAddressing addressing = 7;
+  ServiceBundle services = 8;
+  // 9 was lac_l2tp_session_id, the id of a second entity a LAC session
+  // was made of; removed at contract v0.15 (ADR 0073 points 3 and 10):
+  // a LAC session is this one entity with its handoff member set.
+  reserved 9;
+  reserved "lac_l2tp_session_id";
+  LcpEchoOffload lcp_echo_offload = 10;
+  // Contract v0.6 (ADR 0041 amendment point 1): the PPP link is an
+  // advertising interface of its own. The link's RA parameters, the
+  // same message as AttachmentCircuit.ipv6_ra, with `prefixes` holding
+  // the session's SLAAC prefix; the UP frames the RA inside this
+  // session to the peer, sources it from the link-local it derives
+  // from the MAC the circuit speaks from, and sends no link-layer
+  // option (PPP has no link-layer address, rfc4861 4.6.1). Absent: the
+  // session has no IPv6 half and no RA is sent on the link.
+  Ipv6Ra ipv6_ra = 11;
+  // Contract v0.14: the session's group, as IpoeSession.srg_id. The
+  // PADO already carried this group's virtual MAC (ADR 0065 point 3).
+  string srg_id = 12;
+  // Contract v0.15 (ADR 0073 point 3, ADR 0071 point 4): where the
+  // session's PPP goes instead of terminating here. Unset, PPP
+  // terminates on this UP. Set, every PPP frame of the session, LCP
+  // included, is carried to the handoff's far end and the far end's
+  // frames are sent to the subscriber in this PPPoE session; the
+  // member is set on a session the UP already holds, a change in
+  // place. A second handoff protocol is a second member. A session
+  // with a member is placed only on a UP that advertises what the
+  // member needs (for l2tp, ACCESS_TECHNOLOGY_L2TP_LAC).
+  oneof handoff {
+    L2tpBridge l2tp = 13;
+  }
+}
+
+// L2tpBridge is the LAC half of a session (rfc2661 section 1.2: the
+// LAC "sits between an LNS and a remote system and forwards packets
+// to and from each"): the PPPoE session's PPP frames are carried in
+// one L2TP session of a tunnel this UP holds. The session ids are
+// rfc2661 section 3.1's Session ID in each direction, in host byte
+// order: local is the one the peer sends to us, peer the one we send.
+// Whether data messages carry Ns is not a field: the UP follows what
+// the LNS sends (ADR 0081 point 2).
+message L2tpBridge {
+  // The L2tpTunnel entity id.
+  string tunnel_id = 1;
+  uint32 local_session_id = 2;
+  uint32 peer_session_id = 3;
+  // The DSCP of the outer IP header of this session's data messages
+  // (rfc3308 section 4; ADR 0078 point 9), 0 to 63. Absent, the UP
+  // marks nothing. Set only on a UP that advertises
+  // Capabilities.l2tp_dscp_marking.
+  optional uint32 session_dscp = 4;
+}
+
+// L2tpTunnel is one L2TPv2 tunnel (rfc2661) between this UP and a
+// peer, in either role. Our UDP port is always 1701 and is not carried
+// (ADR 0073 point 1). The ids are rfc2661 section 3.1's Tunnel ID in
+// each direction, in host byte order. A UP that holds a tunnel
+// redirects the tunnel's control messages to the CP as PROTOCOL_L2TP
+// and nothing else addressed to port 1701 but an L2TP-transport
+// circuit's first SCCRQ (ADR 0073 point 5); a backup member redirects
+// nothing (ADR 0069).
+message L2tpTunnel {
+  string id = 1;
+  // A local address of the tunnel's group (Srg.local_addresses, ADR
+  // 0069 point 2).
+  string local_ip = 2;
+  string peer_ip = 3;
+  uint32 local_tunnel_id = 4;
+  // peer_tunnel_id and peer_port are zero until the peer's first
+  // message is read and are then changed in place (rule 12).
+  uint32 peer_tunnel_id = 5;
+  // 6 was local_port, removed at contract v0.15 (ADR 0073 points 1 and
+  // 10).
+  reserved 6;
+  reserved "local_port";
+  uint32 peer_port = 7;
+  bool df_bit = 8;
+  string vrf_id = 9;
+  // Contract v0.15 (ADR 0073 point 1): the Srg entity id of the
+  // tunnel's group, as IpoeSession.srg_id.
+  string srg_id = 10;
+  // The UDP checksum of data messages on an IPv4 tunnel (rfc2661
+  // section 8.1); control messages are always checksummed and an IPv6
+  // tunnel always is (ADR 0079 point 9).
+  bool data_checksum = 11;
+  // The DSCP of the outer IP header of this tunnel's control messages
+  // (rfc3308 section 3; ADR 0078 point 9), 0 to 63. Absent, the UP
+  // marks nothing. Set only on a UP that advertises
+  // Capabilities.l2tp_dscp_marking.
+  optional uint32 control_dscp = 12;
+  // The rate limit of this tunnel's redirected control messages (ADR
+  // 0080 points 3 and 8; TR-459 R-54): packets per second and the
+  // burst in packets, the operator's pair, never derived. Both zero,
+  // the tunnel has no limit of its own and the node's PuntPolicer for
+  // the protocol is the only one. Set only on a UP that advertises
+  // Capabilities.l2tp_control_rate_limit.
+  uint32 control_rate = 13;
+  uint32 control_burst = 14;
+}
+
+// L2tpSession is the LNS's session: one subscriber whose PPP
+// terminates on this UP, carried in one L2TP session of a tunnel this
+// UP holds (ADR 0073 point 2). A LAC session is a PppoeSession with
+// its handoff member, never this entity. Which of the two rfc1662
+// section 3.2 framing forms a received data message uses is read per
+// packet and is no field.
+message L2tpSession {
+  string id = 1;
+  // The L2tpTunnel entity id.
+  string tunnel_id = 2;
+  uint32 local_session_id = 3;
+  uint32 peer_session_id = 4;
+  // 5 was mode and 6 was ppp_hdr_skip, removed at contract v0.15 (ADR
+  // 0073 points 2 and 10): the entity has one role, and the framing is
+  // per packet.
+  reserved 5, 6;
+  reserved "mode", "ppp_hdr_skip";
+  SubscriberAddressing addressing = 7;
+  ServiceBundle services = 8;
+  LcpEchoOffload lcp_echo_offload = 9;
+  // Contract v0.15 (ADR 0073 point 2), by the names PppoeSession uses:
+  // the tunnel group's circuit (an AttachmentCircuit with the l2tp
+  // transport), the session's group, the PPP MTU and the link's RA.
+  string ac_id = 10;
+  string srg_id = 11;
+  uint32 ppp_mtu = 12;
+  Ipv6Ra ipv6_ra = 13;
+  // Data messages to the peer carry Ns (rfc2661 section 5.4), set
+  // when the peer's ICCN carried Sequencing Required and by nothing
+  // else (ADR 0069 point 6). Set only on a UP that advertises
+  // Capabilities.l2tp_data_sequencing.
+  bool send_sequence = 14;
+  // As L2tpBridge.session_dscp.
+  optional uint32 session_dscp = 15;
+}

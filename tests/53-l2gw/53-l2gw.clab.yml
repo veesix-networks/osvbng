@@ -1,0 +1,111 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# v0's 38, 39 and 40 on the two-UP group (vbng #634, ADR 0091 point 5,
+# design/l2gw.md): the layer 2 wholesale gateway on ports. Both members
+# have an access port and a handoff port, each on a host bridge shared
+# with bngblaster: osvbng-acc53 carries bngblaster's access interface
+# (eth1), its subscribers QinQ by 1:1 VLANs, and osvbng-hof53 its a10nsp
+# interface (eth2), the retail ISP's BNG, which answers DHCP and PPPoE
+# on whatever tags a line hands it. The group is the lines' gate: the
+# backup member holds every line and forwards nothing, and a switchover
+# moves the subscribers' MACs on the handoff bridge by the new active
+# member's RARP announce (ADR 0091's amendment for vbng #634, point 2).
+# No core: a line routes nothing.
+
+name: osvbng-l2gw
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    freeradius:
+      kind: linux
+      image: freeradius/freeradius-server:3.2.7
+      mgmt-ipv4: 172.31.100.20
+      cmd: -X
+      binds:
+        - config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
+        - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
+        - config/freeradius/dictionary:/etc/freeradius/dictionary:ro
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:handoff0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    up2:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-2
+        OSVBNG_LOGICAL_UP: up-lab-2
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:handoff0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up2:/cover
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+
+    osvbng-acc53:
+      kind: bridge
+
+    osvbng-hof53:
+      kind: bridge
+
+  links:
+    - endpoints: [up1:eth1, osvbng-acc53:acc-up1]
+      mtu: 1600
+    - endpoints: [up2:eth1, osvbng-acc53:acc-up2]
+      mtu: 1600
+    - endpoints: [subscribers:eth1, osvbng-acc53:acc-sub]
+      mtu: 1600
+    - endpoints: [up1:eth2, osvbng-hof53:hof-up1]
+      mtu: 1600
+    - endpoints: [up2:eth2, osvbng-hof53:hof-up2]
+      mtu: 1600
+    - endpoints: [subscribers:eth2, osvbng-hof53:hof-sub]
+      mtu: 1600

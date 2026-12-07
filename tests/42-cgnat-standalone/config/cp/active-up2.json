@@ -1,0 +1,14 @@
+{
+  "access": {
+    "resilience-groups": {
+      "resilience-group": [
+        {
+          "config": {
+            "name": "srg-nat",
+            "active-member": "up-lab-2"
+          }
+        }
+      ]
+    }
+  }
+}

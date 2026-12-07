@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "osvbng-up values",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63},
+    "resource": {"type": "string", "pattern": "^[a-z0-9.-]+/[a-z0-9.-]+$", "description": "an extended resource name, domain/name"},
+    "address": {"type": "string", "pattern": "^[^:\\s]+:[0-9]+$"},
+    "duration": {"type": "string", "pattern": "^(0|([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+)$"}
+  },
+  "required": ["logicalUp", "cp", "image", "cpus", "memory", "mainCore", "hugepages", "ports", "devices", "routing", "mirrorDir"],
+  "if": {
+    "required": ["ports"],
+    "properties": {"ports": {"contains": {"required": ["resource"]}}}
+  },
+  "then": {
+    "description": "a DPDK port needs hugepages (ADR 0052 point 8)",
+    "properties": {
+      "hugepages": {
+        "required": ["size", "amount"],
+        "properties": {"size": {"enum": ["2Mi", "1Gi"]}, "amount": {"minLength": 1}}
+      }
+    }
+  },
+  "properties": {
+    "logicalUp": {"$ref": "#/definitions/name"},
+    "cp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sci", "cpri"],
+      "properties": {
+        "sci": {"$ref": "#/definitions/address"},
+        "cpri": {"$ref": "#/definitions/address"}
+      }
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "pullPolicy"],
+      "properties": {
+        "registry": {"type": "string"},
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "pullPolicy": {"enum": ["IfNotPresent", "Always", "Never"]}
+      }
+    },
+    "cpus": {"type": "integer", "minimum": 1, "description": "whole CPUs, for the static CPU manager's exclusive set"},
+    "memory": {"type": "string", "pattern": "^[0-9]+(Ki|Mi|Gi|Ti|k|M|G|T)?$"},
+    "mainCore": {"type": "integer", "minimum": 0},
+    "hugepages": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {"enum": ["", "2Mi", "1Gi"]},
+        "amount": {"type": "string", "pattern": "^([0-9]+(Mi|Gi))?$"}
+      }
+    },
+    "ports": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role"],
+        "description": "a port is af_packet over a kernel device, DPDK over a device plugin resource on vfio-pci, or with both keys DPDK over an mlx5 port whose netdev moves in beside its resource",
+        "anyOf": [{"required": ["device"]}, {"required": ["resource"]}],
+        "properties": {
+          "role": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 15, "description": "the port's role name, also its interface name in the pod (IFNAMSIZ)"},
+          "device": {"type": "string", "minLength": 1, "maxLength": 15},
+          "resource": {"type": "string", "pattern": "^[a-z0-9.-]+/[A-Za-z0-9_]+$", "description": "an SR-IOV device plugin resource, prefix/name, the name with no hyphen"}
+        }
+      }
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tun", "vhostNet"],
+      "properties": {
+        "tun": {"$ref": "#/definitions/resource"},
+        "vhostNet": {"$ref": "#/definitions/resource"}
+      }
+    },
+    "routing": {"enum": ["frr", "none"]},
+    "logLevel": {"enum": ["debug", "info", "warn", "error"]},
+    "cpFaultWindow": {"$ref": "#/definitions/duration"},
+    "mirrorDir": {"type": "string", "pattern": "^/"},
+    "tolerations": {"type": "array"}
+  }
+}

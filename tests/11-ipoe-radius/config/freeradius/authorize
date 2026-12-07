@@ -1,0 +1,18 @@
+# v0 suite 05's fixture: every user authenticates with the policy's
+# password template ("secret"), draws its IPv4 address from the RADIUS
+# pool and carries a session timeout. DHCP has no credential, so the
+# User-Password is the policy's (rfc2865 4.1; research/radius.md, "The
+# IPoE password"). The Idle-Timeout (rfc2865 5.28) is what the suite's
+# idle case ends a silent session on, and what a forwarding session
+# outlives (ADR 0036 point 7). The IPv6 half is static (rfc3162 2.3,
+# rfc4818 3, rfc6911 3.1): the Accept names the IA_NA address, the
+# delegated prefix and the DNS server the DHCPv6 Reply carries, over
+# the ipoe profile's list (design/subscriber-management.md,
+# precedence).
+DEFAULT	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Framed-IPv6-Address := 2001:db8:2::100,
+	Delegated-IPv6-Prefix := 2001:db8:100:aa00::/56,
+	DNS-Server-IPv6-Address := 2001:db8::53,
+	Session-Timeout := 86400,
+	Idle-Timeout := 40

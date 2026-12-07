@@ -1,0 +1,213 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+module osvbng-l2gw {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:l2gw";
+  prefix osvbng-l2gw;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-access { prefix osvbng-access; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The layer 2 wholesale gateway's module (ADR 0091 point 5 and its
+     amendment for vbng #634, context/design/l2gw.md The tree): the
+     handoff groups under subscriber-management/l2gw, where a line
+     leaves and with which tags; and by augment, a circuit's l2gw
+     binding (static, dhcp or packet) and an L2GW circuit's outer
+     S-VLAN range. A line made by a frame is a session of access
+     protocol L2GW; a static map is configuration alone.";
+  osvbng:version "0.1.0";
+  revision 2026-12-07 {
+    description "Issue #634: initial revision.";
+    reference "ADR 0091 point 5 and its amendment for vbng #634, design/l2gw.md";
+  }
+
+  identity L2GW {
+    base osvbng-sm:ACCESS_PROTOCOL;
+    description
+      "A wholesale line: the S-VLAN, or S-VLAN and C-VLAN, of an access
+       circuit cross-connected to a handoff, made by its first frame
+       after AAA (ADR 0091 point 5).";
+  }
+
+  grouping handoff-group-config {
+    description "One handoff group: where lines leave and with which tags.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Handoff group name, named by a circuit's l2gw binding and by AAA (Veesix-L2GW-Handoff-Group)";
+      description "The group name.";
+    }
+    leaf parent-type {
+      type identityref { base osvbng-access:HANDOVER_PARENT; }
+      mandatory true;
+      osvbng:help "PORT or VXLAN_TERMINATOR";
+      description
+        "What the lines leave through: a port by its role name, or a
+         VXLAN terminator. Any other parent is refused at commit.";
+    }
+    leaf port {
+      type vt:name;
+      osvbng:help "The port's role name, with parent-type PORT";
+      description "The port, held by every member of the groups of the circuits that name this handoff group.";
+    }
+    leaf vxlan-terminator {
+      type leafref {
+        path "/osvbng-access:access/osvbng-access:vxlan-terminators/osvbng-access:vxlan-terminator/osvbng-access:config/osvbng-access:name";
+      }
+      osvbng:help "The terminator, with parent-type VXLAN_TERMINATOR";
+      description "The terminator, whose resilience group is the group of every circuit that names this handoff group.";
+    }
+    leaf outer-tpid {
+      type enumeration {
+        enum DOT1AD { description "0x88a8."; }
+        enum DOT1Q { description "0x8100."; }
+      }
+      default DOT1AD;
+      osvbng:help "The outer tag's TPID toward the handoff (TR-101 2.5: 802.1ad)";
+      description "The outer tag's TPID on the handoff side (L2GW-14).";
+    }
+    leaf svlan-first {
+      type vt:vlan-id;
+      osvbng:help "The first egress S-VLAN a dynamic line may be given";
+      description
+        "With svlan-last, the egress S-VLANs the allocator hands out;
+         equal, every line has that one S (the VLAN per ISP model).
+         Absent, a dynamic line's S must come from AAA.";
+    }
+    leaf svlan-last {
+      type vt:vlan-id;
+      description "The last egress S-VLAN; svlan-first when absent.";
+    }
+    leaf cvlan-first {
+      type vt:vlan-id;
+      osvbng:help "The first egress C-VLAN; absent, a line leaves with one tag";
+      description
+        "With cvlan-last, the egress C-VLANs the allocator hands out.
+         Absent, a dynamic line leaves with its S alone, one line per
+         S, unless AAA gives a C.";
+    }
+    leaf cvlan-last {
+      type vt:vlan-id;
+      description "The last egress C-VLAN; cvlan-first when absent.";
+    }
+    leaf keep-cvlan {
+      type boolean;
+      default false;
+      osvbng:help "A line leaves with its own access C-VLAN, a new S-VLAN from the range (the L2BSA model)";
+      description
+        "True, a dynamic line's egress C-VLAN is its access C-VLAN and
+         the allocator gives it the lowest S-VLAN of the range with that
+         C free; AAA's Veesix-L2GW-CVLAN still wins. Refused with a C-VLAN
+         range (Brandon, 2026-12-07; design/l2gw.md, decision 4).";
+    }
+  }
+
+  grouping circuit-l2gw-config {
+    description "A circuit's l2gw binding.";
+    leaf mode {
+      type enumeration {
+        enum STATIC {
+          description
+            "Every C-VLAN of the circuit's S-VLANs crosses to the
+             handoff group, with no AAA (L2GW-1).";
+        }
+        enum DHCP {
+          description "A line per tuple on its first DHCPv4 or DHCPv6 message (L2GW-2).";
+        }
+        enum PACKET {
+          description "A line per tuple on its first frame of any ethertype (L2GW-2).";
+        }
+      }
+      osvbng:help "How the circuit's lines are made; set, the circuit is an L2GW circuit";
+      osvbng:validate "l2gw";
+      description
+        "Set, the circuit is an L2GW circuit: no subscriber terminates
+         on it and its frames cross to a handoff (design/l2gw.md).";
+    }
+    leaf handoff-group {
+      type leafref {
+        path "/osvbng-sm:subscriber-management/osvbng-l2gw:l2gw/osvbng-l2gw:handoff-groups/osvbng-l2gw:handoff-group/osvbng-l2gw:config/osvbng-l2gw:name";
+      }
+      osvbng:help "The static map's target, or a dynamic line's group when AAA names none";
+      description
+        "A static circuit's handoff group; a dynamic circuit's default,
+         used when AAA names no Veesix-L2GW-Handoff-Group, without
+         which the line is refused (L2GW-4).";
+    }
+    leaf handoff-svlan {
+      type vt:vlan-id;
+      osvbng:help "A static map's outer translated to this S-VLAN toward the handoff";
+      description
+        "A static circuit of one S-VLAN: its outer leaves the handoff
+         as this S-VLAN. Absent, the handoff group's one S if it pins
+         one, else each S-VLAN leaves as it arrived (transparent).";
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management" {
+    description "The layer 2 wholesale gateway's configuration.";
+    container l2gw {
+      description "The handoff groups.";
+      container handoff-groups {
+        description "Where lines leave.";
+        list handoff-group {
+          key "name";
+          description "One handoff group.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The group name.";
+          }
+          container config {
+            description "Configuration of the group.";
+            uses handoff-group-config;
+          }
+          container state {
+            config false;
+            description "The applied group.";
+            uses handoff-group-config;
+          }
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit" {
+    description "The circuit's l2gw binding.";
+    container l2gw {
+      description "Set, the circuit is an L2GW circuit (design/l2gw.md).";
+      container config {
+        description "Configuration of the binding.";
+        uses circuit-l2gw-config;
+      }
+      container state {
+        config false;
+        description "The applied binding.";
+        uses circuit-l2gw-config;
+      }
+    }
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:handover/osvbng-access:tags/osvbng-access:tag/osvbng-access:config" {
+    description "The outer tag's range on an L2GW circuit.";
+    leaf vid-last {
+      type vt:vlan-id;
+      osvbng:help "The last S-VLAN of a range from vid, on an L2GW circuit's outer tag only";
+      description
+        "With vid, an S-VLAN range: an L2GW circuit's outer tag only,
+         refused on any other circuit and on an inner tag (ADR 0091's
+         amendment for vbng #634, point 1).";
+    }
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:handover/osvbng-access:tags/osvbng-access:tag/osvbng-access:state" {
+    description "The applied range.";
+    leaf vid-last {
+      type vt:vlan-id;
+      description "The last S-VLAN of the range.";
+    }
+  }
+}

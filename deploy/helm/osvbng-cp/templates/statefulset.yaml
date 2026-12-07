@@ -1,0 +1,228 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{- if and (or .Values.gnmi.tlsSecretName .Values.gnmi.clientCASecretName) (not (include "osvbng-cp.gnmiTLS" .)) }}
+{{- fail "gnmi.tlsSecretName and gnmi.usersSecretName are set together: a TLS listener needs credentials, and a client CA needs both" }}
+{{- end }}
+{{- if and .Values.gnmi.usersSecretName (not .Values.gnmi.tlsSecretName) (not .Values.netconf.hostKeySecretName) }}
+{{- fail "gnmi.usersSecretName needs gnmi.tlsSecretName or netconf.hostKeySecretName: the credentials serve a TLS gNMI listener or a NETCONF listener, and the loopback gNMI listener authenticates nobody" }}
+{{- end }}
+{{- if and .Values.netconf.authorizedKeysSecretName (not .Values.netconf.hostKeySecretName) }}
+{{- fail "netconf.authorizedKeysSecretName needs netconf.hostKeySecretName: the NETCONF listener exists only with a host key" }}
+{{- end }}
+{{- if and .Values.netconf.hostKeySecretName (not .Values.netconf.authorizedKeysSecretName) (not .Values.gnmi.usersSecretName) }}
+{{- fail "netconf.hostKeySecretName needs gnmi.usersSecretName or netconf.authorizedKeysSecretName: a NETCONF listener with neither could authenticate nobody" }}
+{{- end }}
+# A StatefulSet so each replica's journal claim follows its pod (ADR
+# 0050 point 1, HLM-10), governed by the headless Service so a replica
+# resolves another by its pod name (ADR 0055 point 3). One replica
+# leads by the Lease; the readiness probe on the SCi port names it,
+# because a follower listens on nothing else (ADR 0055 point 2).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "osvbng-cp.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  serviceName: {{ .Release.Name }}-replicas
+  selector:
+    matchLabels:
+      {{- include "osvbng-cp.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "osvbng-cp.selector" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: osvbng-cp
+          image: {{ include "osvbng-cp.image" (dict "image" .Values.image "chart" .Chart) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - -listen=:{{ .Values.service.sciPort }}
+            - -cpri-listen=:{{ .Values.service.cpriPort }}
+            {{- if include "osvbng-cp.gnmiTLS" . }}
+            - -gnmi-listen=:{{ .Values.gnmi.port }}
+            - -gnmi-cert=/etc/osvbng-cp/tls/tls.crt
+            - -gnmi-key=/etc/osvbng-cp/tls/tls.key
+            - -gnmi-users=/etc/osvbng-cp/users/users
+            {{- if .Values.gnmi.clientCASecretName }}
+            - -gnmi-client-ca=/etc/osvbng-cp/client-ca/ca.crt
+            {{- end }}
+            {{- else }}
+            # Loopback in plaintext, the gNMI 3.1 exception: reached
+            # with kubectl exec <pod> -- osvbng (ADR 0050 point 12).
+            - -gnmi-listen=127.0.0.1:{{ .Values.gnmi.port }}
+            - -gnmi-insecure-loopback
+            {{- end }}
+            {{- if include "osvbng-cp.netconf" . }}
+            - -netconf-listen=:{{ .Values.netconf.port }}
+            - -netconf-host-key=/etc/osvbng-cp/netconf/host_key
+            {{- if .Values.netconf.authorizedKeysSecretName }}
+            - -netconf-authorized-keys-dir=/etc/osvbng-cp/authorized-keys
+            {{- end }}
+            # The password users on NETCONF's own flag: handed to
+            # -gnmi-users they would make the loopback gNMI listener
+            # above authenticate, and kubectl exec <pod> -- osvbng would
+            # need a password.
+            {{- if .Values.gnmi.usersSecretName }}
+            - -netconf-users=/etc/osvbng-cp/users/users
+            {{- end }}
+            {{- end }}
+            - -data=/data
+            - -config-store=kubernetes
+            - -config-instance={{ .Release.Name }}
+            - -config-retain={{ .Values.config.retain }}
+            {{- if .Values.config.seed }}
+            - -config-seed=/etc/osvbng-cp/seed/config.json
+            {{- end }}
+            - -shard={{ .Values.shard }}
+            - -lease=kubernetes
+            # The Lease's holder is a name a follower resolves: the pod
+            # under the headless Service (ADR 0055 point 3).
+            - -replica-name=$(POD_NAME).{{ .Release.Name }}-replicas
+            - -ship-listen=:{{ .Values.service.shipPort }}
+            - -redis={{ .Release.Name }}-redis:6379
+            - -audit-interval={{ .Values.auditInterval }}
+            - -up-fault-window={{ .Values.upFaultWindow }}
+            - -log-level={{ .Values.logLevel }}
+          env:
+            # The replica's name in the Lease is its pod name, which
+            # the headless Service resolves (ADR 0055 point 3).
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: sci
+              containerPort: {{ .Values.service.sciPort }}
+            - name: cpri
+              containerPort: {{ .Values.service.cpriPort }}
+            - name: ship
+              containerPort: {{ .Values.service.shipPort }}
+            {{- if .Values.das.enabled }}
+            - name: das
+              containerPort: {{ .Values.das.port }}
+              protocol: UDP
+            {{- end }}
+            {{- if include "osvbng-cp.gnmiTLS" . }}
+            - name: gnmi
+              containerPort: {{ .Values.gnmi.port }}
+            {{- end }}
+            {{- if include "osvbng-cp.netconf" . }}
+            - name: netconf
+              containerPort: {{ .Values.netconf.port }}
+            {{- end }}
+          # Readiness on the SCi port and no liveness probe (ADR 0050
+          # point 7): a crashed CP is restarted by its policy, a hung
+          # one is a defect to see, not to mask.
+          readinessProbe:
+            tcpSocket:
+              port: sci
+            periodSeconds: 5
+          securityContext:
+            {{- include "osvbng-cp.restricted" . | nindent 12 }}
+            readOnlyRootFilesystem: true
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: journal
+              mountPath: /data
+            {{- if .Values.config.seed }}
+            - name: seed
+              mountPath: /etc/osvbng-cp/seed
+              readOnly: true
+            {{- end }}
+            {{- if include "osvbng-cp.gnmiTLS" . }}
+            - name: tls
+              mountPath: /etc/osvbng-cp/tls
+              readOnly: true
+            - name: users
+              mountPath: /etc/osvbng-cp/users
+              readOnly: true
+            {{- if .Values.gnmi.clientCASecretName }}
+            - name: client-ca
+              mountPath: /etc/osvbng-cp/client-ca
+              readOnly: true
+            {{- end }}
+            {{- end }}
+            {{- if include "osvbng-cp.netconf" . }}
+            - name: netconf-host-key
+              mountPath: /etc/osvbng-cp/netconf
+              readOnly: true
+            {{- if .Values.netconf.authorizedKeysSecretName }}
+            - name: authorized-keys
+              mountPath: /etc/osvbng-cp/authorized-keys
+              readOnly: true
+            {{- end }}
+            {{- if and .Values.gnmi.usersSecretName (not (include "osvbng-cp.gnmiTLS" .)) }}
+            - name: users
+              mountPath: /etc/osvbng-cp/users
+              readOnly: true
+            {{- end }}
+            {{- end }}
+      volumes:
+        {{- if .Values.config.seed }}
+        - name: seed
+          secret:
+            secretName: {{ .Release.Name }}-seed
+        {{- end }}
+        {{- if include "osvbng-cp.gnmiTLS" . }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.gnmi.tlsSecretName }}
+        - name: users
+          secret:
+            secretName: {{ .Values.gnmi.usersSecretName }}
+        {{- if .Values.gnmi.clientCASecretName }}
+        - name: client-ca
+          secret:
+            secretName: {{ .Values.gnmi.clientCASecretName }}
+        {{- end }}
+        {{- end }}
+        {{- if include "osvbng-cp.netconf" . }}
+        - name: netconf-host-key
+          secret:
+            secretName: {{ .Values.netconf.hostKeySecretName }}
+        {{- if .Values.netconf.authorizedKeysSecretName }}
+        - name: authorized-keys
+          secret:
+            secretName: {{ .Values.netconf.authorizedKeysSecretName }}
+        {{- end }}
+        {{- if and .Values.gnmi.usersSecretName (not (include "osvbng-cp.gnmiTLS" .)) }}
+        - name: users
+          secret:
+            secretName: {{ .Values.gnmi.usersSecretName }}
+        {{- end }}
+        {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: journal
+        labels:
+          {{- include "osvbng-cp.selector" . | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.journal.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.journal.size }}

@@ -1,0 +1,135 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0. Node-level networking entities: the logical UP "personality"
+// poured in after binding (up-node-lifecycle: bind and pour). Everything
+// here is desired state keyed by CP-allocated ids; the agent maps ids to
+// dataplane handles locally.
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+import "osvbng/up/v1/attachment.proto";
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+// DataplanePort names a role the UP serves and what the operator sets on
+// it (ADR 0052 points 4 and 5). Which device carries the role is the
+// node's binding, never the CP's: a PCI address, a kernel or dataplane
+// interface name is node-local and does not cross the SCi (rule 5). A
+// port the node binds forwards only once its DataplanePort applies; a
+// UP with no binding for the role refuses the entity by name, which is
+// how the CP learns a member cannot serve it. Placed on one UP, id the
+// role name.
+//
+// The draft's pci_address, rx_queues, tx_queues and description were
+// removed deliberately on the v0 draft (ADR 0052 point 4): the CP never
+// rendered them, and the queue counts follow the UP's workers.
+message DataplanePort {
+  reserved 2, 4, 5, 6;
+  reserved "pci_address", "rx_queues", "tx_queues", "description";
+
+  string id = 1;
+  // Operator-facing role name, e.g. "core0", "access0". Referenced by
+  // CoreInterface.port and AttachmentCircuit transports.
+  string name = 3;
+  // The port's L3 MTU; the interfaces riding it take it unless they set
+  // their own. Zero is 1500. A port whose device cannot carry it
+  // refuses the entity.
+  uint32 mtu = 7;
+}
+
+// DataplaneLaunch sizes the UP's dataplane (ADR 0048): settings the
+// dataplane takes only when it starts, so applying the entity changes
+// nothing running. The UP holds them for its next start and reports
+// StatusReport.dataplane_restart_pending until a dataplane life
+// launched with them runs. Placed on one UP, id its logical UP name.
+// Zero is the dataplane's own default. A dataplane that cannot be
+// sized this way refuses the entity.
+message DataplaneLaunch {
+  string id = 1;
+  // Forwarding worker threads beside the main thread; zero means the
+  // main thread forwards.
+  uint32 workers = 2;
+  // Packet buffers per NUMA node.
+  uint32 packet_buffers = 3;
+  // The dataplane's main memory, in megabytes.
+  uint32 heap_size_mb = 4;
+  // Contract v0.13 (ADR 0062 point 13): which plugins the dataplane
+  // loads. BNG, the default, is every plugin; CGNAT is the standalone
+  // translator, bng_punt, bng_srg, bng_qos and cgnat with no session
+  // plugin. A startup setting like the others: changed at the next
+  // start, pending until then.
+  enum Profile {
+    // Unset reads as BNG, the default of the tree's leaf.
+    PROFILE_UNSPECIFIED = 0;
+    PROFILE_BNG = 1;
+    PROFILE_CGNAT = 2;
+  }
+  Profile profile = 5;
+}
+
+message Vrf {
+  string id = 1;
+  string name = 2;
+  // v0 used a shared numeric table id across CP and UP; osvbng keeps the number
+  // UP-local. The CP references VRFs by id only.
+  string description = 3;
+}
+
+// CoreInterface is a network-side L3 interface: an uplink, or the loopback
+// family used for unnumbered subscriber ACs. FRR peering rides these via
+// lcp taps managed by the agent (up-node-lifecycle: three traffic paths).
+message CoreInterface {
+  string id = 1;
+  string name = 2;
+
+  oneof kind {
+    // Physical or VLAN-on-physical uplink.
+    CoreUplink uplink = 3;
+    CoreLoopback loopback = 4;
+  }
+
+  string vrf_id = 5;
+  repeated string ipv4_addresses = 6;
+  repeated string ipv6_addresses = 7;
+  uint32 mtu = 8;
+  bool enabled = 9;
+  bool mpls_enabled = 10;
+  string description = 11;
+  // Contract v0.4 (ADR 0039 point 3): server-originated control
+  // packets arriving on this uplink to redirect to the CP over the
+  // CPRi as a core_interface arrival (TR-459 R-55, per network
+  // instance; the wire is per interface as the circuit's is). The CP
+  // sets DHCPV4 on every uplink of an instance a relaying ipoe
+  // profile's circuit lives in. Refused on a loopback: nothing
+  // arrives there.
+  repeated PuntProtocol punt_protocols = 12;
+}
+
+message CoreUplink {
+  // DataplanePort.name this rides on.
+  string port = 1;
+  // 0 = untagged.
+  uint32 vlan = 2;
+  // Mirror this interface into the kernel so FRR and host tooling see
+  // it. HOW is the dataplane's business (VPP uses lcp/tap pairs); the
+  // contract only states the intent (up-contract modeling rule 8:
+  // dataplane-neutral vocabulary).
+  bool kernel_mirror = 3;
+}
+
+message CoreLoopback {
+  // Mirror this loopback into the kernel so the routing stack can
+  // source sessions from it (an iBGP update-source, a passive OSPF
+  // interface), the same intent as CoreUplink.kernel_mirror (ADR 0038
+  // point 7).
+  bool kernel_mirror = 1;
+}
+
+// Ipv6RaProfile and MulticastRoute were here until contract v0.5 (ADR
+// 0040 point 11, ADR 0027): the RA parameters ride the circuit
+// (AttachmentCircuit.ipv6_ra) and the ff02::1:2 delivery is the UP's
+// own when it punts DHCPv6; neither entity was ever read.

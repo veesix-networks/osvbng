@@ -1,0 +1,20 @@
+{
+  "interfaces": {
+    "network": [
+      {"interface": "eth2", "address": "10.100.0.2/24", "gateway": "10.100.0.1"}
+    ],
+    "access": [
+      {"interface": "eth1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "N:1",
+       "outer-vlan": 200}
+    ]
+  },
+  "sessions": {"count": 5},
+  "session-traffic": {"ipv4-pps": 10},
+  "dhcp": {"enable": true, "retry": 30, "access-line": true, "release-interval": 1, "release-retry": 3},
+  "dhcpv6": {"enable": false},
+  "ipoe": {"ipv6": false},
+  "access-line": {
+    "agent-circuit-id": "eth 0/1/{session-global}:{outer-vlan}",
+    "agent-remote-id": "DEV-{session-global}"
+  }
+}

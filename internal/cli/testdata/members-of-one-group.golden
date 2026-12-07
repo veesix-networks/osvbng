@@ -1,0 +1,2 @@
+user-plane  logical-port  requested-state  operational-state  condition  detail
+up-1        access0       ACTIVE           ACTIVE             UP         -

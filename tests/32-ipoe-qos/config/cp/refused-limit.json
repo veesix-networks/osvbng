@@ -1,0 +1,1 @@
+{"qos": {"scheduler-profiles": {"scheduler-profile": [{"config": {"name": "narrow", "burst": 16000, "queue-limit": 1000}}]}}}

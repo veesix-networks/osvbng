@@ -1,0 +1,12 @@
+bin/
+dist/
+*.swp
+refs/
+.cover/
+tests/out/
+tests/.venv/
+tests/*/clab-*/
+__pycache__/
+tests/*/config/tls/
+tests/*/config/ssh/
+.lab/

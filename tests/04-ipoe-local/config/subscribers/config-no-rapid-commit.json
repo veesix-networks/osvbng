@@ -1,0 +1,20 @@
+{
+  "interfaces": {
+    "network": [
+      {"interface": "eth2", "address": "10.100.0.2/24", "gateway": "10.100.0.1", "address-ipv6": "2001:db8:ffff::2/64", "gateway-ipv6": "2001:db8:ffff::1"}
+    ],
+    "access": [
+      {"interface": "eth1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 100, "outer-vlan-max": 100, "inner-vlan-min": 7, "inner-vlan-max": 7}
+    ]
+  },
+  "sessions": {"count": 1},
+  "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},
+  "dhcp": {"enable": true, "retry": 10, "access-line": true},
+  "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": false, "retry": 10, "access-line": true},
+  "ipoe": {"ipv6": true},
+  "access-line": {
+    "agent-circuit-id": "eth 0/1/{session-global}:{outer-vlan}.{inner-vlan}",
+    "agent-remote-id": "DEV-{session-global}"
+  }
+}

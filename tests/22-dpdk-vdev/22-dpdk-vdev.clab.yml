@@ -1,0 +1,74 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The UP's DPDK path without hardware (ADR 0052 point 11): both ports
+# are DPDK net_af_packet virtual devices over the lab's veths, so the
+# dpdk plugin, the rendered block, the 2496 byte stride on hugepages,
+# the ports named by role, the link from VPP and the device MTU run on
+# every lab pass. The 08 shape: a PPPoE subscriber on a QinQ circuit,
+# blaster on both sides, a 1600 byte access link the CP's port MTU
+# sizes. The vfio path and a VF's filters are the hardware suite's
+# (#344).
+
+name: osvbng-dpdk-vdev
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      # Two CPUs beside the main thread, so the workers case can give
+      # each port a receive queue per worker.
+      cpu-set: 2,12,14
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        # No af_packet port: both roles are DPDK vdevs, which need the
+        # hugepages (ADR 0052 point 8).
+        OSVBNG_HOST_PORTS: ""
+        OSVBNG_DPDK_VDEVS: eth1:access0;eth2:core0
+        OSVBNG_HUGEPAGE_SIZE: 2M
+        OSVBNG_HUGEPAGES: "268435456"
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+
+  links:
+    - endpoints: [up1:eth1, subscribers:eth1]
+      mtu: 1600
+    - endpoints: [up1:eth2, subscribers:eth2]
+      mtu: 1500

@@ -1,0 +1,85 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The logical UP this release runs (design/up-node-lifecycle.md): the
+# name the CP's configuration places entities on. The pod runs on the
+# node labelled osvbng.veesix.net/user-plane=<logicalUp> (ADR 0050 point
+# 5); the node id is the node's own name.
+logicalUp: ""
+
+# The CP's SCi and CPRi addresses (ADR 0010), the osvbng-cp release's
+# Service: <release>.<namespace>.svc:9500 and :9501.
+cp:
+  sci: ""
+  cpri: ""
+
+# The published image by default (ADR 0093); a mirror is a registry
+# value, an empty tag the chart's appVersion.
+image:
+  registry: docker.io
+  repository: veesixnetworks/osvbng-up
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Whole CPUs, requested equal to the limit with the memory, so the pod
+# is Guaranteed and the static CPU manager gives it an exclusive
+# cpuset (HLM-12). VPP's main thread takes the CPU at mainCore, an
+# index into that set, with the agent and FRR pinned beside it; the
+# workers the CP's launch settings ask for poll the rest (ADR 0048,
+# ADR 0050 point 8).
+cpus: 2
+memory: 2Gi
+mainCore: 0
+
+# The buffer pool's hugepages (ADR 0050 point 9, ADR 0052 point 8):
+# size 2Mi or 1Gi and the amount, requested equal to the limit. The
+# driver renders the size and refuses a launch whose pool does not fit
+# the amount. Both empty runs on normal pages, which only af_packet
+# ports allow: the schema requires both when a port has a resource.
+hugepages:
+  size: ""
+  amount: ""
+
+# The dataplane ports, each named by its role, the port name the CP's
+# configuration uses (rule 5), and bound to the node's hardware here
+# and nowhere else (ADR 0052 point 1): nothing node-local reaches the
+# CP. A port is one of three kinds:
+#   device    af_packet over the node's kernel device, moved into the
+#             pod by Multus host-device (HLM-16)
+#   resource  DPDK over one device of this SR-IOV device plugin
+#             resource, on vfio-pci (deploy/helm/prerequisites)
+#   both      DPDK over a Mellanox ConnectX port, which stays on
+#             mlx5_core: the resource (isRdma) gives its address and
+#             verbs device, the device is its kernel netdev, moved in
+#             beside it (ADR 0052 amendment of 2026-11-30)
+# A port forwards once the CP names it, with its MTU (ADR 0052 point 5).
+#   - role: access0
+#     resource: veesix.net/access0
+#   - role: core0
+#     device: ens1f1
+#   - role: access1
+#     resource: veesix.net/access1
+#     device: ens2f0np0
+ports: []
+
+# The extended resources that put /dev/net/tun and /dev/vhost-net in
+# the pod (ADR 0051): the names squat's generic-device-plugin
+# advertises as deploy/helm/README.md installs it. A node whose device
+# plugin names them otherwise sets its names here.
+devices:
+  tun: devic.es/tun
+  vhostNet: devic.es/vhost-net
+
+# The routing stack (ADR 0038): frr, or none.
+routing: frr
+logLevel: info
+# How long to run without the CP before session state is deleted
+# (TR-459 R-173, ADR 0026).
+cpFaultWindow: 15m
+
+# The desired-state mirror (ADR 0022 point 1) on the node, under
+# <mirrorDir>/<logicalUp>: it survives the pod and dies with the node.
+mirrorDir: /var/lib/osvbng-up
+
+tolerations: []

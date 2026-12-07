@@ -1,0 +1,20 @@
+{
+  "access": {
+    "circuits": {
+      "circuit": [
+        {
+          "config": {
+            "id": "ac-x",
+            "unnumbered-interface": "ci-lo-1"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

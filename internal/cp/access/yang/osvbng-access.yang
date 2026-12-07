@@ -1,0 +1,928 @@
+module osvbng-access {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:access";
+  prefix osvbng-access;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The access root (context/design/access-handover-and-srg.md, ADR
+     0028, ADR 0030): subscriber circuits as a composed handover (a
+     parent plus a tag stack) on the logical ports of user-planes, and
+     the logical port resilience groups of TR-459 4.4.9 that place a
+     group's virtual MAC and gateway replies on two UPs with one of
+     them active. A new transport is one new HANDOVER_PARENT identity
+     and its own entity module; the circuit and the tag stack do not
+     change.";
+  osvbng:version "0.13.0";
+  revision 2026-12-07 {
+    description "vbng #632: the vxlan-terminators, a VXLAN tunnel on a group's local address that circuits ride as their parent; the handover parent VXLAN_TERMINATOR and the circuit's vxlan-terminator leaf; a member's logical-port may name a terminator of its group. vbng #633, the same day (0.13.0): a terminator's remote is a choice, the remote-address or evpn, which learns it from EVPN type-3 routes with an optional route distinguisher and route targets per VNI.";
+    reference "ADR 0091 points 2 to 6, ADR 0091 amendment of 2026-12-07 (vbng #633), ADR 0028 points 1 and 2, ADR 0069 point 2, design/vxlan.md The tree and EVPN type-3";
+  }
+  revision 2026-12-05 {
+    description "vbng #561: a group's member may list no logical port, a group that holds only LNS tunnel groups; the L2TP identity leaves PUNT_PROTOCOL, since L2TP control is redirected by the tunnels and never listed on a circuit.";
+    reference "ADR 0069 point 8, ADR 0087 point 8";
+  }
+  revision 2026-12-04 {
+    description "vbng #556: the group's local-addresses, the addresses every member of the group owns and the active member advertises (a tunnel's endpoint).";
+    reference "ADR 0069 points 2 and 3";
+  }
+  revision 2026-11-27 {
+    description "vbng #496: the member condition NOT_READY takes its TR-459 6.9.18 meaning, the member could not serve the group if it were made active, with the reason in detail. vbng #501, the same day: the group's promote-on-isolation leaf; the member condition DOWN covers a network instance of the group's prefixes that was connected and is lost, and NOT_READY is a member that is starting.";
+    reference "ADR 0066 point 1, ADR 0067 points 1 and 2; TR-459 R-33, R-119, 4.4.5 trigger 7, 6.7.6 Table 49, 6.9.18";
+  }
+  revision 2026-11-26 {
+    description "vbng #486: the group's placement leaf (PINNED, BALANCED), active-member no longer mandatory in the schema (the verifier requires it of a pinned group), the rebalance action on resilience-groups.";
+    reference "ADR 0065 points 6 and 7; TR-459 4.4.4, 4.4.5 trigger 1, R-74";
+  }
+  revision 2026-11-25 {
+    description "vbng #485: the circuit's resilience-groups, the candidate groups a session of the circuit is placed in at admission.";
+    reference "ADR 0065 point 2; TR-459 4.4.8, 6.7.6";
+  }
+  revision 2026-11-24 {
+    description "vbng #458: the group's advertised-prefixes, the operator's prefixes advertised per state beside the pools' (a standalone CGNAT group's attractor into its inside instance).";
+    reference "ADR 0062 point 13; TR-459.2 R-25 to R-28";
+  }
+  revision 2026-11-06 {
+    description "vbng #341: a group's members carry the same mtu on each of its logical ports.";
+    reference "ADR 0052 point 4, DPP-17";
+  }
+  revision 2026-10-30 {
+    description "Issue #272 (ADR 0046 point 2): the group's promote-on-member-loss leaf.";
+    reference "ADR 0046, design/access-handover-and-srg.md Member loss and R-174";
+  }
+  revision 2026-10-29 {
+    description "Issue #230 (ADR 0044 point 8, OS-30, OS-32): the circuit's clear-sessions action and the group's announce action.";
+    reference "ADR 0044 point 8, design/operational-state.md The operator's actions";
+  }
+  revision 2026-10-26 {
+    description "Step 7 (ADR 0044 point 6, OS-27): the member's requested-state, operational-state, condition and detail.";
+    reference "ADR 0044, design/operational-state.md The members' state";
+  }
+  revision 2026-10-20 {
+    description "The group's advertise-when-backup and promote-on-port-down leaves (step 8).";
+    reference "ADR 0038";
+  }
+  revision 2026-10-17 {
+    description "ADR 0030 shape: wrapped lists, config and state containers, identities; ports moved to user-planes.";
+    reference "ADR 0030";
+  }
+  revision 2026-10-16 {
+    description "Initial revision.";
+    reference "ADR 0019";
+  }
+
+  identity HANDOVER_PARENT {
+    description "The base of handover parent kinds (ADR 0028).";
+  }
+  identity PORT {
+    base HANDOVER_PARENT;
+    description "A logical port of the UPs that hold it.";
+  }
+  identity VXLAN_TERMINATOR {
+    base HANDOVER_PARENT;
+    description "A VXLAN terminator, held by every member of its resilience group (ADR 0091 point 2).";
+  }
+  identity PUNT_PROTOCOL {
+    description "The base of control protocols a circuit punts to the CP.";
+  }
+  identity DHCPV4 {
+    base PUNT_PROTOCOL;
+    description "DHCPv4 (rfc2131).";
+  }
+  identity DHCPV6 {
+    base PUNT_PROTOCOL;
+    description "DHCPv6 (rfc8415).";
+  }
+  identity PPPOE_DISCOVERY {
+    base PUNT_PROTOCOL;
+    description "PPPoE discovery (rfc2516).";
+  }
+  identity PPPOE_SESSION {
+    base PUNT_PROTOCOL;
+    description "PPPoE session control frames.";
+  }
+
+  grouping circuit-config {
+    description "One attachment circuit.";
+    leaf id {
+      // A UP tags the circuit's interface "osvbng:attachment_circuit:<id>"
+      // so it adopts it after an agent restart, and VPP's tag is 63
+      // octets: 37 is what fits, refused here rather than at the UP.
+      type vt:name {
+        length "1..37";
+      }
+      osvbng:help "Circuit id, the CP-facing identity";
+      description "The circuit id every session and placement refers to.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf enabled {
+      type boolean;
+      default true;
+      description "Admin state; a circuit is up unless an operator says otherwise, so the default is the operational need.";
+    }
+    leaf unnumbered-interface {
+      type vt:name;
+      osvbng:validate "unnumbered-interface";
+      osvbng:help "Network-instance interface (a LOOPBACK) this circuit borrows L3 from";
+      description "The id of a LOOPBACK under network-instances whose addressing this circuit uses.";
+    }
+    leaf-list punt-protocol {
+      type identityref { base PUNT_PROTOCOL; }
+      osvbng:help "Control protocols punted to the CP from this circuit";
+      description
+        "The control protocols the UP punts to the CP from this circuit.
+         A circuit bound to an ipoe profile lists DHCPV4 when the
+         profile serves ipv4 and DHCPV6 when it serves ipv6 (the ipoe
+         module's verifier): a family nothing punts for admits nobody.";
+    }
+    leaf-list resilience-groups {
+      type leafref { path "/osvbng-access:access/osvbng-access:resilience-groups/osvbng-access:resilience-group/osvbng-access:config/osvbng-access:name"; }
+      osvbng:validate "circuit-resilience-groups";
+      osvbng:help "The groups a new session on this circuit may be placed in; unset, every group whose ports carry the circuit's port";
+      description
+        "The candidate resilience groups of the circuit's sessions
+         (TR-459 4.4.8: the sessions of one logical port can be grouped
+         into different SGRPs; ADR 0065 point 2). Unset, the circuit is
+         in every group whose members' logical ports carry its port,
+         which for a port in one group is that group. One name pins
+         every session of the circuit to that group; several name the
+         set the session's group is chosen from at admission. A name
+         whose group does not span the circuit's port is refused at
+         commit (6.7.6).";
+    }
+  }
+
+  grouping handover-config {
+    description "The parent of a circuit's encapsulation stack.";
+    leaf parent-type {
+      type identityref { base HANDOVER_PARENT; }
+      mandatory true;
+      osvbng:help "PORT or VXLAN_TERMINATOR here; a new transport adds an identity";
+      description "The kind of parent the tag stack rides on.";
+    }
+    leaf port {
+      type vt:name;
+      osvbng:validate "access-port";
+      osvbng:help "Parent port role name for parent-type PORT; must be a port of some user-plane";
+      description "The logical port for a PORT parent; the circuit is placed on every UP that holds it.";
+    }
+    leaf vxlan-terminator {
+      type leafref { path "/osvbng-access:access/osvbng-access:vxlan-terminators/osvbng-access:vxlan-terminator/osvbng-access:config/osvbng-access:name"; }
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "The terminator for parent-type VXLAN_TERMINATOR";
+      description
+        "The VXLAN terminator for a VXLAN_TERMINATOR parent; the circuit
+         is placed on every member of the terminator's group and its tag
+         stack is matched on the frames the tunnel decapsulates (ADR
+         0091 point 2). Set for that parent-type only, which then takes
+         no port.";
+    }
+  }
+
+  grouping vxlan-terminator-config {
+    description
+      "One VXLAN terminator (ADR 0091 point 2; design/vxlan.md): a VXLAN
+       tunnel (rfc7348) every member of a resilience group holds, whose
+       local end is one of the group's local addresses (ADR 0069 point
+       2), so the member the group's state makes active is the one the
+       remote's traffic reaches. Circuits name it as their parent.";
+    leaf name {
+      // The tunnel's tag is "osvbng:vxlan_terminator:<name>" in VPP's 63
+      // octets (the circuit id's reason): 39 is what fits.
+      type vt:name {
+        length "1..39";
+      }
+      osvbng:validate "vxlan-terminator";
+      description "The terminator's name, the parent name its circuits and the group's logical-port lists use; one namespace with the ports of every user-plane.";
+    }
+    leaf vni {
+      type uint32 { range "1..16777215"; }
+      mandatory true;
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "The VXLAN Network Identifier (24 bits)";
+      description "The VNI sent and matched (rfc7348 5). One VNI per local address and UDP port.";
+    }
+    leaf resilience-group {
+      type leafref { path "/osvbng-access:access/osvbng-access:resilience-groups/osvbng-access:resilience-group/osvbng-access:config/osvbng-access:name"; }
+      mandatory true;
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "The group whose members hold the tunnel";
+      description "The resilience group whose members hold the terminator; each member lists it as a logical-port, so its state gates the circuits inside.";
+    }
+    leaf local-address {
+      type union {
+        type vt:ipv4-address;
+        type vt:ipv6-address;
+      }
+      mandatory true;
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "The local VTEP, a local address of the resilience-group";
+      description "The outer source address sent and the outer destination received (rfc7348 5): one of the group's local-addresses, unicast, whose network instance is the terminator's underlay.";
+    }
+    leaf remote-address {
+      type union {
+        type vt:ipv4-address;
+        type vt:ipv6-address;
+      }
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "The remote VTEP, of the local address's family; or evpn";
+      description "The remote VTEP every frame is sent to, one unicast address (ADR 0091 point 4). A change is made in place, as one of the vni, local-address or udp-port is, the circuits and sessions inside kept (ADR 0091 point 1); a change of address family is a new tunnel, which a UP refuses while circuits ride it. Exactly one of remote-address and evpn is set.";
+    }
+    leaf evpn {
+      type boolean;
+      default false;
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "Learn the remote VTEP from the fabric's EVPN type-3 routes instead of remote-address";
+      description
+        "True, the VNI is announced by an IMET route with ingress
+         replication from every member of the group, the VLAN-based
+         service (rfc8365 5.1.3, 9), and the remote VTEP is the one the
+         fabric's IMET route for the VNI names. One remote per VNI: none,
+         or more than one, forwards to none, which the user-plane's state
+         says (ADR 0091 point 4). The underlay is the default instance,
+         so the local-address is a local address in it (ADR 0091
+         amendment of 2026-12-07, point 3), and the default instance's
+         BGP lists the L2VPN_EVPN family (osvbng-routing). Every change of
+         remote is made in place, the circuits and sessions inside kept.
+         Exactly one of remote-address and evpn is set.";
+    }
+    leaf evpn-route-distinguisher {
+      type vt:route-distinguisher;
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "The VNI's EVPN route distinguisher, AS:nn or IP:nn; omitted, the stack generates one";
+      description "With evpn, the RD of the VNI's routes (rfc7432 7.9), unique among the VNIs of every member. Omitted, the stack's type 1 RD from its router id.";
+    }
+    leaf-list evpn-import-route-target {
+      type vt:route-distinguisher;
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "With evpn, route targets the fabric's routes for this VNI carry; omitted, derived from the AS and the VNI";
+      description "With evpn, the route targets an IMET route must carry to name this VNI's remote. Omitted, rfc8365 5.1.2.1's derivation from the AS and the VNI, which a fabric with another AS or another derivation does not match (v0's defect 3).";
+    }
+    leaf-list evpn-export-route-target {
+      type vt:route-distinguisher;
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "With evpn, route targets this VNI's routes carry; omitted, derived from the AS and the VNI";
+      description "With evpn, the route targets attached to this VNI's IMET route. Omitted, rfc8365 5.1.2.1's derivation.";
+    }
+    leaf udp-port {
+      type uint16 { range "1..65535"; }
+      default 4789;
+      osvbng:validate "vxlan-terminator";
+      osvbng:help "The destination UDP port; 4789 is the IANA port";
+      description "The destination UDP port sent and matched: IANA's 4789 by default, configurable for an early implementation that uses another (rfc7348 5).";
+    }
+    leaf mtu {
+      type uint16 { range "576..9000"; }
+      default 1500;
+      osvbng:help "The IP MTU of the circuits inside, whatever their tags";
+      description
+        "The IP MTU of every circuit inside, as a port's mtu is for the
+         circuits on it: the user plane adds the tags and the VXLAN
+         encapsulation. A VTEP never fragments, so the underlay's MTU
+         should carry the result (rfc7348 4.3: MUST NOT fragment,
+         RECOMMENDED underlay MTU). A change applies live.";
+    }
+  }
+
+  grouping tag-config {
+    description "One tag of the stack.";
+    leaf position {
+      type uint8 { range "1..2"; }
+      description "Outermost first; position 1 is the outer tag.";
+    }
+    leaf vid {
+      type vt:vlan-id;
+      osvbng:help "VLAN id; omitted when any is true";
+      description "The VLAN id matched at this position.";
+    }
+    leaf any {
+      type boolean;
+      default false;
+      osvbng:help "Match any id in this position; innermost tag only";
+      description "Wildcard; allowed on the innermost tag only, which the access-port verifier enforces.";
+    }
+    leaf tpid {
+      type enumeration {
+        enum DOT1Q { description "0x8100."; }
+        enum DOT1AD { description "0x88a8."; }
+      }
+      osvbng:help "TPID; unset means 802.1ad for the outer of two tags, 802.1Q otherwise (TR-459 R-139)";
+      description "The tag protocol id; the default follows TR-459 R-139 and is applied at the driver.";
+    }
+  }
+
+  grouping resilience-group-config {
+    description "One resilience group (TR-459 4.4).";
+    leaf name {
+      type vt:name;
+      description "The group name, its Srg id on every member.";
+    }
+    leaf virtual-mac {
+      type vt:mac-address;
+      mandatory true;
+      osvbng:help "The group's virtual MAC (TR-459 4.4.6)";
+      description "The virtual MAC the active member answers with.";
+    }
+    leaf-list gateway-ipv4-address {
+      type vt:ipv4-address;
+      osvbng:help "Gateway addresses answered with the virtual MAC while active";
+      description "The gateway addresses the group answers ARP for while active (TR-459 6.2.2).";
+    }
+    leaf-list gateway-ipv6-address {
+      type vt:ipv6-address;
+      osvbng:validate "gateway-ipv6-address";
+      osvbng:help "IPv6 gateway addresses answered with the virtual MAC while active; a LOOPBACK's address";
+      description
+        "The global gateway addresses the group answers Neighbor
+         Solicitations for while active (TR-459 6.2.2, R-110; ADR 0041
+         point 4): each an address of a LOOPBACK under
+         network-instances, the unnumbered lender of the group's
+         circuits. The gateway link-local is derived from the virtual
+         MAC on every member and has no leaf.";
+    }
+    leaf active-member {
+      type vt:name;
+      osvbng:validate "active-member";
+      osvbng:help "The member UP requested active; the others are backup";
+      description
+        "Changing it is the CP-managed switchover (TR-459 4.5.47.2). The
+         CP changes it itself under promote-on-port-down. Under
+         track-logical-port it is not requested of anyone: it names the
+         member the CP requests active when tracking is turned off.
+         Required of a PINNED group. A BALANCED group may leave it out:
+         the CP writes it, and a value written by the operator is the
+         directed switchover (4.4.5 trigger 1) and stands until the
+         next rebalance.";
+    }
+    leaf placement {
+      type enumeration {
+        enum PINNED {
+          description "active-member is the operator's; only a fault moves it (the promote leaves).";
+        }
+        enum BALANCED {
+          description "The CP writes active-member by load when the group has none, and on the rebalance action.";
+        }
+      }
+      default PINNED;
+      osvbng:validate "active-member";
+      osvbng:help "Who chooses the active member: the operator (pinned) or the CP by load (balanced)";
+      description
+        "The policy that chooses the group's active member (ADR 0065
+         point 6; TR-459 4.4.4, R-74). Under BALANCED the CP commits
+         active-member as a configuration generation of principal
+         cp:access: the member associated with its logical ports in the
+         group reported up that is active for the fewest sessions, by
+         the fraction of max-sessions in use when every such member
+         advertises one and the plain count otherwise; on a tie the
+         group's current active member, then the member active for the
+         fewest groups, then the first member name. It writes when the
+         group has no active member or names one that is no longer a
+         member, and on the rebalance action; never at steady state. A
+         member that joins or returns is a backup until the next
+         rebalance. The promote leaves act under both policies and
+         nothing reverts when a member returns. Not allowed with
+         track-logical-port, where the members decide.";
+    }
+    leaf track-logical-port {
+      type boolean;
+      default false;
+      osvbng:validate "track-logical-port";
+      osvbng:help "Every member decides the group's state from its own logical port's link (TR-459 4.4.7, 4.5.47.3)";
+      description
+        "The SGRP state Track Logical Port (TR-459 4.4.10, 6.7.6 Table 49
+         rules, 4.5.47.3): every member is requested TRACK_LOGICAL_PORT
+         and holds the group active while its logical port's link is up
+         and backup otherwise, advertising the group's prefixes with the
+         policy of the state it decided, with no CP involvement in a
+         switchover (4.5.47.4). Each member then has exactly one logical
+         port in the group (6.7.6). The two members are assumed linked by
+         an active-backup connection on the access side (6.7.6): the
+         access network must bring up one member's port at a time, since
+         both ports up means both members active. A port's link is its
+         kernel carrier on a host port; the operator's access network is
+         the only arbiter.";
+    }
+    leaf overlap-switchover {
+      type boolean;
+      default false;
+      osvbng:help "Demote the old active without waiting for the new one to report active (4.5.47.2 fast variant)";
+      description "Speed over loss: both members may be active for a moment.";
+    }
+    leaf advertise-when-backup {
+      type boolean;
+      default false;
+      osvbng:help "Backup members advertise the group's prefixes with their backup policy (TR-459 6.7.6 Route Advertisement State)";
+      description
+        "The SGRP's Route Advertisement State (TR-459 6.7.6, 6.9.17): set,
+         a backup member advertises the group's prefixes with each
+         prefix's backup policy; unset, only the active member
+         advertises. The prefixes are the pools bound to this group
+         (osvbng-ipam resilience-group).";
+    }
+    leaf promote-on-port-down {
+      type boolean;
+      default true;
+      osvbng:help "The CP requests the healthy member active when the active member reports its logical port down (ADR 0038 point 9)";
+      description
+        "When the active member reports a logical port of this group
+         down (TR-459 4.4.7, R-35), the CP sets active-member to a
+         member whose ports in the group are up, without an operator;
+         the member itself has already withdrawn its prefixes and
+         stopped offloaded control packets by then. The change is a
+         committed generation like an operator's and does not revert
+         when the port returns. Set by default: a group whose active
+         member lost its access port and whose backup is healthy has
+         one sensible answer; the operator turns it off to switch by
+         hand. Nothing under track-logical-port, where the members
+         decide.";
+    }
+    leaf promote-on-member-loss {
+      type boolean;
+      default true;
+      osvbng:help "The CP requests a healthy member active when the active member's association is declared down (ADR 0046 point 2)";
+      description
+        "When the active member's SCi association is declared down (the
+         heartbeat, three missed intervals by default) and the member has
+         not re-associated, the CP sets active-member to a member that is
+         associated with its ports in the group up (TR-459 4.4.5 trigger
+         2, 4.5.47.4). The change is a committed generation like an
+         operator's and does not revert when the member returns. Nothing
+         is promoted while members re-associate after a CP start. A
+         member that returns with a new state epoch, or whose fault
+         window passes, is switched away from whatever this leaf says
+         (TR-459 R-174). A CP cut off from a live active member that the
+         access network still reaches gives two active members until
+         that member's own fault window; clear the leaf to prefer an
+         outage, or use track-logical-port. Nothing under
+         track-logical-port, where the members decide.";
+    }
+    leaf promote-on-isolation {
+      type boolean;
+      default true;
+      osvbng:help "The CP requests a ready member active when the active member reports the group down with its ports up, its core lost (ADR 0067 point 2)";
+      description
+        "When the member that serves this group reports it DOWN while
+         every logical port it holds for the group is up, which is a
+         member that lost the network instance of the group's prefixes
+         (TR-459 4.4.5 trigger 7, 6.7.6 Table 49), the CP sets
+         active-member to a member that is ready for the group, without
+         an operator. The change is a committed generation like an
+         operator's and does not revert when the member's core returns.
+         With no other member ready nothing moves, and the move is made
+         when one becomes ready while this member is still down. A
+         member that reports NOT_READY is starting and is never moved
+         away from by this leaf. The member itself changes nothing on
+         isolation: it keeps the role and reports. Nothing under
+         track-logical-port, where the members decide.";
+    }
+  }
+
+  grouping member-state {
+    description
+      "The member's part in the group as the CP requested it and as the
+       member last reported it (TR-459 R-33, R-119; ADR 0044 point 6):
+       requested versus operational side by side. The three reported
+       leaves are absent before the member's first StatusReport and
+       while it is not associated; requested-state is absent while the
+       group is not placed on the member.";
+    leaf requested-state {
+      type enumeration {
+        enum ACTIVE { description "Requested to serve the group (TR-459 4.4.10)."; }
+        enum BACKUP { description "Requested to stand by."; }
+        enum TRACK_LOGICAL_PORT { description "Decides from its own logical port's link (4.4.7, 4.5.47.3)."; }
+      }
+      description
+        "What the CP placed for this member in the group's Srg entity,
+         never derived from the configuration: during a CP-managed
+         switchover (4.5.47.2) both members are requested ACTIVE for a
+         moment and this leaf says so.";
+    }
+    leaf operational-state {
+      type enumeration {
+        enum ACTIVE { description "The member holds the group active: it answers the gateway and forwards."; }
+        enum BACKUP { description "The member holds the group backup."; }
+      }
+      description "The group's state on this member as it last reported it (6.9.18).";
+    }
+    leaf condition {
+      type enumeration {
+        enum UP { description "The requested state is in effect."; }
+        enum NOT_READY { description "The member is not ready for a state change (6.9.18): the member is starting and could not serve the group yet, and detail says why (a network instance of the group's prefixes has not connected, the dataplane is still restoring). The CP waits: no writer moves the group onto such a member, and an active member that reports it keeps the group."; }
+        enum ERROR { description "The member could not realise the request; detail says why."; }
+        enum DOWN { description "The group is not operational on the member due to a failure (6.7.6 Table 49), and detail says which: a logical port of the group lost its link and the member holds the group backup on its own (4.4.7), or a network instance of the group's prefixes that was connected is lost and the member keeps its role (promote-on-isolation)."; }
+      }
+      description "Whether the member realised the request, as it last reported.";
+    }
+    leaf detail {
+      type string;
+      description "The member's reason for its condition (a port named, a 6.9.22 prefix condition); absent when it gave none.";
+    }
+  }
+
+  grouping advertised-prefix-config {
+    description
+      "One prefix the group advertises beside its pools' (TR-459.2 R-25
+       to R-28; ADR 0062 point 13; design/cgnat.md, the fourth section's
+       reading 2): the active member with active-policy, a backup member
+       with backup-policy under advertise-when-backup. Never blackholed:
+       the route to it is the instance's own (a leaked default, a static),
+       which import-check needs. A standalone CGNAT group's attractor
+       into its inside instance (0.0.0.0/0) is the first use.";
+    leaf network-instance {
+      type vt:name;
+      osvbng:validate "advertised-prefix";
+      osvbng:help "The instance the prefix is advertised in";
+      description "The network instance whose BGP advertises the prefix on every member. A name, not a leafref, because it is a list key; the verifier refuses one no network-instance holds.";
+    }
+    leaf prefix {
+      type vt:ipv4-prefix;
+      osvbng:validate "advertised-prefix";
+      osvbng:help "The prefix advertised, 0.0.0.0/0 for a default";
+      description "The prefix. Never a pool's prefix in the same instance, which the pool already advertises with its blackhole.";
+    }
+    leaf active-policy {
+      type vt:name;
+      osvbng:validate "advertised-prefix";
+      osvbng:help "The route policy of the active member's advertisement (TR-459 6.7.7)";
+      description "The routing policy the active member advertises with; both policies or neither. A name, not a leafref (osvbng-access does not import the routing policy module); the verifier refuses one no policy-definition holds.";
+    }
+    leaf backup-policy {
+      type vt:name;
+      osvbng:validate "advertised-prefix";
+      osvbng:help "The route policy of a backup member's advertisement under advertise-when-backup";
+      description "The routing policy a backup member advertises with when advertise-when-backup is set; both policies or neither; verified to exist as active-policy is.";
+    }
+  }
+
+  grouping local-address-config {
+    description
+      "One address the group owns (ADR 0069 point 2; an extension of
+       TR-459 4.4, which leaves tunnel endpoints for further study):
+       every member holds the address in the instance whatever the
+       group's state there, accepts packets addressed to it and sources
+       from it, and advertises its host route by the group's state, the
+       active member with active-policy, a backup member with
+       backup-policy under advertise-when-backup. Never blackholed: the
+       member holds the address. One address per group, instance and
+       family, and an address in one group (point 3). An L2TP tunnel's
+       local endpoint is the first use.";
+    leaf network-instance {
+      type vt:name;
+      osvbng:validate "resilience-group-local-address";
+      osvbng:help "The instance the address is owned and advertised in";
+      description "The network instance. A name, not a leafref, because it is a list key; the verifier refuses one no network-instance holds.";
+    }
+    leaf address {
+      type union {
+        type vt:ipv4-address;
+        type vt:ipv6-address;
+      }
+      osvbng:validate "resilience-group-local-address";
+      osvbng:help "The address every member of the group owns";
+      description "The address, IPv4 or IPv6, no prefix length. Advertised as its host route.";
+    }
+    leaf advertise-when-backup {
+      type boolean;
+      default false;
+      osvbng:help "Backup members advertise the address with backup-policy";
+      description "Set, a backup member advertises the host route with backup-policy; unset, only the active member advertises it (TR-459 6.7.6 Route Advertisement State, applied to the address).";
+    }
+    leaf active-policy {
+      type vt:name;
+      osvbng:validate "resilience-group-local-address";
+      osvbng:help "The route policy of the active member's advertisement";
+      description "The routing policy the active member advertises the host route with; both policies or neither. A name, not a leafref (osvbng-access does not import the routing policy module); the verifier refuses one no policy-definition holds.";
+    }
+    leaf backup-policy {
+      type vt:name;
+      osvbng:validate "resilience-group-local-address";
+      osvbng:help "The route policy of a backup member's advertisement under advertise-when-backup";
+      description "The routing policy a backup member advertises the host route with when advertise-when-backup is set; both policies or neither; verified to exist as active-policy is.";
+    }
+  }
+
+  grouping member-config {
+    description "One member of a group.";
+    leaf user-plane {
+      type vt:name;
+      description "The member UP.";
+    }
+    leaf-list logical-port {
+      type vt:name;
+      osvbng:validate "group-port-mtu";
+      osvbng:help "Ports of this UP, and VXLAN terminators of this group, that the group spans";
+      description
+        "The logical ports of this UP in the group (TR-459 4.4.9). A
+         port named by several members carries the same mtu on each of
+         them (ADR 0052 point 4). A VXLAN terminator of this group is a
+         logical port too (ADR 0028 point 2: the parent is the logical
+         port), and every member lists it, so a backup's state gates
+         the tunnel. None is a group that holds only LNS tunnel groups
+         (ADR 0069 point 8, an extension of TR-459 4.4): it has no
+         access port, moves by the CP's request alone, and cannot track
+         a logical port.";
+    }
+  }
+
+  grouping access-top {
+    description "The access root.";
+    container access {
+      description "Everything that faces subscribers.";
+      container vxlan-terminators {
+        description "The VXLAN tunnels circuits ride inside (ADR 0091).";
+        list vxlan-terminator {
+          key "name";
+          description
+            "A VXLAN tunnel with a static remote, held by every member of
+             its resilience group and named by its circuits as their
+             parent.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The terminator's name.";
+          }
+          container config {
+            description "Configuration of the terminator.";
+            uses vxlan-terminator-config;
+          }
+          container state {
+            config false;
+            description "The applied terminator settings, and each member's remote as it reports it.";
+            uses vxlan-terminator-config;
+            container members {
+              description "The members that report the terminator.";
+              list member {
+                key "user-plane";
+                description
+                  "A member of the group that reports the terminator: the
+                   remote its tunnel forwards to and, learned by EVPN, the
+                   remotes its routing stack learned. None, or more than
+                   one, forwards to none, and detail says which (ADR 0091
+                   point 4).";
+                leaf user-plane {
+                  type leafref { path "../state/user-plane"; }
+                  description "The member's user-plane.";
+                }
+                container state {
+                  description "The terminator on the member, as it reports it.";
+                  leaf user-plane {
+                    type string;
+                    description "The member's user-plane.";
+                  }
+                  leaf remote-address {
+                    type union {
+                      type vt:ipv4-address;
+                      type vt:ipv6-address;
+                    }
+                    description "The remote in force; absent when the tunnel forwards to none.";
+                  }
+                  leaf-list learned-remote-address {
+                    type union {
+                      type vt:ipv4-address;
+                      type vt:ipv6-address;
+                    }
+                    description "With evpn, the remote VTEPs the member learned from the fabric's IMET routes, its own VTEP left out.";
+                  }
+                  leaf detail {
+                    type string;
+                    description "With evpn, why the tunnel forwards to none.";
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      container circuits {
+        description "The attachment circuits.";
+        list circuit {
+          key "id";
+          description
+            "An attachment circuit: a parent and an encapsulation stack
+             of zero, one or two tags, placed on every UP that holds the
+             parent.";
+          leaf id {
+            type leafref { path "../config/id"; }
+            description "The circuit id.";
+          }
+          container config {
+            description "Configuration of the circuit.";
+            uses circuit-config;
+          }
+          container state {
+            config false;
+            description "The applied circuit settings.";
+            uses circuit-config;
+          }
+          container handover {
+            description "The parent and the tag stack.";
+            container config {
+              description "The parent.";
+              uses handover-config;
+            }
+            container state {
+              config false;
+              description "The applied parent.";
+              uses handover-config;
+            }
+            container tags {
+              description "The encapsulation stack, outermost first.";
+              list tag {
+                key "position";
+                max-elements 2;
+                description "One tag of the stack.";
+                leaf position {
+                  type leafref { path "../config/position"; }
+                  description "The tag's position.";
+                }
+                container config {
+                  description "Configuration of the tag.";
+                  uses tag-config;
+                }
+                container state {
+                  config false;
+                  description "The applied tag.";
+                  uses tag-config;
+                }
+              }
+            }
+          }
+          action clear-sessions {
+            description
+              "Ends every session and every attempt in flight on the
+               circuit through the one terminate routine with cause Admin
+               Reset, then releases the relay and proxy bindings the
+               circuit holds with no session (rfc8987 4.4 O-2, all
+               bindings on a port). A circuit with nothing on it answers
+               zeros (ADR 0044 point 8, OS-30).";
+            input {
+              leaf message {
+                type string;
+                description "Why, for the audit line; never acted on.";
+              }
+            }
+            output {
+              leaf sessions-ended {
+                type uint32;
+                description "Sessions and attempts in flight ended through the routine.";
+              }
+              leaf bindings-released {
+                type uint32;
+                description "Relay and proxy transaction records the circuit held with no session, released.";
+              }
+            }
+          }
+        }
+      }
+      container resilience-groups {
+        description "The logical port resilience groups.";
+        action rebalance {
+          description
+            "Recomputes the active member of every balanced group by the
+             placement leaf's rule, the groups in name order and each
+             group's sessions counted on the member it is given before
+             the next group is read, and commits the changes as one
+             configuration generation of principal cp:access whose
+             message names each group moved. Each change is the
+             CP-managed switchover (TR-459 4.5.47.2, 4.4.5 trigger 1);
+             no session is reinstalled. A group none of whose members
+             can serve keeps its active member. With nothing to move
+             no generation is written (ADR 0065 point 7).";
+          input {
+            leaf message {
+              type string;
+              description "Why, for the audit line; never acted on.";
+            }
+          }
+          output {
+            leaf-list moved {
+              type vt:name;
+              description "The groups whose active member changed, in name order.";
+            }
+            leaf generation {
+              type uint64;
+              description "The configuration generation that carries the changes; absent when nothing moved.";
+            }
+          }
+        }
+        list resilience-group {
+          key "name";
+          description
+            "A subscriber resilience group (TR-459 4.4): the virtual MAC,
+             the member UPs with the logical ports they hold for it, the
+             gateway addresses it answers for, and which member is
+             active.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The group name.";
+          }
+          container config {
+            description "Configuration of the group.";
+            uses resilience-group-config;
+          }
+          container state {
+            config false;
+            description "The applied group settings.";
+            uses resilience-group-config;
+          }
+          container advertised-prefixes {
+            description "The operator's prefixes the group advertises per state beside its pools' (ADR 0062 point 13).";
+            list prefix {
+              key "network-instance prefix";
+              description "One advertised prefix in one instance.";
+              leaf network-instance {
+                type leafref { path "../config/network-instance"; }
+                description "The instance.";
+              }
+              leaf prefix {
+                type leafref { path "../config/prefix"; }
+                description "The prefix.";
+              }
+              container config {
+                description "Configuration of the advertised prefix.";
+                uses advertised-prefix-config;
+              }
+              container state {
+                config false;
+                description "The applied advertised prefix.";
+                uses advertised-prefix-config;
+              }
+            }
+          }
+          container local-addresses {
+            description "The addresses every member of the group owns and the active member advertises (ADR 0069 point 2).";
+            list local-address {
+              key "network-instance address";
+              description "One owned address in one instance.";
+              leaf network-instance {
+                type leafref { path "../config/network-instance"; }
+                description "The instance.";
+              }
+              leaf address {
+                type leafref { path "../config/address"; }
+                description "The address.";
+              }
+              container config {
+                description "Configuration of the local address.";
+                uses local-address-config;
+              }
+              container state {
+                config false;
+                description "The applied local address.";
+                uses local-address-config;
+              }
+            }
+          }
+          container members {
+            description "The member UPs.";
+            list member {
+              key "user-plane";
+              min-elements 1;
+              description "A member UP and the ports it holds for the group.";
+              leaf user-plane {
+                type leafref { path "../config/user-plane"; }
+                description "The member UP.";
+              }
+              container config {
+                description "Configuration of the member.";
+                uses member-config;
+              }
+              container state {
+                config false;
+                description "The applied member settings and the member's part in the group, requested and reported.";
+                uses member-config;
+                uses member-state;
+              }
+            }
+          }
+          action announce {
+            description
+              "Sends the SrgAnnounce action to every member whose last
+               report holds the group active: the member re-announces
+               every gateway it holds for the group per encapsulation, as
+               at its activation (ADR 0037). A group no member holds
+               active is refused (ADR 0044 point 8).";
+            input {
+              leaf message {
+                type string;
+                description "Why, for the audit line; never acted on.";
+              }
+            }
+            output {
+              leaf-list announced-to {
+                type vt:name;
+                description "The members the action was sent to, by user-plane name.";
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  uses access-top;
+}

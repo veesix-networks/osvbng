@@ -1,0 +1,134 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# v0's 42 to 45 on the two-UP group (vbng #632, ADR 0091,
+# design/vxlan.md): subscribers reach the BNG inside a VXLAN tunnel,
+# not on a port. The members have no access port at all, only their
+# core uplink: srg-1's local address 10.254.1.1 is the VTEP, held by
+# both members and advertised by the active one over iBGP, so the
+# leaf's tunnel follows the group. The subscribers container plays
+# the access leaf as v0's suites did: a Linux VXLAN device (VNI 10101,
+# remote the VTEP) bridged to a veth whose far end, acc0, is
+# bngblaster's access interface, so every frame bngblaster writes,
+# tags included, is the inner frame. Its eth2 is bngblaster's network
+# side and the LNS of the LAC circuit.
+
+name: osvbng-vxlan-access
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    up2:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-2
+        OSVBNG_LOGICAL_UP: up-lab-2
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up2:/cover
+
+    # The core router (tests/03's, config/core/frr.conf): OSPF to each
+    # member, iBGP from its loopback to theirs, the blaster's network
+    # on eth3 and the leaf's underlay on eth4, both passive.
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3 eth4
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+      # The members' uplinks carry VLAN 10 (their CoreInterfaces' vlan)
+      # and are the only uplinks on their ports, so each member pairs
+      # its port as the mirrors' parent (vbng #637); zebra takes the
+      # sub-interfaces up whenever they appear.
+      exec:
+        - ip link add link eth1 name eth1.10 type vlan id 10
+        - ip link add link eth2 name eth2.10 type vlan id 10
+        - ip link set eth1.10 up
+        - ip link set eth2.10 up
+
+    # The access leaf and the subscribers. eth1 is the underlay (the
+    # kernel owns it: 10.100.3.2, the VTEP routed through the core);
+    # vxlan-acc and br-acc are the leaf's stitch; acc0 is bngblaster's
+    # access interface; eth2 is bngblaster's network side and its LNS.
+    # The underlay link is 9000 bytes so a QinQ PPPoE frame of 1500
+    # octets of IP fits with the encapsulation (rfc7348 4.3).
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN]
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+      exec:
+        - ip addr add 10.100.3.2/24 dev eth1
+        - ip route add 10.254.0.0/16 via 10.100.3.1
+        - ip link add vxlan-acc type vxlan id 10101 local 10.100.3.2 remote 10.254.1.1 dstport 4789 dev eth1 nolearning
+        - ip link add br-acc type bridge
+        - ip link add acc0 mtu 1600 type veth peer name acc0b mtu 1600
+        - ip link set vxlan-acc mtu 1600 master br-acc
+        - ip link set acc0b master br-acc
+        - ip link set vxlan-acc up
+        - ip link set acc0b up
+        - ip link set acc0 up
+        - ip link set br-acc up
+
+  links:
+    - endpoints: [up1:eth1, core:eth1]
+      mtu: 9000
+    - endpoints: [up2:eth1, core:eth2]
+      mtu: 9000
+    - endpoints: [subscribers:eth2, core:eth3]
+      mtu: 1500
+    - endpoints: [subscribers:eth1, core:eth4]
+      mtu: 9000

@@ -1,0 +1,38 @@
+{
+ "nat": {
+  "pools": {
+   "pool": [
+    {
+     "config": {
+      "name": "bad",
+      "id": 9,
+      "mode": "DETERMINISTIC",
+      "outside-network-instance": "default",
+      "block-size": 1024,
+      "max-sessions-per-subscriber": 2000,
+      "max-sessions": 1000
+     },
+     "inside-prefixes": {
+      "inside-prefix": [
+       {
+        "config": {
+         "prefix": "10.9.0.0/16",
+         "network-instance": "default"
+        }
+       }
+      ]
+     },
+     "outside-prefixes": {
+      "outside-prefix": [
+       {
+        "config": {
+         "prefix": "100.64.9.1/32"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

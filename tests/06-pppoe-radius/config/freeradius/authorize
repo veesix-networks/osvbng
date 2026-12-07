@@ -1,0 +1,28 @@
+# user1: the plain accept with the RADIUS pool, a session timeout and
+# an interim interval the service profile's leaf overrides (rfc2869
+# 2.1), and the static IPv6 pair of rfc6911 2.1 and rfc4818 (the SLAAC
+# /64 as Framed-IPv6-Prefix, the delegated /56) with an IPv6 DNS server.
+# user2: the service profile by the veesix VSA and the IPv6 pools by
+# name (Framed-IPv6-Pool for SLAAC, rfc6911 2.4; Delegated-IPv6-
+# Prefix-Pool); user3: the same by Filter-Id (the standard-only
+# fallback). Every password is "test" (PAP compares it, CHAP recomputes
+# the response over it).
+user1	Cleartext-Password := "test"
+	Framed-Pool := "radius-pool",
+	Framed-IPv6-Prefix := 2001:db8:4:1::/64,
+	Delegated-IPv6-Prefix := 2001:db8:400:100::/56,
+	DNS-Server-IPv6-Address := 2001:db8::99,
+	Session-Timeout := 86400,
+	Acct-Interim-Interval := 300,
+	Class := "class-one",
+	Reply-Message := "welcome user1"
+
+user2	Cleartext-Password := "test"
+	Framed-Pool := "radius-pool",
+	Framed-IPv6-Pool := "radius-slaac",
+	Delegated-IPv6-Prefix-Pool := "radius-pd",
+	Veesix-Service-Profile := "idle"
+
+user3	Cleartext-Password := "test"
+	Framed-Pool := "radius-pool",
+	Filter-Id := "idle"

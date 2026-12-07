@@ -1,0 +1,21 @@
+{
+  "neighbors":{
+    "10.252.0.2":[
+      {
+        "nbrState":"Full\/DR",
+        "nbrPriority":1,
+        "converged":"Full",
+        "role":"DR",
+        "upTimeInMsec":3156,
+        "routerDeadIntervalTimerDueMsec":36872,
+        "upTime":"3.156s",
+        "deadTime":"36.872s",
+        "ifaceAddress":"10.251.1.12",
+        "ifaceName":"eth0:10.251.1.11",
+        "linkStateRetransmissionListCounter":1,
+        "linkStateRequestListCounter":0,
+        "databaseSummaryListCounter":0
+      }
+    ]
+  }
+}

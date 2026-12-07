@@ -1,0 +1,15 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Added to docker-compose.yml for a box whose DPDK ports are Mellanox
+# ConnectX ports (README.md, "A ConnectX port"): DPDK's mlx5 driver
+# works beside the kernel's through the verbs devices, so the UP is
+# given them.
+#
+#   docker compose -f docker-compose.yml -f nic-mlx5.yml up -d
+
+services:
+  up:
+    devices:
+      - /dev/infiniband

@@ -1,0 +1,21 @@
+{
+  "access": {
+    "resilience-groups": {
+      "resilience-group": [
+        {
+          "config": {
+            "name": "srg-1",
+            "virtual-mac": "02:00:5e:00:01:01",
+            "gateway-ipv4-address": ["10.1.1.1"],
+            "active-member": "up-lab-1"
+          },
+          "members": {
+            "member": [
+              {"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

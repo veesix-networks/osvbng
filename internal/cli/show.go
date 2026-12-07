@@ -1,0 +1,209 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+
+	gpb "github.com/openconfig/gnmi/proto/gnmi"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/veesix-networks/osvbng/internal/cp/config"
+)
+
+// showOrigin is the CP's origin for the UP's shows (internal/cp/gnmi
+// ShowOrigin): the driver's JSON passed through, with no schema.
+const showOrigin = "osvbng-show"
+
+// show prints a view by name or a path: a table when the path ends at
+// a list read whole, else a tree (context/design/operational-state.md
+// "The CLI", show).
+func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, w io.Writer) error {
+	if tables, ok := views[arg]; ok {
+		for i, t := range tables {
+			p, _ := config.ParsePath(t.path) // TestViewsAgainstTheSchema parses every view
+			if t.columns == nil {
+				return tree(ctx, c, s, p, w)
+			}
+			plan, _, err := planList(s, p)
+			if err != nil { // covskip: TestViewsAgainstTheSchema resolves every view
+				return err
+			}
+			cols, err := selectColumns(s, plan.lists, t.columns)
+			if err != nil { // covskip: TestViewsAgainstTheSchema checks every column
+				return err
+			}
+			if len(tables) > 1 {
+				if i > 0 {
+					fmt.Fprintln(w)
+				}
+				fmt.Fprintln(w, plan.lists[len(plan.lists)-1].Name)
+			}
+			if err := table(ctx, c, plan, cols, w); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if origin, rest, ok := strings.Cut(arg, ":/"); ok && !strings.HasPrefix(arg, "/") {
+		if origin != showOrigin {
+			return fmt.Errorf("origin %s is not served; the CP's shows are %s:/<show>[user-plane=<name>]", origin, showOrigin)
+		}
+		return showPassthrough(ctx, c, "/"+rest, w)
+	}
+	p, err := config.ParsePath(arg)
+	if err != nil {
+		return err
+	}
+	plan, isTable, err := planList(s, p)
+	if err != nil {
+		return err
+	}
+	if isTable {
+		return table(ctx, c, plan, columns(s, plan.lists), w)
+	}
+	return tree(ctx, c, s, p, w)
+}
+
+// tree reads p once and prints a leaf's value or a node's subtree.
+func tree(ctx context.Context, c gpb.GNMIClient, s *config.Schema, p config.Path, w io.Writer) error {
+	v, err := get(ctx, c, p, "")
+	if err != nil {
+		return err
+	}
+	e, _ := s.Resolve(p) // planList walked every element
+	if e != nil && !e.IsDir() {
+		fmt.Fprintln(w, text(v))
+		return nil
+	}
+	writeTree(w, s, e, v, "")
+	return nil
+}
+
+// table reads plan.get once and prints its rows; NotFound is a list
+// with no entries (an empty list is an absent node, OS-19).
+func table(ctx context.Context, c gpb.GNMIClient, plan listPlan, cols []column, w io.Writer) error {
+	v, err := get(ctx, c, plan.get, "")
+	if status.Code(err) == codes.NotFound {
+		v, err = nil, nil
+	}
+	if err != nil {
+		return err
+	}
+	return writeTable(w, cols, rows(plan, v))
+}
+
+// showPassthrough prints a UP show's JSON indented.
+func showPassthrough(ctx context.Context, c gpb.GNMIClient, path string, w io.Writer) error {
+	p, err := config.ParsePath(path)
+	if err != nil {
+		return err
+	}
+	v, err := get(ctx, c, p, showOrigin)
+	if err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(v, "", "  ") // a decoded value marshals again
+	_, err = fmt.Fprintf(w, "%s\n", b)
+	return err
+}
+
+// get is one Get of type STATE, encoding JSON (plain names), at p:
+// the state in use, the re-exported configuration included (gNMI
+// 3.3.1, ADR 0044 point 2).
+func get(ctx context.Context, c gpb.GNMIClient, p config.Path, origin string) (any, error) {
+	gp := toGNMI(p)
+	gp.Origin = origin
+	resp, err := c.Get(ctx, &gpb.GetRequest{Path: []*gpb.Path{gp}, Type: gpb.GetRequest_STATE, Encoding: gpb.Encoding_JSON})
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range resp.GetNotification() {
+		for _, u := range n.GetUpdate() {
+			return decode(u.GetVal())
+		}
+	}
+	return nil, status.Errorf(codes.NotFound, "%s has no value", p)
+}
+
+func decode(tv *gpb.TypedValue) (any, error) {
+	raw := tv.GetJsonVal()
+	if raw == nil {
+		raw = tv.GetJsonIetfVal()
+	}
+	if raw == nil {
+		return nil, fmt.Errorf("the CP answered %T, not JSON", tv.GetValue())
+	}
+	return decodeJSON(raw)
+}
+
+// decodeJSON keeps numbers as written: a uint64 counter prints whole.
+func decodeJSON(raw []byte) (any, error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func toGNMI(p config.Path) *gpb.Path {
+	out := &gpb.Path{}
+	for _, el := range p {
+		pe := &gpb.PathElem{Name: el.Name}
+		if len(el.Keys) > 0 {
+			pe.Key = map[string]string{}
+			for k, v := range el.Keys {
+				pe.Key[k] = v
+			}
+		}
+		out.Elem = append(out.Elem, pe)
+	}
+	return out
+}
+
+func fromGNMI(prefix, p *gpb.Path) config.Path {
+	var out config.Path
+	for _, src := range []*gpb.Path{prefix, p} {
+		for _, el := range src.GetElem() {
+			e := config.Elem{Name: el.GetName()}
+			if len(el.GetKey()) > 0 {
+				e.Keys = map[string]string{}
+				for k, v := range el.GetKey() {
+					e.Keys[k] = v
+				}
+			}
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// usageViews lists the view names, for the usage text.
+func usageViews() string {
+	names := make([]string, 0, len(views))
+	for n := range views {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
+// errorText is a gRPC refusal as an operator reads it: the code and
+// the CP's message.
+func errorText(err error) string {
+	if st, ok := status.FromError(err); ok && st.Code() != codes.Unknown {
+		return fmt.Sprintf("%s: %s", st.Code(), st.Message())
+	}
+	return err.Error()
+}

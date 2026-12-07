@@ -1,0 +1,81 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The 04 topology (one CUPS pair, blaster on both sides, no core) for
+# the family suite: three QinQ circuits under three ipoe profiles
+# (dual stack, v4-only, v6-only), blaster asking what each serves, and
+# the scripted clients asking for the family each profile refuses
+# (design/dhcpv6-ipoe.md, "tests/17-ipoe-families").
+
+name: osvbng-ipoe-families
+
+# This box carries other docker networks in 172.17-20/16; stay clear
+# of them (clab default 172.20.20.0/24 collides with a dev stack).
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      # gNMI on loopback in plaintext is the dev exception (gNMI 3.1).
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config-ipoe.json:/config/config.json:ro
+        # The scripted clients (tests/dhcpclient.robot,
+        # tests/dhcp6client.robot) on kernel QinQ devices for the
+        # dual (100/7), v4-only (100/8) and v6-only (100/9) circuits,
+        # promiscuous so the unicast replies to their MACs arrive.
+        - ../lib/dhcp-client.py:/lib/dhcp-client.py:ro
+        - ../lib/dhcp6-client.py:/lib/dhcp6-client.py:ro
+      exec:
+        - ip link add link eth1 name eth1.100 type vlan id 100
+        - ip link add link eth1.100 name eth1.100.7 type vlan id 7
+        - ip link add link eth1.100 name eth1.100.8 type vlan id 8
+        - ip link add link eth1.100 name eth1.100.9 type vlan id 9
+        - ip link set eth1.100 up
+        - ip link set eth1.100.7 up promisc on
+        - ip link set eth1.100.8 up promisc on
+        - ip link set eth1.100.9 up promisc on
+
+  links:
+    - endpoints: [up1:eth1, subscribers:eth1]
+      mtu: 1500
+    - endpoints: [up1:eth2, subscribers:eth2]
+      mtu: 1500

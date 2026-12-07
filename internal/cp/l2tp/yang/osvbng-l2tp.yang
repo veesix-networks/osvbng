@@ -1,0 +1,1255 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+module osvbng-l2tp {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:l2tp";
+  prefix osvbng-l2tp;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-access { prefix osvbng-access; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-aaa { prefix osvbng-aaa; }
+  import osvbng-network-instances { prefix osvbng-ni; }
+  import osvbng-ppp { prefix osvbng-ppp; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The l2tp component's module (ADR 0075, context/design/l2tp.md The
+     tree, research/l2tp.md): tunnel profiles, LAC tunnel sets and the
+     LNS's l2tp profiles under subscriber-management/l2tp, the
+     component's counters and drops, and the state lists of tunnels and
+     dead peers. It reaches circuits by augment: an LNS tunnel group is
+     an access circuit whose handover parent is L2TP, with its network
+     instance, its allowed peers and its l2tp profile, and a circuit is
+     a LAC by the three leaves of its lac binding. A LOCAL user names a
+     tunnel set, and a session carries its L2TP evidence. Every default
+     is the protocol's or one of three product defaults named with
+     their reasons (ADR 0075 point 3); a value nobody stated has no
+     default and its absence has a stated meaning or is refused at
+     commit (rule 8a).";
+  osvbng:version "0.3.0";
+  revision 2026-12-05 {
+    description "Issue #560: initial revision. Issue #561: the counters of the LNS's sessions (the PPP engine's own and the installs), the dead peer reason EXCHANGE_STALLED. Issue #593: the counters of the in-band DHCPv6 of an LNS session (dhcpv6-advertises, dhcpv6-replies, dhcpv6-releases, dhcpv6-declines).";
+    reference "ADR 0075, ADR 0076, ADR 0077, ADR 0078, ADR 0080, ADR 0081, ADR 0087, design/l2tp.md The tree, IPv6 inside an LNS session";
+  }
+
+  identity L2TP {
+    base osvbng-sm:ACCESS_PROTOCOL;
+    base osvbng-access:HANDOVER_PARENT;
+    description
+      "The Layer Two Tunneling Protocol (rfc2661), under both bases
+       ADR 0075 point 1 derives: as an access protocol, a session an
+       LNS terminates out of a tunnel; as a handover parent, an LNS
+       tunnel group, the circuit whose sessions arrive in tunnels from
+       its allowed peers (ADR 0071 point 2).";
+  }
+
+  typedef dscp {
+    type uint8 { range "0..63"; }
+    description "A differentiated services code point (rfc2474 section 3).";
+  }
+
+  grouping tunnel-profile-config {
+    description "One tunnel profile: what a tunnel runs with in either role (ADR 0075 point 2).";
+    leaf name {
+      type vt:name;
+      osvbng:help "Tunnel profile name, named by an l2tp profile and a circuit's lac binding";
+      description "The profile name.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf host-name {
+      type string { length "1..1017"; }
+      mandatory true;
+      osvbng:help "The Host Name AVP of every SCCRQ and SCCRP (rfc2661 4.4.3)";
+      description
+        "The Host Name AVP we send (rfc2661 4.4.3: at least one octet;
+         4.1 bounds an AVP at 1023 octets, six of them its header).
+         Mandatory with no default, as a pppoe profile's ac-name is: it
+         is the operator's name on a partner's LNS (ADR 0075 point 4).
+         A tunnel set entry's client-name or a Tunnel-Client-Auth-ID
+         replaces it for that tunnel (ADR 0074 point 7).";
+    }
+    leaf hello-interval {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 60;
+      osvbng:help "Seconds without a control message from the peer before a Hello is sent (rfc2661 6.5)";
+      description
+        "A Hello is sent after this long with no control message
+         received from the peer; data does not count (rfc2661 6.5, the
+         suggested 60 seconds; ADR 0070 point 4). An undelivered Hello
+         ends in retransmission exhaustion, which clears the tunnel.";
+    }
+    leaf retransmission-interval {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 1;
+      osvbng:help "The first retransmission interval, doubled per retransmission up to retransmission-cap (rfc2661 5.8)";
+      description "The interval before the first retransmission of an unacknowledged control message (rfc2661 5.8: 1 second, growing exponentially).";
+    }
+    leaf retransmission-cap {
+      type uint32;
+      units "seconds";
+      default 16;
+      osvbng:validate "l2tp-tunnel-profile";
+      osvbng:help "The largest retransmission interval; refused below 8 (rfc2661 5.8)";
+      description
+        "The cap the doubling interval stops at (rfc2661 5.8: if a cap
+         is implemented it MUST be no less than 8 seconds). A value
+         below 8 is refused at commit.";
+    }
+    leaf max-retransmissions {
+      type uint32;
+      default 5;
+      osvbng:help "Retransmissions sent on an established tunnel before it is cleared (rfc2661 5.8)";
+      description
+        "How many times a message is retransmitted on an established
+         tunnel: it is sent once and retransmitted this many times, and
+         the tunnel is cleared when the interval after the last expires
+         (rfc2661 5.8 recommends 5; ADR 0081 point 1). At the defaults
+         that is 47 seconds.";
+    }
+    leaf max-retransmissions-not-established {
+      type uint32;
+      default 5;
+      osvbng:help "Retransmissions sent while the tunnel is in SCCRQ, SCCRP or SCCCN (ADR 0076 point 5)";
+      description
+        "The same count for a tunnel still in its establishment
+         exchange (ADR 0076 point 5). The operator with several LNSs
+         lowers it: 2 gives 7 seconds per dead peer.";
+    }
+    leaf receive-window {
+      type uint16 { range "1..max"; }
+      default 4;
+      osvbng:help "The Receive Window Size AVP we offer (rfc2661 4.4.3)";
+      description "The Receive Window Size we send in the SCCRQ and SCCRP (rfc2661 4.4.3; a peer assumes 4 when it is absent; 5.8: a value of 0 is invalid).";
+    }
+    leaf session-limit {
+      type uint32 { range "1..65535"; }
+      osvbng:help "Sessions per tunnel; unset, the protocol's 65535";
+      description
+        "The most sessions one tunnel carries. A tunnel at its limit is
+         full and a second tunnel of the same key is opened (ADR 0076
+         point 4); an LNS refuses the call (point 12). Unset, the bound
+         is the protocol's 65535 session ids.";
+    }
+    leaf tunnel-limit {
+      type uint32 { range "1..65535"; }
+      osvbng:help "Tunnels per peer; unset, the protocol's 65535";
+      description
+        "The most tunnels held with one peer. At the limit that LNS is
+         unavailable for the session being placed (ADR 0076 point 4);
+         an LNS refuses the SCCRQ (point 12). Unset, the bound is the
+         protocol's 65535 tunnel ids.";
+    }
+    leaf idle-timeout {
+      type uint32;
+      units "seconds";
+      osvbng:help "How long a tunnel with no session is kept; unset, it is closed at once";
+      description "How long a tunnel that has emptied is kept before its StopCCN. Unset, an empty tunnel is closed at once (rfc2661 5.6; ADR 0075 point 4).";
+    }
+    leaf dead-time {
+      type uint32;
+      units "seconds";
+      default 60;
+      osvbng:help "How long a peer that failed is skipped; 0 is none (ADR 0076 point 6)";
+      description
+        "How long an LNS address is skipped by every session after
+         retransmission was exhausted toward it, a StopCCN arrived
+         during establishment or tunnel authentication failed (ADR
+         0076 point 6). 0 means no dead time. The 60 seconds is the
+         product's default: the floor of the one vendor range in the
+         corpus and longer than one default establishment cycle.";
+    }
+    leaf data-checksum {
+      type boolean;
+      default true;
+      osvbng:help "UDP checksum on data messages of an IPv4 tunnel (rfc2661 8.1)";
+      description
+        "Whether data messages carry a UDP checksum (rfc2661 8.1,
+         L2TP-187). It acts on IPv4 tunnels only: over IPv6 the
+         checksum is always sent and required (ADR 0079 point 9).
+         Control messages are always checksummed.";
+    }
+    leaf df-bit {
+      type boolean;
+      default false;
+      osvbng:help "Set Don't Fragment on the tunnel's outer IPv4 header";
+      description
+        "Whether the outer IPv4 header carries DF. Clear is the
+         product's default (ADR 0075 point 3): it is IPv4's own
+         behaviour, a smaller core MTU fragments the tunnel packet and
+         the subscriber still passes traffic.";
+    }
+    leaf avp-hiding {
+      type enumeration {
+        enum PROXY_AUTHENTICATION { description "The proxy authentication AVPs are hidden when the tunnel has a secret (rfc2661 4.4.5)."; }
+        enum NONE { description "No AVP is hidden on transmit."; }
+      }
+      default PROXY_AUTHENTICATION;
+      osvbng:help "Which AVPs we hide when the tunnel has a secret";
+      description
+        "What we hide on transmit (rfc2661 4.3). Hiding covers the
+         proxy authentication AVPs or nothing (design/l2tp.md reading
+         11; the product's default, ADR 0075 point 3). Every hidden AVP
+         a peer sends is unhidden when the tunnel has a secret,
+         whatever this leaf says.";
+    }
+    leaf control-dscp {
+      type dscp;
+      osvbng:validate "l2tp-tunnel-profile";
+      osvbng:help "The standard PHB of the control connection, by its recommended codepoint (rfc3308 section 3)";
+      description
+        "The PHB signalled in the Control Connection DS AVP of the
+         SCCRQ and SCCRP as the rfc3140 case 1 code of this codepoint,
+         and the codepoint written to the outer header of control
+         messages once the exchange agrees on it (ADR 0078 points 7 and
+         8). Unset, the AVP is not sent and nothing is marked. A value
+         that is not a standard PHB's recommended codepoint is refused
+         at commit.";
+    }
+    leaf session-dscp {
+      type dscp;
+      osvbng:validate "l2tp-tunnel-profile";
+      osvbng:help "The standard PHB of a session's data, by its recommended codepoint (rfc3308 section 4)";
+      description
+        "The same for the Session DS AVP of the ICRQ and ICRP and the
+         outer header of the session's data messages. Independent of
+         control-dscp (rfc3308 section 5).";
+    }
+    leaf dscp-unsupported {
+      type enumeration {
+        enum CONTINUE { description "The tunnel or the call continues and nothing is marked."; }
+        enum STOP { description "The tunnel ends with a StopCCN, result code 8, or the call with a CDN, result code 12."; }
+      }
+      default CONTINUE;
+      osvbng:help "What an initiator does when the peer's reply omits or changes our DS AVP";
+      description
+        "As initiator, what follows a reply that omits the DS AVP or
+         carries another value (rfc3308 sections 3 and 4; ADR 0078
+         point 8). CONTINUE is the default because the AVP is
+         optional.";
+    }
+    leaf control-rate {
+      type uint32 { range "1..max"; }
+      units "packets per second";
+      osvbng:validate "l2tp-tunnel-profile";
+      osvbng:help "Control messages per second a tunnel may redirect to the CP; set with control-burst";
+      description
+        "The rate of the per-tunnel limit on control messages
+         redirected to the CP (ADR 0080 point 3). Unset with its burst,
+         that level does not exist and the aggregate is the only limit.
+         One of the pair without the other is refused; no burst is
+         derived.";
+    }
+    leaf control-burst {
+      type uint32 { range "1..max"; }
+      units "packets";
+      osvbng:validate "l2tp-tunnel-profile";
+      osvbng:help "The burst of control-rate";
+      description "The burst of the per-tunnel limit (ADR 0080 point 3).";
+    }
+    leaf calling-number-format {
+      type string { length "1..max"; }
+      osvbng:validate "l2tp-tunnel-profile";
+      osvbng:help "Calling Number AVP template over the username-format variables; unset, the AVP is not sent";
+      description
+        "The Calling Number AVP of the ICRQ (rfc2661 4.4.4) as a
+         template over the aaa username-format variables (ADR 0075
+         point 5). Unset, the AVP is not sent. A format that names an
+         unknown variable is refused at commit.";
+    }
+    leaf called-number-format {
+      type string { length "1..max"; }
+      osvbng:validate "l2tp-tunnel-profile";
+      osvbng:help "Called Number AVP template; unset, the AVP is not sent";
+      description "The Called Number AVP of the ICRQ (rfc2661 4.4.4), as calling-number-format.";
+    }
+    leaf sub-address-format {
+      type string { length "1..max"; }
+      osvbng:validate "l2tp-tunnel-profile";
+      osvbng:help "Sub-Address AVP template; unset, the AVP is not sent";
+      description "The Sub-Address AVP of the ICRQ (rfc2661 4.4.4), as calling-number-format.";
+    }
+    leaf tx-connect-speed {
+      type uint64 { range "0..4294967295"; }
+      units "bits per second";
+      osvbng:help "The (Tx) Connect Speed of the ICCN when the access line gave none; required on a LAC's profile";
+      description
+        "The (Tx) Connect Speed AVP of the ICCN, LAC to subscriber
+         (rfc2661 4.4.6, a 4 octet value, mandatory in the ICCN), for a
+         session whose PPPoE tag carried no downstream rate (ADR 0078
+         point 3). No default: required by the verifier on a profile a
+         circuit's lac binding names (ADR 0075 point 4).";
+    }
+    leaf rx-connect-speed {
+      type uint64 { range "0..4294967295"; }
+      units "bits per second";
+      osvbng:help "The Rx Connect Speed of the ICCN when the access line gave none; required on a LAC's profile";
+      description "The Rx Connect Speed AVP of the ICCN, subscriber to LAC (rfc2661 4.4.6), as tx-connect-speed.";
+    }
+    leaf-list access-line-avps {
+      type enumeration {
+        enum AGENT_CIRCUIT_ID { description "Access Line Agent-Circuit-Id (rfc5515 5.1)."; }
+        enum AGENT_REMOTE_ID { description "Access Line Agent-Remote-Id (rfc5515 5.2)."; }
+        enum ACTUAL_DATA_RATE_UPSTREAM { description "Access Line Actual-Data-Rate-Upstream (rfc5515 5.3)."; }
+        enum ACTUAL_DATA_RATE_DOWNSTREAM { description "Access Line Actual-Data-Rate-Downstream (rfc5515 5.4)."; }
+        enum MINIMUM_DATA_RATE_UPSTREAM { description "Access Line Minimum-Data-Rate-Upstream (rfc5515 5.5)."; }
+        enum MINIMUM_DATA_RATE_DOWNSTREAM { description "Access Line Minimum-Data-Rate-Downstream (rfc5515 5.6)."; }
+        enum ATTAINABLE_DATA_RATE_UPSTREAM { description "Access Line Attainable-Data-Rate-Upstream (rfc5515 5.7)."; }
+        enum ATTAINABLE_DATA_RATE_DOWNSTREAM { description "Access Line Attainable-Data-Rate-Downstream (rfc5515 5.8)."; }
+        enum MAXIMUM_DATA_RATE_UPSTREAM { description "Access Line Maximum-Data-Rate-Upstream (rfc5515 5.9)."; }
+        enum MAXIMUM_DATA_RATE_DOWNSTREAM { description "Access Line Maximum-Data-Rate-Downstream (rfc5515 5.10)."; }
+        enum MINIMUM_DATA_RATE_UPSTREAM_LOW_POWER { description "Access Line Minimum-Data-Rate-Upstream-Low-Power (rfc5515 5.11)."; }
+        enum MINIMUM_DATA_RATE_DOWNSTREAM_LOW_POWER { description "Access Line Minimum-Data-Rate-Downstream-Low-Power (rfc5515 5.12)."; }
+        enum MAXIMUM_INTERLEAVING_DELAY_UPSTREAM { description "Access Line Maximum-Interleaving-Delay-Upstream (rfc5515 5.13)."; }
+        enum ACTUAL_INTERLEAVING_DELAY_UPSTREAM { description "Access Line Actual-Interleaving-Delay-Upstream (rfc5515 5.14)."; }
+        enum MAXIMUM_INTERLEAVING_DELAY_DOWNSTREAM { description "Access Line Maximum-Interleaving-Delay-Downstream (rfc5515 5.15)."; }
+        enum ACTUAL_INTERLEAVING_DELAY_DOWNSTREAM { description "Access Line Actual-Interleaving-Delay-Downstream (rfc5515 5.16)."; }
+        enum ACCESS_LOOP_ENCAPSULATION { description "Access Line Access-Loop-Encapsulation (rfc5515 5.17)."; }
+        enum ANCP_ACCESS_LINE_TYPE { description "ANCP Access Line Type (rfc5515 5.18)."; }
+        enum IWF_SESSION { description "Access Line IWF-Session (rfc5515 5.19)."; }
+      }
+      osvbng:help "The Access Line AVPs a LAC sends in the ICRQ; unset, every value the session holds";
+      description
+        "The filter on the Access Line AVPs of the ICRQ (rfc5515
+         section 5; ADR 0078 point 2, L2TP-AL-3): a value the session
+         holds is sent when its AVP is listed. Unset, every value held
+         is sent. A value the session does not hold is never sent.";
+    }
+    leaf send-proxy-lcp {
+      type boolean;
+      default true;
+      osvbng:help "A LAC sends the three proxy LCP AVPs in the ICCN";
+      description "Whether the ICCN carries the Initial Received, Last Sent and Last Received LCP CONFREQ AVPs (rfc2661 4.4.5; ADR 0077 point 4).";
+    }
+    leaf send-proxy-authentication {
+      type boolean;
+      default true;
+      osvbng:help "A LAC sends the proxy authentication AVPs in the ICCN";
+      description
+        "Whether the ICCN carries Proxy Authen Type, Name, Challenge,
+         ID and Response (rfc2661 4.4.5; ADR 0077 point 4). The
+         operator who follows rfc2809's SHOULD NOT for user-based
+         tunnelling turns it off. A session admitted under
+         authentication NONE has none to send (ADR 0081 point 4).";
+    }
+    leaf proxy-authentication-cleartext {
+      type boolean;
+      default false;
+      osvbng:help "Send a PAP subscriber's proxy authentication on a tunnel with no secret";
+      description
+        "On a tunnel with no secret nothing is hidden, so a PAP
+         subscriber's Proxy Authen Response is the password in clear
+         and by default no proxy authentication AVP is sent for that
+         session; set, it is sent (ADR 0077 point 5).";
+    }
+    leaf send-lcp-options {
+      type boolean;
+      default true;
+      osvbng:help "A LAC sends LCP Want Options and LCP Allow Options in the ICCN (rfc3437)";
+      description "Whether the ICCN carries the rfc3437 LCP Want Options and LCP Allow Options AVPs, M clear (ADR 0077 point 9).";
+    }
+  }
+
+  grouping tunnel-set-config {
+    description "One tunnel set: the local form of a RADIUS tunnel set (ADR 0075 point 6).";
+    leaf name {
+      type vt:name;
+      osvbng:help "Tunnel set name, named by a circuit's lac binding and by a LOCAL user";
+      description "The set name.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+  }
+
+  grouping set-tunnel-config {
+    description "One tunnel of a set: an LNS and how a tunnel to it is opened (ADR 0075 points 6 and 7).";
+    leaf name {
+      type vt:name;
+      description "The entry's name within its set.";
+    }
+    leaf server-endpoint {
+      type union {
+        type vt:ipv4-address;
+        type vt:ipv6-address;
+      }
+      mandatory true;
+      osvbng:validate "l2tp-tunnel-set";
+      osvbng:help "The LNS's address, IPv4 or IPv6";
+      description "The LNS's address, an address literal: the local form of Tunnel-Server-Endpoint (rfc2868 3.4).";
+    }
+    leaf preference {
+      type uint32 { range "0..16777215"; }
+      osvbng:help "Lowest is tried first; unset is tried last";
+      description "The local form of Tunnel-Preference (rfc2868 3.8, a three octet value): levels are tried lowest first and an entry with none is tried last (ADR 0074 point 5, ADR 0076 point 1).";
+    }
+    leaf secret {
+      type string { length "1..max"; }
+      osvbng:sensitive;
+      osvbng:help "The tunnel's shared secret; unset, no Challenge is sent and a peer's is refused";
+      description
+        "The secret of tunnel authentication and AVP hiding with this
+         LNS (rfc2661 4.3, 5.1.1; ADR 0075 point 7). Present, we
+         challenge and require the response; absent, no Challenge is
+         sent and a peer's is refused. Never in a tunnel's state.";
+    }
+    leaf server-name {
+      type string { length "1..1017"; }
+      osvbng:help "The Host Name the LNS's SCCRP must carry";
+      description "The local form of Tunnel-Server-Auth-ID (rfc2868 3.10): when set, the SCCRP's Host Name must equal it (ADR 0074 point 7).";
+    }
+    leaf client-name {
+      type string { length "1..1017"; }
+      osvbng:help "The Host Name we send to this LNS instead of the tunnel profile's";
+      description "The local form of Tunnel-Client-Auth-ID (rfc2868 3.9): it replaces the tunnel profile's host-name for this tunnel and is part of the tunnel key (ADR 0074 point 7, ADR 0076 point 3).";
+    }
+    leaf assignment-id {
+      type string { length "1..max"; }
+      osvbng:help "Sessions with the same assignment id share a tunnel";
+      description "The local form of Tunnel-Assignment-ID (rfc2868 3.7), part of the tunnel key: a session without one never joins a named tunnel (ADR 0076 point 3).";
+    }
+    leaf private-group-id {
+      type string { length "1..max"; }
+      osvbng:help "The Private Group ID AVP of the ICCN";
+      description "The local form of Tunnel-Private-Group-ID (rfc2868 3.6), sent as the Private Group ID AVP of the ICCN (rfc2661 4.4.5).";
+    }
+  }
+
+  grouping profile-config {
+    description "One l2tp profile: the LNS's protocol profile (ADR 0075 point 9).";
+    leaf name {
+      type vt:name;
+      osvbng:help "Profile name, bound to tunnel group circuits";
+      description "The profile name a tunnel group's circuit is bound to.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf tunnel-profile {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-l2tp:l2tp/osvbng-l2tp:tunnel-profiles/osvbng-l2tp:tunnel-profile/osvbng-l2tp:config/osvbng-l2tp:name"; }
+      mandatory true;
+      osvbng:help "The tunnel profile every tunnel of the group runs with";
+      description "The tunnel profile of the tunnels a peer opens to a tunnel group bound to this profile.";
+    }
+    leaf max-mru {
+      type uint16;
+      units "octets";
+      default 1500;
+      osvbng:help "The largest MRU either side of the PPP link may hold";
+      description "The MRU ceiling of the PPP links of the profile's sessions; 1500 is PPP's default MRU (rfc1661 6.1; ADR 0075 point 9).";
+    }
+    leaf proxy-lcp {
+      type enumeration {
+        enum RENEGOTIATE { description "The LNS negotiates LCP itself."; }
+        enum ADOPT { description "The LAC's proxy LCP is adopted when it is present and satisfies this profile, else LCP is renegotiated (ADR 0077 point 7)."; }
+      }
+      default RENEGOTIATE;
+      osvbng:validate "l2tp-profile";
+      osvbng:help "RENEGOTIATE or ADOPT the LAC's proxy LCP";
+      description "What the LNS does with the proxy LCP AVPs of an ICCN (ADR 0077 point 6).";
+    }
+    leaf proxy-authentication {
+      type enumeration {
+        enum RENEGOTIATE { description "The LNS authenticates the subscriber itself."; }
+        enum ADOPT { description "The LAC's proxy authentication goes to the LNS's own AAA as the subscriber's credentials (ADR 0077 point 8)."; }
+      }
+      default RENEGOTIATE;
+      osvbng:validate "l2tp-profile";
+      osvbng:help "RENEGOTIATE or ADOPT the LAC's proxy authentication";
+      description
+        "What the LNS does with the proxy authentication AVPs of an
+         ICCN (ADR 0077 point 6). ADOPT without ADOPT of proxy-lcp is
+         refused at commit: a renegotiated LCP voids the authentication
+         that ran under the old one.";
+    }
+    // The PPP leaves, shared with every PPP-carrying frontend (ADR
+    // 0072 point 4): authentication, echo-interval, echo-misses,
+    // restart-timer, max-configure, max-terminate, max-failure.
+    uses osvbng-ppp:ppp-config;
+  }
+
+  grouping circuit-binding {
+    description "The tunnel group circuit's l2tp profile.";
+    leaf l2tp-profile {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-l2tp:l2tp/osvbng-l2tp:profiles/osvbng-l2tp:profile/osvbng-l2tp:config/osvbng-l2tp:name"; }
+      osvbng:validate "l2tp-tunnel-group";
+      osvbng:help "The l2tp profile sessions of this tunnel group are admitted under";
+      description
+        "The LNS's protocol profile for every session of a circuit
+         whose handover parent is L2TP, beside pppoe-profile (ADR 0075
+         point 8). Required of such a circuit by the verifier.";
+    }
+  }
+
+  grouping lac-config {
+    description "The circuit's LAC binding (ADR 0075 point 10).";
+    leaf tunnel-profile {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-l2tp:l2tp/osvbng-l2tp:tunnel-profiles/osvbng-l2tp:tunnel-profile/osvbng-l2tp:config/osvbng-l2tp:name"; }
+      osvbng:validate "l2tp-lac-binding";
+      osvbng:help "The tunnel profile of every tunnel opened for this circuit's subscribers; unset, the circuit is not a LAC";
+      description
+        "The tunnel profile, whoever named the LNS (ADR 0075 point
+         11). Unset, the circuit is not a LAC and a tunnel set from AAA
+         is a reject. The verifier requires the connect speeds on the
+         profile named here.";
+    }
+    leaf network-instance {
+      type leafref { path "/osvbng-ni:network-instances/osvbng-ni:network-instance/osvbng-ni:config/osvbng-ni:name"; }
+      osvbng:validate "l2tp-lac-binding";
+      osvbng:help "The instance every tunnel for this circuit's subscribers is opened in";
+      description
+        "The network instance of the tunnels, whoever named the LNS.
+         Required with tunnel-profile; each resilience group of the
+         circuit has a local address in it, the tunnel's source (ADR
+         0069 point 3).";
+    }
+    leaf tunnel-set {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-l2tp:l2tp/osvbng-l2tp:tunnel-sets/osvbng-l2tp:tunnel-set/osvbng-l2tp:config/osvbng-l2tp:name"; }
+      osvbng:validate "l2tp-lac-binding";
+      osvbng:help "The set every admitted session is tunnelled by when AAA named none";
+      description
+        "Optional: every admitted session on the circuit for which AAA
+         named no set is tunnelled by this one (ADR 0075 point 10, ADR
+         0081 point 4). A set from AAA wins and the two never mix (ADR
+         0076 point 9).";
+    }
+  }
+
+  grouping tunnel-group-config {
+    description "What an L2TP handover parent adds to a circuit's handover (ADR 0075 point 8).";
+    leaf network-instance {
+      type leafref { path "/osvbng-ni:network-instances/osvbng-ni:network-instance/osvbng-ni:config/osvbng-ni:name"; }
+      osvbng:validate "l2tp-tunnel-group";
+      osvbng:help "The instance the tunnel group's peers are reached in";
+      description
+        "The network instance of the tunnel group. The local address
+         is not configured here: it is the circuit's resilience group's
+         in this instance, one for each family the peers use (ADR 0069
+         point 3, ADR 0075 point 12).";
+    }
+    leaf setup-rate {
+      type uint32 { range "1..max"; }
+      units "packets per second";
+      osvbng:validate "l2tp-tunnel-group";
+      osvbng:help "First SCCRQs per second the tunnel group may redirect to the CP; set with setup-burst";
+      description
+        "The rate of the tunnel group's limit on tunnel id zero
+         messages redirected to the CP (ADR 0080 point 3). Unset with
+         its burst, that level does not exist. One of the pair without
+         the other is refused.";
+    }
+    leaf setup-burst {
+      type uint32 { range "1..max"; }
+      units "packets";
+      osvbng:validate "l2tp-tunnel-group";
+      osvbng:help "The burst of setup-rate";
+      description "The burst of the tunnel group's limit (ADR 0080 point 3).";
+    }
+  }
+
+  grouping peer-config {
+    description "One allowed peer of a tunnel group (ADR 0075 points 7 and 8).";
+    leaf prefix {
+      type union {
+        type vt:ipv4-prefix;
+        type vt:ipv6-prefix;
+      }
+      osvbng:validate "l2tp-tunnel-group";
+      osvbng:help "The source addresses a tunnel may be opened from";
+      description
+        "A prefix the SCCRQ's source is within. A message with tunnel
+         id zero from outside every peer is dropped on the user plane
+         and never answered (ADR 0080 point 1). A prefix of one
+         instance and resilience group belongs to one circuit.";
+    }
+    leaf host-name {
+      type string { length "1..1017"; }
+      osvbng:help "The Host Name the peer's SCCRQ must carry";
+      description "When set, an SCCRQ from this peer with another Host Name is answered with a StopCCN (rfc2661 4.4.3; ADR 0075 point 8).";
+    }
+    leaf secret {
+      type string { length "1..max"; }
+      osvbng:sensitive;
+      osvbng:help "The tunnel's shared secret with this peer; unset, no Challenge is sent and a peer's is refused";
+      description "The secret of tunnel authentication and AVP hiding with this peer, as a tunnel set entry's (ADR 0075 point 7). Never in a tunnel's state.";
+    }
+  }
+
+  grouping user-tunnel-set {
+    description "The LOCAL user's tunnel set.";
+    leaf tunnel-set {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-l2tp:l2tp/osvbng-l2tp:tunnel-sets/osvbng-l2tp:tunnel-set/osvbng-l2tp:config/osvbng-l2tp:name"; }
+      osvbng:help "The tunnel set this user's sessions are handed off by";
+      description "The local form of the RADIUS tunnel attributes, like the user's other leaves (ADR 0074 point 12, ADR 0075 point 6): the user's session is handed off by this set, which wins over the circuit's.";
+    }
+  }
+
+  grouping l2tp-counters {
+    description "What the l2tp component counted (ADR 0044 point 7, ADR 0075 point 1); the open-ended refusals and drops are the drops list beside it.";
+    container counters {
+      description "The component's counters since the CP started.";
+      leaf tunnels-opened {
+        type uint64;
+        description "Tunnels we opened with an SCCRQ.";
+      }
+      leaf tunnels-accepted {
+        type uint64;
+        description "Tunnels a peer opened that we answered with an SCCRP.";
+      }
+      leaf tunnels-refused {
+        type uint64;
+        description "SCCRQs and SCCRPs answered with a StopCCN.";
+      }
+      leaf tunnels-cleared {
+        type uint64;
+        description "Tunnels ended from either side or by exhaustion.";
+      }
+      leaf tunnels-restored {
+        type uint64;
+        description "Tunnels started again from their records after a CP restart or takeover (ADR 0070).";
+      }
+      leaf tunnels-resynchronised {
+        type uint64;
+        description "Restored tunnels whose sequence numbers were moved forward once to the peer's (ADR 0070).";
+      }
+      leaf calls-opened {
+        type uint64;
+        description "Calls we opened with an ICRQ.";
+      }
+      leaf calls-accepted {
+        type uint64;
+        description "Calls a peer opened that we answered with an ICRP.";
+      }
+      leaf calls-refused {
+        type uint64;
+        description "ICRQs and OCRQs answered with a CDN.";
+      }
+      leaf calls-cleared {
+        type uint64;
+        description "Calls ended from either side.";
+      }
+      leaf retransmissions {
+        type uint64;
+        description "Control messages retransmitted (rfc2661 5.8).";
+      }
+      leaf retransmissions-exhausted {
+        type uint64;
+        description "Tunnels cleared because a message's retransmissions ran out (rfc2661 5.8).";
+      }
+      leaf duplicates-received {
+        type uint64;
+        description "Control messages received again and acknowledged (rfc2661 5.8).";
+      }
+      leaf out-of-order-received {
+        type uint64;
+        description "Control messages received ahead of the expected sequence number.";
+      }
+      leaf hellos-sent {
+        type uint64;
+        description "Hellos sent (rfc2661 6.5).";
+      }
+      leaf hellos-received {
+        type uint64;
+        description "Hellos received.";
+      }
+      leaf authentication-failures {
+        type uint64;
+        description "Tunnel authentication failures, the Tunnel-Server-Auth-ID check included (rfc2661 5.1.1; ADR 0074 point 7).";
+      }
+      leaf handoffs-failed {
+        type uint64;
+        description "Handed-off sessions that ended because every LNS of their set failed (ADR 0076 point 10).";
+      }
+      leaf peers-marked-dead {
+        type uint64;
+        description "Times a peer entered its dead time (ADR 0076 point 6).";
+      }
+      leaf inject-failures {
+        type uint64;
+        description "Control messages, and PPP frames of an LNS session, the user plane refused to send.";
+      }
+      leaf sessions-installed {
+        type uint64;
+        description "LNS sessions installed on the user planes with their addressing, at the network phase.";
+      }
+      leaf sessions-rebuilt {
+        type uint64;
+        description "LNS session links rebuilt from the record after a CP restart (RS-5).";
+      }
+      leaf install-failures {
+        type uint64;
+        description "LNS sessions the core refused to install.";
+      }
+      leaf protocol-rejects {
+        type uint64;
+        description "LCP Protocol-Rejects sent for a PPP protocol an LNS session's link does not run (rfc1661 5.7).";
+      }
+      leaf terminate-requests-received {
+        type uint64;
+        description "LCP Terminate-Requests received from the peer of an LNS session (rfc1661 5.3).";
+      }
+      leaf ipcp-rejected-by-peer {
+        type uint64;
+        description "LNS session links whose peer rejected IPCP with an LCP Protocol-Reject (rfc1661 5.7).";
+      }
+      leaf ipv6cp-rejected-by-peer {
+        type uint64;
+        description "LNS session links whose peer rejected IPV6CP with an LCP Protocol-Reject; the link stays IPv4-only.";
+      }
+      leaf ipv6cp-opened {
+        type uint64;
+        description "IPV6CP negotiations of LNS sessions that reached Opened (rfc5072 sec 3).";
+      }
+      leaf dhcpv6-advertises {
+        type uint64;
+        description "DHCPv6 Advertises sent over the PPP link of an LNS session (rfc9915 18.3.1).";
+      }
+      leaf dhcpv6-replies {
+        type uint64;
+        description "DHCPv6 Replies sent over the PPP link of an LNS session (rfc9915 18.3).";
+      }
+      leaf ncp-finished {
+        type uint64;
+        description "Network control protocols of LNS sessions that reached Closed or Stopped (an IPCP or IPV6CP the peer rejected or closed).";
+      }
+      leaf dhcpv6-releases {
+        type uint64;
+        description "DHCPv6 Releases over the PPP link of an LNS session acted on (rfc9915 18.3.7).";
+      }
+      leaf dhcpv6-declines {
+        type uint64;
+        description "DHCPv6 Declines over the PPP link of an LNS session acted on (rfc9915 18.3.8).";
+      }
+    }
+  }
+
+  grouping tunnel-state {
+    description "One tunnel as the component holds it (ADR 0075 point 13). No secret is ever here.";
+    leaf id {
+      type string;
+      description "The tunnel's entity id, the same on every member of its group (rule 5).";
+    }
+    leaf role {
+      type enumeration {
+        enum LAC { description "We opened the tunnel toward an LNS (rfc2661 1.2)."; }
+        enum LNS { description "A LAC opened the tunnel to one of our tunnel groups (rfc2661 1.2)."; }
+      }
+      description "Which end of the tunnel we are.";
+    }
+    leaf network-instance {
+      type vt:name;
+      description "The instance the tunnel is in.";
+    }
+    leaf resilience-group {
+      type vt:name;
+      description "The one group the tunnel belongs to (ADR 0069 point 1).";
+    }
+    leaf circuit {
+      type vt:name;
+      description "The tunnel group's circuit; absent for a LAC's tunnel, which serves every circuit of its key.";
+    }
+    leaf tunnel-profile {
+      type vt:name;
+      description "The tunnel profile the tunnel was opened with; a tunnel runs under the leaves it was opened with.";
+    }
+    leaf local-address {
+      type union {
+        type vt:ipv4-address;
+        type vt:ipv6-address;
+      }
+      description "Our endpoint, the group's local address in the instance (ADR 0069 point 2).";
+    }
+    leaf peer-address {
+      type union {
+        type vt:ipv4-address;
+        type vt:ipv6-address;
+      }
+      description "The peer's address.";
+    }
+    leaf peer-port {
+      type uint16;
+      description "The peer's UDP port, learned from its SCCRQ or SCCRP; absent until then.";
+    }
+    leaf local-tunnel-id {
+      type uint16;
+      description "The tunnel id we assigned (rfc2661 4.4.3).";
+    }
+    leaf peer-tunnel-id {
+      type uint16;
+      description "The tunnel id the peer assigned; absent until its SCCRQ or SCCRP.";
+    }
+    leaf assignment-id {
+      type string;
+      description "The Tunnel-Assignment-ID of the tunnel's key, when its set named one (ADR 0076 point 3).";
+    }
+    leaf local-host-name {
+      type string;
+      description "The Host Name we sent.";
+    }
+    leaf peer-host-name {
+      type string;
+      description "The Host Name the peer sent.";
+    }
+    leaf peer-vendor-name {
+      type string;
+      description "The Vendor Name the peer sent, when it sent one (rfc2661 4.4.3).";
+    }
+    leaf peer-receive-window {
+      type uint16;
+      description "The peer's Receive Window Size, 4 when it sent none (rfc2661 4.4.3).";
+    }
+    leaf authenticated {
+      type boolean;
+      description "Tunnel authentication ran and the peer's response matched (rfc2661 5.1.1).";
+    }
+    leaf state {
+      type enumeration {
+        enum IDLE { description "Cleaned up and kept for one retransmission cycle so a retransmitted StopCCN is acknowledged (rfc2661 5.7, 7.2.1)."; }
+        enum WAIT_CTL_REPLY { description "Our SCCRQ is sent and the SCCRP awaited (rfc2661 7.2.1)."; }
+        enum WAIT_CTL_CONN { description "Our SCCRP is sent and the SCCCN awaited (rfc2661 7.2.1)."; }
+        enum ESTABLISHED { description "The control connection is open (rfc2661 7.2.1)."; }
+      }
+      description "The control connection's state by the names of rfc2661 7.2.1.";
+    }
+    leaf established-at {
+      type vt:timestamp;
+      description "When the tunnel reached ESTABLISHED.";
+    }
+    leaf sessions {
+      type uint32;
+      description "The sessions on the tunnel.";
+    }
+    leaf control-dscp-agreed {
+      type boolean;
+      description "The Control Connection DS exchange agreed on our control-dscp, so control messages are marked (ADR 0078 point 8).";
+    }
+    leaf resynchronised {
+      type boolean;
+      description "The tunnel was restored from its record and its sequence numbers were moved forward to the peer's (ADR 0070).";
+    }
+    container counters {
+      description "The tunnel's control channel counters.";
+      leaf control-sent {
+        type uint64;
+        description "Control messages sent, ZLBs and retransmissions included.";
+      }
+      leaf control-received {
+        type uint64;
+        description "Control messages received.";
+      }
+      leaf retransmissions {
+        type uint64;
+        description "Control messages retransmitted.";
+      }
+      leaf duplicates {
+        type uint64;
+        description "Control messages received again.";
+      }
+      leaf out-of-order {
+        type uint64;
+        description "Control messages received ahead of the expected sequence number.";
+      }
+      leaf hellos-sent {
+        type uint64;
+        description "Hellos sent.";
+      }
+      leaf hellos-received {
+        type uint64;
+        description "Hellos received.";
+      }
+    }
+  }
+
+  grouping dead-peer-state {
+    description "One LNS address in its dead time (ADR 0076 points 6 and 8).";
+    leaf network-instance {
+      type vt:name;
+      description "The instance the address is dead in.";
+    }
+    leaf address {
+      type union {
+        type vt:ipv4-address;
+        type vt:ipv6-address;
+      }
+      description "The LNS's address.";
+    }
+    leaf reason {
+      type enumeration {
+        enum RETRANSMISSION_EXHAUSTED { description "Retransmission was exhausted on a message to the peer."; }
+        enum STOPPED_DURING_ESTABLISHMENT { description "A StopCCN arrived during the establishment exchange."; }
+        enum AUTHENTICATION_FAILED { description "Tunnel authentication failed, the Tunnel-Server-Auth-ID check included."; }
+        enum EXCHANGE_STALLED { description "The peer acknowledged a message of an establishment exchange and never sent the exchange's next one (ADR 0087 points 13 and 20)."; }
+      }
+      description "What put the peer in its dead time: one of ADR 0076 point 6's three causes, or the stalled exchange of ADR 0087 point 13.";
+    }
+    leaf seconds-left {
+      type uint32;
+      units "seconds";
+      description "The dead time left.";
+    }
+  }
+
+  grouping l2tp-session-state {
+    description "The L2TP evidence of a session (ADR 0075 point 1, YM-20): a LAC's handed-off session or an LNS's terminated one.";
+    leaf role {
+      type enumeration {
+        enum LAC { description "The subscriber's PPP is bridged to an LNS (rfc2661 1.2)."; }
+        enum LNS { description "The subscriber's PPP is terminated here (rfc2661 1.2)."; }
+      }
+      description "Which end of the call we are.";
+    }
+    leaf tunnel {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-l2tp:l2tp/osvbng-l2tp:tunnels/osvbng-l2tp:tunnel/osvbng-l2tp:state/osvbng-l2tp:id"; }
+      description "The tunnel the session is on.";
+    }
+    leaf local-session-id {
+      type uint16;
+      description "The session id we assigned (rfc2661 4.4.4).";
+    }
+    leaf peer-session-id {
+      type uint16;
+      description "The session id the peer assigned.";
+    }
+    leaf call-serial-number {
+      type uint32;
+      description "The Call Serial Number of the ICRQ (rfc2661 4.4.4), one counter per CP (ADR 0081 point 3).";
+    }
+    leaf calling-number {
+      type string;
+      description "The Calling Number AVP sent or received.";
+    }
+    leaf called-number {
+      type string;
+      description "The Called Number AVP sent or received.";
+    }
+    leaf sub-address {
+      type string;
+      description "The Sub-Address AVP sent or received.";
+    }
+    leaf tx-connect-speed {
+      type uint64;
+      units "bits per second";
+      description "The (Tx) Connect Speed of the ICCN, LAC to subscriber; updated by a Connect-Speed-Update-Notification at an LNS (ADR 0078 point 4).";
+    }
+    leaf rx-connect-speed {
+      type uint64;
+      units "bits per second";
+      description "The Rx Connect Speed of the ICCN, subscriber to LAC.";
+    }
+    leaf sequencing {
+      type boolean;
+      description "Data messages carry Ns: the ICCN carried Sequencing Required, or the LNS sends Ns and the LAC follows it (rfc2661 5.4; ADR 0081 point 2).";
+    }
+    leaf session-dscp-agreed {
+      type boolean;
+      description "The Session DS exchange agreed on our session-dscp, so the session's data messages are marked (ADR 0078 point 8).";
+    }
+    leaf proxy-lcp {
+      type enumeration {
+        enum SENT { description "LAC: the proxy AVPs were sent in the ICCN."; }
+        enum NOT_SENT { description "LAC: the proxy AVPs were not sent."; }
+        enum ADOPTED { description "LNS: what the LAC sent was adopted."; }
+        enum RENEGOTIATED { description "LNS: the LNS ran the exchange itself."; }
+      }
+      description "What became of proxy LCP on this session (ADR 0077 points 4, 6 and 7).";
+    }
+    leaf proxy-authentication {
+      type enumeration {
+        enum SENT { description "LAC: the proxy AVPs were sent in the ICCN."; }
+        enum NOT_SENT { description "LAC: the proxy AVPs were not sent."; }
+        enum ADOPTED { description "LNS: what the LAC sent was adopted."; }
+        enum RENEGOTIATED { description "LNS: the LNS ran the exchange itself."; }
+      }
+      description "What became of proxy authentication on this session (ADR 0077 points 4 to 8).";
+    }
+    leaf peer-lcp-options {
+      type string;
+      description "The LNS's result as its Set-Link-Info carried it, hex encoded: recorded at a LAC and applied to nothing (rfc3437; ADR 0077 point 9).";
+    }
+    leaf disconnect-cause-code {
+      type uint16;
+      description "The PPP Disconnect Cause Code of the CDN that ended the session (rfc3145; ADR 0078 point 6).";
+    }
+    leaf disconnect-cause-text {
+      type string;
+      description "The Message of the received PPP Disconnect Cause Code AVP, when it was UTF-8 (rfc3145).";
+    }
+    leaf private-group-id {
+      type string;
+      description "The Private Group ID AVP sent or received (rfc2661 4.4.5).";
+    }
+    container access-line {
+      description "The access line facts forwarded by the LAC or received by the LNS (rfc5515; ADR 0078 points 2 and 4).";
+      leaf agent-circuit-id {
+        type string;
+        description "Access Line Agent-Circuit-Id (rfc5515 5.1).";
+      }
+      leaf agent-remote-id {
+        type string;
+        description "Access Line Agent-Remote-Id (rfc5515 5.2).";
+      }
+      container attributes {
+        description "The other Access Line AVPs held.";
+        list attribute {
+          key "type";
+          description "One Access Line AVP by its attribute type.";
+          leaf type {
+            type leafref { path "../state/type"; }
+            description "The attribute type.";
+          }
+          container state {
+            description "The attribute.";
+            leaf type {
+              type uint16;
+              description "The AVP's attribute type under the ADSL Forum vendor id (rfc5515 section 5).";
+            }
+            leaf value {
+              type string;
+              description "The value, hex encoded as it was carried.";
+            }
+          }
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management" {
+    description "The L2TP protocol's profiles and sets, counters, drops and state lists.";
+    container l2tp {
+      description "The Layer Two Tunneling Protocol: tunnel profiles, tunnel sets, l2tp profiles, the component's counters and drops, the tunnels and the dead peers.";
+      container statistics {
+        config false;
+        description "The component's counters (ADR 0044 point 7); a container of its own because the l2tp root has no configuration of its own to pair a state with (YM-11).";
+        container state {
+          description "The component's state.";
+          uses l2tp-counters;
+        }
+      }
+      uses osvbng-sm:drops-top;
+      container tunnel-profiles {
+        description "The tunnel profiles.";
+        list tunnel-profile {
+          key "name";
+          description "A tunnel profile: what a tunnel runs with in either role.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The profile name.";
+          }
+          container config {
+            description "Configuration of the tunnel profile.";
+            uses tunnel-profile-config;
+          }
+          container state {
+            config false;
+            description "The applied tunnel profile settings.";
+            uses tunnel-profile-config;
+          }
+        }
+      }
+      container tunnel-sets {
+        description "The LAC's tunnel sets.";
+        list tunnel-set {
+          key "name";
+          description "A tunnel set: the LNSs a session is handed off to, in the local form of a RADIUS tunnel set.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The set name.";
+          }
+          container config {
+            description "Configuration of the tunnel set.";
+            uses tunnel-set-config;
+          }
+          container state {
+            config false;
+            description "The applied tunnel set settings.";
+            uses tunnel-set-config;
+          }
+          container tunnels {
+            description "The set's tunnels.";
+            list tunnel {
+              key "name";
+              description "One LNS of the set.";
+              leaf name {
+                type leafref { path "../config/name"; }
+                description "The entry's name.";
+              }
+              container config {
+                description "Configuration of the entry.";
+                uses set-tunnel-config;
+              }
+              container state {
+                config false;
+                description "The applied entry.";
+                uses set-tunnel-config;
+              }
+            }
+          }
+        }
+      }
+      container profiles {
+        description "The l2tp profiles.";
+        list profile {
+          key "name";
+          description "An l2tp profile: how the sessions of a tunnel group bound to it are negotiated and kept alive.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The profile name.";
+          }
+          container config {
+            description "Configuration of the profile.";
+            uses profile-config;
+          }
+          container state {
+            config false;
+            description "The applied profile settings.";
+            uses profile-config;
+          }
+          // The ipv6 container, shared with every PPP-carrying
+          // frontend (ADR 0072 point 4). Its rules for an l2tp profile
+          // are the l2tp-profile verifier's.
+          uses osvbng-ppp:ppp-ipv6;
+        }
+      }
+      container tunnels {
+        config false;
+        description "Every tunnel the component holds.";
+        list tunnel {
+          key "id";
+          description "One tunnel.";
+          leaf id {
+            type leafref { path "../state/id"; }
+            description "The tunnel's entity id.";
+          }
+          container state {
+            description "The tunnel's state.";
+            uses tunnel-state;
+          }
+          action clear {
+            description
+              "Closes the tunnel: a StopCCN alone, and every session on
+               it ends through the one terminate routine (rfc2661 7.2.1
+               Admin Tunnel Close; ADR 0075 point 13).";
+            output {
+              leaf sessions-ended {
+                type uint32;
+                description "Sessions ended with the tunnel.";
+              }
+            }
+          }
+        }
+      }
+      container dead-peers {
+        config false;
+        description "The LNS addresses in their dead time, held in this CP's memory (ADR 0076 point 8).";
+        list dead-peer {
+          key "network-instance address";
+          description "One dead peer.";
+          leaf network-instance {
+            type leafref { path "../state/network-instance"; }
+            description "The instance.";
+          }
+          leaf address {
+            type leafref { path "../state/address"; }
+            description "The address.";
+          }
+          container state {
+            description "The dead peer.";
+            uses dead-peer-state;
+          }
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:config" {
+    description "The tunnel group circuit's binding to an l2tp profile.";
+    uses circuit-binding;
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:state" {
+    description "The applied binding.";
+    uses circuit-binding;
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit" {
+    description "The circuit's LAC binding.";
+    container lac {
+      description
+        "The LAC binding (ADR 0075 point 10): with tunnel-profile set,
+         a session of this circuit whose AAA answer or whose binding
+         names a tunnel set is handed off to an LNS. On the circuit,
+         not on a protocol's profile, so every PPP-carrying access uses
+         it unchanged.";
+      container config {
+        description "Configuration of the binding.";
+        uses lac-config;
+      }
+      container state {
+        config false;
+        description "The applied binding.";
+        uses lac-config;
+      }
+    }
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:handover/osvbng-access:config" {
+    description "The tunnel group's instance and setup limit, for a circuit whose parent-type is L2TP.";
+    uses tunnel-group-config;
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:handover/osvbng-access:state" {
+    description "The applied instance and setup limit.";
+    uses tunnel-group-config;
+  }
+
+  augment "/osvbng-access:access/osvbng-access:circuits/osvbng-access:circuit/osvbng-access:handover" {
+    description "The tunnel group's allowed peers, for a circuit whose parent-type is L2TP.";
+    container peers {
+      description "The peers a tunnel may be opened from.";
+      list peer {
+        key "prefix";
+        description "One allowed peer.";
+        leaf prefix {
+          type leafref { path "../config/prefix"; }
+          description "The prefix.";
+        }
+        container config {
+          description "Configuration of the peer.";
+          uses peer-config;
+        }
+        container state {
+          config false;
+          description "The applied peer.";
+          uses peer-config;
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-aaa:users/osvbng-aaa:user/osvbng-aaa:config" {
+    description "The LOCAL user's tunnel set.";
+    uses user-tunnel-set;
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-aaa:users/osvbng-aaa:user/osvbng-aaa:state" {
+    description "The applied tunnel set.";
+    uses user-tunnel-set;
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscribers/osvbng-sm:subscriber/osvbng-sm:state" {
+    description "The session's L2TP evidence.";
+    container l2tp {
+      description "What the tunnel and the call said about the session; absent for a session that touches no tunnel.";
+      uses l2tp-session-state;
+    }
+  }
+}

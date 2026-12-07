@@ -1,0 +1,195 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// CGNAT desired state in TR-459.2's CP-centric model (section 3.3.1;
+// ADR 0062; context/design/cgnat.md): the CP allocates every block of
+// outside ports and programs one NatMapping per inside address beside
+// the session that owns it; the UP translates on those blocks, keeps
+// the per-flow sessions itself and allocates nothing. Standalone CGNAT
+// (vbng #458) feeds mappings from static configuration instead of BNG
+// sessions; the entities are identical, which is the unbundling working
+// as designed. The vocabulary is the RFCs' (rfc4787, rfc6888, rfc7857):
+// addresses, prefixes, ports and seconds, never a dataplane's word
+// (rule 9); nothing here is a node-local handle (rule 5). Contract
+// v0.10 reshaped the draft (ADR 0062 point 8): the fields nothing had
+// set are reserved by number and name.
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+// NatPool is a pool of the tree (nat/pools/pool[name]) as every user
+// plane that holds one of its instances receives it: the outside
+// prefixes routed in the outside instance, the inside prefixes in their
+// instances, the block shape, the behaviours and timeouts, the capacity
+// and the port choice key. The same message reaches every member of a
+// group (rule 10).
+message NatPool {
+  // The pool's name, the tree's key and the entity id.
+  string id = 1;
+  // 2 was name (the id is the name), 4 address_pooling (paired is the
+  // only behaviour, ADR 0062 point 4), 13 alg_bitmask (no ALG, point
+  // 17), 14 and 15 inside_vrf_id and outside_vrf_id (the instances by
+  // name below), 16 inside_prefixes as bare strings (each prefix names
+  // its instance below), 18 outside_interface_ids (the DPO on the
+  // prefixes needs no interface): draft fields nothing set.
+  reserved 2, 4, 13, 14, 15, 16, 18;
+  reserved "name", "address_pooling", "alg_bitmask", "inside_vrf_id", "outside_vrf_id", "inside_prefixes", "outside_interface_ids";
+
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    MODE_PBA = 1;
+    // Deterministic (rfc7422) is a CP allocator mode (vbng #457); the
+    // UP sees the same mapping either way (ADR 0062 point 2).
+    MODE_DETERMINISTIC = 2;
+  }
+  Mode mode = 3;
+
+  // The filtering behaviour (rfc4787 section 5; rfc7857 section 6).
+  // Address-and-port-dependent filtering is not offered (ADR 0062
+  // point 4): the value stays reserved in the enum.
+  enum Filtering {
+    FILTERING_UNSPECIFIED = 0;
+    FILTERING_ENDPOINT_INDEPENDENT = 1;
+    FILTERING_ADDRESS_DEPENDENT = 2;
+    reserved 3;
+    reserved "FILTERING_ADDRESS_PORT_DEPENDENT";
+  }
+  Filtering filtering = 5;
+
+  // The block shape (TR-459.2 Appendix I): ports per block, blocks one
+  // subscriber may hold, the usable port range (inclusive).
+  uint32 block_size = 6;
+  uint32 max_blocks_per_subscriber = 7;
+  // Translation sessions one subscriber may hold at once (rfc6888
+  // REQ-4; CGN-31); the next is a counted drop, never an eviction.
+  uint32 max_sessions_per_subscriber = 8;
+  uint32 port_range_start = 9;
+  uint32 port_range_end = 10;
+  // Seconds a released UDP or ICMP port rests before reuse, and every
+  // port of a block after a state loss (rfc6888 REQ-8; CGN-35).
+  uint32 port_reuse_timeout_seconds = 11;
+
+  // The idle timeouts (rfc4787 REQ-5, rfc5382 REQ-5, rfc5508 REQ-2,
+  // rfc7857 section 2.1); the floors are the tree's.
+  message Timeouts {
+    uint32 udp_seconds = 1;
+    uint32 tcp_established_seconds = 2;
+    uint32 tcp_transitory_seconds = 3;
+    uint32 icmp_seconds = 4;
+  }
+  Timeouts timeouts = 12;
+
+  // The outside addresses as prefixes, contiguous or not (rfc6888
+  // REQ-3), less the tree's excluded addresses, which the CP never
+  // allocates from; routed in outside_network_instance.
+  repeated string outside_prefixes = 17;
+
+  // Contract v0.10 (ADR 0062 points 3, 7, 9 and 11).
+  // The instance the outside prefixes are routed in and the out2in
+  // translation is reached from; "" is the default instance (the
+  // entity convention of vrf_id).
+  string outside_network_instance = 19;
+  // The inside prefixes the pool translates, each in its instance;
+  // a mapping's inside address lies in one of them.
+  message InsidePrefix {
+    string prefix = 1;
+    string network_instance = 2;
+  }
+  repeated InsidePrefix inside_prefixes_v2 = 20;
+  // The tree's id, the IPFIX natInstanceID (rfc8158 4.5; vbng #458).
+  uint32 nat_instance_id = 21;
+  // Translation sessions the pool may hold on one user plane (ADR 0062
+  // point 11): the UP divides it across its workers at the upsert; a
+  // change clears the pool's sessions and every flow resumes on its
+  // next packet with the same port (entity-disruptive in the tree).
+  uint32 max_sessions = 22;
+  // New sessions per second one subscriber may create (rfc6888 REQ-4
+  // c; CGN-32); 0 is no limit.
+  uint32 session_rate_limit = 23;
+  // The keyed port choice's secret (ADR 0062 point 7): the slot a
+  // flow's (protocol, inside port) takes within its block is a keyed
+  // hash of them, so every member of a group picks the same outside
+  // port for the same flow and an established flow survives a
+  // switchover with no session sync. Generated at the pool's first
+  // commit and journaled by the CP; never in operational state.
+  fixed64 port_key = 24;
+  // The deterministic variables (rfc7422 section 2), read by the CP's
+  // allocator in vbng #457; the UP carries them for the dump.
+  message Deterministic {
+    uint32 dynamic_factor = 1;
+    uint32 max_ports = 2;
+    string algorithm = 3;
+  }
+  Deterministic deterministic = 25;
+}
+
+// NatBlock is one block of outside ports on one outside address.
+message NatBlock {
+  string outside_ip = 1;
+  uint32 port_start = 2;
+  uint32 port_end = 3;
+}
+
+// NatMapping is one subscriber's port block binding (TR-459.2 3.3.1):
+// the inside address in its network instance, the pool, and one or
+// more blocks the CP allocated it, every block from one outside
+// address (paired pooling, rfc4787 REQ-2, CGN-10, CGN-29). A BNG
+// session's mapping carries the session's id as its own, so it is
+// installed and withdrawn beside the session entity (ADR 0062 point
+// 8: a supporting entity of the session, never a field of the
+// ServiceBundle); a static mapping (vbng #458) carries its own key.
+// Placed by ac_id with the session (contract/placement.go), the same
+// on every member (rule 10).
+message NatMapping {
+  string id = 1;
+  string pool_id = 2;
+  string inside_ip = 3;
+  // 4 was inside_vrf_id (network_instance below), 5 to 7 outside_ip,
+  // port_start and port_end (the blocks below): draft fields nothing
+  // set.
+  reserved 4, 5, 6, 7;
+  reserved "inside_vrf_id", "outside_ip", "port_start", "port_end";
+  // Observability: the session the mapping belongs to and the circuit
+  // it is placed by. Forwarding depends on neither.
+  string session_id = 8;
+  string ac_id = 9;
+  // Contract v0.10: the inside address's instance ("" the default) and
+  // the blocks, one to max_blocks_per_subscriber of them.
+  string network_instance = 10;
+  repeated NatBlock blocks = 11;
+  // The ports of the blocks rest for the pool's reuse timeout from
+  // this install, except to the flow whose keyed first choice they are
+  // (rfc6888 REQ-8 and its exception b): set when the mapping is
+  // re-asserted to a user plane whose dataplane lost the state it had
+  // (a dataplane restart), never for a block new to the user plane
+  // (Brandon, 2026-11-21: the rest is the deallocation's and the state
+  // loss's, not a fresh block's). The driver sets it; the pipeline
+  // never does.
+  bool rest_ports = 12;
+}
+
+// NatBypass is a pool's no-translate destination set (rfc6888 REQ-6):
+// traffic from the pool's inside prefixes to these destinations in the
+// inside instance is forwarded untranslated. Carried from contract
+// v0.10 and matched by vbng #457; a UP that does not match it yet
+// holds it and translates everything.
+message NatBypass {
+  // The pool's id (one set per pool).
+  string id = 1;
+  // 2 was prefix and 3 vrf_id, one destination per entity: draft
+  // fields nothing set.
+  reserved 2, 3;
+  reserved "prefix", "vrf_id";
+  string pool_id = 4;
+  message Destination {
+    string prefix = 1;
+    // Destination ports, inclusive; 0 and 0 for any.
+    uint32 port_start = 2;
+    uint32 port_end = 3;
+  }
+  repeated Destination destinations = 5;
+}

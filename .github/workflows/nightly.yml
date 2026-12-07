@@ -1,0 +1,124 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The release cycle (ADR 0063 point 5) on the dev box, a self-hosted
+# runner of osvbng alone (label osvbng-lab, tests/hw/runner-setup.sh): VPP
+# and the images built on the host from the checked-out commit, every
+# suite under tests/ but the hardware hosts' own, the coverage ratchet
+# over every suite's lab profile, and the baseline bump opened as a PR.
+# Nightly on main, on a release tag, and by dispatch with a suite list.
+# Nothing here runs per PR; no Actions minutes are spent.
+
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: Suites to run, space separated (empty runs every suite)
+        type: string
+        default: ""
+      skip:
+        description: Suites to skip, space separated
+        type: string
+        default: ""
+
+# One release cycle at a time: the VPP build volumes and the lab's
+# bridges and container names are the box's, not a run's.
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  release-cycle:
+    runs-on: [self-hosted, osvbng-lab]
+    timeout-minutes: 720
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The suites run containerlab and tcpdump under sudo and leave
+      # root-owned files in the workspace, which checkout cannot clean.
+      - name: Reclaim workspace
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v4
+      # context/ and vpp/ are public submodules, fetched over https.
+      - name: Submodules
+        run: git submodule update --init
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build VPP
+        run: make vpp-build
+      - name: Build images
+        run: tests/build-images.sh
+      - name: Suites
+        env:
+          SUITES: ${{ inputs.suites }}
+          SKIP: ${{ inputs.skip }}
+        run: |
+          if [ -n "$SUITES" ]; then
+            rc=0
+            for suite in $SUITES; do make lab suite="$suite" || rc=1; done
+            exit $rc
+          fi
+          make lab-all SKIP="$SKIP"
+      # Both columns against the baseline with every suite's profile
+      # present (ADR 0027 point 3 as ADR 0063 amended it). A drop fails
+      # here and is a defect to find, never a baseline edit. A dispatch
+      # that names suites has a partial full column and skips the check.
+      - name: Coverage ratchet
+        if: inputs.suites == ''
+        run: make cover-check
+      # A rise is the baseline's to keep: the bump as a PR, merged like
+      # any other. A PR the Actions token opens starts no pull_request
+      # workflow, so ci.yml is dispatched on the branch and its checks
+      # land on the PR's head commit.
+      - name: Baseline bump
+        if: inputs.suites == '' && github.event_name != 'workflow_dispatch'
+        run: |
+          make cover-update
+          git diff --quiet coverage-baseline.txt && { echo "baseline unchanged"; exit 0; }
+          day=$(date -u +%Y-%m-%d)
+          branch="chore/coverage-baseline-$day"
+          git config user.name "osvbng nightly"
+          git config user.email "nightly@veesix.net"
+          git checkout -b "$branch"
+          git commit -am "chore: bump the coverage baseline from the nightly of $day"
+          git push -f origin "$branch"
+          gh pr create --title "chore: bump the coverage baseline from the nightly of $day" \
+            --body "The nightly's full coverage column (every suite's lab profile merged with the unit profile) measured above the baseline; this is \`make cover-update\` from that run (ADR 0063 point 4). The run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            || true
+          gh workflow run ci.yml --ref "$branch"
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-logs
+          path: tests/out/
+          retention-days: 14
+      # A cancelled or timed-out job skips Robot's suite teardown, and
+      # a lab left up keeps VPP's workers polling. Only the osvbng labs
+      # are destroyed: the box runs other projects' containers too.
+      - name: Teardown
+        if: always()
+        run: |
+          # A deploy a suite started in the background and never waited
+          # for outlives the job and holds the deploy lock (tests/29 on
+          # the first nightly, 2026-11-25: the next run's every suite
+          # waited out the lock); this run's deploys die with it.
+          sudo pkill -f "containerlab deploy -t $GITHUB_WORKSPACE/tests/" || true
+          for topology in tests/[0-9][0-9]-*/*.clab.yml; do
+            sudo containerlab destroy -t "$topology" --cleanup >/dev/null 2>&1 || true
+          done
+          for bridge in $(ip -o link show type bridge | awk -F': ' '{print $2}' | grep '^osvbng-acc'); do
+            sudo ip link del "$bridge" || true
+          done

@@ -1,0 +1,34 @@
+# Every IPoE subscriber authenticates with the policy's password
+# template ("secret", rfc2865 4.1) and draws its address from the
+# RADIUS pool. The Accept names the service profile (Veesix-Service-
+# Profile), which names the CGNAT pool (ADR 0062 point 8). The pools
+# follow the names (design/cgnat.md, the fourth section's lab):
+#   DEV-1 to DEV-10 nat (cgn-1: blocks of 256, two per subscriber),
+#   DEV-11 and DEV-12 nat-det (det-1: the deterministic pool whose
+#   configuration record the collectors receive), DEV-13 nat-small
+#   (cgn-small: one block of 16 ports, the Ports Exhausted record),
+#   DEV-14 and DEV-15 nat-tiny (cgn-tiny: one block on one address, so
+#   the second is refused admission: the Addresses Exhausted record),
+#   DEV-16 nat-quota (cgn-quota: eight sessions per subscriber, the
+#   per-user quota record).
+DEV-11	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat-det"
+DEV-12	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat-det"
+DEV-13	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat-small"
+DEV-14	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat-tiny"
+DEV-15	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat-tiny"
+DEV-16	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat-quota"
+DEFAULT	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat"

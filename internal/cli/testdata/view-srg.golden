@@ -1,0 +1,4 @@
+resilience-group  user-plane  requested-state  operational-state  condition  detail
+srg-1             up-1        ACTIVE           ACTIVE             UP         -
+srg-1             up-2        BACKUP           BACKUP             UP         -
+srg-2             up-3        ACTIVE           INIT               DOWN       no report yet

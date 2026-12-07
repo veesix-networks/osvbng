@@ -1,0 +1,26 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Research
+description: A question to answer from the specs, the oracles and v0 before a feature or decision proceeds (ADR 0024).
+labels:
+  - research
+body:
+  - type: textarea
+    attributes:
+      label: Question
+      description: What must be known, and which feature or decision it feeds.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Sources to read
+      description: Spec documents and sections, v0 files, oracle behavior to capture. Reading from memory does not count.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Output
+      description: The research note path and whether an ADR is expected.
+    validations:
+      required: true

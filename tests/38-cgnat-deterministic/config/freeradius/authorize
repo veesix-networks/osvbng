@@ -1,0 +1,16 @@
+# The deterministic pool's subscribers (ADR 0062 issue 3, vbng #457).
+# IPoE sessions authenticate as DEV-n (the policy's $remote-id$ with
+# the password template "secret") and draw their address from
+# radius-pool, 10.1.2.0/24; PPPoE sessions authenticate as pppN by
+# PAP or CHAP with the password "test" and draw from the ppp pool,
+# 10.1.3.0/24. Both prefixes are the pool det-1's inside range, so the
+# Accept names the nat service profile for both (Veesix-Service-
+# Profile, research/radius.md Decisions 3; ADR 0062 point 8). The ppp
+# entry is a regex DEFAULT, matched first; it has no Fall-Through, so
+# the IPoE DEFAULT below never sees a PPPoE user.
+DEFAULT	User-Name =~ "^ppp[0-9]+$", Cleartext-Password := "test"
+	Framed-Pool := "ppp",
+	Veesix-Service-Profile := "nat"
+DEFAULT	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat"

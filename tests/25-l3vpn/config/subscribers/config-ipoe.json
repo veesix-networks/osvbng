@@ -1,0 +1,16 @@
+{
+  "interfaces": {
+    "network": [
+      {"interface": "eth2", "address": "10.100.0.2/24", "gateway": "10.100.0.1", "address-ipv6": "2001:db8:ffff::2/64", "gateway-ipv6": "2001:db8:ffff::1"}
+    ],
+    "access": [
+      {"interface": "eth1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 200, "outer-vlan-max": 202}
+    ]
+  },
+  "sessions": {"count": 3},
+  "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},
+  "dhcp": {"enable": true, "retry": 30},
+  "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": true, "retry": 30},
+  "ipoe": {"ipv6": true}
+}

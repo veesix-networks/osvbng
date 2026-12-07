@@ -1,0 +1,248 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package vpp
+
+import (
+	"context"
+	"fmt"
+
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+)
+
+// Dataplane ports (ADR 0052 points 4 and 5, DPP-1, DPP-16, DPP-26).
+// The node binds roles to devices (host-ports for af_packet); the
+// driver attaches every bound port when an epoch starts and holds it
+// admin down until the CP names it with a DataplanePort, whose MTU the
+// port then carries. A DataplanePort for a role the node binds nothing
+// to is refused by name: that refusal is how the CP learns this member
+// cannot serve the role. A port adopted from a running dataplane keeps
+// the state it has until its entity is re-applied, so an agent restart
+// never flaps a forwarding port.
+//
+// Three entities write the port's own interface: the DataplanePort,
+// and an untagged circuit or uplink, which ride the port itself. The
+// port's admin state is up only while the port is named and every
+// untagged rider is enabled (syncPortAdmin), so a circuit applied
+// before the port (apply order is not a contract) cannot bring up a
+// port the CP has not named; an uplink is refused until its port is
+// named, for its mirror pair's sake (applyCoreInterface). The port's
+// MTU is taken by every interface riding it that sets none of its own
+// (propagatePortMTU).
+
+// defaultPortMTU is the MTU of a DataplanePort that carries none (ADR
+// 0052 point 4: unset is 1500 on every port kind). The CP renders the
+// default itself; this covers a zero on the wire.
+const defaultPortMTU = 1500
+
+func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
+	name := e.GetName()
+	if name == "" {
+		return fmt.Errorf("dataplane_port %s: no name", id)
+	}
+	// The contract places a port under its role name as id, which is
+	// what its deletion carries; one that differs could never be
+	// taken down again.
+	if name != id {
+		return fmt.Errorf("dataplane_port %s: id and name %q differ", id, name)
+	}
+	// A terminator's name resolves like a port's (design/vxlan.md T4);
+	// naming it as a port would size and admin a tunnel the terminator
+	// owns.
+	if d.circuits.isTerminator(name) {
+		return fmt.Errorf("dataplane_port %s: %q is a vxlan terminator on this UP, not a port", id, name)
+	}
+	idx, ok := d.circuits.PortIndex(name)
+	if !ok {
+		if why := d.circuits.portFault(name); why != "" {
+			return fmt.Errorf("dataplane_port %s: %s", id, why)
+		}
+		return fmt.Errorf("dataplane_port %s: no device is bound to %q on this node", id, name)
+	}
+	mtu := e.GetMtu()
+	if mtu == 0 {
+		mtu = defaultPortMTU
+	}
+	if d.isDPDK(name) && mtu > 0xffff { // covskip: the CP's range stops far below; hw_interface_set_mtu carries a u16
+		return fmt.Errorf("dataplane_port %s: mtu %d beyond a device mtu", id, mtu)
+	}
+
+	api, err := d.api()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
+	defer cancel()
+
+	if old := d.circuits.portMTUOf(name); old != mtu {
+		// An af_packet port forwards through its kernel interface,
+		// which drops what exceeds its own MTU, so the driver sizes it,
+		// and the kernel's refusal (beyond the device's range) refuses
+		// the port. It cannot be left to the node: VPP's linux-cp
+		// resizes the kernel interface of a port carrying a mirror pair
+		// on its own, reflecting the tap's MTU into the port's hardware
+		// MTU, which af_packet writes to the kernel (Brandon,
+		// 2026-11-06, amending ADR 0052 point 4 after tests/01's MTU
+		// case was refused a return to 1500). A DPDK port has no
+		// kernel interface: its device is sized instead, VPP's
+		// hardware MTU, which the dpdk plugin applies live with
+		// rte_eth_dev_set_mtu (VPP leaves it at 9000 otherwise, DPP-16),
+		// and a device that cannot take it refuses the port (ADR 0052
+		// point 4). The outer layer grows before VPP's interfaces and
+		// shrinks after them, so it never drops what VPP sends.
+		var sizeOuter func() error
+		if ifname, ok := d.hostIfOf(name); ok {
+			sizeOuter = func() error {
+				if err := setHostInterfaceMTU(ifname, mtu); err != nil {
+					return fmt.Errorf("dataplane_port %s: the kernel interface refuses mtu %d: %w", id, mtu, err)
+				}
+				return nil
+			}
+		} else if d.isDPDK(name) {
+			sizeOuter = func() error {
+				if err := api.SetHwMTU(ctx, idx, mtu); err != nil {
+					return fmt.Errorf("dataplane_port %s: the device refuses mtu %d: %w", id, mtu, err)
+				}
+				return nil
+			}
+		}
+		grow := mtu > old
+		if sizeOuter != nil && grow {
+			if err := sizeOuter(); err != nil {
+				return err
+			}
+		}
+		if err := d.propagatePortMTU(ctx, api, name, idx, mtu); err != nil {
+			return fmt.Errorf("dataplane_port %s: %w", id, err)
+		}
+		if sizeOuter != nil && !grow {
+			if err := sizeOuter(); err != nil {
+				return err
+			}
+		}
+	}
+	d.circuits.setNamed(name, true)
+	if err := d.syncPortAdmin(ctx, api, name); err != nil {
+		return fmt.Errorf("dataplane_port %s: %w", id, err)
+	}
+	return nil
+}
+
+// deletePort takes the port down: the CP no longer names it. Its MTU
+// stays what it was; nothing forwards on it to care. A port the epoch
+// does not hold is already gone, and so is a name that is a
+// terminator's: the tunnel's admin state is its own entity's.
+func (d *Driver) deletePort(id string) error {
+	if _, ok := d.circuits.PortIndex(id); !ok || d.circuits.isTerminator(id) {
+		return nil
+	}
+	api, err := d.api()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
+	defer cancel()
+	d.circuits.setNamed(id, false)
+	if err := d.syncPortAdmin(ctx, api, id); err != nil {
+		return fmt.Errorf("dataplane_port %s: %w", id, err)
+	}
+	return nil
+}
+
+// hostIfOf is the kernel interface the node binds a role to, for an
+// af_packet port.
+func (d *Driver) hostIfOf(role string) (string, bool) {
+	for ifname, r := range d.cfg.HostPorts {
+		if r == role {
+			return ifname, true
+		}
+	}
+	return "", false
+}
+
+// syncPortAdmin brings the port's own interface to the admin state its
+// writers add up to (see the top of this file), with one call when it
+// differs and none otherwise (rule 12).
+func (d *Driver) syncPortAdmin(ctx context.Context, api apiClient, port string) error {
+	idx, ok := d.circuits.PortIndex(port)
+	if !ok { // covskip: every caller resolved the port this epoch, and an epoch reset drops the riders with the ports
+		return nil
+	}
+	circuits, cores := d.circuits.onPort(port)
+	want := d.circuits.isNamed(port)
+	for _, c := range circuits {
+		if !c.OwnsSubif && !c.Enabled {
+			want = false
+		}
+	}
+	for _, c := range cores {
+		if !c.OwnsIf && !c.Enabled {
+			want = false
+		}
+	}
+	obs := d.circuits.observe(idx)
+	if obs == nil {
+		obs = &observedIf{Punts: map[uint8]bool{}, Addrs: map[string]bool{}}
+		d.circuits.putObserved(idx, obs)
+	}
+	if obs.AdminUp != want {
+		if err := api.SetInterfaceUp(ctx, idx, want); err != nil {
+			return err
+		}
+		d.circuits.setAdminUp(obs, want)
+	}
+	for _, c := range circuits {
+		if !c.OwnsSubif {
+			c.AdminUp = want
+		}
+	}
+	for _, c := range cores {
+		if !c.OwnsIf {
+			c.AdminUp = want
+		}
+	}
+	return nil
+}
+
+// propagatePortMTU sets the port's MTU on its own interface and on
+// every interface riding it that carries none of its own: the circuits'
+// sub-interfaces always, a core interface unless its entity sets an
+// mtu. VPP gives a sub-interface no MTU of its own and answers 9000
+// for an unset one (vnet_sw_interface_get_mtu), which the RA's MTU
+// option and bng_ipoe's fragmentation read, so a sub-interface left at
+// the old MTU would advertise and forward what the port cannot carry
+// (#203). One call per interface, made only on a change. An untagged
+// uplink is the port's own interface, whose mtu the CP refuses unless
+// it is the port's, and a tagged one may only stay below it
+// (netinst's verifier, Brandon 2026-11-06), so the port's own
+// interface always carries the port's MTU.
+func (d *Driver) propagatePortMTU(ctx context.Context, api apiClient, port string, idx, mtu uint32) error {
+	circuits, cores := d.circuits.onPort(port)
+	if err := api.SetMTU(ctx, idx, mtu); err != nil {
+		return err
+	}
+	for _, c := range circuits {
+		if c.OwnsSubif {
+			if err := api.SetMTU(ctx, c.SwIfIndex, mtu); err != nil {
+				return fmt.Errorf("circuit %s: %w", c.ACID, err)
+			}
+		}
+	}
+	for _, c := range cores {
+		if c.MTUSet {
+			continue
+		}
+		if c.OwnsIf {
+			if err := api.SetMTU(ctx, c.SwIfIndex, mtu); err != nil {
+				return fmt.Errorf("core_interface %s: %w", c.ID, err)
+			}
+		}
+		c.MTU = mtu
+	}
+	if obs := d.circuits.observe(idx); obs != nil {
+		obs.MTU = mtu
+	}
+	d.circuits.setPortMTU(port, mtu)
+	return nil
+}

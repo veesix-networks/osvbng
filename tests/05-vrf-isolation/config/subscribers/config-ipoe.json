@@ -1,0 +1,19 @@
+{
+  "interfaces": {
+    "network": [
+      {"interface": "eth2", "address": "10.100.10.2/24", "gateway": "10.100.10.1"},
+      {"interface": "eth3", "address": "10.100.11.2/24", "gateway": "10.100.11.1"}
+    ],
+    "access": [
+      {"interface": "eth1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 100, "outer-vlan-max": 100, "inner-vlan-min": 7, "inner-vlan-max": 7},
+      {"interface": "eth1", "network-interface": "eth3", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 200, "outer-vlan-max": 200}
+    ]
+  },
+  "sessions": {"count": 2},
+  "session-traffic": {"ipv4-pps": 10},
+  "dhcp": {"enable": true, "retry": 10},
+  "dhcpv6": {"enable": false},
+  "ipoe": {"ipv6": false}
+}

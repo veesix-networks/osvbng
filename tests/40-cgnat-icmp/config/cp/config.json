@@ -1,0 +1,256 @@
+{
+  "user-planes": {
+    "user-plane": [
+      {
+        "config": {
+          "name": "up-lab-1"
+        },
+        "ports": {
+          "port": [
+            {
+              "config": {
+                "name": "access0"
+              }
+            },
+            {
+              "config": {
+                "name": "core0",
+                "mtu": 1400
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "network-instances": {
+    "network-instance": [
+      {
+        "config": {
+          "name": "default",
+          "type": "DEFAULT_INSTANCE"
+        },
+        "interfaces": {
+          "interface": [
+            {
+              "config": {
+                "id": "ci-lo0",
+                "user-plane": "up-lab-1",
+                "type": "LOOPBACK",
+                "ipv4-address": [
+                  "10.1.1.1/24"
+                ]
+              }
+            },
+            {
+              "config": {
+                "id": "ci-core0",
+                "user-plane": "up-lab-1",
+                "type": "UPLINK",
+                "port": "core0",
+                "ipv4-address": [
+                  "10.100.0.1/24"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "subscriber-management": {
+    "service-profiles": {
+      "service-profile": [
+        {
+          "config": {
+            "name": "nat"
+          },
+          "nat": {
+            "config": {
+              "pool": "cgn-1"
+            }
+          }
+        }
+      ]
+    },
+    "ipv4-pools": {
+      "ipv4-pool": [
+        {
+          "config": {
+            "name": "homes",
+            "prefix": "10.1.1.0/24",
+            "range-start": "10.1.1.10",
+            "range-end": "10.1.1.99",
+            "dns-server": [
+              "9.9.9.9",
+              "149.112.112.112"
+            ]
+          }
+        }
+      ]
+    },
+    "aaa": {
+      "policies": {
+        "policy": [
+          {
+            "config": {
+              "name": "local",
+              "authentication-provider": "LOCAL",
+              "username-format": "$peer-id$"
+            }
+          }
+        ]
+      },
+      "users": {
+        "user": [
+          {
+            "config": {
+              "username": "user1",
+              "enabled": true,
+              "password": "test"
+            }
+          },
+          {
+            "config": {
+              "username": "user2",
+              "enabled": true,
+              "password": "test"
+            }
+          }
+        ]
+      }
+    },
+    "subscriber-profiles": {
+      "subscriber-profile": [
+        {
+          "config": {
+            "name": "homes",
+            "aaa-policy": "local",
+            "service-profile": "nat",
+            "ipv4-pool": ["homes"]
+          }
+        }
+      ]
+    },
+    "pppoe": {
+      "profiles": {
+        "profile": [
+          {
+            "config": {
+              "name": "ppp-std",
+              "ac-name": "osvbng-lab",
+              "echo-interval": 5,
+              "echo-misses": 3
+            }
+          }
+        ]
+      }
+    }
+  },
+  "access": {
+    "circuits": {
+      "circuit": [
+        {
+          "config": {
+            "id": "ac-1",
+            "punt-protocol": [
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes",
+            "pppoe-profile": "ppp-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 200
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-2",
+            "punt-protocol": [
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes",
+            "pppoe-profile": "ppp-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 201
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "nat": {
+    "pools": {
+      "pool": [
+        {
+          "config": {
+            "name": "cgn-1",
+            "id": 1,
+            "description": "one outside /29 less its first address, blocks of 256, one block per subscriber, endpoint-independent filtering until the suite commits address-dependent",
+            "mode": "PBA",
+            "outside-network-instance": "default",
+            "block-size": 256,
+            "max-blocks-per-subscriber": 1,
+            "max-sessions-per-subscriber": 2000,
+            "max-sessions": 10000,
+            "port-range-start": 1024,
+            "port-range-end": 65535,
+            "filtering": "ENDPOINT_INDEPENDENT"
+          },
+          "inside-prefixes": {
+            "inside-prefix": [
+              {
+                "config": {
+                  "prefix": "10.1.1.0/24",
+                  "network-instance": "default"
+                }
+              }
+            ]
+          },
+          "outside-prefixes": {
+            "outside-prefix": [
+              {
+                "config": {
+                  "prefix": "100.64.0.0/29",
+                  "excluded": [
+                    "100.64.0.0"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

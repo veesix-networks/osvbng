@@ -1,0 +1,66 @@
+# Every IPoE subscriber authenticates with the policy's password
+# template ("secret", rfc2865 4.1) and draws its address from the
+# RADIUS pool. The Accept names the service profile (Veesix-Service-
+# Profile, research/radius.md Decisions 3), which names the policers
+# (ADR 0060 point 6). bngblaster spreads the sixteen sessions round
+# robin over the three S-VLANs with each access entry's session-limit
+# (12, 2, 2), so sessions 2 and 5 land on S-VID 200, 3 and 6 on 300
+# and the rest on 100; the profiles follow that landing:
+#   DEV-1, DEV-13, DEV-14 gold (two-rate both ways), DEV-4 and DEV-16
+#   basic (one-rate both ways), DEV-15 marked (the exceed color marked
+#   downstream), DEV-7 gold with Veesix-Downstream-Rate 2000 kbit/s
+#   overriding the downstream policer's rate for that session alone
+#   (ADR 0060 point 7), DEV-9 and DEV-10 home (gold's upstream policer
+#   and the shaped scheduler at 6 Mbit/s downstream, ADR 0060 point 4),
+#   DEV-11 share-2m and DEV-12 share-8m (the port tree's S-VID 100
+#   group, ADR 0060 point 5), DEV-2 and DEV-5 share-4m (the 200
+#   group), DEV-3 and DEV-6 share-4m (the 300 group), the rest the
+#   subscriber profile's open profile, which polices nothing.
+DEV-1	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "gold"
+DEV-13	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "gold"
+DEV-14	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "gold"
+DEV-4	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "basic"
+DEV-16	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "basic"
+DEV-15	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "marked"
+DEV-7	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "gold",
+	Veesix-Downstream-Rate := 2000
+DEV-9	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "home"
+DEV-10	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "home"
+DEV-11	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "share-2m"
+DEV-12	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "share-8m"
+DEV-2	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "share-4m"
+DEV-5	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "share-4m"
+DEV-3	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "share-4m"
+DEV-6	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "share-4m"
+DEFAULT	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool"

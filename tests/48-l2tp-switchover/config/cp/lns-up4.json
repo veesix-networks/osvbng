@@ -1,0 +1,1 @@
+{"access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-lns", "active-member": "up-lab-4"}}]}}}

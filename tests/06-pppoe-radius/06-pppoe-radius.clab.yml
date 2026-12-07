@@ -1,0 +1,81 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# v0 suite 06 on the CUPS pair (research/radius.md Exit): the 07
+# topology plus FreeRADIUS 3.2.7 on the management network, which is
+# where the CP's RADIUS socket lives (the CP has no dataplane, ADR
+# 0003). The CP's management address is pinned because it is the
+# server's client identity (rfc2865 sec 3) and the `source-address` the
+# configuration binds. A second server address of the group is a host
+# that does not exist: the dead first server every schedule fails over
+# from.
+
+name: osvbng-pppoe-radius
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.10
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    freeradius:
+      kind: linux
+      image: freeradius/freeradius-server:3.2.7
+      mgmt-ipv4: 172.31.100.20
+      cmd: -X
+      binds:
+        - config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
+        - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
+        - config/freeradius/dictionary:/etc/freeradius/dictionary:ro
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config-chap.json:/config/config.json:ro
+        - config/subscribers/config-pap.json:/config/config-pap.json:ro
+        - config/subscribers/config-user2.json:/config/config-user2.json:ro
+        - config/subscribers/config-user3.json:/config/config-user3.json:ro
+        - config/subscribers/config-wrong-password.json:/config/config-wrong-password.json:ro
+
+  links:
+    - endpoints: [up1:eth1, subscribers:eth1]
+      mtu: 1500
+    - endpoints: [up1:eth2, subscribers:eth2]
+      mtu: 1500

@@ -1,0 +1,98 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Journal shipping between the replicas of one CP shard (ADR 0055
+// point 3; context/design/cp-takeover.md "The follower", "The leader's
+// shipper"). The follower dials the Lease's holder and opens one Ship
+// stream; the leader answers with the log from the follower's next
+// generation, or a snapshot of its live state first when the log
+// cannot feed it. Records travel by generation in batches with every
+// metadata write in its place, and the follower acknowledges a
+// generation once it is durable on its disk. Nothing here is a UP or
+// operator contract: both ends are the same CP binary, and the stream
+// is plaintext until the SCi's TLS item, which covers this port.
+
+syntax = "proto3";
+
+package osvbng.ship.v1;
+
+import "osvbng/journal/v1/journal.proto";
+
+option go_package = "github.com/veesix-networks/osvbng/gen/ship/v1;shipv1";
+
+service JournalShipService {
+  // One stream per follower, opened by the follower, ended by either
+  // side; the follower comes back after its retry period.
+  rpc Ship(stream FollowerMessage) returns (stream LeaderMessage);
+}
+
+message FollowerMessage {
+  oneof body {
+    Open open = 1;
+    Ack ack = 2;
+  }
+}
+
+message LeaderMessage {
+  oneof body {
+    Snapshot snapshot = 1;
+    Records records = 2;
+    Meta meta = 3;
+    End end = 4;
+  }
+}
+
+// Open is the follower's first message: what its journal holds, so the
+// leader can decide whether the log feeds it (ADR 0055 point 3). The
+// state epoch is zero for a journal that has none, the term the last
+// shipped term it holds (point 4), the generation the last it has
+// committed.
+message Open {
+  string replica = 1;
+  uint64 state_epoch = 2;
+  uint64 last_generation = 3;
+  int32 term = 4;
+}
+
+// Ack says every record through this generation is durable on the
+// follower's disk (CPT-8): the leader's watermark for it.
+message Ack {
+  uint64 generation = 1;
+}
+
+// Snapshot is a chunk of the leader's live state, the store's own
+// entries as they are; done marks the last chunk, after which the log
+// above the snapshot's floor follows as Records.
+message Snapshot {
+  repeated Entry entries = 1;
+  bool done = 2;
+}
+
+message Entry {
+  bytes key = 1;
+  bytes value = 2;
+}
+
+// Records is one batch of the log in generation order, each record
+// carrying its generation; the follower writes them at it.
+message Records {
+  repeated osvbng.journal.v1.Record records = 1;
+}
+
+// Meta is one metadata write in its place in the stream: the follower
+// writes it once it holds the records before it. The compaction floor
+// (compacted_through) is the instruction to compact through the same
+// generation rather than a value to store (CPT-11).
+message Meta {
+  string name = 1;
+  bytes value = 2;
+}
+
+// End is the leader closing the stream with its reason: the follower
+// fell behind the window, its log fell below the floor while it was
+// fed, or the leader is stopping. The follower comes back and opens
+// again, for the log or a snapshot.
+message End {
+  string reason = 1;
+}

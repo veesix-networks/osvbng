@@ -1,0 +1,1 @@
+{"subscriber-management": {"ipoe": {"profiles": {"profile": [{"config": {"name": "dual"}, "ipv4": {"config": {"enabled": false}}}]}}}}

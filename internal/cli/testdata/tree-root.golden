@@ -1,0 +1,11 @@
+system
+  state
+    name: bng-1
+user-planes
+  user-plane[name=up-1]
+    state
+      name: up-1
+      description: ""
+      capabilities
+        transport: -
+later-module: {"x":1}

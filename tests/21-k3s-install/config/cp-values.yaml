@@ -1,0 +1,15 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The lab CP release: tests/01's CP flags as values, the lab images by
+# the tags tests/build-images.sh gives them, imported into the node's
+# containerd. The seed is tests/01's tree, passed with --set-file.
+image:
+  repository: library/osvbng-dev
+  tag: latest
+redis:
+  image:
+    tag: 7-alpine
+logLevel: debug
+auditInterval: 10s

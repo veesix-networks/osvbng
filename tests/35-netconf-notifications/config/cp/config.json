@@ -1,0 +1,37 @@
+{
+  "system": {"config": {"description": "base"}},
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "core0"}}]}}
+  ]},
+  "network-instances": {"network-instance": [
+    {"config": {"name": "default", "type": "DEFAULT_INSTANCE"}, "interfaces": {"interface": [
+      {"config": {"id": "ci-lo0", "user-plane": "up-lab-1", "type": "LOOPBACK", "ipv4-address": ["10.1.0.1/16"], "ipv6-address": ["2001:db8:1::1/64"]}},
+      {"config": {"id": "ci-core0", "user-plane": "up-lab-1", "type": "UPLINK", "port": "core0", "ipv4-address": ["10.100.0.1/24"], "ipv6-address": ["2001:db8:ffff::1/64"]}}
+    ]}}
+  ]},
+  "subscriber-management": {
+    "service-profiles": {"service-profile": [{"config": {"name": "basic", "stats-interval": 60}}]},
+    "ipv4-pools": {"ipv4-pool": [{"config": {"name": "homes", "prefix": "10.1.0.0/16", "range-start": "10.1.1.0", "range-end": "10.1.255.254", "dns-server": ["9.9.9.9"]}}]},
+    "ipv6-pools": {"ipv6-pool": [{"config": {"name": "homes6", "prefix": "2001:db8:2::/64"}}]},
+    "pd-pools": {"pd-pool": [{"config": {"name": "homes-pd", "prefix": "2001:db8:100::/40", "delegated-length": 56}}]},
+    "aaa": {
+      "policies": {"policy": [{"config": {"name": "open", "authentication-provider": "ACCEPT_ALL", "username-format": "$mac-address$"}}]}
+    },
+    "subscriber-profiles": {"subscriber-profile": [{"config": {"name": "homes", "aaa-policy": "open", "service-profile": "basic", "ipv4-pool": ["homes"], "ipv6-pool": ["homes6"], "pd-pool": ["homes-pd"]}}]},
+    "ipoe": {"profiles": {"profile": [
+      {"config": {"name": "dhcp-std", "mode": "SERVER"},
+       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 3600}},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 1800, "valid-lifetime": 3600, "ra-interval": 60, "dns-server": ["2001:db8::53"]}}}
+    ]}}
+  },
+  "access": {
+    "circuits": {"circuit": [
+      {"config": {"id": "ac-untagged", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "homes", "ipoe-profile": "dhcp-std"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"}}}
+    ]},
+    "resilience-groups": {"resilience-group": [
+      {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.0.1"], "gateway-ipv6-address": ["2001:db8:1::1"], "active-member": "up-lab-1"},
+       "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}]}}
+    ]}
+  }
+}

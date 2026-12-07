@@ -1,0 +1,79 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "core0"}}]}}
+  ]},
+  "network-instances": {"network-instance": [
+    {"config": {"name": "default", "type": "DEFAULT_INSTANCE"},
+     "interfaces": {"interface": [
+      {"config": {"id": "ci-lo0", "user-plane": "up-lab-1", "type": "LOOPBACK", "ipv4-address": ["10.1.1.1/24"]}},
+      {"config": {"id": "ci-lo-1", "user-plane": "up-lab-1", "type": "LOOPBACK", "ipv4-address": ["10.254.0.1/32"]}},
+      {"config": {"id": "ci-core0", "user-plane": "up-lab-1", "type": "UPLINK", "port": "core0", "ipv4-address": ["10.0.0.1/30"]}}
+     ]},
+     "protocols": {"protocol": [
+      {"config": {"identifier": "BGP", "name": "bgp"}, "bgp": {
+        "global": {"config": {"as": 64500}},
+        "user-planes": {"user-plane": [{"config": {"user-plane": "up-lab-1", "router-id": "10.254.0.1"}}]},
+        "address-families": {"address-family": [{"config": {"afi-safi": "IPV4_UNICAST", "redistribute": ["CONNECTED"], "redistribute-policy": "REDIST-FILTER"}}]},
+        "neighbors": {"neighbor": [
+          {"config": {"address": "10.0.0.2", "user-plane": "up-lab-1", "remote-as": 64501, "description": "the transit peer"},
+           "address-families": {"address-family": [{"config": {"afi-safi": "IPV4_UNICAST", "import-policy": "PEER-IN", "export-policy": "PEER-OUT"}}]}}
+        ]}}}
+     ]}}
+  ]},
+  "routing-policy": {
+    "defined-sets": {
+      "prefix-sets": {"prefix-set": [
+        {"config": {"name": "BOGONS-V4"}, "prefixes": {"prefix": [
+          {"config": {"sequence": 10, "prefix": "10.0.0.0/8"}},
+          {"config": {"sequence": 20, "prefix": "172.16.0.0/12"}}
+        ]}},
+        {"config": {"name": "OWN-PREFIXES-V4"}, "prefixes": {"prefix": [{"config": {"sequence": 10, "prefix": "10.1.1.0/24"}}]}},
+        {"config": {"name": "REDIST-ALLOWED-V4"}, "prefixes": {"prefix": [{"config": {"sequence": 10, "prefix": "10.254.0.1/32"}}]}}
+      ]},
+      "community-sets": {"community-set": [
+        {"config": {"name": "BLACKHOLE", "member": ["64500:666"]}},
+        {"config": {"name": "INTERNAL-COMMS", "member": ["64500:999"]}}
+      ]},
+      "as-path-sets": {"as-path-set": [
+        {"config": {"name": "PRIVATE-ASN"}, "entries": {"entry": [{"config": {"sequence": 10, "regex": "_64512_"}}]}}
+      ]}
+    },
+    "policy-definitions": {"policy-definition": [
+      {"config": {"name": "PEER-IN"}, "statements": {"statement": [
+        {"config": {"sequence": 10, "action": "DENY", "match-prefix-set": "BOGONS-V4"}},
+        {"config": {"sequence": 20, "action": "DENY", "match-community-set": "BLACKHOLE"}},
+        {"config": {"sequence": 30, "action": "DENY", "match-as-path-set": "PRIVATE-ASN"}},
+        {"config": {"sequence": 100, "set-local-preference": 150, "set-community": "64500:100", "set-community-additive": true, "set-large-community": "64500:100:200", "set-large-community-additive": true}}
+      ]}},
+      {"config": {"name": "PEER-OUT"}, "statements": {"statement": [
+        {"config": {"sequence": 10, "match-prefix-set": "OWN-PREFIXES-V4", "set-as-path-prepend": "64500 64500", "set-community-delete": "INTERNAL-COMMS"}},
+        {"config": {"sequence": 20}}
+      ]}},
+      {"config": {"name": "REDIST-FILTER"}, "statements": {"statement": [
+        {"config": {"sequence": 10, "match-prefix-set": "REDIST-ALLOWED-V4"}}
+      ]}},
+      {"config": {"name": "TAG-INTERNAL"}, "statements": {"statement": [
+        {"config": {"sequence": 10, "set-community": "64500:999", "set-community-additive": true}}
+      ]}}
+    ]}
+  },
+  "subscriber-management": {
+    "service-profiles": {"service-profile": [{"config": {"name": "basic"}}]},
+    "ipv4-pools": {"ipv4-pool": [{"config": {"name": "homes", "prefix": "10.1.1.0/24", "range-start": "10.1.1.10", "range-end": "10.1.1.99", "dns-server": ["9.9.9.9"],
+      "resilience-group": "srg-1", "active-policy": "TAG-INTERNAL"}}]},
+    "aaa": {"policies": {"policy": [{"config": {"name": "mac", "authentication-provider": "ACCEPT_ALL", "username-format": "$mac-address$"}}]}},
+    "subscriber-profiles": {"subscriber-profile": [{"config": {"name": "homes", "aaa-policy": "mac", "service-profile": "basic", "ipv4-pool": ["homes"]}}]},
+    "ipoe": {"profiles": {"profile": [{"config": {"name": "dhcp-std", "mode": "SERVER"}, "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 300}}}]}}
+  },
+  "access": {
+    "circuits": {"circuit": [
+      {"config": {"id": "ac-1", "punt-protocol": ["DHCPV4"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "homes", "ipoe-profile": "dhcp-std"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 100, "tpid": "DOT1Q"}}, {"config": {"position": 2, "vid": 7}}]}}}
+    ]},
+    "resilience-groups": {"resilience-group": [
+      {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "active-member": "up-lab-1"},
+       "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}]}}
+    ]}
+  }
+}

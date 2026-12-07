@@ -1,0 +1,3 @@
+server-group  address   auth-port  acct-port  dead-since            counters/access-requests  counters/access-accepts  counters/access-rejects  counters/timeout-access-requests  counters/accounting-requests  counters/accounting-responses
+rg            10.0.0.5  1812       1813       -                     4                         3                        1                        -                                 -                             -
+rg            10.0.0.6  1812       1813       2026-10-27T09:59:00Z  2                         -                        -                        2                                 -                             -

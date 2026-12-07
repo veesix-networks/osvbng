@@ -1,0 +1,21 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The DPDK ports' node preparation (ADR 0052 point 3) at every boot,
+# before the kubelet starts the SR-IOV device plugin, which finds the
+# functions only once they are on vfio-pci. Installed as
+# deploy/helm/README.md has it; a Before= naming a unit the node does
+# not run is ignored, so one file serves k3s, RKE2 and a plain kubelet.
+[Unit]
+Description=veesix ::networks osvbng dataplane ports (SR-IOV VFs, vfio-pci)
+After=systemd-modules-load.service systemd-udevd.service
+Before=kubelet.service k3s.service k3s-agent.service rke2-server.service rke2-agent.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/osvbng-dpdk-ports /etc/osvbng/dpdk-ports.conf
+
+[Install]
+WantedBy=multi-user.target

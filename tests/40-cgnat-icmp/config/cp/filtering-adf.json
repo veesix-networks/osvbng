@@ -1,0 +1,14 @@
+{
+  "nat": {
+    "pools": {
+      "pool": [
+        {
+          "config": {
+            "name": "cgn-1",
+            "filtering": "ADDRESS_DEPENDENT"
+          }
+        }
+      ]
+    }
+  }
+}

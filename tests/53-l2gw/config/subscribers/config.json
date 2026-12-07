@@ -1,0 +1,27 @@
+{
+  "interfaces": {
+    "a10nsp": [
+      {"interface": "eth2", "qinq": false}
+    ],
+    "access": [
+      {"interface": "eth1", "a10nsp-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 10, "outer-vlan-max": 11, "inner-vlan-min": 100, "inner-vlan-max": 100},
+      {"interface": "eth1", "a10nsp-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 100, "outer-vlan-max": 101, "inner-vlan-min": 10, "inner-vlan-max": 10},
+      {"interface": "eth1", "a10nsp-interface": "eth2", "type": "pppoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 300, "outer-vlan-max": 301, "inner-vlan-min": 10, "inner-vlan-max": 10}
+    ]
+  },
+  "sessions": {"count": 6},
+  "dhcp": {"enable": true, "retry": 30},
+  "dhcpv6": {"enable": false},
+  "ipoe": {"ipv4": true, "ipv6": false},
+  "pppoe": {"reconnect": true},
+  "ppp": {
+    "authentication": {"username": "user{session-global}@retail.test", "password": "test", "protocol": "PAP"},
+    "lcp": {"keepalive-interval": 0},
+    "ipcp": {"enable": true},
+    "ip6cp": {"enable": false}
+  },
+  "session-traffic": {"ipv4-pps": 10}
+}

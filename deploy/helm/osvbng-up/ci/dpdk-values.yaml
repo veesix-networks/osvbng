@@ -1,0 +1,20 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The DPDK shape `make helm-check` renders (ADR 0052): the access role
+# a device of the SR-IOV device plugin's veesix.net/access0, the core
+# role af_packet beside it, with the hugepages a DPDK port requires.
+logicalUp: up-1
+cp:
+  sci: osvbng-cp.osvbng-cp.svc:9500
+  cpri: osvbng-cp.osvbng-cp.svc:9501
+cpus: 3
+hugepages:
+  size: 1Gi
+  amount: 2Gi
+ports:
+  - role: access0
+    resource: veesix.net/access0
+  - role: core0
+    device: ens1f1

@@ -1,0 +1,1 @@
+{"nat": {"pools": {"pool": [{"config": {"name": "bad-divide", "id": 9, "outside-network-instance": "default", "block-size": 1000, "max-sessions-per-subscriber": 2000, "max-sessions": 1000}, "outside-prefixes": {"outside-prefix": [{"config": {"prefix": "100.64.9.0/30"}}]}}]}}}

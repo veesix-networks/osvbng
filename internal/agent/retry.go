@@ -1,0 +1,84 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package agent
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync/atomic"
+	"time"
+)
+
+// Retry runs run until ctx ends, reconnecting with exponential backoff
+// from base, capped at thirty times base, that resets after a run that
+// lasted ten times base: a stream that was up for a while and then
+// ended is a fresh outage, not the continuation of the last one.
+// Without the reset a few dial failures at boot left the next attempt
+// tens of seconds out (seen as a flaky first sync in tests/02-recovery).
+// The UP binary drives each of its streams with this.
+//
+// A run that ends with ErrResync is restarted at once at base: the UP
+// itself ended a healthy stream to re-associate (Resyncable), and any
+// backoff an earlier outage left would hold it away past the CP's
+// declaration time, where it reads as a lost member and its groups are
+// promoted away (ADR 0046 amendment; tests/12 saw an 8 s backoff do
+// exactly that).
+func Retry(ctx context.Context, log *slog.Logger, name string, base time.Duration, run func(context.Context) error) {
+	healthy := 10 * base
+	backoff := base
+	for ctx.Err() == nil {
+		started := time.Now()
+		err := run(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, ErrResync) {
+			// The UP asked for it on a healthy stream: again at once.
+			log.Info("re-associating", "stream", name)
+			backoff = base
+			continue
+		}
+		if time.Since(started) >= healthy {
+			backoff = base
+		}
+		log.Warn("stream ended, retrying", "stream", name, "err", err, "backoff", backoff)
+		select {
+		case <-time.After(backoff):
+		case <-ctx.Done():
+			return
+		}
+		if backoff < 30*base {
+			backoff *= 2
+		}
+	}
+}
+
+// ErrResync ends a run the UP itself stopped to re-associate.
+var ErrResync = errors.New("re-association requested")
+
+// Resyncable wraps a stream's run for Retry with the means to end the
+// current attempt on purpose: resync ends it, and the run returns
+// ErrResync so Retry starts the next one at once. A dataplane epoch or
+// a capability change since the Hello calls it (cmd/osvbng-up).
+func Resyncable(run func(context.Context) error) (wrapped func(context.Context) error, resync func()) {
+	var current atomic.Pointer[context.CancelFunc]
+	wrapped = func(ctx context.Context) error {
+		inner, cancel := context.WithCancel(ctx)
+		defer cancel()
+		current.Store(&cancel)
+		err := run(inner)
+		if inner.Err() != nil && ctx.Err() == nil {
+			return ErrResync
+		}
+		return err
+	}
+	resync = func() {
+		if cancel := current.Load(); cancel != nil {
+			(*cancel)()
+		}
+	}
+	return wrapped, resync
+}

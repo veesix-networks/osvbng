@@ -1,0 +1,18 @@
+{
+  "nat": {
+    "logging": {
+      "collectors": {
+        "collector": [
+          {
+            "config": {
+              "name": "bad",
+              "address": "172.31.100.31",
+              "transport": "TCP",
+              "template-refresh": 10
+            }
+          }
+        ]
+      }
+    }
+  }
+}

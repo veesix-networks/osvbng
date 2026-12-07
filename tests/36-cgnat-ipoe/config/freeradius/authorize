@@ -1,0 +1,29 @@
+# Every IPoE subscriber authenticates with the policy's password
+# template ("secret", rfc2865 4.1) and draws its address from the
+# RADIUS pool. The Accept names the service profile (Veesix-Service-
+# Profile, research/radius.md Decisions 3), which names the CGNAT pool
+# (ADR 0062 point 8). bngblaster spreads the sixteen sessions round
+# robin over the three S-VLANs with each access entry's session-limit
+# (12, 2, 2), so sessions 2 and 5 land on S-VID 200, 3 and 6 on 300
+# and the rest on 100; the pools follow the names:
+#   DEV-1 to DEV-12 nat (cgn-1: blocks of 256 from 100.64.0.0/29, up
+#   to four per subscriber), DEV-13 nat-small (cgn-small: one block of
+#   16 ports on one address, the exhaustion case), DEV-14 the open
+#   profile with Veesix-Nat-Pool naming cgn-1 over it (ADR 0062 point
+#   10: the AAA layer's pool, which the pool CoA then moves), DEV-15
+#   and DEV-16 the subscriber profile's open profile, which translates
+#   nothing.
+DEV-13	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat-small"
+DEV-14	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "open",
+	Veesix-Nat-Pool := "cgn-1"
+DEV-15	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool"
+DEV-16	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool"
+DEFAULT	Cleartext-Password := "secret"
+	Framed-Pool := "radius-pool",
+	Veesix-Service-Profile := "nat"

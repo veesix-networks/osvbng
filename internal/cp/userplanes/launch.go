@@ -1,0 +1,241 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package userplanes
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"google.golang.org/protobuf/proto"
+
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
+	"github.com/veesix-networks/osvbng/internal/cp/config"
+)
+
+// Placer is what the reconciler renders into (cp.Server).
+type Placer interface {
+	PlacedEntities(logicalUP string) []*upv1.Entity
+	PlacedUPs() []string
+	ApplyTo(logicalUP string, upserts []*upv1.Entity, deletions []*upv1.Deletion) (uint64, error)
+}
+
+// launchConfig is user-plane/dataplane/config; an absent leaf is the
+// dataplane's default, carried as zero on the wire.
+type launchConfig struct {
+	Workers       *uint32 `json:"workers"`
+	PacketBuffers *uint32 `json:"packet-buffers"`
+	HeapSize      *uint32 `json:"heap-size"`
+	// Profile is the plugin set (ADR 0062 point 13), BNG materialised by
+	// the schema's default whenever the container exists.
+	Profile string `json:"profile"`
+}
+
+// profileOf maps the leaf to the contract's enum; the default BNG and an
+// unset leaf are the same plugin set.
+func profileOf(profile string) upv1.DataplaneLaunch_Profile {
+	if profile == "CGNAT" {
+		return upv1.DataplaneLaunch_PROFILE_CGNAT
+	}
+	return upv1.DataplaneLaunch_PROFILE_BNG
+}
+
+const launchType = "dataplane_launch"
+
+// verifyProfile (osvbng:validate "dataplane-profile"): a CGNAT profile
+// loads no session plugin, so an access circuit whose handover port the
+// user plane holds could never come up there; refused at commit naming
+// the circuit (design/cgnat.md, the fourth section's verifier list).
+func verifyProfile(t *config.Tree) error {
+	cfg, err := decode(t)
+	if err != nil { // covskip: decode only fails in the marked ways
+		return err
+	}
+	cgnat := map[string]bool{}
+	for _, up := range cfg.UserPlane {
+		if up.Dataplane.Config != nil && up.Dataplane.Config.Profile == "CGNAT" {
+			cgnat[up.Config.Name] = true
+		}
+	}
+	if len(cgnat) == 0 {
+		return nil
+	}
+	ports, err := DecodePorts(t)
+	if err != nil { // covskip: decode only fails in the marked ways
+		return err
+	}
+	var access struct {
+		VxlanTerminators struct {
+			VxlanTerminator []struct {
+				Config struct {
+					Name            string `json:"name"`
+					ResilienceGroup string `json:"resilience-group"`
+				} `json:"config"`
+			} `json:"vxlan-terminator"`
+		} `json:"vxlan-terminators"`
+		Circuits struct {
+			Circuit []struct {
+				Config struct {
+					ID string `json:"id"`
+				} `json:"config"`
+				Handover struct {
+					Config struct {
+						Port            string `json:"port"`
+						VxlanTerminator string `json:"vxlan-terminator"`
+					} `json:"config"`
+				} `json:"handover"`
+			} `json:"circuit"`
+		} `json:"circuits"`
+		ResilienceGroups struct {
+			ResilienceGroup []struct {
+				Config struct {
+					Name string `json:"name"`
+				} `json:"config"`
+				Members struct {
+					Member []struct {
+						Config struct {
+							UserPlane string `json:"user-plane"`
+						} `json:"config"`
+					} `json:"member"`
+				} `json:"members"`
+			} `json:"resilience-group"`
+		} `json:"resilience-groups"`
+	}
+	if err := t.Decode(accessPath, &access); err != nil && !errors.Is(err, config.ErrNoNode) && !errors.Is(err, config.ErrNoSchemaNode) { // covskip: the only decode failures on this path are the two handled here
+		return err
+	}
+	// A VXLAN terminator is held by every member of its group, and the
+	// circuits inside it with it (design/vxlan.md "The CP render"): its
+	// holders are the group's members, as a port's are the user planes
+	// that have it.
+	members := map[string][]string{}
+	for _, g := range access.ResilienceGroups.ResilienceGroup {
+		for _, m := range g.Members.Member {
+			members[g.Config.Name] = append(members[g.Config.Name], m.Config.UserPlane)
+		}
+	}
+	for _, vt := range access.VxlanTerminators.VxlanTerminator {
+		ports[vt.Config.Name] = members[vt.Config.ResilienceGroup]
+	}
+	for _, c := range access.Circuits.Circuit {
+		parent := c.Handover.Config.Port
+		if vt := c.Handover.Config.VxlanTerminator; vt != "" {
+			parent = vt // set only on a VXLAN_TERMINATOR parent, which has no port
+		}
+		for _, up := range ports[parent] {
+			if cgnat[up] {
+				return fmt.Errorf("user-plane %s: profile CGNAT loads no session plugin and circuit %s rides its port %q", up, c.Config.ID, parent)
+			}
+		}
+	}
+	return nil
+}
+
+var accessPath = config.MustParsePath("/access")
+
+// classify (ULS-1, ULS-2): every change under a UP's dataplane
+// container is a startup knob, dataplane-restart, naming the UP. The
+// datastore accepts and stages it (CFG-45); the reconciler below
+// still places the entity, because the UP must hold the settings to
+// start with them (ADR 0048 point 2).
+func classify(c config.Change) (config.Impact, string) {
+	p := c.Path
+	if len(p) >= 3 && p[0].Name == "user-planes" && p[1].Name == "user-plane" && p[2].Name == "dataplane" {
+		return config.DataplaneRestart, "user-plane " + p[1].Keys["name"]
+	}
+	return config.Hitless, ""
+}
+
+type reconciler struct{ placer Placer }
+
+func (r *reconciler) Name() string  { return "sci-render" }
+func (r *reconciler) Priority() int { return 0 }
+
+// rendered are the entity types this module places; anything else on
+// a UP is another module's.
+var rendered = map[string]bool{launchType: true, portType: true}
+
+// Reconcile places on each UP its DataplanePorts (ports.go) and one
+// DataplaneLaunch, id the UP's name, when it has a launch setting,
+// and deletes what is no longer configured (ULS-4): a UP that loses
+// its settings returns to the defaults at its next start, and a port
+// that is no longer named goes down.
+func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, error) {
+	cfg, err := decode(committed)
+	if err != nil { // covskip: decode only fails in the ways marked there
+		return 0, err
+	}
+	desired := map[string][]*upv1.Entity{}
+	for _, up := range cfg.UserPlane {
+		name := up.Config.Name
+		for _, p := range up.Ports.Port {
+			desired[name] = append(desired[name], portEntity(p.Config.Name, p.Config.MTU))
+		}
+		lc := up.Dataplane.Config
+		if lc == nil || (lc.Workers == nil && lc.PacketBuffers == nil && lc.HeapSize == nil && lc.Profile == "") {
+			continue
+		}
+		e := &upv1.DataplaneLaunch{Id: name, Profile: profileOf(lc.Profile)}
+		if lc.Workers != nil {
+			e.Workers = *lc.Workers
+		}
+		if lc.PacketBuffers != nil {
+			e.PacketBuffers = *lc.PacketBuffers
+		}
+		if lc.HeapSize != nil {
+			e.HeapSizeMb = *lc.HeapSize
+		}
+		desired[name] = append(desired[name], &upv1.Entity{Kind: &upv1.Entity_DataplaneLaunch{DataplaneLaunch: e}})
+	}
+	ups := map[string]bool{}
+	for up := range desired {
+		ups[up] = true
+	}
+	for _, up := range r.placer.PlacedUPs() {
+		ups[up] = true
+	}
+	applied := 0
+	for up := range ups {
+		n, err := r.place(up, desired[up])
+		applied += n
+		if err != nil {
+			return applied, err
+		}
+	}
+	return applied, nil
+}
+
+// place converges one UP's entities of this module in one Apply: an
+// upsert for each that differs from what is placed, a deletion for
+// each placed one no longer wanted.
+func (r *reconciler) place(up string, want []*upv1.Entity) (int, error) {
+	have := map[[2]string]*upv1.Entity{}
+	for _, e := range r.placer.PlacedEntities(up) {
+		if typeName, id, _ := contract.EntityKey(e); rendered[typeName] {
+			have[[2]string{typeName, id}] = e
+		}
+	}
+	var upserts []*upv1.Entity
+	for _, e := range want {
+		typeName, id, _ := contract.EntityKey(e)
+		key := [2]string{typeName, id}
+		if h, ok := have[key]; !ok || !proto.Equal(h, e) {
+			upserts = append(upserts, e)
+		}
+		delete(have, key)
+	}
+	var dels []*upv1.Deletion
+	for key := range have {
+		dels = append(dels, &upv1.Deletion{EntityType: key[0], EntityId: key[1]})
+	}
+	if len(upserts) == 0 && len(dels) == 0 {
+		return 0, nil
+	}
+	if _, err := r.placer.ApplyTo(up, upserts, dels); err != nil {
+		return 0, fmt.Errorf("place on %q: %w", up, err)
+	}
+	return len(upserts) + len(dels), nil
+}

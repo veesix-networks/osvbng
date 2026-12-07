@@ -1,0 +1,28 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Multus on k3s (k3s.md, "Multus and IPAM plugins"): the rke2-multus
+# chart through k3s's own HelmChart controller, at the version the
+# research spike ran, with the CNI paths k3s uses. host-device needs no
+# IPAM. k3s only (helm.cattle.io is its controller); RKE2 enables Multus
+# from its own configuration (deploy/helm/README.md). tests/21-k3s-install
+# loads this file.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: multus
+  namespace: kube-system
+spec:
+  repo: https://rke2-charts.rancher.io
+  chart: rke2-multus
+  version: v4.3.118
+  targetNamespace: kube-system
+  valuesContent: |-
+    config:
+      fullnameOverride: multus
+      cni_conf:
+        confDir: /var/lib/rancher/k3s/agent/etc/cni/net.d
+        binDir: /var/lib/rancher/k3s/data/cni/
+        kubeconfig: /var/lib/rancher/k3s/agent/etc/cni/net.d/multus.d/multus.kubeconfig
+        multusAutoconfigDir: /var/lib/rancher/k3s/agent/etc/cni/net.d

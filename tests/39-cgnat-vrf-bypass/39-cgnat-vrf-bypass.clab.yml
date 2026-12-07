@@ -1,0 +1,98 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# One UP with three uplinks, one per network instance: core0 in the
+# default instance (the outside instance of the pool, the internet),
+# core1 in customer-a and core2 in customer-b, each to its own
+# interface of an FRR core router that keeps the same three instances
+# (VRF-lite, tests/lib/frr-core.sh) and peers iBGP with the UP in each
+# (tests/05's shape, ADR 0038 point 13). bngblaster holds a network
+# side behind the core in every instance (eth2 default, eth3
+# customer-a, eth4 customer-b) and three IPoE subscribers on the access
+# port: one in customer-a and one in customer-b sharing one inside
+# prefix under one pool (rfc6598 4), and a third in customer-a with no
+# nat container. The customer-side networks are the no-translate
+# destinations (rfc6888 REQ-6).
+
+name: osvbng-cgnat-vrf
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0;eth3:core1;eth4:core2
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cover/up1:/cover
+
+    # The core router with the two customer VRF devices
+    # (config/core/frr.conf): iBGP with the UP in each instance, the
+    # blaster networks redistributed as connected, a default route in
+    # the default instance for the leak (ADR 0058).
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3 eth4 eth5 eth6
+        CORE_VRFS: customer-a:100:eth2,eth5 customer-b:200:eth3,eth6
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+
+  links:
+    - endpoints: [up1:eth1, subscribers:eth1]
+      mtu: 1500
+    - endpoints: [up1:eth2, core:eth1]
+      mtu: 1500
+    - endpoints: [up1:eth3, core:eth2]
+      mtu: 1500
+    - endpoints: [up1:eth4, core:eth3]
+      mtu: 1500
+    - endpoints: [core:eth4, subscribers:eth2]
+      mtu: 1500
+    - endpoints: [core:eth5, subscribers:eth3]
+      mtu: 1500
+    - endpoints: [core:eth6, subscribers:eth4]
+      mtu: 1500

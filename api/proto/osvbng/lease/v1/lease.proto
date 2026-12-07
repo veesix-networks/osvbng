@@ -1,0 +1,61 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The vote of a pair's leader lease (ADR 0090; context/design/
+// cp-takeover.md "The pair without Kubernetes"). Three voters, the two
+// CPs and a witness, each grant one candidate a lease for a duration
+// counted from the instant the vote arrived; a CP leads while two of
+// the three have granted it. Only durations cross the wire, never a
+// clock reading, so the voters' clocks need not agree (PaxosLease,
+// research/specs/other/paxoslease.md). Both ends are the same osvbng-cp
+// binary; nothing here is a UP or operator contract.
+
+syntax = "proto3";
+
+package osvbng.lease.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/lease/v1;leasev1";
+
+service LeaseVoteService {
+  // Vote asks for, or renews, the lease. A refusal names the holder.
+  rpc Vote(VoteRequest) returns (VoteReply);
+  // Release gives the lease up; a voter whose holder is someone else
+  // changes nothing.
+  rpc Release(ReleaseRequest) returns (ReleaseReply);
+}
+
+message VoteRequest {
+  // The lease's name, <instance>-<shard>: one witness serves several
+  // pairs.
+  string lease = 1;
+  // The candidate's replica name, the name a follower dials.
+  string candidate = 2;
+  // The term the candidate holds or proposes; zero on an acquisition's
+  // first round. A voter stores the highest it has seen.
+  int32 term = 3;
+  // How long the grant lasts from its receipt.
+  uint32 duration_ms = 4;
+  // A random value per candidate process: a voter grants a name to one
+  // instance at a time, so two processes under one name never both
+  // hold it.
+  string instance = 5;
+}
+
+message VoteReply {
+  bool granted = 1;
+  // The holder after this vote: the candidate on a grant, the one that
+  // holds it on a refusal, empty when nobody does (a voter still silent
+  // after its start).
+  string holder = 2;
+  // The highest term this voter has stored.
+  int32 term = 3;
+}
+
+message ReleaseRequest {
+  string lease = 1;
+  string candidate = 2;
+  string instance = 3;
+}
+
+message ReleaseReply {}

@@ -1,0 +1,19 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{{- if .Values.config.seed }}
+# The seed tree (ADR 0050 point 4), a Secret because it carries the
+# same sensitive leaves the generations do (RADIUS shared secrets).
+# The CP commits it once on an empty store; an upgrade that changes it
+# changes nothing running.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    {{- include "osvbng-cp.labels" . | nindent 4 }}
+type: Opaque
+data:
+  config.json: {{ .Values.config.seed | b64enc }}
+{{- end }}

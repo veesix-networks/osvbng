@@ -1,0 +1,27 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# pppd as a PPPoE client of our LAC on circuit ac-pppd (dot1q 300), whose
+# tunnel set is our own LNS: the client of the RENEGOTIATE case. pppd
+# answers an LNS that starts LCP again on an Opened link the way rfc1661
+# 4.1 has it (This-Layer-Down, its own Configure-Request, the Ack), which
+# bngblaster's client does not. The suite starts and stops it; it does
+# not persist.
+
+plugin pppoe.so
+eth1.300
+user user1
+password test
+noauth
+nodetach
+noipv6
+nodefaultroute
+lcp-echo-interval 2
+lcp-echo-failure 5
+mtu 1492
+mru 1492
+unit 0
+linkname own
+debug
+logfile /var/log/pppd-own.log

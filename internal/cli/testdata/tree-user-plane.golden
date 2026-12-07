@@ -1,0 +1,13 @@
+state
+  name: up-1
+  associated: true
+  capabilities
+    contract-version: 1.4
+    access-technology: IPOE,PPPOE
+  applied-generation: 7
+ports
+  port[name=access0]
+    state
+      name: access0
+      link-up: true
+      speed-mbps: 10000

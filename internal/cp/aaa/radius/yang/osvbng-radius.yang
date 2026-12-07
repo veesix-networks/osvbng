@@ -1,0 +1,805 @@
+module osvbng-radius {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:radius";
+  prefix osvbng-radius;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-aaa { prefix osvbng-aaa; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The aaa component's RADIUS provider module (ADR 0030, ADR 0033,
+     context/design/pppoe-and-radius.md, research/radius.md): the
+     RADIUS authentication provider, the server groups and their
+     servers shaped after openconfig-aaa's server-group and
+     openconfig-aaa-radius, the policy's RADIUS selections, the service
+     profile's local interim override and the session's accounting
+     state. A server group is RADIUS by construction, so openconfig's
+     type leaf is not mirrored. The NAS identity is the group's
+     nas-identifier, one per CP whatever the pppoe profiles say
+     (research/radius.md, Decisions 2); the socket's source address is
+     the client identity the server keys the secret on (rfc2865 sec 2,
+     3). Every value is the operator's choice or a spec default with
+     its section cited; an IPoE admission under a RADIUS policy whose
+     password template is unset is refused rather than sent without a
+     User-Password (rfc2865 4.1, rule 8a).";
+  osvbng:version "0.6.0";
+  revision 2026-12-06 {
+    description "Issue #562: the policy's tunnel-link-records leaf.";
+    reference "ADR 0074 point 10";
+  }
+  revision 2026-12-02 {
+    description "Issue #541: secret-key's description follows osvbng:sensitive as restated; no leaf changed.";
+    reference "ADR 0061, amendment of 2026-12-02";
+  }
+  revision 2026-11-13 {
+    description "Issue #396: listen-address of dynamic-authorization optional; unset, the server binds the unspecified address and replies from the address each request was sent to, so a two-replica CP enables it from the shared configuration. The radius-das verifier is gone.";
+    reference "ADR 0056";
+  }
+  revision 2026-11-12 {
+    description "Issue #378: device-name moved to osvbng-types, shared with the HTTP AAA endpoint's bind-interface; no leaf changed.";
+    reference "ADR 0054 point 5";
+  }
+  revision 2026-11-11 {
+    description "Issue #374 (research/radius-vrf.md): bind-interface on a server and on the dynamic authorization server, the device of the CP's own namespace the socket binds (a management VRF).";
+    reference "research/radius-vrf.md Decisions 1 to 6, design/pppoe-and-radius.md Sockets bound to a device";
+  }
+  revision 2026-11-01 {
+    description "Issue #295: nas-port-id-format's separator rule stated; the default renders no trailing separator on an untagged or single-tagged circuit.";
+    reference "research/radius.md Template separators, rfc2869 5.17";
+  }
+  revision 2026-10-31 {
+    description "Issue #262 (ADR 0045 points 6, 8 and 9): CoA-Request accepted; the CoA meaning of Session-Timeout and Idle-Timeout stated on dynamic-authorization.";
+    reference "ADR 0045, rfc5176, design/pppoe-and-radius.md CoA";
+  }
+  revision 2026-10-30 {
+    description "Issue #261 (ADR 0045 points 1 to 5 and 7): the dynamic authorization server, its clients scoped to a server group, and their state.";
+    reference "ADR 0045, rfc5176, design/pppoe-and-radius.md Dynamic authorization and Disconnect";
+  }
+  revision 2026-10-29 {
+    description "Issue #230 (ADR 0044 point 8): the accounting clear action on the session's accounting block.";
+    reference "ADR 0044 point 8, design/operational-state.md The operator's actions";
+  }
+  revision 2026-10-26 {
+    description "Step 7, vbng #229 (ADR 0044 point 7, OS-38): the server's socket-errors, unmatched-replies and status-server-probes; the drops list of Accept attributes ignored.";
+    reference "ADR 0044, design/operational-state.md The RADIUS state";
+  }
+  revision 2026-10-18 {
+    description "Initial revision; server groups, the policy's radius container, the interim override and the accounting state.";
+    reference "ADR 0030, ADR 0033, research/radius.md";
+  }
+
+  identity RADIUS {
+    base osvbng-aaa:AUTHENTICATION_PROVIDER;
+    description "A RADIUS server group answers the Authenticate stage (rfc2865); the policy's authentication-group names it.";
+  }
+
+  grouping server-group-config {
+    description "One RADIUS server group.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Server group name, selected by a policy";
+      description "The group name a policy's authentication-group or accounting-group selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf nas-identifier {
+      type string { length "1..253"; }
+      mandatory true;
+      osvbng:help "NAS-Identifier sent in every request (rfc2865 5.32)";
+      description
+        "The NAS-Identifier of every Access-Request, Accounting-Request
+         and Status-Server this group receives (rfc2865 4.1, 5.32;
+         rfc2866 4.1; rfc5997 3). Mandatory with no default (Brandon,
+         2026-10-18): it is the name the server logs and keys sessions
+         by, and a CP's address is not stable across a failover, so
+         NAS-IP-Address cannot be the identity (rule 5).";
+    }
+    leaf dead-time {
+      type uint32;
+      units "seconds";
+      default 30;
+      osvbng:help "How long a server that answered nothing through its schedule is skipped";
+      description
+        "A server that answers nothing through its whole retransmit
+         schedule is dead for this long and skipped in the group's
+         order; the next real request after it tries the server again
+         (rfc2865 2.6: the request is the probe), or a Status-Server
+         when the server's status-server leaf is set (rfc5997 4.1). 30
+         is v0's value.";
+    }
+    leaf require-message-authenticator {
+      type boolean;
+      default true;
+      osvbng:help "Discard an Access-Accept, Reject or Challenge without Message-Authenticator";
+      description
+        "An Access-Accept, Access-Reject or Access-Challenge that carries
+         no Message-Authenticator is discarded, so a stripped attribute
+         cannot downgrade the check (rfc2869 5.14; CVE-2024-3596). True
+         by default (Brandon, 2026-10-18); a server older than
+         FreeRADIUS 3.2.5 needs it set false.";
+    }
+  }
+
+  grouping server-group-counters {
+    description "Counters of the group as a whole.";
+    container counters {
+      description "What the group refused.";
+      leaf refused {
+        type uint64;
+        description "Admissions refused because every server of the group was dead (rule 8a: refuse, never accept).";
+      }
+      leaf queue-overflow {
+        type uint64;
+        description "Requests refused because the identifier space of every live server was full for the server's timeout (rfc2865 2.5).";
+      }
+    }
+  }
+
+  grouping server-config {
+    description "One RADIUS server of a group, as openconfig-aaa-radius has it: the secret and the source address are per server.";
+    leaf address {
+      type vt:ipv4-address;
+      osvbng:help "Server IPv4 address; IPv6 servers arrive with NAS-IPv6-Address at step 6";
+      description "The server's address. IPv4 only at step 4: NAS-IPv6-Address (rfc3162 2.1) lands with the dhcpv6 note.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+    leaf auth-port {
+      type uint16;
+      default 1812;
+      osvbng:help "Authentication port (rfc2865 sec 3)";
+      description "The port Access-Requests and Status-Server for the authentication port go to (rfc2865 sec 3).";
+    }
+    leaf acct-port {
+      type uint16;
+      default 1813;
+      osvbng:help "Accounting port (rfc2866 sec 3)";
+      description "The port Accounting-Requests and Status-Server for the accounting port go to (rfc2866 sec 3).";
+    }
+    leaf secret-key {
+      type string { length "1..max"; }
+      mandatory true;
+      osvbng:sensitive;
+      osvbng:help "The shared secret (rfc2865 sec 3): at least one octet, preferably sixteen";
+      description
+        "The shared secret of this server (rfc2865 sec 3 Administrative
+         Note: MUST NOT be empty, SHOULD be at least 16 octets; the
+         length is not refused below sixteen because the lab's secret
+         is nine). Sensitive: never logged, and read as stored by a
+         principal that may write it (osvbng-extensions, ADR 0061's
+         amendment of 2026-12-02).";
+    }
+    leaf source-address {
+      type vt:ipv4-address;
+      osvbng:help "Source address of the socket, the identity the server keys the secret on";
+      description
+        "The address the CP's socket to this server binds to (rfc2865
+         sec 2, 3: the server selects the secret by the request's
+         source address) and the NAS-IP-Address every request then
+         carries (rfc2865 5.4). Unset, the platform chooses and no
+         NAS-IP-Address is sent: NAS-Identifier alone satisfies rfc2865
+         4.1. With bind-interface naming a VRF device, the address must
+         be one the VRF holds, since the kernel scopes the bind to the
+         VRF's table (research/radius-vrf.md Decisions 4).";
+    }
+    leaf bind-interface {
+      type vt:device-name;
+      osvbng:help "Device of the CP's own namespace the socket binds to, a management VRF device as the use";
+      description
+        "The network device the CP's socket to this server is bound to
+         with SO_BINDTODEVICE before its bind (research/radius-vrf.md
+         RVRF-1 to RVRF-3, Decisions 1 to 4): a VRF device of the CP's
+         own network namespace routes the request by the VRF's table
+         and delivers the reply that arrives in it; a plain interface
+         pins the socket to that device under the default table. The
+         device is the CP host's, made by the platform before the CP
+         binds (the vrf CNI plugin chained in a Multus attachment, or
+         iproute2 on bare metal), never a network instance of this
+         tree: those are the UPs' tables, which no CP socket can bind,
+         and a server reachable only inside a UP's instance is not
+         configurable (Decisions 6). A second CP replica needs the same
+         device name on its host, as it needs the source-address. A
+         device the namespace lacks is a socket error at the send,
+         counted and logged by name, the next server tried, never an
+         unbound fallback (Decisions 3). Unset, the socket is unbound,
+         as before.";
+    }
+    leaf timeout {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 3;
+      osvbng:help "Seconds to wait for a reply before retransmitting (openconfig aaa-server-config)";
+      description "How long one send waits for a reply before the next retransmission (rfc2865 2.5, retransmission with the same Identifier and Request Authenticator). 3 is v0's and accel-ppp's value.";
+    }
+    leaf retransmit-attempts {
+      type uint32 { range "1..max"; }
+      default 3;
+      osvbng:help "Sends to this server before the next server of the group is tried";
+      description "The sends, the first included, before the request moves to the next server in the group's order with a new Identifier and Request Authenticator (rfc2865 2.5, 2.6). 3 is v0's and accel-ppp's value.";
+    }
+    leaf status-server {
+      type boolean;
+      default false;
+      osvbng:help "Probe a dead server with Status-Server instead of a real request (rfc5997)";
+      description
+        "When set, a Status-Server packet (rfc5997 sec 3: a random
+         Authenticator, Message-Authenticator, NAS-Identifier, a new
+         Identifier every send, never retransmitted) is sent when the
+         dead time expires and the server returns to rotation on a
+         validly signed response (rfc5997 4.1). Off by default as
+         rfc5997 4.1 asks; FreeRADIUS answers only with status_server
+         enabled in its site.";
+    }
+  }
+
+  grouping server-state {
+    description "The server's operational state, after openconfig-aaa-radius's counters, extended.";
+    leaf dead-since {
+      type vt:timestamp;
+      description "When the server was last declared dead; zero when it is live.";
+    }
+    container counters {
+      description "Per-server exchange counters; every discard has one (rfc2865 1.2, rfc2866 1.2).";
+      leaf access-requests {
+        type uint64;
+        description "Access-Requests sent, retransmissions excluded.";
+      }
+      leaf retried-access-requests {
+        type uint64;
+        description "Access-Request retransmissions sent.";
+      }
+      leaf access-accepts {
+        type uint64;
+        description "Access-Accepts received and verified.";
+      }
+      leaf access-rejects {
+        type uint64;
+        description "Access-Rejects received and verified.";
+      }
+      leaf access-challenges {
+        type uint64;
+        description "Access-Challenges received, each treated as a reject (rfc2865 sec 2: challenge/response is not supported).";
+      }
+      leaf timeout-access-requests {
+        type uint64;
+        description "Access-Requests that ran out the server's schedule without a reply.";
+      }
+      leaf accounting-requests {
+        type uint64;
+        description "Accounting-Requests sent, retransmissions excluded.";
+      }
+      leaf retried-accounting-requests {
+        type uint64;
+        description "Accounting-Request retransmissions sent, each with Acct-Delay-Time updated (rfc2866 5.2).";
+      }
+      leaf accounting-responses {
+        type uint64;
+        description "Accounting-Responses received and verified.";
+      }
+      leaf timeout-accounting-requests {
+        type uint64;
+        description "Accounting-Requests that ran out the server's schedule without a reply.";
+      }
+      leaf invalid-authenticator {
+        type uint64;
+        description "Replies discarded because the Response Authenticator or the Message-Authenticator did not verify (rfc2865 sec 3, rfc2869 5.14).";
+      }
+      leaf malformed {
+        type uint64;
+        description "Packets discarded for an invalid Code, Length or attribute length (rfc2865 sec 3, 5).";
+      }
+      leaf unknown-attributes {
+        type uint64;
+        description "Attributes of an unknown type skipped (rfc2865 sec 5).";
+      }
+      leaf socket-errors {
+        type uint64;
+        description "Sends the kernel refused (no route, no neighbour) and sockets that could not be opened; the server counts as unanswered (rfc2865 2.6).";
+      }
+      leaf unmatched-replies {
+        type uint64;
+        description "Replies whose Identifier no request waits for, silently discarded (rfc2865 sec 3).";
+      }
+      leaf status-server-probes {
+        type uint64;
+        description "Status-Server probes sent to this server after its dead time (rfc5997 4.1).";
+      }
+    }
+  }
+
+  grouping policy-radius-config {
+    description "The policy's RADIUS selections.";
+    leaf authentication-group {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-radius:radius/osvbng-radius:server-groups/osvbng-radius:server-group/osvbng-radius:config/osvbng-radius:name"; }
+      osvbng:validate "radius-policy";
+      osvbng:help "The server group that answers Access-Requests; required when the provider is RADIUS";
+      description
+        "The server group the Authenticate stage sends Access-Requests
+         to. A policy whose authentication-provider is RADIUS without
+         one is refused at commit; a policy with another provider and
+         this leaf set is refused too, since nothing would read it.";
+    }
+    leaf accounting-group {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-radius:radius/osvbng-radius:server-groups/osvbng-radius:server-group/osvbng-radius:config/osvbng-radius:name"; }
+      osvbng:help "The server group that receives Start, Interim and Stop; unset, no accounting";
+      description
+        "The server group the session's Accounting-Requests go to
+         (rfc2866), independent of who authenticated: a LOCAL policy
+         with an accounting group reports Acct-Authentic Local
+         (research/radius.md, Decisions 7). Unset, the session's
+         accounting state stays NONE (ADR 0033 point 2). Refused with
+         ACCEPT_ALL: a user delivered service without authentication
+         SHOULD NOT generate accounting records (rfc2866 5.6).";
+    }
+    leaf password {
+      type string { length "1..255"; }
+      osvbng:sensitive;
+      osvbng:help "User-Password template for IPoE admissions: literal text and the username-format variables";
+      description
+        "The User-Password an IPoE admission carries, hidden per rfc2865
+         5.2, as a template over the username-format variables and
+         literal text (DHCP has no credential and rfc2865 4.1 admits
+         no Access-Request without a password). Unset, or expanding to
+         nothing, an IPoE admission under this policy is refused with
+         a counter (rule 8a). A PPPoE admission never reads it: the
+         frontend's PAP or CHAP credential is the password attribute.";
+    }
+    leaf nas-port-type {
+      type uint32;
+      default 15;
+      osvbng:help "NAS-Port-Type sent in every request (rfc2865 5.41); 15 is Ethernet";
+      description
+        "The NAS-Port-Type of every request (rfc2865 5.41). Any number is
+         admitted so an operator may send a registry value the corpus
+         does not cite (33 for PPPoEoVLAN); the default is the
+         section's Ethernet.";
+    }
+    leaf nas-port-id-format {
+      type string { length "1..255"; }
+      default "$circuit$:$svlan$.$cvlan$";
+      osvbng:help "NAS-Port-Id template: $circuit$ and the username-format variables";
+      description
+        "The NAS-Port-Id of every request (rfc2869 5.17), rendered once
+         at admission and repeated in every Accounting-Request of the
+         session: $circuit$ is the operator's circuit id and the rest
+         are the username-format variables. Nothing node-local can be
+         named (rule 5); the default is the operator's circuit and the
+         arrival tags. Text between two variables is a separator,
+         written only between two values that rendered, so the default
+         is 'ac-1' untagged, 'ac-1:300' single-tagged and 'ac-1:100.7'
+         double-tagged; text before the first variable and after the
+         last is always kept.";
+    }
+    leaf tunnel-link-records {
+      type boolean;
+      default false;
+      osvbng:help "Send Tunnel-Link-Start and Tunnel-Link-Stop beside a tunnelled session's Start and Stop";
+      description
+        "Whether a session that runs through a tunnel, handed off by a
+         LAC or terminated by an LNS, also sends rfc2867 3.4's
+         Tunnel-Link-Start beside its Start and 3.5's Tunnel-Link-Stop
+         beside its Stop, to the same accounting group (ADR 0074 point
+         10). Each is the session's own record with that
+         Acct-Status-Type. Both are a MAY; off, the tunnel attributes
+         ride on the Start, Interim and Stop alone.";
+    }
+  }
+
+  grouping policy-radius-counters {
+    description "What the policy refused.";
+    container counters {
+      description "Refusals of admissions under this policy.";
+      leaf refused {
+        type uint64;
+        description "Admissions refused: no password template for an IPoE admission, an unsupported Service-Type or Framed-Protocol in the Accept (rfc2865 1.1), an unknown pool or service profile named by the Accept.";
+      }
+    }
+  }
+
+  grouping service-profile-accounting {
+    description "The service profile's interim interval.";
+    leaf acct-interim-interval {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      osvbng:help "Interim-Update interval; set, it overrides the Accept's Acct-Interim-Interval (rfc2869 2.1)";
+      description
+        "The interval between Interim-Updates for sessions under this
+         profile. Set, it overrides the Access-Accept's
+         Acct-Interim-Interval (rfc2869 2.1 MUST); unset, the Accept
+         decides and neither set means no interim updates. Never below
+         60 (rfc2869 5.16 MUST NOT); the section's SHOULD of 600 is
+         left to the operator.";
+    }
+  }
+
+  grouping accounting-session-state {
+    description "The session's accounting lifecycle, the fields of ADR 0033 point 2 on the session context.";
+    leaf session-id {
+      type string;
+      description "Acct-Session-Id: the pipeline's session id, a hyphen and 16 random hex digits, allocated at Identify and carried by the Access-Request and every Accounting-Request (rfc2866 5.5).";
+    }
+    leaf state {
+      type enumeration {
+        enum NONE { description "The policy names no accounting group; nothing is sent."; }
+        enum START_PENDING { description "The Start is journaled and queued, not yet acknowledged (ADR 0033 point 4)."; }
+        enum STARTED { description "The Start was acknowledged; interims run on the interval."; }
+        enum STOP_PENDING { description "The session ended and the Stop waits for the final report or an acknowledgement (ADR 0033 point 5)."; }
+      }
+      description "Where the accounting lifecycle is, from the session context record.";
+    }
+    leaf username {
+      type string;
+      description "The User-Name every Accounting-Request carries: the Accept's when it sent one, else the policy's (rfc2865 5.1).";
+    }
+    leaf interim-interval {
+      type uint32;
+      units "seconds";
+      description "The interval in force: the service profile's acct-interim-interval, else the Accept's; zero when no interims run.";
+    }
+    leaf terminate-cause {
+      type enumeration {
+        enum USER_REQUEST { value 1; description "DHCP RELEASE, LCP Terminate-Request or PADT from the client."; }
+        enum LOST_CARRIER { value 2; description "Lease expiry or KEEPALIVE_TIMEOUT from the UP."; }
+        enum LOST_SERVICE { value 3; description "The server's drop on a UP fault or state loss (ADR 0026 point 4)."; }
+        enum IDLE_TIMEOUT { value 4; description "No forwarded packets for the idle timeout (ADR 0033 point 9)."; }
+        enum SESSION_TIMEOUT { value 5; description "The absolute session lifetime passed."; }
+        enum ADMIN_RESET { value 6; description "The operator's clear or a Disconnect-Request."; }
+        enum NAS_REQUEST { value 10; description "The CP ended the session for its own reasons."; }
+        enum USER_ERROR { value 17; description "DHCP DECLINE or a failed negotiation."; }
+      }
+      description "Acct-Terminate-Cause of the Stop (rfc2866 5.10), set once the session is STOP_PENDING; the one TerminateCause of ADR 0032 point 3.";
+    }
+  }
+
+  grouping das-config {
+    description "The dynamic authorization server (rfc5176, ADR 0045 point 2, ADR 0056).";
+    leaf enabled {
+      type boolean;
+      default false;
+      osvbng:help "Answer Disconnect-Request and CoA-Request on listen-address, or on every address when none is set";
+      description
+        "When true the CP listens for Disconnect-Request and
+         CoA-Request (rfc5176 2.1, 2.2) on listen-address and port, or
+         on the unspecified address and port when no listen-address is
+         set (ADR 0056). Clients may be configured while this is
+         false.";
+    }
+    leaf listen-address {
+      type vt:ipv4-address;
+      osvbng:help "The address the server binds and replies from; unset, every address of this replica, the reply from the one the request was sent to";
+      description
+        "The local address the dynamic authorization server binds and
+         replies from (rfc5176 2.3: the reply goes back with the ports
+         reversed). Unset, the server binds the unspecified address and
+         replies from the address each request was sent to (IP_PKTINFO,
+         ADR 0056), which is how the replicas of one shard enable it
+         from the configuration they share. A client keys its secret
+         on the address it sends to, so behind a Kubernetes Service the
+         client's source must survive to the pod (ADR 0045
+         consequences, the chart's das port).";
+    }
+    leaf bind-interface {
+      type vt:device-name;
+      osvbng:help "Device of the CP's own namespace the listener binds to, the management VRF device the clients reach the CP through";
+      description
+        "The network device the listener is bound to with
+         SO_BINDTODEVICE before its bind (research/radius-vrf.md
+         RVRF-4, Decisions 5). An unbound listener's port is scoped to
+         the default VRF and the kernel's udp_l3mdev_accept is off by
+         default, so a Disconnect-Request or CoA-Request that arrives
+         through a management VRF reaches the listener only when it is
+         bound to that VRF's device; the server that authenticates
+         through the VRF is the client that sends them. The same
+         device rules as a server's bind-interface: the CP host's own,
+         made by the platform, its absence a bind failure retried every
+         second and logged by name. Unset, the listener is unbound, as
+         before.";
+    }
+    leaf port {
+      type uint16 { range "1..max"; }
+      default 3799;
+      osvbng:help "UDP port (rfc5176 2.3: 3799)";
+      description "The UDP port the server listens on; 3799 is rfc5176 2.3's.";
+    }
+    leaf replay-window {
+      type uint32 { range "1..3600"; }
+      units "seconds";
+      default 300;
+      osvbng:help "Duplicate detection lifetime and the Event-Timestamp tolerance (rfc5176 6.3)";
+      description
+        "One window is both the lifetime of the duplicate cache and the
+         tolerance on Event-Timestamp, as rfc5176 6.3 requires them
+         equal; 300 is its suggested default.";
+    }
+    leaf require-event-timestamp {
+      type boolean;
+      default false;
+      osvbng:help "Discard a request that carries no Event-Timestamp";
+      description
+        "When true a request without Event-Timestamp is silently
+         discarded (rfc5176 6.3 SHOULD be configurable). An
+         Event-Timestamp present is always checked against the window.";
+    }
+  }
+
+  grouping das-counters {
+    description "What the server discarded before any client was known.";
+    container counters {
+      description "Silent discards that have no client (rfc5176 1.3: counted).";
+      leaf unknown-source {
+        type uint64;
+        description "Requests from an address with no client entry (rfc5176 6.1, rfc2865 sec 3).";
+      }
+      leaf malformed {
+        type uint64;
+        description "Requests whose Length or attributes are invalid (rfc5176 2.3 Length).";
+      }
+      leaf invalid-code {
+        type uint64;
+        description "Packets whose Code is neither Disconnect-Request nor CoA-Request (rfc5176 2.3 Code).";
+      }
+    }
+  }
+
+  grouping das-client-config {
+    description "One dynamic authorization client.";
+    leaf address {
+      type vt:ipv4-address;
+      osvbng:help "The client's exact source address";
+      description "The source address the client's requests come from; the secret is chosen by it (rfc5176 2.3, 6.1).";
+    }
+    leaf secret-key {
+      type string { length "1..max"; }
+      mandatory true;
+      osvbng:sensitive;
+      osvbng:help "The client's shared secret";
+      description "The secret shared with this client only (rfc5176 6.1: a different secret per client SHOULD be configured).";
+    }
+    leaf server-group {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-radius:radius/osvbng-radius:server-groups/osvbng-radius:server-group/osvbng-radius:config/osvbng-radius:name"; }
+      mandatory true;
+      osvbng:help "The server group whose sessions this client may act on";
+      description
+        "The client's scope (ADR 0045 point 3, rfc5176 6.1): NAS-Identifier
+         and NAS-IP-Address are checked against this group (403 on a
+         mismatch), and the client sees only sessions whose AAA policy
+         names this group for authentication or accounting. A session
+         outside it does not match.";
+    }
+    leaf require-message-authenticator {
+      type boolean;
+      default false;
+      osvbng:help "Discard a request from this client that carries no Message-Authenticator";
+      description "When true a request without Message-Authenticator is silently discarded; one present is always verified (rfc5176 3.4).";
+    }
+  }
+
+  grouping das-client-state {
+    description "One client's counters.";
+    container counters {
+      description "Requests and replies with this client (rfc5176 1.3).";
+      leaf disconnect-requests {
+        type uint64;
+        description "Disconnect-Requests accepted for processing, duplicates excluded.";
+      }
+      leaf disconnect-acks {
+        type uint64;
+        description "Disconnect-ACKs sent.";
+      }
+      leaf disconnect-naks {
+        type uint64;
+        description "Disconnect-NAKs sent.";
+      }
+      leaf coa-requests {
+        type uint64;
+        description "CoA-Requests accepted for processing, duplicates excluded.";
+      }
+      leaf coa-acks {
+        type uint64;
+        description "CoA-ACKs sent.";
+      }
+      leaf coa-naks {
+        type uint64;
+        description "CoA-NAKs sent.";
+      }
+      leaf duplicates {
+        type uint64;
+        description "Duplicates answered from the cache or discarded while in progress (rfc5176 2.3, rfc5080 2.2.2).";
+      }
+      leaf invalid-authenticator {
+        type uint64;
+        description "Requests discarded because the Request Authenticator or Message-Authenticator did not verify, or a required Message-Authenticator was missing.";
+      }
+      leaf stale-timestamps {
+        type uint64;
+        description "Requests discarded for an Event-Timestamp outside the window, or missing when required (rfc5176 6.3).";
+      }
+    }
+    container error-causes {
+      description "NAKs sent, by Error-Cause.";
+      list error-cause {
+        key "code";
+        description "One Error-Cause value sent in NAKs.";
+        leaf code {
+          type leafref { path "../state/code"; }
+          description "The Error-Cause value.";
+        }
+        container state {
+          description "How many NAKs carried it.";
+          leaf code {
+            type uint32;
+            description "The Error-Cause value (rfc5176 3.5).";
+          }
+          leaf count {
+            type uint64;
+            description "NAKs sent with this Error-Cause.";
+          }
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-aaa:aaa" {
+    description "The RADIUS server groups.";
+    container radius {
+      description "RADIUS: the server groups and their servers, and what the provider dropped.";
+      uses osvbng-sm:drops-top;
+      container dynamic-authorization {
+        description
+          "The dynamic authorization server of rfc5176: Disconnect-Request
+           and CoA-Request from scoped clients (ADR 0045). A CoA-Request
+           may change the service profile (Veesix-Service-Profile, else
+           Filter-Id), Session-Timeout, Idle-Timeout,
+           Acct-Interim-Interval and Class; anything else is refused. In a
+           CoA, Session-Timeout is the seconds the session may run from
+           the request's receipt and 0 lifts the limit; Idle-Timeout 0
+           lifts the idle limit; Acct-Interim-Interval is floored at 60
+           and the service profile's acct-interim-interval still
+           overrides it.";
+        container config {
+          description "Configuration of the server.";
+          uses das-config;
+        }
+        container state {
+          config false;
+          description "The applied settings and the discards with no client.";
+          uses das-config;
+          uses das-counters;
+        }
+        container clients {
+          description "The clients allowed to send requests.";
+          list client {
+            key "address";
+            description "One dynamic authorization client by its exact source address.";
+            leaf address {
+              type leafref { path "../config/address"; }
+              description "The client's address.";
+            }
+            container config {
+              description "Configuration of the client.";
+              uses das-client-config;
+            }
+            container state {
+              config false;
+              description "The applied client and its counters.";
+              uses das-client-config;
+              uses das-client-state;
+            }
+          }
+        }
+      }
+      container server-groups {
+        description "The server groups.";
+        list server-group {
+          key "name";
+          description "An ordered set of servers tried in list order with one NAS identity (rfc2865 sec 2).";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The group name.";
+          }
+          container config {
+            description "Configuration of the group.";
+            uses server-group-config;
+          }
+          container state {
+            config false;
+            description "The applied group settings and its counters.";
+            uses server-group-config;
+            uses server-group-counters;
+          }
+          container servers {
+            description "The group's servers, in failover order.";
+            list server {
+              key "address";
+              min-elements 1;
+              ordered-by user;
+              description
+                "One server; a group has at least one. The order is the
+                 operator's failover order (rfc2865 sec 2: the first is
+                 primary, the next tried after its schedule), not the
+                 addresses' sort order.";
+              leaf address {
+                type leafref { path "../config/address"; }
+                description "The server's address.";
+              }
+              container config {
+                description "Configuration of the server.";
+                uses server-config;
+              }
+              container state {
+                config false;
+                description "The applied server settings, its counters and whether it is dead.";
+                uses server-config;
+                uses server-state;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-aaa:policies/osvbng-aaa:policy" {
+    description "The policy's RADIUS selections.";
+    container radius {
+      description "What a policy sends to RADIUS and which groups answer; read when the provider is RADIUS or an accounting group is named.";
+      container config {
+        description "Configuration of the selections.";
+        uses policy-radius-config;
+      }
+      container state {
+        config false;
+        description "The applied selections and the policy's refusals.";
+        uses policy-radius-config;
+        uses policy-radius-counters;
+      }
+    }
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:service-profiles/osvbng-sm:service-profile/osvbng-sm:config" {
+    description "The service profile's interim override.";
+    uses service-profile-accounting;
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:service-profiles/osvbng-sm:service-profile/osvbng-sm:state" {
+    description "The applied interim override.";
+    uses service-profile-accounting;
+  }
+
+  augment "/osvbng-sm:subscriber-management/osvbng-sm:subscribers/osvbng-sm:subscriber/osvbng-sm:state" {
+    description "The session's accounting lifecycle.";
+    container accounting {
+      description "The accounting fields of the session context (ADR 0033 point 2); state NONE for a session whose policy names no accounting group.";
+      uses accounting-session-state;
+      action clear {
+        description
+          "Gives up a pending Start or Stop (ADR 0033 points 4 and 5):
+           every queued record of the Acct-Session-Id is dropped; a
+           STOP_PENDING context is deleted and its entry goes; a
+           START_PENDING session stays up unaccounted, state NONE. A
+           session with nothing pending is refused (ADR 0044 point 8).";
+        input {
+          leaf message {
+            type string;
+            description "Why, for the audit line; never acted on.";
+          }
+        }
+        output {
+          leaf dropped {
+            type enumeration {
+              enum START { description "The pending Start was given up; the session is unaccounted from here."; }
+              enum STOP { description "The pending Stop was given up; the context is deleted."; }
+            }
+            description "Which pending record was given up.";
+          }
+        }
+      }
+    }
+  }
+}

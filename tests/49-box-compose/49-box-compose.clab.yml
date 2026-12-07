@@ -1,0 +1,58 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# What stands around the box of tests/49-box-compose (ADR 0088 point
+# 4): the product itself is not here, it is deploy/box's compose file
+# on the host, as an operator runs it. This topology is what stands
+# around it. bngblaster's access side is a port of the access bridge
+# beside the ConnectX-5's port 1, the far end of the trunk to port 0,
+# which is the box's access0 through DPDK. The core is a router (FRR
+# with static routes to the box's pools) between bngblaster's network
+# side and a veth whose other end, box-core0, stays in the host's
+# namespace, where the box's UP takes it as core0 under af_packet. A
+# router and not bngblaster faces the box: an af_packet port has a new
+# MAC in every VPP life, which a router learns from the box's next ARP
+# request and bngblaster, which resolves its gateway once, never does.
+#
+# The access bridge is a host Linux bridge (containerlab kind bridge);
+# the suite creates osvbng-acc-box before deploy and removes it after.
+
+name: osvbng-box-compose
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    osvbng-acc-box:
+      kind: bridge
+
+  links:
+    - endpoints: [subscribers:eth1, osvbng-acc-box:acc-sub]
+      mtu: 1500
+    - endpoints: [core:eth1, host:box-core0]
+      mtu: 1500
+    - endpoints: [subscribers:eth2, core:eth2]
+      mtu: 1500

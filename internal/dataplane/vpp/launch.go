@@ -1,0 +1,710 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The driver drives the dataplane (Brandon, 2026-08-09; v0 precedent:
+// osvbng rendered VPP's startup.conf and owned the process). When
+// launch mode is on, VPP's configuration is rendered from driver
+// settings, the process is spawned and supervised as part of the Run
+// lifetime, and dataplane ports are created over binapi. Nothing about
+// the dataplane is configured out of band: no hand-written
+// startup.conf, no vppctl in an entrypoint, no index guessing.
+package vpp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"go.fd.io/govpp/api"
+	"golang.org/x/sys/unix"
+
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/memclnt"
+)
+
+// launchConfig is the node-local part of the rendered startup.conf,
+// -dataplane-config settings: where things live and which core the
+// main thread takes, which name this box's hardware and never cross
+// the SCi (rule 5, ADR 0048 point 1). The sizing is the CP's
+// (launchSettings).
+type launchConfig struct {
+	Binary    string // vpp executable
+	RunDir    string // cli.sock, api.sock, rendered conf
+	MainCore  int    // an index into CPUs, rendered relative (ADR 0050 point 8)
+	PluginDir string
+	Netns     string // linux-cp's default namespace; empty loads no linux-cp
+	// CPUs is the set VPP launches over, absolute CPU numbers in
+	// ascending order: the pod's cpuset the entrypoint read before it
+	// pinned the agent to the main core. Empty is the agent's own
+	// affinity (a driver built without Open, or a cpus setting unset).
+	CPUs []int
+	// HugepageSize is the page size of the buffer pool in bytes, zero
+	// for VPP's default huge size; Hugepages is the budget in bytes
+	// the pool must fit, zero for none (ADR 0050 point 9).
+	HugepageSize uint64
+	Hugepages    uint64
+	// DPDK is the ports VPP attaches through its dpdk plugin (dpdk.go),
+	// rendered into the dpdk block with FilePrefix as the EAL's; none
+	// loads no dpdk plugin (ADR 0052 point 7, DPP-25).
+	DPDK       []dpdkPort
+	FilePrefix string
+}
+
+func defaultLaunchConfig() launchConfig {
+	return launchConfig{
+		Binary:   "vpp",
+		RunDir:   "/run/vpp",
+		MainCore: 0,
+	}
+}
+
+// launchSettings is the sizing a DataplaneLaunch entity carries (ADR
+// 0048), with the defaults filled in: what one VPP life was or will be
+// started with, compared whole for the pending restart.
+type launchSettings struct {
+	Workers       uint32 `json:"workers"`
+	PacketBuffers uint32 `json:"packet_buffers"`
+	HeapSizeMB    uint32 `json:"heap_size_mb"`
+	// Profile is the plugin set (ADR 0062 point 13): "BNG" is every
+	// plugin, "CGNAT" the standalone translator with no session plugin.
+	Profile string `json:"profile"`
+}
+
+// The profiles' names as the record and the log carry them.
+const (
+	profileBNG   = "BNG"
+	profileCGNAT = "CGNAT"
+)
+
+// The defaults of an unset leaf, stated in osvbng-user-planes: no
+// workers, VPP's own buffers-per-numa default (src/vlib/buffer.c
+// VLIB_BUFFER_DEFAULT_BUFFERS_PER_NUMA) and the heap the lab ran with
+// before the settings were the CP's.
+const (
+	defaultPacketBuffers = 16384
+	defaultHeapSizeMB    = 512
+)
+
+// settingsOf fills the entity's zeros with the defaults; nil is all
+// defaults (no entity held).
+func settingsOf(e *upv1.DataplaneLaunch) launchSettings {
+	s := launchSettings{Workers: e.GetWorkers(), PacketBuffers: e.GetPacketBuffers(), HeapSizeMB: e.GetHeapSizeMb(), Profile: profileBNG}
+	if s.PacketBuffers == 0 {
+		s.PacketBuffers = defaultPacketBuffers
+	}
+	if s.HeapSizeMB == 0 {
+		s.HeapSizeMB = defaultHeapSizeMB
+	}
+	if e.GetProfile() == upv1.DataplaneLaunch_PROFILE_CGNAT {
+		s.Profile = profileCGNAT
+	}
+	return s
+}
+
+// launchRecord is what a launch wrote beside startup.conf, the
+// settings that VPP life started with: read back when an agent life
+// adopts a VPP it did not launch (ADR 0048 point 4). The run directory
+// lives as long as the VPP, so a record never outlives its life.
+const launchRecord = "launch.json"
+
+// agentAffinity is the CPUs the agent may run on, ascending; a
+// variable so a test can fix it.
+var agentAffinity = func() ([]int, error) {
+	var set unix.CPUSet
+	if err := unix.SchedGetaffinity(0, &set); err != nil { // covskip: the call on the calling process cannot fail
+		return nil, err
+	}
+	var cpus []int
+	for c := 0; c < len(set)*64; c++ {
+		if set.IsSet(c) {
+			cpus = append(cpus, c)
+		}
+	}
+	return cpus, nil
+}
+
+// cpus is the set VPP launches over: the configured one, else the
+// agent's affinity, which a VPP it starts inherits.
+func (lc launchConfig) cpus() ([]int, error) {
+	if len(lc.CPUs) > 0 {
+		return lc.CPUs, nil
+	}
+	return agentAffinity()
+}
+
+// workerCPUs is how many CPUs VPP can give workers with `cpu {
+// relative main-core N }` over the set: every CPU but the main
+// thread's, and never CPU 0, which VPP leaves to the host in relative
+// mode with no last-resort fallback (src/vlib/threads.c
+// vlib_thread_init, "Use CPU 0 as a last resort" guarded by
+// !tm->cpu_translate). On a set of every CPU with main-core 0 this is
+// the set less one, as before relative was rendered.
+func workerCPUs(cpus []int, mainCore int) int {
+	n := 0
+	for i, c := range cpus {
+		if i != mainCore && c != 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// The buffer stride and VPP's page arithmetic, at the pin. A buffer
+// takes vlib_buffer_alloc_size (src/vlib/buffer.c): the 256 byte
+// vlib_buffer_t (two header cache lines and 128 bytes of pre-data,
+// src/vlib/buffer.h, PRE_DATA_SIZE in src/vlib/CMakeLists.txt) plus the
+// 2048 byte default data size, rounded to the 64 byte
+// VLIB_BUFFER_ALIGN and then given one more cache line for an even
+// count: 2368. The research spike's 16808 buffers on 19 two MiB pages
+// is this stride. The dpdk plugin registers its rte_mbuf and the
+// mempool object header in front of every buffer
+// (VLIB_BUFFER_SET_EXT_HDR_SIZE in src/plugins/dpdk/buffer.c: 128 and
+// 24 bytes, rounded to 192), which makes the stride 2496 whenever it
+// is loaded (DPP-13).
+const (
+	bufferStride     = 2368
+	bufferStrideDPDK = 2496
+)
+
+// ealPreallocBytes is what the EAL takes of the default huge page size
+// on each NUMA node with CPUs under --in-memory: "at least 16MB of
+// hugepages per socket", rounded up to whole pages (dpdk init.c
+// dpdk_config, over tm->cpu_socket_bitmap, the nodes in
+// /sys/devices/system/node/online), so a 1 GiB page size takes a
+// whole page per node (DPP-13).
+const ealPreallocBytes = 16 << 20
+
+// bufferPoolBytes is the hugepage memory the buffer pools take:
+// vlib_buffer_main_init_numa_alloc's n_pages = (buffers - 1) /
+// (pagesize / stride) + 1 for each pool, and VPP makes one pool per
+// NUMA node that is online and has memory (vlib_buffer_main_init), the
+// same buffers-per-numa in each.
+func bufferPoolBytes(buffers uint32, pageSize, stride uint64, nodes int) uint64 {
+	perPage := pageSize / stride
+	pages := (uint64(buffers)-1)/perPage + 1
+	return pages * pageSize * uint64(nodes)
+}
+
+// ealBytes is the EAL's preallocation over the nodes with CPUs.
+func ealBytes(pageSize uint64, nodes int) uint64 {
+	pages := (ealPreallocBytes + pageSize - 1) / pageSize
+	return pages * pageSize * uint64(nodes)
+}
+
+// cpuNodes counts the NUMA nodes the EAL preallocates on, read as
+// os_get_online_cpu_node_bitmap reads them; one when sysfs says
+// nothing. A variable so a test can fix it.
+var cpuNodes = func() int {
+	online, err := readCPUList("/sys/devices/system/node/online")
+	if err != nil || len(online) == 0 { // covskip: sysfs on every host the tests run on
+		return 1
+	}
+	return len(online)
+}
+
+// bufferNodes counts the NUMA nodes VPP makes a buffer pool on, read
+// as vlib_buffer_main_init reads them: node/online and node/has_memory
+// from sysfs, one when sysfs says nothing. A variable so a test can
+// fix it.
+var bufferNodes = func() int {
+	online, err1 := readCPUList("/sys/devices/system/node/online")
+	memory, err2 := readCPUList("/sys/devices/system/node/has_memory")
+	if err1 != nil || err2 != nil { // covskip: sysfs on every host the tests run on
+		return 1
+	}
+	n := 0
+	for _, a := range online {
+		for _, b := range memory {
+			if a == b {
+				n++
+			}
+		}
+	}
+	if n == 0 { // covskip: sysfs on every host the tests run on
+		return 1
+	}
+	return n
+}
+
+func readCPUList(path string) ([]int, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil { // covskip: sysfs on every host the tests run on
+		return nil, err
+	}
+	return parseCPUList(strings.TrimSpace(string(raw)), ",")
+}
+
+// checkLaunch refuses settings VPP would not start with as intended:
+// workers beyond the CPUs beside the main thread, where VPP refuses
+// to start ("no available cpus", ULS-9), and a buffer pool beyond the
+// hugepage budget, where VPP falls back to normal pages with a warning
+// and runs on memory nobody sized (src/vlib/buffer.c
+// vlib_buffer_main_init_numa_node, "falling back to non-hugepage
+// backed buffer pool"; HLM-15, ADR 0050 point 9). Both name the
+// numbers, so the operator reads what to change.
+func (lc launchConfig) checkLaunch(ls launchSettings) error {
+	if ls.Workers > 0 {
+		cpus, err := lc.cpus()
+		if err != nil { // covskip: agentAffinity fails only as marked there
+			return fmt.Errorf("launch settings: %w", err)
+		}
+		if n := workerCPUs(cpus, lc.MainCore); int(ls.Workers) > n {
+			return fmt.Errorf("launch settings refused: %d workers need %d cpus beside the main thread, vpp may place workers on %d of cpus %s",
+				ls.Workers, ls.Workers, n, formatCPUList(cpus))
+		}
+	}
+	// The receive rings of the mlx5 ports own a buffer per descriptor
+	// from the first moment (rxRingBuffers, MLX-15). A pool they do
+	// not fit in fails the port's queue setup inside VPP; what the
+	// workers need beyond the rings is the operator's sizing, as it
+	// was before, and no margin is invented here.
+	if rings := rxRingBuffers(lc.DPDK, ls.Workers); rings >= ls.PacketBuffers {
+		return fmt.Errorf("launch settings refused: the receive rings of the mlx5 ports hold %d packet buffers (%d descriptors a queue, a queue a worker), packet-buffers is %d",
+			rings, mlx5RxDesc, ls.PacketBuffers)
+	}
+	if lc.Hugepages > 0 {
+		if len(lc.DPDK) == 0 {
+			need := bufferPoolBytes(ls.PacketBuffers, lc.HugepageSize, bufferStride, bufferNodes())
+			if need > lc.Hugepages {
+				return fmt.Errorf("launch settings refused: %d packet buffers take %d bytes of %s hugepages, the hugepages budget is %d bytes",
+					ls.PacketBuffers, need, formatSize(lc.HugepageSize), lc.Hugepages)
+			}
+			return nil
+		}
+		pool := bufferPoolBytes(ls.PacketBuffers, lc.HugepageSize, bufferStrideDPDK, bufferNodes())
+		eal := ealBytes(lc.HugepageSize, cpuNodes())
+		if pool+eal > lc.Hugepages {
+			return fmt.Errorf("launch settings refused: %d packet buffers take %d bytes of %s hugepages with dpdk and its eal %d more, the hugepages budget is %d bytes",
+				ls.PacketBuffers, pool, formatSize(lc.HugepageSize), eal, lc.Hugepages)
+		}
+	}
+	return nil
+}
+
+// applyLaunch holds the settings for the next launch and touches no
+// running VPP (ADR 0048 point 4; ADR 0022 point 3: a dataplane-restart
+// change is never applied in place). Refused when this driver does not
+// launch VPP (something else owns its startup.conf), and when
+// checkLaunch would refuse the settings, which would leave the member
+// without the dataplane it was sized for at its next restart (ULS-9,
+// HLM-15). A refusal keeps the settings held before.
+func (d *Driver) applyLaunch(e *upv1.DataplaneLaunch) error {
+	if !d.cfg.LaunchVPP {
+		return fmt.Errorf("launch settings refused: this driver attaches to a vpp it does not launch")
+	}
+	if err := d.cfg.Launch.checkLaunch(settingsOf(e)); err != nil {
+		return err
+	}
+	d.launchMu.Lock()
+	d.desired = e
+	d.launchMu.Unlock()
+	return nil
+}
+
+// deleteLaunch returns the next launch to the defaults.
+func (d *Driver) deleteLaunch() {
+	d.launchMu.Lock()
+	d.desired = nil
+	d.launchMu.Unlock()
+}
+
+// RestartPending: the settings held differ from those the running life
+// started with. A life whose settings are unknown (adopted with no
+// record) is pending while any settings are held; with none held it is
+// not, there being nothing to take. A driver that does not launch VPP
+// refuses the settings and is never pending.
+func (d *Driver) RestartPending() bool {
+	if !d.cfg.LaunchVPP {
+		return false
+	}
+	d.launchMu.Lock()
+	defer d.launchMu.Unlock()
+	if d.launched == nil {
+		return d.desired != nil
+	}
+	return settingsOf(d.desired) != *d.launched
+}
+
+// errStoppedForRestart ends an attachment whose VPP the operator's
+// restart stopped; the caller's next Run launches the new life.
+var errStoppedForRestart = errors.New("vpp stopped for the operator's restart")
+
+// stopTimeout is how long a VPP has to exit on SIGTERM before it is
+// killed; a variable so a test can run a stand-in that ignores it.
+var stopTimeout = 10 * time.Second
+
+// learnPID records the pid the attached VPP gives in its control ping
+// reply (src/vlibmemory/memclnt_api.c, getpid ()): the process this
+// attachment talks to, whichever agent life launched it, with no
+// record to go stale. A ping that fails leaves it unknown and the
+// restart refused.
+func (d *Driver) learnPID(ctx context.Context, conn api.Connection) {
+	reply, err := memclnt.NewServiceClient(conn).ControlPing(ctx, &memclnt.ControlPing{})
+	if err != nil {
+		d.log.Warn("vpp control ping failed, the dataplane restart is refused this attachment", "err", err)
+		return
+	}
+	d.mu.Lock()
+	d.vppPID = int(reply.VpePID)
+	d.mu.Unlock()
+}
+
+// RestartDataplane implements agent.Dataplane (ADR 0049 point 4): the
+// attached VPP is sent SIGTERM, VPP's clean exit through its main loop
+// (src/vlib/unix/main.c unix_signal_handler), and SIGKILL when it is
+// still alive after stopTimeout; then the attachment ends at once
+// rather than on the liveness poll, so the caller's next Run launches
+// a VPP with the settings held (ADR 0048 point 4). Refused with launch
+// off, since something else owns the process, and with no VPP
+// attached.
+func (d *Driver) RestartDataplane(ctx context.Context) error {
+	if !d.cfg.LaunchVPP {
+		return fmt.Errorf("dataplane restart refused: this driver attaches to a vpp it does not launch")
+	}
+	d.mu.Lock()
+	pid, end := d.vppPID, d.endAttach
+	d.mu.Unlock()
+	if pid <= 0 || end == nil {
+		return fmt.Errorf("dataplane restart refused: no vpp attached")
+	}
+	d.log.Info("stopping vpp for the operator's restart", "pid", pid)
+	if err := unix.Kill(pid, unix.SIGTERM); err != nil && !errors.Is(err, unix.ESRCH) {
+		return fmt.Errorf("dataplane restart: sigterm %d: %w", pid, err)
+	}
+	if !waitExit(ctx, pid, stopTimeout) {
+		d.log.Warn("vpp ignored sigterm, killing it", "pid", pid, "after", stopTimeout)
+		_ = unix.Kill(pid, unix.SIGKILL)
+		if !waitExit(ctx, pid, stopTimeout) {
+			return fmt.Errorf("dataplane restart: vpp %d still running after sigkill", pid)
+		}
+	}
+	end()
+	return nil
+}
+
+// waitExit polls until no process has the pid or the bound passes. A
+// VPP this agent life launched is reaped by launchVPP's waiter, an
+// adopted one by whoever reaps the agent's orphans (tini, the
+// kubelet's pause), so the pid goes once the process is gone.
+func waitExit(ctx context.Context, pid int, bound time.Duration) bool {
+	deadline := time.Now().Add(bound)
+	for {
+		if err := unix.Kill(pid, 0); errors.Is(err, unix.ESRCH) {
+			return true
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// readLaunchRecord loads what an adopted VPP was launched with; a
+// missing or unreadable record leaves it unknown.
+func (d *Driver) readLaunchRecord() {
+	var s *launchSettings
+	if raw, err := os.ReadFile(filepath.Join(d.cfg.Launch.RunDir, launchRecord)); err == nil {
+		var rec launchSettings
+		if json.Unmarshal(raw, &rec) == nil {
+			s = &rec
+		}
+	}
+	d.launchMu.Lock()
+	d.launched = s
+	d.launchMu.Unlock()
+}
+
+// renderStartupConf builds VPP's configuration from driver settings.
+// Every plugin is disabled by default and only what this driver
+// actually programs is enabled: an appliance loads what it uses,
+// nothing else (deny by default, same stance as the rest of the
+// system). af_packet carries the kernel-bound ports; bng_punt is ours;
+// dpdk only when a DPDK port is bound (dpdk.go, DPP-25).
+func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "unix { nodaemon log %s/vpp.log cli-listen %s/cli.sock gid 0 }\n",
+		lc.RunDir, lc.RunDir)
+	fmt.Fprintf(&b, "socksvr { socket-name %s/api.sock }\n", lc.RunDir)
+	// The stats segment beside the API socket: the errors show reads
+	// the node error counters from it (ADR 0044 point 5), with the
+	// full reason text the CLI column truncates.
+	fmt.Fprintf(&b, "statseg { socket-name %s/stats.sock }\n", lc.RunDir)
+	// The sizing (ADR 0048, ULS-5), in the grammar of the pinned VPP:
+	// cpu's "<thread type> <count>" for the registration named
+	// "workers" (src/vlib/threads.c cpu_config, src/vlib/main.c),
+	// memory's main-heap-size with an M suffix (src/vpp/vnet/main.c,
+	// unformat_memory_size in src/vppinfra/std-formats.c: powers of
+	// two), buffers' buffers-per-numa (src/vlib/buffer.c).
+	//
+	// relative makes main-core and the workers' placement indices into
+	// the affinity VPP starts with (threads.c, cpu_translate): in a pod
+	// whose cpuset is 2,12,14 an absolute main-core 0 aborts, relative
+	// puts main on 2 and the workers on 12 and 14 (ADR 0050 point 8,
+	// HLM-13). Where the affinity is every CPU it places exactly as
+	// absolute did.
+	if ls.Workers > 0 {
+		fmt.Fprintf(&b, "cpu { relative main-core %d workers %d }\n", lc.MainCore, ls.Workers)
+	} else {
+		fmt.Fprintf(&b, "cpu { relative main-core %d }\n", lc.MainCore)
+	}
+	// default-hugepage-size is what the buffer pool's default huge
+	// page means (src/vpp/vnet/main.c, unformat_log2_page_size): without
+	// it VPP takes the node's default size, and a pod granted 2 MiB
+	// pages on a 1 GiB default node runs on normal pages (HLM-14).
+	if lc.HugepageSize > 0 {
+		fmt.Fprintf(&b, "memory { main-heap-size %dM default-hugepage-size %s }\n", ls.HeapSizeMB, formatSize(lc.HugepageSize))
+	} else {
+		fmt.Fprintf(&b, "memory { main-heap-size %dM }\n", ls.HeapSizeMB)
+	}
+	if len(lc.DPDK) > 0 {
+		// DPDK DMAs from the buffer pool, so it must be the hugepages
+		// sized for it: a page size given to buffers makes VPP fail
+		// its start when the pool cannot have them, where the default
+		// falls back to normal pages with a warning (src/vlib/buffer.c
+		// vlib_buffer_main_init_numa_node; pmalloc.c refuses a failed
+		// mlock the same way), one vfio map per 4 KiB page (DPP-12,
+		// DPP-14). Open refuses DPDK without hugepage-size.
+		fmt.Fprintf(&b, "buffers { buffers-per-numa %d page-size %s }\n", ls.PacketBuffers, formatSize(lc.HugepageSize))
+	} else {
+		fmt.Fprintf(&b, "buffers { buffers-per-numa %d }\n", ls.PacketBuffers)
+	}
+	b.WriteString("plugins {\n")
+	if lc.PluginDir != "" {
+		fmt.Fprintf(&b, "  path %s\n", lc.PluginDir)
+	}
+	b.WriteString("  plugin default { disable }\n")
+	b.WriteString("  plugin af_packet_plugin.so { enable }\n")
+	if len(lc.DPDK) > 0 {
+		b.WriteString("  plugin dpdk_plugin.so { enable }\n")
+	}
+	b.WriteString("  plugin bng_punt_plugin.so { enable }\n")
+	b.WriteString("  plugin bng_srg_plugin.so { enable }\n")
+	// The session plugins load under the BNG profile alone (ADR 0062
+	// point 13): a standalone CGNAT user plane translates what
+	// nat/static-mappings names and no circuit, so bng_ipoe and
+	// bng_pppoe stay out and the Hello advertises no access technology.
+	if ls.Profile != profileCGNAT {
+		b.WriteString("  plugin bng_pppoe_plugin.so { enable }\n")
+		b.WriteString("  plugin bng_ipoe_plugin.so { enable }\n")
+		// The LAC and the LNS (design/l2tp.md): bng_l2tp takes UDP 1701
+		// at init and redirects nothing until a tunnel or a circuit is
+		// programmed; a packet that finds neither is dropped and counted
+		// in its input node.
+		b.WriteString("  plugin bng_l2tp_plugin.so { enable }\n")
+		// The VXLAN terminator (ADR 0091 point 1, design/vxlan.md): VPP's
+		// vxlan plugin as osvbng-vpp patches it, the parent of circuits
+		// inside a tunnel; it takes its UDP port with its first tunnel and
+		// answers the capability the Hello advertises as TRANSPORT_VXLAN.
+		b.WriteString("  plugin vxlan_plugin.so { enable }\n")
+		// The layer 2 wholesale gateway (ADR 0091 point 5,
+		// design/l2gw.md): a device-input feature on an interface only
+		// while a line or an arming names it, so it costs nothing else.
+		b.WriteString("  plugin bng_l2gw_plugin.so { enable }\n")
+	}
+	// The per-subscriber policers (ADR 0060): bng_qos owns the objects
+	// the session plugins meter on and resolves VPP's own policer
+	// plugin for the conversion from kbps and bytes, so both load;
+	// nothing binds the policer plugin's nodes to any interface.
+	b.WriteString("  plugin policer_plugin.so { enable }\n")
+	b.WriteString("  plugin bng_qos_plugin.so { enable }\n")
+	// CP-centric NAT44 (ADR 0062, context/design/cgnat.md): the plugin
+	// loads on every UP and does nothing until a pool is programmed and
+	// a circuit is enabled; its capability query is how the driver
+	// learns the UP can translate (NAT_MODE_CP_CENTRIC).
+	b.WriteString("  plugin cgnat_plugin.so { enable }\n")
+	// VPP's ICMP echo responder lives in the ping plugin; without it a
+	// subscriber's ping to its gateway dies in ip4-icmp-input as an
+	// unknown type (found by the lab, tests/09-pppoe-cp-restart).
+	// lcp.rst recommends disabling ping beside linux-cp because Linux
+	// answers on the mirrored interfaces; here VPP must still answer
+	// the subscribers, whose circuits are never mirrored, so it stays.
+	// The ARP, ND and IGMP plugins lcp.rst names are off by the default
+	// above.
+	b.WriteString("  plugin ping_plugin.so { enable }\n")
+	if lc.Netns != "" {
+		// The kernel mirror (ADR 0038 point 7): linux_cp makes the
+		// pairs, linux_nl mirrors the kernel's addresses, neighbours
+		// and routes into VPP. A pair's host side is a TAP, which VPP
+		// 26.06 builds in its own plugin (linux-cp looks it up by
+		// symbol and answers "feature disabled" without it; found by
+		// tests/03 on the first deploy).
+		b.WriteString("  plugin tap_plugin.so { enable }\n")
+		b.WriteString("  plugin linux_cp_plugin.so { enable }\n")
+		b.WriteString("  plugin linux_nl_plugin.so { enable }\n")
+	}
+	b.WriteString("}\n")
+	fmt.Fprintf(&b, "bng_punt {\n  shm-path %s\n  event-socket %s\n}\n",
+		shmPath, eventSocket)
+	if len(lc.DPDK) > 0 {
+		renderDPDK(&b, lc.DPDK, ls.Workers, lc.FilePrefix)
+	}
+	if lc.Netns != "" {
+		// lcp-sync pushes VPP's interface state and addresses to the
+		// taps, so a pair recreated after a VPP restart carries them
+		// again without the agent touching Linux (point 10).
+		fmt.Fprintf(&b, "linux-cp {\n  default netns %s\n  lcp-sync\n}\n", lc.Netns)
+	}
+	return b.String()
+}
+
+// ensureVPP attaches to a live VPP or launches one (ADR 0022: the
+// dataplane epoch is VPP's lifetime, not the agent's). Liveness is the
+// API socket accepting a connection; a socket file left by a dead VPP
+// refuses, and a launch replaces it.
+func (d *Driver) ensureVPP() error {
+	apiSock := filepath.Join(d.cfg.Launch.RunDir, "api.sock")
+	if apiAlive(apiSock) {
+		d.log.Info("vpp already running, attaching", "api", apiSock)
+		d.readLaunchRecord()
+		return nil
+	}
+	return d.launchVPP()
+}
+
+// apiAlive reports whether something accepts connections on VPP's API
+// socket: a dead VPP leaves the file behind and refuses. The probe
+// connects and closes without a handshake, which VPP's socket reader
+// sees as a read of zero bytes; the VPP tree in osvbng-vpp carries the
+// patch that makes it drop the registration then (patches/0001), because
+// upstream only drops it when errno is not EAGAIN, and with FRR's
+// netlink traffic in the main loop errno nearly always is. Without the
+// patch the first probe after routing came up left VPP's main thread
+// spinning on the closed descriptor, CLI and API dead, found by the
+// FRR core lab (tests/03).
+func apiAlive(apiSock string) bool {
+	conn, err := net.DialTimeout("unix", apiSock, time.Second)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
+}
+
+// startOver starts the process with the CPUs as its affinity. The
+// agent runs pinned to the main core (ADR 0050 point 8: the entrypoint
+// keeps it and FRR off the cores VPP's workers poll), so a VPP that
+// inherited the agent's affinity would see one CPU. A child takes the
+// affinity of the thread that forks it, so the fork runs on a locked
+// thread widened to the set for the call and narrowed back after;
+// widening within the container's cpuset is allowed
+// (sched_setaffinity(2)), and a CPU outside it is refused here, before
+// VPP exists, rather than by VPP's own pin.
+func startOver(cmd *exec.Cmd, cpus []int) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var saved, set unix.CPUSet
+	if err := unix.SchedGetaffinity(0, &saved); err != nil { // covskip: the call on the calling thread cannot fail
+		return err
+	}
+	for _, c := range cpus {
+		set.Set(c)
+	}
+	if err := unix.SchedSetaffinity(0, &set); err != nil {
+		return fmt.Errorf("cpus %s: %w", formatCPUList(cpus), err)
+	}
+	err := cmd.Start()
+	if rerr := unix.SchedSetaffinity(0, &saved); rerr != nil && err == nil { // covskip: restoring the affinity the thread just had cannot fail
+		err = rerr
+	}
+	return err
+}
+
+// launchTimeout is how long a launched VPP has to open its API socket
+// before it is killed as stuck; a variable so a test can run a stuck
+// stand-in without waiting the real thirty seconds.
+var launchTimeout = 30 * time.Second
+
+// launchVPP renders the configuration, starts the process in its own
+// session and waits for its API socket. The process is deliberately
+// not tied to this driver: it is not killed when Run returns or the
+// agent exits, so an agent restart is invisible to subscribers (ADR
+// 0022). Whoever supervises the agent reaps it (tini in the UP image,
+// in the lab and under Kubernetes alike, ADR 0050 point 6).
+func (d *Driver) launchVPP() error {
+	lc := d.cfg.Launch
+
+	if err := os.MkdirAll(lc.RunDir, 0o755); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+
+	shmPath := d.cfg.ShmPath
+	if shmPath == "" {
+		shmPath = "/dev/shm/osvbng-punt"
+	}
+	eventSocket := d.cfg.SocketPath
+	if eventSocket == "" {
+		eventSocket = filepath.Join(lc.RunDir, "bng-punt.evt")
+	}
+
+	// The settings held now are what this life starts with, recorded
+	// before the process exists so no attach can read an older record
+	// beside a newer VPP.
+	d.launchMu.Lock()
+	ls := settingsOf(d.desired)
+	d.launchMu.Unlock()
+	rec, _ := json.Marshal(ls)
+	if err := os.WriteFile(filepath.Join(lc.RunDir, launchRecord), rec, 0o644); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	confPath := filepath.Join(lc.RunDir, "startup.conf")
+	conf := renderStartupConf(lc, ls, shmPath, eventSocket)
+	if err := os.WriteFile(confPath, []byte(conf), 0o644); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	d.launchMu.Lock()
+	d.launched = &ls
+	d.launchMu.Unlock()
+	cpus, err := lc.cpus()
+	if err != nil { // covskip: agentAffinity fails only as marked there
+		return fmt.Errorf("launch: %w", err)
+	}
+	d.log.Info("vpp launch settings", "profile", ls.Profile, "workers", ls.Workers,
+		"packet_buffers", ls.PacketBuffers, "heap_size_mb", ls.HeapSizeMB,
+		"cpus", formatCPUList(cpus))
+
+	cmd := exec.Command(lc.Binary, "-c", confPath)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	// Own session: a signal to the agent's process group, and the
+	// agent's own death, leave VPP running.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := startOver(cmd, cpus); err != nil {
+		return fmt.Errorf("launch %s: %w", lc.Binary, err)
+	}
+	d.log.Info("vpp launched", "pid", cmd.Process.Pid, "conf", confPath)
+
+	// Reap in the background so a crashed VPP does not zombie; the
+	// liveness machinery notices the dead dataplane on its own.
+	waited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waited) }()
+
+	apiSock := filepath.Join(lc.RunDir, "api.sock")
+	deadline := time.Now().Add(launchTimeout)
+	for {
+		if _, err := os.Stat(apiSock); err == nil {
+			break
+		}
+		select {
+		case <-waited:
+			return fmt.Errorf("vpp exited before its api socket appeared")
+		default:
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			return fmt.Errorf("vpp api socket never appeared at %s", apiSock)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return nil
+}

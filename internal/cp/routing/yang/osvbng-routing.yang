@@ -1,0 +1,1088 @@
+module osvbng-routing {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:routing";
+  prefix osvbng-rt;
+  import osvbng-types { prefix vt; }
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-network-instances { prefix osvbng-ni; }
+  import osvbng-user-planes { prefix osvbng-up; }
+  import osvbng-routing-policy { prefix osvbng-rp; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "The routing protocols of a network instance in the
+     openconfig-network-instance shape (ADR 0038 point 12,
+     context/design/routing.md): BGP, OSPF and static routes under
+     protocols/protocol. Placement per UP follows the interfaces: a
+     protocol lists the UPs it runs on with that UP's router id, a
+     neighbor names its UP, an OSPF interface names a network-instance
+     interface (which carries its UP, or every UP for a loopback), a
+     static route names a UP or is on every UP. The routing
+     reconciler renders them into routing entities per UP; a UP
+     renders the entities with the stack it runs (FRR first) and
+     advertises the protocols it has, so the CP places nothing a UP
+     cannot run. The subscriber prefixes are not here: a pool bound
+     to a resilience group is projected as that group's SrgPrefix
+     (osvbng-ipam, osvbng-access).";
+  osvbng:version "0.3.0";
+  revision 2026-12-07 {
+    description "vbng #633: the L2VPN_EVPN family on the default instance and its peers; route-distinguisher moved to osvbng-types.";
+    reference "ADR 0091 points 3 and 4 and its amendment of 2026-12-07";
+  }
+  revision 2026-11-15 {
+    description "vbng #399: LDP, the VPN export of a VRF's BGP family (route-distinguisher and route targets), the IPV4_VPN and IPV6_VPN families on the default instance's peers.";
+    reference "ADR 0057";
+  }
+  revision 2026-10-20 {
+    description "Initial revision: BGP, OSPF and static routes.";
+    reference "ADR 0038";
+  }
+
+  identity ROUTING_PROTOCOL {
+    description "The base of routing protocol identifiers.";
+  }
+  identity BGP {
+    base ROUTING_PROTOCOL;
+    description "BGP (rfc4271), the protocol that carries the subscriber prefixes (ADR 0038 point 5).";
+  }
+  identity OSPF {
+    base ROUTING_PROTOCOL;
+    description "OSPFv2 (rfc2328), infrastructure reachability.";
+  }
+  identity OSPFV3 {
+    base ROUTING_PROTOCOL;
+    description
+      "OSPFv3 (rfc5340), IPv6 infrastructure reachability: the IPv6
+       loopbacks and links the IPv6 LSPs need (ADR 0059). A second
+       protocol beside OSPF because the stack runs it as a second
+       process with its own router id.";
+  }
+  identity STATIC {
+    base ROUTING_PROTOCOL;
+    description "Static routes.";
+  }
+  identity LDP {
+    base ROUTING_PROTOCOL;
+    description "LDP (rfc5036), transport labels for the MPLS core; the default instance only (ADR 0057 point 6).";
+  }
+
+  identity AFI_SAFI {
+    description "The base of BGP address family identifiers.";
+  }
+  identity IPV4_UNICAST {
+    base AFI_SAFI;
+    description "IPv4 unicast.";
+  }
+  identity IPV6_UNICAST {
+    base AFI_SAFI;
+    description "IPv6 unicast.";
+  }
+  identity IPV4_VPN {
+    base AFI_SAFI;
+    description "VPN-IPv4 (rfc4364 4.1, rfc4760 8): the labelled VRF routes of the default instance's peers.";
+  }
+  identity IPV6_VPN {
+    base AFI_SAFI;
+    description "VPN-IPv6 (rfc4760 8), activated on the default instance's peers; the export of an IPv6 family waits for its issue (ADR 0057 point 3).";
+  }
+  identity L2VPN_EVPN {
+    base AFI_SAFI;
+    description
+      "L2VPN EVPN (rfc7432, rfc8365), on the default instance and its
+       peers only: the default instance is the EVPN underlay of every
+       VXLAN terminator learned by EVPN (ADR 0091 amendment of
+       2026-12-07, point 3). Listed on the instance, it announces the
+       VNI of every such terminator placed on the user-plane and learns
+       their remotes; the RD and route targets are per VNI, on the
+       terminator (osvbng-access).";
+  }
+
+  typedef user-plane-ref {
+    type leafref { path "/osvbng-up:user-planes/osvbng-up:user-plane/osvbng-up:config/osvbng-up:name"; }
+    description "A configured logical UP.";
+  }
+
+  typedef policy-ref {
+    type leafref { path "/osvbng-rp:routing-policy/osvbng-rp:policy-definitions/osvbng-rp:policy-definition/osvbng-rp:config/osvbng-rp:name"; }
+    description "A policy definition by name.";
+  }
+
+  typedef interface-ref {
+    type leafref { path "/osvbng-ni:network-instances/osvbng-ni:network-instance/osvbng-ni:interfaces/osvbng-ni:interface/osvbng-ni:config/osvbng-ni:id"; }
+    description "A network-side interface by id; the verifier requires it in the same instance.";
+  }
+
+  typedef redistribute-source {
+    type enumeration {
+      enum CONNECTED { description "Connected routes."; }
+      enum STATIC { description "Static routes."; }
+      enum BGP { description "BGP routes."; }
+      enum OSPF { description "OSPFv2 routes."; }
+      enum OSPFV3 { description "OSPFv3 routes."; }
+    }
+    description "A route source redistributed into a protocol.";
+  }
+
+  grouping protocol-config {
+    description "One protocol of an instance.";
+    leaf identifier {
+      type identityref { base ROUTING_PROTOCOL; }
+      osvbng:help "BGP, OSPF, LDP or STATIC";
+      description "The protocol.";
+    }
+    leaf name {
+      type vt:name;
+      osvbng:help "The protocol instance name; one per identifier is the rule";
+      description "The protocol instance name, the openconfig second key; osvbng runs one instance of each protocol per network instance.";
+    }
+  }
+
+  grouping protocol-user-plane-config {
+    description "A UP the protocol runs on.";
+    leaf user-plane {
+      type vt:name;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "The UP that runs this protocol in this instance";
+      description "The logical UP the protocol process runs on; a list key, so a name the verifier resolves rather than a leafref.";
+    }
+    leaf router-id {
+      type vt:ipv4-address;
+      mandatory true;
+      osvbng:help "This UP's router id for the protocol";
+      description "The router id of the process on this UP; changing it recreates the process.";
+    }
+  }
+
+  grouping protocol-user-planes {
+    description "The UPs a protocol runs on.";
+    container user-planes {
+      description "The UPs the protocol runs on, each with its router id.";
+      list user-plane {
+        key "user-plane";
+        description "One UP.";
+        leaf user-plane {
+          type leafref { path "../config/user-plane"; }
+          description "The UP.";
+        }
+        container config {
+          description "Configuration of the process on this UP.";
+          uses protocol-user-plane-config;
+        }
+        container state {
+          config false;
+          description "The applied settings.";
+          uses protocol-user-plane-config;
+        }
+      }
+    }
+  }
+
+  grouping bgp-global-config {
+    description "The BGP process settings shared by every UP of the instance.";
+    leaf as {
+      type uint32 { range "1..4294967295"; }
+      osvbng:validate "routing-user-plane";
+      osvbng:help "The local AS number, required for a BGP protocol";
+      description
+        "The local autonomous system number; changing it recreates the
+         process on every UP. Required for a BGP protocol by the verifier
+         (not mandatory in the schema, since the bgp container exists
+         under every protocol entry).";
+    }
+    leaf graceful-restart {
+      type boolean;
+      default false;
+      osvbng:help "rfc4724 graceful restart; off keeps the core from holding a dead member's routes (ADR 0038 point 11)";
+      description
+        "Enable rfc4724 graceful restart on this UP's BGP process. Off by
+         default: with it on, the core keeps a dead member's routes for
+         the restart time after the session drops, so a dataplane crash
+         holds traffic on a dead path; with it off, a bgpd restart is a
+         short withdrawal toward the backup member (ADR 0038 point 11).";
+    }
+  }
+
+  grouping bgp-address-family-config {
+    description "One address family the process activates.";
+    leaf afi-safi {
+      type identityref { base AFI_SAFI; }
+      description "The address family.";
+    }
+    leaf-list redistribute {
+      type redistribute-source;
+      osvbng:help "Route sources redistributed into this family";
+      description "The route sources redistributed into this family.";
+    }
+    leaf redistribute-policy {
+      type policy-ref;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "Policy filtering what is redistributed";
+      description "The policy applied to redistributed routes; unset, all are redistributed.";
+    }
+    leaf route-distinguisher {
+      type vt:route-distinguisher;
+      osvbng:validate "routing-vpn";
+      osvbng:help "The instance's route distinguisher, AS:nn or IP:nn; with an export target the family is exported to VPN";
+      description
+        "The route distinguisher every route this family exports to
+         the VPN family carries (rfc4364 4.1 and 4.2), on either
+         unicast family of a VRF or of the default instance: a VRF
+         exports its routes to the core's VPN peers and to the other
+         instances importing its target, the default instance to the
+         VRFs importing its target, both through the VPN RIB (rfc4364
+         4.3.6; ADR 0058 points 1 to 3). The label is the stack's own
+         allocation, never a leaf here (ADR 0057 point 1); the default
+         instance exports with no label, implicit null (ADR 0058
+         point 4).";
+      reference "rfc4364 4.1, 4.2, 4.3.6; ADR 0057 point 1; ADR 0058";
+    }
+    leaf-list import-route-target {
+      type vt:route-distinguisher;
+      osvbng:validate "routing-vpn";
+      osvbng:help "Route targets whose VPN routes are imported into this family, from the core's VPN peers and from the other instances exporting them";
+      description
+        "The route targets a VPN route must carry to be imported into
+         this family (rfc4364 4.3.1), whether a core PE advertised it
+         or another instance of this member exported it (rfc4364
+         4.3.6): a VRF importing another VRF's export target leaks
+         that VRF's routes in, a VRF importing the default instance's
+         reaches the default instance, the default instance importing
+         a VRF's is reached from it. Set, the stack imports; no
+         route-distinguisher is needed (ADR 0058 point 2).";
+      reference "rfc4364 4.3.1, 4.3.6; ADR 0057 point 1; ADR 0058 points 1 and 2";
+    }
+    leaf-list export-route-target {
+      type vt:route-distinguisher;
+      osvbng:validate "routing-vpn";
+      osvbng:help "Route targets attached to the routes this family exports to VPN; needs the route-distinguisher";
+      description
+        "The route targets attached to every route this family exports
+         to the VPN family (rfc4364 4.3.1); set with the
+         route-distinguisher, the stack exports, to the core's VPN
+         peers and to every instance of this member importing one of
+         them (rfc4364 4.3.6). Needs the route-distinguisher (ADR
+         0058 point 2).";
+      reference "rfc4364 4.3.1, 4.3.6; ADR 0057 point 1; ADR 0058 points 1 and 2";
+    }
+  }
+
+  grouping ldp-global-config {
+    description "The LDP process settings shared by every UP of the instance.";
+    leaf ordered-control {
+      type boolean;
+      default false;
+      osvbng:help "Ordered label distribution control; off is independent control";
+      description "Run ordered label distribution control (rfc5036 2.6.1.2); off, independent control, the stack's default.";
+    }
+    leaf dual-stack-prefer-ipv4 {
+      type boolean;
+      default false;
+      osvbng:help "Prefer the IPv4 transport toward a dual-stack neighbor";
+      description "Toward a neighbor reachable over both families, establish the session over IPv4 (rfc7552 7); off, the stack's default.";
+    }
+    leaf hello-holdtime {
+      type uint16 { range "1..65535"; }
+      units "seconds";
+      osvbng:help "Hello hold time in seconds; unset, the stack's default (FRR 15)";
+      description "The hello hold time proposed in discovery (rfc5036 2.4.1, 3.5.2); unset, the stack's default.";
+    }
+    leaf hello-interval {
+      type uint16 { range "1..65535"; }
+      units "seconds";
+      osvbng:help "Hello interval in seconds; unset, the stack's default (FRR 5)";
+      description "The interval between hellos (rfc5036 2.4.1); unset, the stack's default.";
+    }
+  }
+
+  grouping ldp-user-plane-config {
+    description "The LDP process on one UP.";
+    uses protocol-user-plane-config;
+    leaf ipv4-transport-interface {
+      type interface-ref;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "Interface of this instance on this UP whose IPv4 address is the LDP transport address";
+      description
+        "The interface whose IPv4 address the UP advertises as its
+         transport address (rfc5036 2.5.2): an interface of this
+         instance on this UP, or one placed on every UP, its loopback
+         in the lab. The transport address is per UP, which is why the
+         leaf is here and not in the address family.";
+    }
+    leaf ipv6-transport-interface {
+      type interface-ref;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "Interface of this instance on this UP whose IPv6 address is the LDP transport address";
+      description "The interface whose IPv6 address the UP advertises as its transport address (rfc5036 2.5.2, rfc7552), as ipv4-transport-interface.";
+    }
+  }
+
+  grouping ldp-address-family-config {
+    description "One address family LDP runs for.";
+    leaf afi-safi {
+      type identityref { base AFI_SAFI; }
+      osvbng:help "IPV4_UNICAST or IPV6_UNICAST";
+      description "The address family LDP distributes labels for; IPV4_UNICAST or IPV6_UNICAST.";
+    }
+  }
+
+  grouping ldp-interface-config {
+    description "One interface LDP discovers on.";
+    leaf id {
+      type vt:name;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "Network-instance UPLINK with mpls-enabled, on a UP the process lists";
+      description "An UPLINK of this instance (a list key, so a name the verifier resolves as the OSPF interface's) that carries mpls-enabled and lives on a UP the process lists; LDP discovers neighbors on it (rfc5036 2.4.1).";
+    }
+  }
+
+  grouping ldp-neighbor-config {
+    description "One LDP neighbor, placed on every UP of the process.";
+    leaf address {
+      type osvbng-rp:ip-address;
+      osvbng:help "The neighbor's LSR id or transport address";
+      description "The neighbor's address, IPv4 or IPv6.";
+    }
+    leaf password {
+      type string { length "1..80"; }
+      osvbng:sensitive;
+      osvbng:help "TCP MD5 password (rfc5036 2.9)";
+      description "The TCP MD5 password of the session (rfc5036 2.9).";
+    }
+    leaf session-holdtime {
+      type uint16 { range "15..65535"; }
+      units "seconds";
+      osvbng:help "Session keepalive hold time in seconds; unset, the stack's default";
+      description "The session hold time proposed in initialization (rfc5036 3.5.3); unset, the stack's default.";
+    }
+  }
+
+  grouping bgp-neighbor-family-config {
+    description "The per-family settings of a peer group or a neighbor.";
+    leaf afi-safi {
+      type identityref { base AFI_SAFI; }
+      description "The address family.";
+    }
+    leaf next-hop-self {
+      type boolean;
+      default false;
+      description "Advertise this UP's address as the next hop.";
+    }
+    leaf send-community {
+      type enumeration {
+        enum STANDARD { description "Standard communities."; }
+        enum EXTENDED { description "Extended communities."; }
+        enum LARGE { description "Large communities."; }
+        enum ALL { description "Every community kind."; }
+      }
+      osvbng:help "Community kinds sent to the peer";
+      description "The community kinds sent to the peer; unset, the stack's default.";
+    }
+    leaf import-policy {
+      type policy-ref;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "Policy applied to routes received";
+      description "The policy applied to routes received from the peer.";
+    }
+    leaf export-policy {
+      type policy-ref;
+      osvbng:validate "routing-policy-ref";
+      osvbng:help "Policy applied to routes sent";
+      description "The policy applied to routes sent to the peer.";
+    }
+  }
+
+  grouping bgp-neighbor-families {
+    description "The address families of a peer group or a neighbor.";
+    container address-families {
+      description "The address families activated toward the peer.";
+      list address-family {
+        key "afi-safi";
+        description "One address family.";
+        leaf afi-safi {
+          type leafref { path "../config/afi-safi"; }
+          description "The address family.";
+        }
+        container config {
+          description "Configuration of the family.";
+          uses bgp-neighbor-family-config;
+        }
+        container state {
+          config false;
+          description "The applied settings.";
+          uses bgp-neighbor-family-config;
+        }
+      }
+    }
+  }
+
+  grouping bgp-peer-common-config {
+    description "What a peer group and a neighbor share.";
+    leaf remote-as {
+      type uint32 { range "1..4294967295"; }
+      osvbng:help "The peer's AS number";
+      description "The peer's autonomous system number.";
+    }
+    leaf password {
+      type string { length "1..80"; }
+      osvbng:sensitive;
+      osvbng:help "TCP MD5 password (rfc2385)";
+      description "The TCP MD5 session password.";
+    }
+    leaf bfd {
+      type boolean;
+      default false;
+      osvbng:help "BFD on the session; off by default, recommended on a core link (ADR 0038 point 11)";
+      description "Run BFD toward the peer so the session drops with the link; off by default.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+  }
+
+  grouping bgp-peer-group-config {
+    description "One peer group.";
+    leaf name {
+      type vt:name;
+      osvbng:help "Peer group name";
+      description "The peer group name neighbors refer to.";
+    }
+    uses bgp-peer-common-config;
+  }
+
+  grouping bgp-neighbor-config {
+    description "One neighbor.";
+    leaf address {
+      type osvbng-rp:ip-address;
+      osvbng:help "The peer address";
+      description "The peer's address, IPv4 or IPv6.";
+    }
+    leaf user-plane {
+      type vt:name;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "The UP this session is established from";
+      description "The UP the session runs on, one the instance's BGP lists; a list key, so a name the verifier resolves rather than a leafref.";
+    }
+    leaf peer-group {
+      type vt:name;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "Peer group the neighbor inherits from";
+      description "A peer group of the same BGP process the neighbor inherits settings from.";
+    }
+    leaf update-source {
+      type interface-ref;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "Interface whose address sources the session";
+      description "The interface of this instance whose address the session is sourced from; unset, the stack picks.";
+    }
+    uses bgp-peer-common-config;
+  }
+
+  grouping ospf-process-config {
+    description
+      "The process settings OSPFv2 and OSPFv3 share (rfc5340 inherits
+       the process model of rfc2328); each protocol's global grouping
+       adds what is its own.";
+    leaf log-adjacency-changes {
+      type boolean;
+      default true;
+      description "Log neighbor state changes.";
+    }
+    leaf reference-bandwidth {
+      type uint32 { range "1..4294967"; }
+      units "megabits per second";
+      description "The reference bandwidth interface costs derive from; unset, the stack's default. The same value on every router of the domain.";
+    }
+    leaf maximum-paths {
+      type uint8 { range "1..64"; }
+      description "Equal-cost paths installed; unset, the stack's default.";
+    }
+    leaf distance {
+      type uint8 { range "1..255"; }
+      description "The administrative distance of the process's routes.";
+    }
+    leaf-list redistribute {
+      type redistribute-source;
+      osvbng:help "Route sources redistributed into the process";
+      description "The route sources redistributed as external routes.";
+    }
+    leaf redistribute-policy {
+      type policy-ref;
+      osvbng:validate "routing-policy-ref";
+      description "The policy applied to redistributed routes.";
+    }
+    leaf default-information-originate {
+      type boolean;
+      default false;
+      description "Originate a default route into the areas.";
+    }
+    leaf default-information-always {
+      type boolean;
+      default false;
+      description "Originate the default route even when none is in the table.";
+    }
+    leaf default-information-metric {
+      type uint32 { range "0..16777214"; }
+      description "The metric of the originated default route.";
+    }
+    leaf default-information-metric-type {
+      type uint8 { range "1..2" ; }
+      description "The external metric type of the originated default route.";
+    }
+  }
+
+  grouping ospf-global-config {
+    description "The OSPFv2 process settings shared by every UP of the instance.";
+    uses ospf-process-config;
+    leaf default-metric {
+      type uint32 { range "0..16777214"; }
+      description "The metric of redistributed routes without one.";
+    }
+  }
+
+  grouping ospfv3-global-config {
+    description
+      "The OSPFv3 process settings shared by every UP of the instance:
+       the shared process settings alone, ospf6d has no default
+       metric (ADR 0059 point 1).";
+    uses ospf-process-config;
+  }
+
+  grouping ospfv3-area-config {
+    description
+      "One OSPFv3 area: its id alone. rfc5340 2.6 removed authentication
+       from the area and interface data structures; the rfc7166 trailer
+       is the interface's (ADR 0059 point 1).";
+    leaf id {
+      type vt:ipv4-address;
+      osvbng:help "Area id in dotted form, 0.0.0.0 for the backbone";
+      description "The area id in dotted form (rfc5340 2.2: 32 bits, never an IPv6 address).";
+    }
+  }
+
+  grouping ospf-area-config {
+    description "One area.";
+    leaf id {
+      type vt:ipv4-address;
+      osvbng:help "Area id in dotted form, 0.0.0.0 for the backbone";
+      description "The area id in dotted form.";
+    }
+    leaf authentication {
+      type enumeration {
+        enum NONE { description "No authentication."; }
+        enum SIMPLE { description "Simple password."; }
+        enum MESSAGE_DIGEST { description "MD5 message digest."; }
+      }
+      default NONE;
+      description "The area's authentication; an interface may override it.";
+    }
+  }
+
+  grouping ospf-interface-common-config {
+    description
+      "The interface settings OSPFv2 and OSPFv3 share (rfc5340 4.1.2:
+       the interface states, timers and the DR election are rfc2328's).";
+    leaf id {
+      type vt:name;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "Network-instance interface in this area";
+      description "The interface of this instance (a list key, so a name the verifier resolves); a loopback placed on every UP joins the area on every UP.";
+    }
+    leaf passive {
+      type boolean;
+      default false;
+      description "Advertise the interface's prefix without speaking OSPF on it.";
+    }
+    leaf cost {
+      type uint16 { range "1..65535"; }
+      description "The interface cost; unset, derived from the reference bandwidth.";
+    }
+    leaf network-type {
+      type enumeration {
+        enum BROADCAST { description "Broadcast."; }
+        enum NON_BROADCAST { description "Non-broadcast."; }
+        enum POINT_TO_MULTIPOINT { description "Point to multipoint."; }
+        enum POINT_TO_POINT { description "Point to point."; }
+      }
+      description "The OSPF network type; unset, the stack's default for the interface.";
+    }
+    leaf bfd {
+      type boolean;
+      default false;
+      description "Run BFD toward the neighbors on this interface.";
+    }
+    leaf hello-interval {
+      type uint16 { range "1..65535"; }
+      units "seconds";
+      description "The hello interval.";
+    }
+    leaf dead-interval {
+      type uint32 { range "1..65535"; }
+      units "seconds";
+      description "The dead interval.";
+    }
+    leaf mtu-ignore {
+      type boolean;
+      default false;
+      description "Ignore MTU mismatches in database description packets.";
+    }
+    leaf priority {
+      type uint8;
+      description "The designated router election priority.";
+    }
+  }
+
+  grouping ospf-interface-config {
+    description "One interface in an OSPFv2 area.";
+    uses ospf-interface-common-config;
+    leaf authentication-mode {
+      type enumeration {
+        enum NULL { description "No authentication on this interface, whatever the area says."; }
+        enum SIMPLE { description "Simple password."; }
+        enum MESSAGE_DIGEST { description "MD5 message digest."; }
+      }
+      description "The interface's authentication; unset inherits the area's.";
+    }
+    leaf authentication-key {
+      type string { length "1..16"; }
+      osvbng:sensitive;
+      description "The authentication key.";
+    }
+    leaf authentication-key-id {
+      type uint8 { range "1..255"; }
+      description "The key id of a message digest key.";
+    }
+  }
+
+  grouping ospfv3-interface-config {
+    description
+      "One interface in an OSPFv3 area, with the rfc7166 authentication
+       trailer's manual key (ADR 0059 point 1): a key id and a key go
+       together, the verifier refuses one without the other.";
+    uses ospf-interface-common-config;
+    leaf authentication-key-id {
+      type uint16 { range "1..65535"; }
+      description "The security association's key id (rfc7166 3).";
+    }
+    leaf authentication-hash {
+      type enumeration {
+        enum MD5 { description "MD5."; }
+        enum HMAC_SHA_1 { description "HMAC-SHA-1."; }
+        enum HMAC_SHA_256 { description "HMAC-SHA-256, the algorithm every implementation supports."; }
+        enum HMAC_SHA_384 { description "HMAC-SHA-384."; }
+        enum HMAC_SHA_512 { description "HMAC-SHA-512."; }
+      }
+      default HMAC_SHA_256;
+      description "The trailer's hash algorithm; HMAC-SHA-256 is the default rfc7166 4.1 requires.";
+    }
+    leaf authentication-key {
+      type string { length "1..255"; }
+      osvbng:sensitive;
+      description "The trailer's key.";
+    }
+  }
+
+  grouping static-route-config {
+    description "One static route.";
+    leaf prefix {
+      type osvbng-rp:ip-prefix;
+      osvbng:help "The destination prefix";
+      description "The destination prefix.";
+    }
+    leaf user-plane {
+      type vt:name;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "The UP that holds the route";
+      description "The UP the route is installed on; a list key, so a name the verifier resolves rather than a leafref, as the neighbor's.";
+    }
+    leaf next-hop {
+      type osvbng-rp:ip-address;
+      osvbng:validate "routing-user-plane";
+      osvbng:help "Next hop address; or interface, or blackhole";
+      description "The next hop address. Exactly one of next-hop, interface and blackhole is set.";
+    }
+    leaf interface {
+      type interface-ref;
+      osvbng:help "Outgoing interface of this instance";
+      description "The interface of this instance the route leaves by.";
+    }
+    leaf blackhole {
+      type boolean;
+      default false;
+      osvbng:help "Drop traffic to the prefix";
+      description "Drop traffic to the prefix instead of forwarding it.";
+    }
+    leaf distance {
+      type uint8 { range "1..255"; }
+      description "The administrative distance; unset, the stack's default.";
+    }
+    leaf tag {
+      type uint32;
+      description "A route tag policies can match.";
+    }
+  }
+
+  augment "/osvbng-ni:network-instances/osvbng-ni:network-instance" {
+    description "The routing protocols of the instance.";
+    container protocols {
+      description "The routing protocols run in this instance.";
+      list protocol {
+        key "identifier name";
+        description "One protocol instance.";
+        leaf identifier {
+          type leafref { path "../config/identifier"; }
+          description "The protocol.";
+        }
+        leaf name {
+          type leafref { path "../config/name"; }
+          description "The protocol instance name.";
+        }
+        container config {
+          description "Configuration of the protocol.";
+          uses protocol-config;
+        }
+        container state {
+          config false;
+          description "The applied protocol.";
+          uses protocol-config;
+        }
+        container bgp {
+          description "The BGP process of the instance, when the identifier is BGP.";
+          container global {
+            description "The settings shared by every UP.";
+            container config {
+              description "Configuration of the process.";
+              uses bgp-global-config;
+            }
+            container state {
+              config false;
+              description "The applied settings.";
+              uses bgp-global-config;
+            }
+          }
+          uses protocol-user-planes;
+          container address-families {
+            description "The address families the process activates.";
+            list address-family {
+              key "afi-safi";
+              description "One address family.";
+              leaf afi-safi {
+                type leafref { path "../config/afi-safi"; }
+                description "The address family.";
+              }
+              container config {
+                description "Configuration of the family.";
+                uses bgp-address-family-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses bgp-address-family-config;
+              }
+            }
+          }
+          container peer-groups {
+            description "The peer groups.";
+            list peer-group {
+              key "name";
+              description "One peer group.";
+              leaf name {
+                type leafref { path "../config/name"; }
+                description "The peer group name.";
+              }
+              container config {
+                description "Configuration of the peer group.";
+                uses bgp-peer-group-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses bgp-peer-group-config;
+              }
+              uses bgp-neighbor-families;
+            }
+          }
+          container neighbors {
+            description "The neighbors.";
+            list neighbor {
+              key "user-plane address";
+              description
+                "One neighbor on one UP. The UP is part of the key because
+                 every member of a resilience group peers with the same
+                 core address (a route reflector's loopback) from its own
+                 loopback; keyed by address alone, as openconfig keys a
+                 single device's neighbors, only one UP could hold it
+                 (found by the FRR core lab, #175).";
+              leaf user-plane {
+                type leafref { path "../config/user-plane"; }
+                description "The UP the neighbor runs on.";
+              }
+              leaf address {
+                type leafref { path "../config/address"; }
+                description "The peer address.";
+              }
+              container config {
+                description "Configuration of the neighbor.";
+                uses bgp-neighbor-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses bgp-neighbor-config;
+              }
+              uses bgp-neighbor-families;
+            }
+          }
+        }
+        container ospf {
+          description "The OSPFv2 process of the instance, when the identifier is OSPF.";
+          container global {
+            description "The settings shared by every UP.";
+            container config {
+              description "Configuration of the process.";
+              uses ospf-global-config;
+            }
+            container state {
+              config false;
+              description "The applied settings.";
+              uses ospf-global-config;
+            }
+          }
+          uses protocol-user-planes;
+          container areas {
+            description "The areas.";
+            list area {
+              key "id";
+              description "One area and its interfaces.";
+              leaf id {
+                type leafref { path "../config/id"; }
+                description "The area id.";
+              }
+              container config {
+                description "Configuration of the area.";
+                uses ospf-area-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses ospf-area-config;
+              }
+              container interfaces {
+                description "The interfaces in the area.";
+                list interface {
+                  key "id";
+                  description "One interface.";
+                  leaf id {
+                    type leafref { path "../config/id"; }
+                    description "The interface id.";
+                  }
+                  container config {
+                    description "Configuration of the interface in the area.";
+                    uses ospf-interface-config;
+                  }
+                  container state {
+                    config false;
+                    description "The applied settings.";
+                    uses ospf-interface-config;
+                  }
+                }
+              }
+            }
+          }
+        }
+        container ospfv3 {
+          description
+            "The OSPFv3 process of the instance, when the identifier is
+             OSPFV3 (rfc5340; ADR 0059): the OSPF container's shape, one
+             Ospf6Instance rendered per UP the process lists with that
+             UP's router id and the interfaces present there.";
+          container global {
+            description "The settings shared by every UP.";
+            container config {
+              description "Configuration of the process.";
+              uses ospfv3-global-config;
+            }
+            container state {
+              config false;
+              description "The applied settings.";
+              uses ospfv3-global-config;
+            }
+          }
+          uses protocol-user-planes;
+          container areas {
+            description "The areas.";
+            list area {
+              key "id";
+              description "One area and its interfaces.";
+              leaf id {
+                type leafref { path "../config/id"; }
+                description "The area id.";
+              }
+              container config {
+                description "Configuration of the area.";
+                uses ospfv3-area-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses ospfv3-area-config;
+              }
+              container interfaces {
+                description "The interfaces in the area.";
+                list interface {
+                  key "id";
+                  description "One interface.";
+                  leaf id {
+                    type leafref { path "../config/id"; }
+                    description "The interface id.";
+                  }
+                  container config {
+                    description "Configuration of the interface in the area.";
+                    uses ospfv3-interface-config;
+                  }
+                  container state {
+                    config false;
+                    description "The applied settings.";
+                    uses ospfv3-interface-config;
+                  }
+                }
+              }
+            }
+          }
+        }
+        container ldp {
+          description
+            "The LDP process of the instance, when the identifier is
+             LDP; the default instance only, ldpd has no VRF (ADR 0057
+             point 6). One LdpInstance is rendered per UP the process
+             lists, with that UP's router id, transport addresses and
+             the interfaces present there.";
+          container global {
+            description "The settings shared by every UP.";
+            container config {
+              description "Configuration of the process.";
+              uses ldp-global-config;
+            }
+            container state {
+              config false;
+              description "The applied settings.";
+              uses ldp-global-config;
+            }
+          }
+          container user-planes {
+            description "The UPs the process runs on, each with its router id and transport interfaces.";
+            list user-plane {
+              key "user-plane";
+              description "One UP.";
+              leaf user-plane {
+                type leafref { path "../config/user-plane"; }
+                description "The UP.";
+              }
+              container config {
+                description "Configuration of the process on this UP.";
+                uses ldp-user-plane-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses ldp-user-plane-config;
+              }
+            }
+          }
+          container address-families {
+            description "The address families LDP distributes labels for, each with the interfaces it discovers on.";
+            list address-family {
+              key "afi-safi";
+              description "One address family.";
+              leaf afi-safi {
+                type leafref { path "../config/afi-safi"; }
+                description "The address family.";
+              }
+              container config {
+                description "Configuration of the family.";
+                uses ldp-address-family-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses ldp-address-family-config;
+              }
+              container interfaces {
+                description "The interfaces LDP discovers on for this family.";
+                list interface {
+                  key "id";
+                  description "One interface.";
+                  leaf id {
+                    type leafref { path "../config/id"; }
+                    description "The interface id.";
+                  }
+                  container config {
+                    description "Configuration of the interface in the family.";
+                    uses ldp-interface-config;
+                  }
+                  container state {
+                    config false;
+                    description "The applied settings.";
+                    uses ldp-interface-config;
+                  }
+                }
+              }
+            }
+          }
+          container neighbors {
+            description "The neighbors with session settings; every UP of the process holds them all.";
+            list neighbor {
+              key "address";
+              description "One neighbor.";
+              leaf address {
+                type leafref { path "../config/address"; }
+                description "The neighbor address.";
+              }
+              container config {
+                description "Configuration of the neighbor.";
+                uses ldp-neighbor-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses ldp-neighbor-config;
+              }
+            }
+          }
+        }
+        container static-routes {
+          description "The static routes, when the identifier is STATIC.";
+          list static-route {
+            key "user-plane prefix";
+            description
+              "One static route on one UP. The UP is part of the key, as
+               the neighbor's is, because every member of a resilience
+               group reaches the same prefix by its own core link (the
+               default route, the far PE's loopback); keyed by prefix
+               alone only one next hop could be held (decided
+               2026-10-23, landed with the L3VPN suite's IPv6 transport,
+               vbng #403). A route meant for every UP is written once
+               per UP.";
+            leaf user-plane {
+              type leafref { path "../config/user-plane"; }
+              description "The UP the route is installed on.";
+            }
+            leaf prefix {
+              type leafref { path "../config/prefix"; }
+              description "The destination prefix.";
+            }
+            container config {
+              description "Configuration of the route.";
+              uses static-route-config;
+            }
+            container state {
+              config false;
+              description "The applied route.";
+              uses static-route-config;
+            }
+          }
+        }
+      }
+    }
+  }
+}

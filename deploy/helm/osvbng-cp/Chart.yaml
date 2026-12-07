@@ -1,0 +1,10 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+apiVersion: v2
+name: osvbng-cp
+description: veesix ::networks osvbng control plane, its Redis and its configuration store
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

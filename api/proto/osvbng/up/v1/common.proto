@@ -1,0 +1,63 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0. The SCi desired-state model shared types. See ADR 0006 for the
+// interface roles and context/design/up-contract.md for the modeling rules.
+// The load-bearing rule: entities carry stable CP-allocated string ids and
+// logical references only. Dataplane handles (sw_if_index and friends) never
+// appear on this wire; the UP agent owns that mapping locally
+// (context/research/v1-lessons-and-tr459-direction.md, "the kernel").
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+// Generation is the CP's monotonic ordering token per shard. The UP reports
+// the generation it has fully applied; reconciliation and audit compare
+// generations, never wall clocks.
+message Generation {
+  uint64 value = 1;
+}
+
+// Shard scopes ownership: exactly one CP controller instance writes a shard
+// at a time (lease-based, see the session-store ADR when it lands). For the
+// single-node deployment there is one shard per UP.
+message Shard {
+  string id = 1;
+}
+
+enum ApplyResult {
+  APPLY_RESULT_UNSPECIFIED = 0;
+  APPLY_RESULT_OK = 1;
+  // Entity is valid but references something not yet applied; the UP retries
+  // internally and reports again. The CP does not need to resequence.
+  APPLY_RESULT_PENDING_DEPENDENCY = 2;
+  // Entity rejected: violates a capability the UP advertised, or is
+  // malformed. Permanent until the CP changes it.
+  APPLY_RESULT_REJECTED = 3;
+  // Dataplane programming failed (resource exhaustion, driver error).
+  // Potentially transient; the UP retries with backoff and keeps reporting.
+  APPLY_RESULT_ERROR = 4;
+}
+
+// EntityStatus is the UP's per-entity application report, sent on the
+// association stream whenever an entity's state settles or changes.
+message EntityStatus {
+  string entity_id = 1;
+  ApplyResult result = 2;
+  string detail = 3;
+  Generation applied_generation = 4;
+}
+
+// Digest supports audit: a deterministic hash over the canonical encoding of
+// all entities of one type in one shard at one generation. Mismatch triggers
+// a full dump-and-diff for that type only.
+message Digest {
+  string entity_type = 1;
+  Generation generation = 2;
+  bytes sha256 = 3;
+  uint64 entity_count = 4;
+}

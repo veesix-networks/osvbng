@@ -1,0 +1,47 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Added to docker-compose.yml on each box of a pair (ADR 0090, README.md
+# "A pair"): the CP becomes one of the three voters of the shard's
+# lease, beside the other box's CP and a witness on a third host, keeps
+# its configuration generations in its journal so the other box's CP
+# receives them, and listens on this box's address on the link between
+# the boxes for the other box's UP (the SCi and the CPRi), its
+# follower's journal stream and the votes. The UP dials this box's CP,
+# then the other's.
+#
+#   docker compose -f docker-compose.yml -f pair.yml up -d
+#
+# Those four ports carry no TLS yet: the link between the boxes and the
+# witness must be a network only the pair and the witness are on.
+
+services:
+  cp:
+    command:
+      - -listen=:9500
+      - -cpri-listen=:9501
+      - -gnmi-listen=127.0.0.1:9339
+      - -gnmi-insecure-loopback
+      - -data=/data
+      - -shard=shard-0
+      - -redis=redis:6379
+      - -log-level=${OSVBNG_LOG_LEVEL:-info}
+      # none is the recovery when a box and the witness are lost
+      # together (README.md, "A pair"); the store stays the journal.
+      - -lease=${OSVBNG_LEASE:-pair}
+      - -config-store=journal
+      - -replica-name=${OSVBNG_PAIR_ADDRESS:?set OSVBNG_PAIR_ADDRESS in .env}
+      - -lease-voters=${OSVBNG_PEER_ADDRESS:?set OSVBNG_PEER_ADDRESS in .env}:9504,${OSVBNG_WITNESS_ADDRESS:?set OSVBNG_WITNESS_ADDRESS in .env}:9504
+      - -lease-vote-listen=:9504
+      - -ship-listen=:9503
+    ports:
+      - "${OSVBNG_PAIR_ADDRESS}:9500:9500"
+      - "${OSVBNG_PAIR_ADDRESS}:9501:9501"
+      - "${OSVBNG_PAIR_ADDRESS}:9503:9503"
+      - "${OSVBNG_PAIR_ADDRESS}:9504:9504"
+
+  up:
+    environment:
+      OSVBNG_CP: 127.0.0.1:9500,${OSVBNG_PEER_ADDRESS}:9500
+      OSVBNG_CPRI: 127.0.0.1:9501,${OSVBNG_PEER_ADDRESS}:9501

@@ -1,0 +1,125 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The CP image by pinned tag from the registry named here, so an
+# air-gapped mirror is a registry value and no chart change (ADR 0008).
+# An empty tag is the chart's appVersion. The default is the published
+# image (ADR 0093).
+image:
+  registry: docker.io
+  repository: veesixnetworks/osvbng-cp
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# The shard this CP serves (ADR 0031); its Redis lock keys carry it.
+shard: shard-0
+
+# CP replicas of the shard (ADR 0055): one leads, named by the Lease
+# <release>-<shard> in the namespace, the others follow and serve
+# nothing but their metrics until they hold it. Each replica has its
+# own journal claim, fed by the leader over the ship port, so a
+# takeover restores from the leader's journal.
+replicas: 1
+
+logLevel: info
+# The SCi digest audit cadence per UP (ADR 0010).
+auditInterval: 5m
+# How long a UP may be silent before its sessions are dropped (TR-459
+# R-174, ADR 0026); "0" disables.
+upFaultWindow: 15m
+
+# Configuration generations, each a Secret in the release's namespace
+# (ADR 0050 point 2). seed is a JSON_IETF tree committed as generation
+# 1 when the store holds none and ignored after; gNMI is the one
+# writer from then on. Pass it with --set-file config.seed=<file>.
+config:
+  retain: 50
+  seed: ""
+
+# The journal (ADR 0011) on a claim, so a CP pod replaced on the node
+# replays it. An empty storageClass is the cluster's default.
+journal:
+  size: 1Gi
+  storageClass: ""
+
+# gNMI listens on loopback in plaintext unless both secrets are named:
+# tlsSecretName a kubernetes.io/tls Secret, usersSecretName a Secret
+# whose key "users" is the credentials file (user:password or
+# token:value:principal per line). With both, the listener is on the
+# pod address with TLS behind a Service (ADR 0050 point 12).
+# clientCASecretName, optional beside them, names a Secret whose key
+# ca.crt is the PEM bundle every client's certificate is verified
+# against (gNMI 3.1 mutual authentication; research/gnmi-listener.md
+# Options 1): a connection without one is refused at the handshake,
+# and a user may then authorize with its username alone.
+gnmi:
+  port: 9339
+  tlsSecretName: ""
+  usersSecretName: ""
+  clientCASecretName: ""
+  service:
+    type: ClusterIP
+
+# NETCONF over SSH (rfc6242, ADR 0061), off unless hostKeySecretName is
+# set: a Secret whose key "host_key" is a PEM private key the operator
+# generated once (ssh-keygen -t ed25519 -f host_key -N '' and never
+# regenerated, or every client's known_hosts breaks). Passwords are the
+# gNMI credentials file's user:password lines (gnmi.usersSecretName);
+# authorizedKeysSecretName, optional, names a Secret with one OpenSSH
+# authorized_keys file per user, the key being the username. One of the
+# two must be set with the host key, or nobody could authenticate. The
+# listener is on the pod address behind the <release>-netconf Service.
+netconf:
+  port: 830
+  hostKeySecretName: ""
+  authorizedKeysSecretName: ""
+  service:
+    type: ClusterIP
+
+# The SCi and CPRi Service the UPs dial (ADR 0010). A UP in another
+# cluster needs a type that reaches it.
+service:
+  type: ClusterIP
+  sciPort: 9500
+  cpriPort: 9501
+  # Journal shipping between the replicas, on the headless Service
+  # alone (ADR 0055 point 3).
+  shipPort: 9503
+
+# The dynamic authorization server (rfc5176, ADR 0045, ADR 0056):
+# enabled, UDP port das on the container and on the SCi Service, which
+# readiness narrows to the leader. The CP binds it when the tree's
+# dynamic-authorization is enabled, on every address of the pod with
+# the reply from the one the request was sent to, so the tree names no
+# listen-address. A Service that is not ClusterIP keeps the client's
+# source address to the pod (externalTrafficPolicy Local), which the
+# client table is keyed by.
+das:
+  enabled: false
+  port: 3799
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
+
+# The shard's Redis: rebuildable runtime state, never persisted (ADR
+# 0016, ADR 0031 point 5).
+redis:
+  image:
+    registry: docker.io
+    repository: library/redis
+    tag: 7.4.2-alpine
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+nodeSelector: {}
+tolerations: []

@@ -1,0 +1,286 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package frr
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
+)
+
+// fixture is a show's JSON as FRR 10.7.1 printed it (testdata, taken
+// from two nodes of the UP image peering OSPF, OSPFv3 and iBGP in the
+// default instance and in a VRF, 2026-11-27).
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// converge stages converged neighbors for every protocol labState
+// configures (OSPF and BGP in the default instance, BGP in the
+// internet VRF).
+func converge(t *testing.T, f *scriptedFRR) {
+	t.Helper()
+	f.answers["vtysh show ip ospf neighbor json"] = fixture(t, "ospf-neighbor.json")
+	f.answers["vtysh show bgp neighbors json"] = fixture(t, "bgp-neighbors.json")
+	f.answers["vtysh show bgp vrf internet neighbors json"] = fixture(t, "bgp-neighbors-vrf.json")
+}
+
+// SWR-13 (rfc4724 section 2), SWR-4: a BGP neighbor has converged when
+// it is Established and the End-of-RIB marker went both ways for one
+// family. The fixture's second peer is Active, which holds nothing
+// back (TR-459 6.7.5.4: at least one).
+func TestBgpConvergedNeedsTheEndOfRibBothWays(t *testing.T) {
+	full := fixture(t, "bgp-neighbors.json")
+	if !bgpConverged(full) || !bgpConverged(fixture(t, "bgp-neighbors-vrf.json")) {
+		t.Fatal("an Established neighbor with both markers is not converged")
+	}
+	for name, out := range map[string]string{
+		"established, nothing exchanged yet":        `{"10.0.0.1":{"bgpState":"Established","gracefulRestartInfo":{"endOfRibSend":{},"endOfRibRecv":{}}}}`,
+		"received and not sent":                     `{"10.0.0.1":{"bgpState":"Established","gracefulRestartInfo":{"endOfRibSend":{"ipv4Unicast":false},"endOfRibRecv":{"ipv4Unicast":true}}}}`,
+		"sent for one family, received for another": `{"10.0.0.1":{"bgpState":"Established","gracefulRestartInfo":{"endOfRibSend":{"ipv4Unicast":true},"endOfRibRecv":{"ipv6Unicast":true}}}}`,
+		"markers of a session that dropped":         `{"10.0.0.1":{"bgpState":"Active","gracefulRestartInfo":{"endOfRibSend":{"ipv4Unicast":true},"endOfRibRecv":{"ipv4Unicast":true}}}}`,
+		"no neighbor":                               `{}`,
+		"a value that is not a peer":                `{"warning":"none"}`,
+		"a daemon that is not running":              "bgpd is not running\n",
+	} {
+		if bgpConverged(out) {
+			t.Errorf("%s: converged", name)
+		}
+	}
+}
+
+// An OSPF neighbor counts in Full only; a VRF's answer is keyed by the
+// VRF's name and OSPFv3's is a list.
+func TestOspfConvergedIsANeighborInFull(t *testing.T) {
+	if !ospfFull(fixture(t, "ospf-neighbor.json"), "") {
+		t.Fatal("the default instance's Full neighbor not found")
+	}
+	if !ospfFull(fixture(t, "ospf-neighbor-vrf.json"), "red") {
+		t.Fatal("the vrf's Full neighbor not found")
+	}
+	if ospfFull(fixture(t, "ospf-neighbor-vrf.json"), "blue") {
+		t.Fatal("another vrf's neighbor counted")
+	}
+	if ospfFull(strings.ReplaceAll(fixture(t, "ospf-neighbor.json"), `"converged":"Full"`, `"converged":"2-Way"`), "") {
+		t.Fatal("a 2-Way neighbor counted")
+	}
+	if ospfFull("{}", "red") || ospfFull("ospfd is not running", "") || ospfFull("", "red") {
+		t.Fatal("no answer counted as a neighbor")
+	}
+	if !ospf6Full(fixture(t, "ospf6-neighbor.json")) {
+		t.Fatal("the ospfv3 Full neighbor not found")
+	}
+	if ospf6Full(strings.ReplaceAll(fixture(t, "ospf6-neighbor.json"), `"state":"Full"`, `"state":"Init"`)) || ospf6Full("") {
+		t.Fatal("an ospfv3 neighbor short of Full counted")
+	}
+}
+
+// ADR 0066 point 2 (SWR-2): an instance is connected when every
+// dynamic protocol configured in it has a converged neighbor, the
+// reason names each one that has not, and a VRF's shows name the VRF.
+func TestInstanceConnectedWhenEachProtocolHasConverged(t *testing.T) {
+	d, f, _ := testDriver(t)
+	d.st = labState(t)
+	mustApply(t, d.st, "ospf_instance", "voice", &upv1.OspfInstance{Id: "voice", VrfId: "voice", RouterId: "10.254.2.1"})
+	mustApply(t, d.st, "ospf6_instance", "voice", &upv1.Ospf6Instance{Id: "voice", VrfId: "voice", RouterId: "10.254.2.1"})
+	// A VRF whose BGP has no neighbor of its own: its routes are the
+	// default instance's VPN import (ADR 0057).
+	mustApply(t, d.st, "routing_instance", "tv", &upv1.RoutingInstance{Id: "tv", VrfId: "tv", RouterId: "10.254.3.1",
+		Bgp: &upv1.Bgp{Asn: 65000}})
+	d.kn = vrfList{vrfs: map[string]uint32{"internet": 3, "voice": 4, "tv": 5}}
+	for _, table := range []uint32{kernelnet.MainTable, 3, 4, 5} {
+		d.tracker.Apply(kernelnet.RouteEvent{Table: table, Dst: "0.0.0.0/0", Protocol: unix.RTPROT_OSPF, Add: true})
+	}
+	byVrf := func() map[string]*upv1.NetworkInstanceStatus {
+		out := map[string]*upv1.NetworkInstanceStatus{}
+		for _, s := range d.InstanceStatuses() {
+			out[s.GetVrfId()] = s
+		}
+		return out
+	}
+
+	// Nothing answers yet: OSPF and BGP both hold the default instance.
+	f.answers["vtysh show ip ospf neighbor json"] = `{"neighbors":{}}`
+	f.answers["vtysh show bgp neighbors json"] = `{}`
+	d.readConvergence()
+	st := byVrf()
+	if s := st[""]; s.GetHealthy() || !strings.Contains(s.GetDetail(), "ospf has no neighbor in Full") || !strings.Contains(s.GetDetail(), "bgp has no neighbor Established") {
+		t.Fatalf("default instance: %v", s)
+	}
+	if s := st["voice"]; s.GetHealthy() || !strings.Contains(s.GetDetail(), "ospf has no neighbor") || !strings.Contains(s.GetDetail(), "ospfv3 has no neighbor") {
+		t.Fatalf("voice: %v", s)
+	}
+	// A BGP process with no neighbor of its own waits for none.
+	if s := st["tv"]; !s.GetHealthy() {
+		t.Fatalf("tv: %v", s)
+	}
+
+	// OSPF Full, BGP still exchanging: the reason is BGP's alone.
+	f.answers["vtysh show ip ospf neighbor json"] = fixture(t, "ospf-neighbor.json")
+	d.readConvergence()
+	if s := byVrf()[""]; s.GetHealthy() || strings.Contains(s.GetDetail(), "ospf") || !strings.Contains(s.GetDetail(), "bgp") {
+		t.Fatalf("default instance with ospf full: %v", s)
+	}
+
+	f.answers["vtysh show bgp neighbors json"] = fixture(t, "bgp-neighbors.json")
+	f.answers["vtysh show ip ospf vrf voice neighbor json"] = strings.ReplaceAll(fixture(t, "ospf-neighbor-vrf.json"), `"red"`, `"voice"`)
+	f.answers["vtysh show ipv6 ospf6 vrf voice neighbor json"] = fixture(t, "ospf6-neighbor.json")
+	d.readConvergence()
+	st = byVrf()
+	if !st[""].GetHealthy() || !st["voice"].GetHealthy() {
+		t.Fatalf("converged instances not connected: %v", st)
+	}
+
+	// A show that cannot be run is not an answer: the last one stands.
+	f.fail["vtysh show bgp neighbors json"] = true
+	d.readConvergence()
+	if !byVrf()[""].GetHealthy() {
+		t.Fatal("a failed read isolated the instance")
+	}
+	// A session lost without a route leaving the table is found by the
+	// next read.
+	f.fail["vtysh show bgp neighbors json"] = false
+	f.answers["vtysh show bgp neighbors json"] = `{}`
+	d.readConvergence()
+	if byVrf()[""].GetHealthy() {
+		t.Fatal("a lost session left the instance connected")
+	}
+}
+
+// The read is asked for by a kick and runs on the watcher, never on the
+// caller; one pending kick covers every event before it, and a read
+// that changes an instance's status calls the agent back.
+func TestConvergenceIsReadOnAKickOffTheCaller(t *testing.T) {
+	d, f, _ := testDriver(t)
+	var changes atomic.Int32
+	d.onChange = func() { changes.Add(1) }
+	d.st = labState(t)
+	d.tracker.Apply(kernelnet.RouteEvent{Table: kernelnet.MainTable, Dst: "10.0.0.0/8", Protocol: unix.RTPROT_BGP, Add: true})
+	d.kn = vrfList{vrfs: map[string]uint32{"internet": 3}}
+	d.tracker.Apply(kernelnet.RouteEvent{Table: 3, Dst: "0.0.0.0/0", Protocol: unix.RTPROT_BGP, Add: true})
+	converge(t, f)
+	if !d.waiting() {
+		t.Fatal("not waiting before the first read")
+	}
+	for range 5 {
+		d.kick() // never blocks with no watcher running
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.watchConvergence(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for changes.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the watcher never reported")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !d.InstanceStatuses()[0].GetHealthy() {
+		t.Fatalf("not connected after the read: %v", d.InstanceStatuses())
+	}
+	if d.waiting() {
+		t.Fatal("still waiting with every instance converged")
+	}
+}
+
+// ADR 0067 point 6 (SWR-16; TR-459 R-118): once an instance is
+// connected, a dynamic route leaving its table asks for a read, so a
+// neighbor lost is known with the protocol's own detection and not at
+// the next period; a route arriving asks for none, and the reads of a
+// converged driver are held readGap apart.
+func TestARouteRemovedAsksForAReadOnceConnected(t *testing.T) {
+	d, f, _ := testDriver(t)
+	var changes atomic.Int32
+	d.onChange = func() { changes.Add(1) }
+	d.st = labState(t)
+	d.kn = vrfList{vrfs: map[string]uint32{"internet": 3}}
+	bgp := func(table uint32, dst string, add bool) kernelnet.RouteEvent {
+		return kernelnet.RouteEvent{Table: table, Dst: dst, Protocol: unix.RTPROT_BGP, Add: add}
+	}
+	d.tracker.Apply(bgp(kernelnet.MainTable, "10.0.0.0/8", true))
+	d.tracker.Apply(bgp(kernelnet.MainTable, "10.9.0.0/16", true))
+	d.tracker.Apply(bgp(3, "0.0.0.0/0", true))
+	converge(t, f)
+	d.readConvergence()
+	if d.waiting() {
+		t.Fatal("waiting with every instance converged")
+	}
+	pending := func() bool {
+		select {
+		case <-d.convKick:
+			return true
+		default:
+			return false
+		}
+	}
+	pending()
+
+	// An arrival on a converged driver asks for nothing.
+	d.onRoute(bgp(kernelnet.MainTable, "10.8.0.0/16", true))
+	if pending() {
+		t.Fatal("a route arriving asked for a read with nothing waiting")
+	}
+	// A static route leaving says nothing of a protocol.
+	d.onRoute(kernelnet.RouteEvent{Table: kernelnet.MainTable, Dst: "192.0.2.0/24", Protocol: unix.RTPROT_STATIC})
+	if pending() {
+		t.Fatal("a static route leaving asked for a read")
+	}
+
+	// The BGP session is lost and one of its routes leaves; others
+	// remain, so the tracker has no edge and only the read finds it.
+	f.answers["vtysh show bgp neighbors json"] = `{}`
+	d.readGap = 150 * time.Millisecond
+	watch := func() (stop func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { d.watchConvergence(ctx); close(done) }()
+		return func() { cancel(); <-done }
+	}
+	stop := watch()
+	d.onRoute(bgp(kernelnet.MainTable, "10.9.0.0/16", false))
+	deadline := time.Now().Add(5 * time.Second)
+	for changes.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the removal was never read")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	stop()
+	if s := d.InstanceStatuses()[0]; s.GetHealthy() || !strings.Contains(s.GetDetail(), "bgp has no neighbor Established") {
+		t.Fatalf("default instance after the removal: %v", s)
+	}
+
+	// The session returns and the internet VRF's routes churn: the
+	// reads of a converged driver come no closer than readGap.
+	converge(t, f)
+	d.readConvergence()
+	before := len(f.runs)
+	stop = watch()
+	first := time.Now()
+	for i := range 20 {
+		d.onRoute(bgp(3, "10.20.0.0/16", i%2 == 0))
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	// Three shows a read (OSPF and BGP in the default instance, BGP in
+	// the VRF).
+	if reads, most := (len(f.runs)-before)/3, int(time.Since(first)/d.readGap)+1; reads > most {
+		t.Fatalf("%d reads in %s with a gap of %s", reads, time.Since(first), d.readGap)
+	}
+}

@@ -1,0 +1,129 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The DPDK ports on real hardware (ADR 0052, issue #344): the iperf
+# host's X520 (context design/test-hosts.md), its two ports looped by a
+# DAC. ens2f0 is the UPs' (its VFs, then the whole PF), ens2f1 the
+# subscribers': the suite moves it into blaster's namespace after the
+# deploy, since a VF's MAC filter would drop the frames for blaster's
+# many subscriber MACs. The core role is af_packet over veths to the
+# FRR core (ADR 0052 amendment of 2026-11-10, point 3).
+#
+# up1 runs as the operator installs it: a pod of the osvbng-up chart on
+# the k3s node, its access port a device the SR-IOV device plugin hands
+# it on vfio-pci, the node unit having made and bound the functions.
+# up2 is a containerlab UP on one VF named by address, the bare-metal
+# shape (two UPs on one node is outside the chart's model, Brandon
+# 2026-11-10). The CP and Redis are containerlab nodes as in tests/03,
+# so both UPs reach the SCi at the CP's management address. The core
+# and the CP configuration are tests/03's shape: OSPF and iBGP from the
+# members' loopbacks, the pool's path moving with the group.
+
+name: osvbng-hw-x520
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      mgmt-ipv4: 172.31.100.241
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/osvbng-lab/cp-data:/data
+        - /tmp/osvbng-lab/cover/cp:/cover
+
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    # up1's node: tests/21's k3s, with the host's /dev/vfio so the
+    # kubelet can hand a pod the group a device plugin names, and CPUs
+    # 0 to 3 reserved for the system, up2 and the main threads beside
+    # it (a Guaranteed pod's cpuset never lands on them). Multus and the
+    # tun and vhost-net device plugin come from k3s's auto-deploy; the
+    # SR-IOV device plugin is applied by the suite with the lab's
+    # selectors, since the node's sysfs shows no host netdev and so no
+    # pfNames selector resolves inside it.
+    k3s:
+      kind: linux
+      image: rancher/k3s:v1.36.5-k3s1
+      image-pull-policy: IfNotPresent
+      mgmt-ipv4: 172.31.100.240
+      cmd: >-
+        server --disable=traefik,servicelb,metrics-server
+        --tls-san=172.31.100.240
+        --kubelet-arg=cpu-manager-policy=static
+        --kubelet-arg=reserved-cpus=0-3
+        --kubelet-arg=eviction-hard=nodefs.available<1%,imagefs.available<1%,memory.available<100Mi
+        --kubelet-arg=image-gc-high-threshold=100
+        --kubelet-arg=image-gc-low-threshold=99
+      binds:
+        - /dev/vfio:/dev/vfio
+        - ../../deploy/helm/prerequisites/multus-k3s.yaml:/var/lib/rancher/k3s/server/manifests/multus.yaml:ro
+        - ../../deploy/helm/prerequisites/nad-crd.yaml:/var/lib/rancher/k3s/server/manifests/nad-crd.yaml:ro
+        - ../../deploy/helm/prerequisites/device-plugin.yaml:/var/lib/rancher/k3s/server/manifests/device-plugin.yaml:ro
+
+    up2:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      cpu-set: 2,3
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-hw-2
+        OSVBNG_LOGICAL_UP: up-lab-2
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:core0
+        # The device plugin's variable set by hand: VF 1 of ens2f0
+        # (offset 128, stride 2 on the X520), which the node unit binds
+        # and the lab's device plugin selectors leave out.
+        OSVBNG_DPDK_PORTS: access0:veesix.net/access0
+        PCIDEVICE_VEESIX_NET_ACCESS0: "0000:37:10.2"
+        OSVBNG_HUGEPAGE_SIZE: 2M
+        OSVBNG_HUGEPAGES: "268435456"
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /dev/vfio:/dev/vfio
+        - /tmp/osvbng-lab/cover/up2:/cover
+
+    # tests/03's core: eth1 to up1 (through the k3s node into the pod),
+    # eth2 to up2, eth3 to blaster's network side.
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - ../03-srg-switchover/config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+
+  links:
+    - endpoints: [k3s:eth1, core:eth1]
+      mtu: 1500
+    - endpoints: [up2:eth1, core:eth2]
+      mtu: 1500
+    - endpoints: [subscribers:eth2, core:eth3]
+      mtu: 1500

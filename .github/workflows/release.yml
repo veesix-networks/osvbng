@@ -1,0 +1,124 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The release (ADR 0093): on a v* tag, the two images to Docker Hub
+# (veesixnetworks/osvbng-cp, osvbng-up) and ghcr.io, the two charts to
+# ghcr.io as OCI artifacts, and the osvbng CLI as a binary on the
+# GitHub release. veesixnetworks/osvbng is v0's and gets nothing here.
+# On the dev box's osvbng-lab runner and in the nightly's concurrency
+# group: VPP builds in the box's shared volumes, so a release waits for
+# a nightly (the tag starts both) and never builds beside one. A
+# dispatch with publish false builds everything and pushes nothing.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, without the leading v (e.g. 1.0.0)
+        type: string
+        required: true
+      publish:
+        description: Push the images and charts and create the release
+        type: boolean
+        default: false
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, osvbng-lab]
+    timeout-minutes: 240
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HELM_VERSION: 4.3.1
+      VERSION: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+    steps:
+      - name: Reclaim workspace
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: git submodule update --init
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Version
+        run: |
+          case "$VERSION" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "version $VERSION is not vX.Y.Z" >&2; exit 1 ;;
+          esac
+          v=${VERSION#v}
+          echo "SEMVER=$v" >> "$GITHUB_ENV"
+          echo "MINOR=${v%.*}" >> "$GITHUB_ENV"
+          # A pre-release (1.0.0-rc.1) moves neither the minor tag nor latest.
+          case "$v" in *-*) echo "STABLE=false" ;; *) echo "STABLE=true" ;; esac >> "$GITHUB_ENV"
+      - name: Install helm binary
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" | tar -xz -C "$HOME/.local/bin" --strip-components=1 linux-amd64/helm
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build VPP
+        run: make vpp-build
+      - name: Build images
+        run: |
+          docker build -t "osvbng-cp:$SEMVER" -f docker/Dockerfile --build-arg VERSION="$SEMVER" .
+          docker build -t "osvbng-up:$SEMVER" -f docker/Dockerfile.up --build-arg VERSION="$SEMVER" .
+      - name: Build the CLI and the charts
+        run: |
+          mkdir -p dist/release dist/charts
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" \
+            -o "dist/release/osvbng-$SEMVER-linux-amd64" ./cmd/osvbng
+          (cd dist/release && sha256sum "osvbng-$SEMVER-linux-amd64" > "osvbng-$SEMVER-linux-amd64.sha256")
+          helm package -d dist/charts --version "$SEMVER" --app-version "$SEMVER" deploy/helm/osvbng-cp deploy/helm/osvbng-up
+      - name: Log in to the registries
+        if: env.PUBLISH == 'true'
+        # The names osvbng's v0 publishing already set in the repository.
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+        run: |
+          test -n "$DOCKER_USERNAME" && test -n "$DOCKER_TOKEN" || {
+            echo "DOCKER_USERNAME and DOCKER_TOKEN are not set as secrets" >&2; exit 1; }
+          echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Push the images
+        if: env.PUBLISH == 'true'
+        run: |
+          tags="$SEMVER"
+          [ "$STABLE" = true ] && tags="$tags $MINOR latest"
+          for image in osvbng-cp osvbng-up; do
+            for registry in docker.io/veesixnetworks ghcr.io/veesix-networks; do
+              for tag in $tags; do
+                docker tag "$image:$SEMVER" "$registry/$image:$tag"
+                docker push "$registry/$image:$tag"
+              done
+            done
+          done
+      - name: Push the charts
+        if: env.PUBLISH == 'true'
+        run: make helm-push registry=oci://ghcr.io/veesix-networks/charts
+      - name: Create the release
+        if: env.PUBLISH == 'true'
+        run: |
+          prerelease=
+          [ "$STABLE" = true ] || prerelease=--prerelease
+          gh release create "$VERSION" $prerelease --verify-tag --title "osvbng $SEMVER" --generate-notes \
+            dist/release/*
+      - name: Log out of the registries
+        if: always()
+        run: |
+          docker logout || true
+          docker logout ghcr.io || true
+          helm registry logout ghcr.io || true

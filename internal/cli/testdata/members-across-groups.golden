@@ -1,0 +1,4 @@
+resilience-group  user-plane  logical-port     requested-state  operational-state  condition  detail
+srg-1             up-1        access0          ACTIVE           ACTIVE             UP         -
+srg-1             up-2        access0,access1  BACKUP           BACKUP             UP         -
+srg-2             up-3        -                ACTIVE           INIT               DOWN       no report yet

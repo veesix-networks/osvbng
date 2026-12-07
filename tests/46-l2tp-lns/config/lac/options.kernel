@@ -1,0 +1,13 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# lac2's `kernel` section: the same subscriber as lac1's `plain`, its
+# frames carried by the host's pppol2tp.
+
+user user1
+password test
+refuse-pap
+unit 0
+linkname kernel
+logfile /var/log/pppd-kernel.log

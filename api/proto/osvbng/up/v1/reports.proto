@@ -1,0 +1,270 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0.1. UP-to-CP reporting: accounting-grade session statistics
+// (ADR 0006 amendment; TR-459 R-22, R-37 to R-41, flow 4.5.46),
+// session events, and port/network-instance status (R-35, R-36, R-117,
+// R-118). Operator telemetry stays on gNMI; everything here exists
+// because the CP's session lifecycle needs it.
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+import "osvbng/up/v1/common.proto";
+import "osvbng/up/v1/srg.proto";
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+// Counters are cumulative since session install. rx = received from the
+// subscriber (upstream), tx = sent toward the subscriber (downstream).
+// Both address families always reported; the R-37 v4/v6-only modes are a
+// CP-side filtering concern, not a wire option.
+message SessionCounters {
+  uint64 ipv4_rx_packets = 1;
+  uint64 ipv4_rx_bytes = 2;
+  uint64 ipv4_tx_packets = 3;
+  uint64 ipv4_tx_bytes = 4;
+  uint64 ipv6_rx_packets = 5;
+  uint64 ipv6_rx_bytes = 6;
+  uint64 ipv6_tx_packets = 7;
+  uint64 ipv6_tx_bytes = 8;
+  // Contract v0.7 (ADR 0060; QOS-43): the session's policer counters
+  // per direction, absent for an unpoliced direction. Operational
+  // only, never accounted: the traffic counters above are what the
+  // interim and the Stop carry.
+  PolicerCounters upstream_policer = 9;
+  PolicerCounters downstream_policer = 10;
+  // Contract v0.8 (ADR 0060 point 4; QOS-43): the session's downstream
+  // scheduler's class counters, absent for an unshaped session.
+  SchedulerCounters downstream_scheduler = 11;
+  // Contract v0.10 (ADR 0062; CGN-89, CGN-91): the session's NAT
+  // mapping counters as the forwarding member holds them, absent for a
+  // session without a mapping. Operational only, never accounted.
+  NatCounters nat = 12;
+  // Contract v0.18 (ADR 0091 point 5): an L2GW line's frames of every
+  // ethertype, Ethernet header and tags as received, which no IP
+  // family names; zero for every other session. Accounted beside the
+  // IP counters (L2GW-7).
+  uint64 l2_rx_packets = 13;
+  uint64 l2_rx_bytes = 14;
+  uint64 l2_tx_packets = 15;
+  uint64 l2_tx_bytes = 16;
+}
+
+// NatCounters are one mapping's counters on the reporting member
+// (rfc7659 3.3.3 and 3.3.6 in the subscriber's terms): the live
+// translation sessions, the outside ports held, the packets translated
+// per direction, and the drops the mapping refused with (rfc6888
+// REQ-4, REQ-11), cumulative since the mapping's install on this UP.
+message NatCounters {
+  uint32 active_sessions = 1;
+  uint32 ports_in_use = 2;
+  uint64 in2out_packets = 3;
+  uint64 out2in_packets = 4;
+  uint64 port_exhaustion_drops = 5;
+  uint64 session_limit_drops = 6;
+  // The subscriber's packets of a protocol with no port, refused
+  // (ADR 0062 point 4: dropped and answered with ICMP 3,2 at a bound).
+  uint64 portless_drops = 7;
+}
+
+// NatPoolStatus is one pool's state on the reporting member, the full
+// set on every StatusReport (rfc7659 3.3): the translation sessions
+// against the capacity the pool was given, and the pool's counters
+// summed over the UP's workers since the pool was programmed.
+message NatPoolStatus {
+  string pool_id = 1;
+  uint64 sessions = 2;
+  uint64 max_sessions = 3;
+  uint64 translations_in2out = 4;
+  uint64 translations_out2in = 5;
+  uint64 sessions_created = 6;
+  uint64 sessions_expired = 7;
+  uint64 port_exhaustion_drops = 8;
+  uint64 session_limit_drops = 9;
+  uint64 rate_limit_drops = 10;
+  uint64 handoffs = 11;
+  uint64 handoff_congestion_drops = 12;
+  uint64 no_mapping_drops = 13;
+  // The mappings the UP holds on the pool.
+  uint64 mappings = 14;
+  // The ICMP, hairpin and fragment paths (ADR 0062 issue 2): ICMP
+  // packets of a type neither query nor error and errors that failed
+  // rfc5508 REQ-3's checks, errors about a packet no mapping holds,
+  // errors translated in either direction, packets hairpinned between
+  // two subscribers of the pool, fragments translated after the
+  // shallow reassembly.
+  uint64 icmp_unsupported_drops = 15;
+  uint64 icmp_error_no_mapping_drops = 16;
+  uint64 icmp_errors_translated = 17;
+  uint64 hairpinned = 18;
+  uint64 fragments = 19;
+  // Inside packets to one of the pool's no-translate destinations,
+  // passed untranslated (rfc6888 REQ-6; ADR 0062 issue 3, contract
+  // v0.12).
+  uint64 bypassed = 20;
+}
+
+// SchedulerCounters are one scheduler's four classes in priority
+// order (voice, video, best effort, bulk), cumulative since the
+// session's install on this UP.
+message SchedulerCounters {
+  repeated ClassCounters classes = 1;
+}
+
+// ClassCounters are one class queue's packets and IP bytes: queued by
+// the UP's encapsulation, sent to the port, dropped at the queue's
+// limit, dropped by CoDel (rfc8289 5.5).
+message ClassCounters {
+  enum Class {
+    CLASS_UNSPECIFIED = 0;
+    CLASS_VOICE = 1;
+    CLASS_VIDEO = 2;
+    CLASS_BEST_EFFORT = 3;
+    CLASS_BULK = 4;
+  }
+  Class class = 1;
+  uint64 enqueued_packets = 2;
+  uint64 enqueued_bytes = 3;
+  uint64 dequeued_packets = 4;
+  uint64 dequeued_bytes = 5;
+  uint64 overflow_packets = 6;
+  uint64 overflow_bytes = 7;
+  uint64 codel_packets = 8;
+  uint64 codel_bytes = 9;
+}
+
+// PolicerCounters are one policer's packets and IP bytes per color
+// (rfc2698 section 3's green, yellow, red), cumulative since the
+// session's install on this UP.
+message PolicerCounters {
+  uint64 conform_packets = 1;
+  uint64 conform_bytes = 2;
+  uint64 exceed_packets = 3;
+  uint64 exceed_bytes = 4;
+  uint64 violate_packets = 5;
+  uint64 violate_bytes = 6;
+}
+
+// SessionStatsReport is pushed on the session's stats_interval_seconds,
+// returned for a StatsQuery, and ALWAYS emitted with final=true before
+// the EntityStatus that confirms a session deletion, so accounting stop
+// records never lose the last counters. A UP that advertises an access
+// technology in its Capabilities counts every session of it and reports
+// (ADR 0036 point 6); the CP tolerates a UP that reports nothing for a
+// session (the stop from what the CP holds, no idle verdict), never
+// zeros standing in for a count. Contract v0.15 (ADR 0073 point 9): an
+// L2tpSession is a session counted and reported like the other two
+// kinds, by a UP that advertises ACCESS_TECHNOLOGY_L2TP_LNS; a
+// PppoeSession with a handoff member is counted as the PppoeSession it
+// is. A tunnel has no report (ADR 0070 point 4).
+message SessionStatsReport {
+  string session_id = 1;
+  SessionCounters counters = 2;
+  // UP local clock at collection (unix nanoseconds; TR-459 R-115).
+  uint64 up_local_time_ns = 3;
+  bool final = 4;
+  // The dataplane life the counters were read from (StatusReport's
+  // dataplane_epoch). Counters restart from zero in a new life, so the
+  // CP folds the member's earlier forwarding when the epoch changes
+  // (ADR 0046 point 4). Zero: the UP reports none.
+  uint64 dataplane_epoch = 5;
+}
+
+// StatsQuery is the CP-initiated interim poll (flow 4.5.46 polling
+// method). Empty session_ids = all sessions in the shard.
+message StatsQuery {
+  repeated string session_ids = 1;
+}
+
+// SessionEvent reports UP-detected session lifecycle facts the CP must
+// act on. Not desired state, not telemetry.
+message SessionEvent {
+  string session_id = 1;
+  enum Type {
+    TYPE_UNSPECIFIED = 0;
+    // Offloaded LCP echo failure (LcpEchoOffload.max_missed exceeded).
+    TYPE_KEEPALIVE_TIMEOUT = 1;
+    // UsageQuota.volume_bytes crossed.
+    TYPE_QUOTA_EXHAUSTED = 2;
+    // Contract v0.10 (ADR 0062 point 3; rfc6888 REQ-11; TR-459.2
+    // 5.3.3): the session's NatMapping had no free port in its blocks
+    // for a new flow. Raised by the forwarding member at most once per
+    // second per mapping while the condition holds; the CP allocates
+    // the next block from the same address when the pool allows and
+    // re-asserts the mapping. The detail is the pool id.
+    TYPE_NAT_PORTS_EXHAUSTED = 3;
+    // Contract v0.13 (ADR 0062 point 12; rfc6888 REQ-4 a; rfc8158
+    // 4.6.7.3): the session's NatMapping holds its pool's
+    // max-sessions-per-subscriber and refused a new flow. Raised by the
+    // forwarding member on the mapping's one-per-second clock; the CP
+    // records the per-user quota event and changes nothing. The detail
+    // is the pool id.
+    TYPE_NAT_SESSION_LIMIT = 4;
+  }
+  Type type = 2;
+  string detail = 3;
+  uint64 up_local_time_ns = 4;
+  // Contract v0.13: the IP protocol of the flow a NAT event refused
+  // (rfc8158 4.6.6's protocolIdentifier); zero for the other types.
+  uint32 protocol = 5;
+}
+
+// StatusReport carries oper-state changes the CP's placement and
+// switchover logic depends on (R-35/R-36). Sent as soon as status
+// changes; delay only for throttling (R-117/R-118).
+message StatusReport {
+  repeated PortStatus ports = 1;
+  repeated NetworkInstanceStatus network_instances = 2;
+  // Convergence as the UP sees it (ADR 0022): the generation fully
+  // applied, the dataplane life it was applied into (a counter the
+  // UP advances each time its dataplane is new; the node-local
+  // identity behind it never crosses the SCi), and the highest
+  // generation the UP's desired-state mirror holds. Sent after
+  // Welcome and after every SyncAck.
+  Generation applied_generation = 3;
+  uint64 dataplane_epoch = 4;
+  Generation mirror_generation = 5;
+  // Per-group operational state (TR-459 R-33, R-119; ADR 0028), the
+  // full set on every report.
+  repeated SrgStatus srgs = 6;
+  // True while the launch settings the UP holds (DataplaneLaunch)
+  // differ from those its running dataplane started with: a restart
+  // is pending (ADR 0048 point 7, UPS-17). Never set by a UP that
+  // refused the settings.
+  bool dataplane_restart_pending = 7;
+  // Contract v0.10 (ADR 0062; CGN-89): every NAT pool this UP holds
+  // with its sessions and counters, the full set on every report.
+  repeated NatPoolStatus nat_pools = 8;
+  // Contract v0.17 (ADR 0091 point 4): every VxlanTerminator this UP
+  // holds, the full set on every report.
+  repeated VxlanTerminatorStatus vxlan_terminators = 9;
+}
+
+// VxlanTerminatorStatus is the remote a terminator forwards to on this
+// UP and, for one learned by EVPN, the remotes the routing stack
+// learned: one is the remote in force, none or several forward to none
+// (ADR 0091 point 4, EVPN-8), which the detail names.
+message VxlanTerminatorStatus {
+  // VxlanTerminator.id.
+  string id = 1;
+  // Empty when the tunnel has no remote.
+  string remote_address = 2;
+  repeated string learned_remote_addresses = 3;
+  string detail = 4;
+}
+
+message PortStatus {
+  // DataplanePort.name.
+  string port = 1;
+  bool link_up = 2;
+  uint32 speed_mbps = 3;
+}
+
+message NetworkInstanceStatus {
+  string vrf_id = 1;
+  bool healthy = 2;
+  string detail = 3;
+}

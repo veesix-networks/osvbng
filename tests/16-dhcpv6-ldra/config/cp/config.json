@@ -1,0 +1,122 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "core0"}}]}},
+    {"config": {"name": "up-lab-2"}, "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "core0"}}]}}
+  ]},
+  "network-instances": {"network-instance": [
+    {"config": {"name": "default", "type": "DEFAULT_INSTANCE"},
+     "interfaces": {"interface": [
+      {"config": {"id": "ci-lo0", "type": "LOOPBACK", "ipv4-address": ["10.1.1.1/24"], "ipv6-address": ["2001:db8:1::1/64"]}},
+      {"config": {"id": "ci-lo-1", "user-plane": "up-lab-1", "type": "LOOPBACK", "ipv4-address": ["10.254.0.1/32"], "ipv6-address": ["2001:db8:fe::1/128"]}},
+      {"config": {"id": "ci-lo-2", "user-plane": "up-lab-2", "type": "LOOPBACK", "ipv4-address": ["10.254.0.2/32"], "ipv6-address": ["2001:db8:fe::2/128"]}},
+      {"config": {"id": "ci-core-1", "user-plane": "up-lab-1", "type": "UPLINK", "port": "core0", "ipv4-address": ["10.100.1.1/24"], "ipv6-address": ["2001:db8:ffff:1::1/64"]}},
+      {"config": {"id": "ci-core-2", "user-plane": "up-lab-2", "type": "UPLINK", "port": "core0", "ipv4-address": ["10.100.2.1/24"], "ipv6-address": ["2001:db8:ffff:2::1/64"]}}
+     ]},
+     "protocols": {"protocol": [
+      {"config": {"identifier": "BGP", "name": "bgp"}, "bgp": {
+        "global": {"config": {"as": 65000}},
+        "user-planes": {"user-plane": [
+          {"config": {"user-plane": "up-lab-1", "router-id": "10.254.0.1"}},
+          {"config": {"user-plane": "up-lab-2", "router-id": "10.254.0.2"}}
+        ]},
+        "address-families": {"address-family": [{"config": {"afi-safi": "IPV4_UNICAST"}}, {"config": {"afi-safi": "IPV6_UNICAST"}}]},
+        "peer-groups": {"peer-group": [
+          {"config": {"name": "core", "remote-as": 65000, "password": "ibgp-md5", "description": "the core router's loopback"},
+           "address-families": {"address-family": [{"config": {"afi-safi": "IPV4_UNICAST"}}, {"config": {"afi-safi": "IPV6_UNICAST"}}]}}
+        ]},
+        "neighbors": {"neighbor": [
+          {"config": {"address": "10.254.0.100", "user-plane": "up-lab-1", "peer-group": "core", "update-source": "ci-lo-1"},
+           "address-families": {"address-family": [{"config": {"afi-safi": "IPV6_UNICAST", "export-policy": "nh6-up1"}}]}},
+          {"config": {"address": "10.254.0.100", "user-plane": "up-lab-2", "peer-group": "core", "update-source": "ci-lo-2"},
+           "address-families": {"address-family": [{"config": {"afi-safi": "IPV6_UNICAST", "export-policy": "nh6-up2"}}]}}
+        ]}}},
+      {"config": {"identifier": "OSPF", "name": "ospf"}, "ospf": {
+        "user-planes": {"user-plane": [
+          {"config": {"user-plane": "up-lab-1", "router-id": "10.254.0.1"}},
+          {"config": {"user-plane": "up-lab-2", "router-id": "10.254.0.2"}}
+        ]},
+        "areas": {"area": [{"config": {"id": "0.0.0.0", "authentication": "MESSAGE_DIGEST"}, "interfaces": {"interface": [
+          {"config": {"id": "ci-lo-1", "passive": true}},
+          {"config": {"id": "ci-lo-2", "passive": true}},
+          {"config": {"id": "ci-core-1", "network-type": "POINT_TO_POINT", "hello-interval": 1, "dead-interval": 4, "authentication-key": "ospf-md5", "authentication-key-id": 1}},
+          {"config": {"id": "ci-core-2", "network-type": "POINT_TO_POINT", "hello-interval": 1, "dead-interval": 4, "authentication-key": "ospf-md5", "authentication-key-id": 1}}
+        ]}}]}}}
+     ]}}
+  ]},
+  "routing-policy": {
+    "policy-definitions": {"policy-definition": [
+      {"config": {"name": "pref-high"}, "statements": {"statement": [{"config": {"sequence": 10, "set-local-preference": 200}}]}},
+      {"config": {"name": "pref-low"}, "statements": {"statement": [{"config": {"sequence": 10, "set-local-preference": 50}}]}},
+      {"config": {"name": "nh6-up1"}, "statements": {"statement": [{"config": {"sequence": 10, "set-next-hop": "2001:db8:fe::1"}}]}},
+      {"config": {"name": "nh6-up2"}, "statements": {"statement": [{"config": {"sequence": 10, "set-next-hop": "2001:db8:fe::2"}}]}}
+    ]}
+  },
+  "subscriber-management": {
+    "service-profiles": {"service-profile": [{"config": {"name": "basic"}}]},
+    "ipv4-pools": {"ipv4-pool": [{"config": {"name": "homes", "prefix": "10.1.1.0/24", "range-start": "10.1.1.10", "range-end": "10.1.1.19", "dns-server": ["9.9.9.9"],
+      "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}}]},
+    "ipv6-pools": {"ipv6-pool": [
+      {"config": {"name": "homes6", "prefix": "2001:db8:1::/64", "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}},
+      {"config": {"name": "served6", "prefix": "2001:db8:3::/64", "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}}
+    ]},
+    "pd-pools": {"pd-pool": [
+      {"config": {"name": "homes-pd", "prefix": "2001:db8:100::/40", "delegated-length": 56, "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}},
+      {"config": {"name": "served-pd", "prefix": "2001:db8:300::/40", "delegated-length": 56, "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}}
+    ]},
+    "aaa": {
+      "radius": {"server-groups": {"server-group": [
+        {"config": {"name": "g1", "nas-identifier": "osvbng-lab"},
+         "servers": {"server": [
+           {"config": {"address": "172.31.100.20", "secret-key": "testing123", "source-address": "172.31.100.10", "timeout": 1, "retransmit-attempts": 2}}
+         ]}}
+      ]}},
+      "policies": {"policy": [
+        {"config": {"name": "line", "authentication-provider": "RADIUS", "username-format": "$circuit-id$"},
+         "radius": {"config": {"authentication-group": "g1", "accounting-group": "g1", "password": "secret"}}},
+        {"config": {"name": "mac", "authentication-provider": "ACCEPT_ALL", "username-format": "$mac-address$"}}
+      ]}
+    },
+    "subscriber-profiles": {"subscriber-profile": [
+      {"config": {"name": "served", "aaa-policy": "line", "service-profile": "basic", "ipv6-pool": ["served6"], "pd-pool": ["served-pd"]}},
+      {"config": {"name": "relayed", "aaa-policy": "line", "service-profile": "basic"}},
+      {"config": {"name": "scripted", "aaa-policy": "mac", "service-profile": "basic"}}
+    ]},
+    "ipoe": {"profiles": {"profile": [
+      {"config": {"name": "dhcpv6-server", "mode": "SERVER"},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 300, "valid-lifetime": 600, "ra-interval": 10, "dns-server": ["2001:db8::53"]}}},
+      {"config": {"name": "dhcp-relay", "mode": "RELAY"},
+       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-grace": 10},
+                "servers": {"server": [{"config": {"address": "10.100.4.2"}}, {"config": {"address": "10.100.5.2"}}]}},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "ra-interval": 10, "dns-server": ["2001:db8::53"]},
+                "servers": {"server": [{"config": {"address": "2001:db8:fe:4::2"}}, {"config": {"address": "2001:db8:fe:5::2"}}]}}},
+      {"config": {"name": "dhcp-proxy", "mode": "PROXY"},
+       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "client-lease": 60, "renewal-time": 15, "rebinding-time": 45, "lease-grace": 10},
+                "servers": {"server": [{"config": {"address": "10.100.4.2"}}, {"config": {"address": "10.100.5.2"}}]}},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "client-lease": 60, "preferred-lifetime": 60, "valid-lifetime": 120, "renewal-time": 15, "rebinding-time": 45, "ra-interval": 10, "dns-server": ["2001:db8::53"]},
+                "servers": {"server": [{"config": {"address": "2001:db8:fe:4::2"}}, {"config": {"address": "2001:db8:fe:5::2"}}]}}}
+    ]}}
+  },
+  "access": {
+    "circuits": {"circuit": [
+      {"config": {"id": "ac-server", "punt-protocol": ["DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "served", "ipoe-profile": "dhcpv6-server"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 300}}]}}},
+      {"config": {"id": "ac-relay", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "relayed", "ipoe-profile": "dhcp-relay"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 400}}]}}},
+      {"config": {"id": "ac-proxy", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "relayed", "ipoe-profile": "dhcp-proxy"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 500}}]}}},
+      {"config": {"id": "ac-untrusted", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "scripted", "ipoe-profile": "dhcp-relay", "untrusted": true},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 600}}]}}},
+      {"config": {"id": "ac-plain", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "scripted", "ipoe-profile": "dhcp-relay"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 700}}]}}}
+    ]},
+    "resilience-groups": {"resilience-group": [
+      {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "gateway-ipv6-address": ["2001:db8:1::1"], "active-member": "up-lab-1", "advertise-when-backup": true},
+       "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up-lab-2", "logical-port": ["access0"]}}]}}
+    ]}
+  }
+}

@@ -1,0 +1,1 @@
+{"nat": {"pools": {"pool": [{"config": {"name": "cgn-1", "max-sessions": 1}}]}}}

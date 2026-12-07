@@ -1,0 +1,174 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// DRAFT v0.2 (ADR 0028). The subscriber resilience group, TR-459 4.4:
+// subscribers that share a restoration capability are placed in one
+// group, the CP sets the group's requested state per member UP, and
+// every resilience action is at the group, never the session (4.4.3).
+// The information below is what 4.4.10 says the SGRP carries over the
+// SCi; the UP holds the actions for both active and backup
+// irrespective of its current state (4.4.7).
+
+syntax = "proto3";
+
+package osvbng.up.v1;
+
+option go_package = "github.com/veesix-networks/osvbng/gen/up/v1;upv1";
+
+message Srg {
+  string id = 1;
+  string name = 2;
+  // One virtual MAC per group, allocated by the CP, the MAC of every
+  // session in the group on whichever member is active (4.4.6); the
+  // source of gateway ARP and NA replies (6.2.2).
+  string virtual_mac = 3;
+
+  enum RequestedState {
+    REQUESTED_STATE_UNSPECIFIED = 0;
+    REQUESTED_STATE_ACTIVE = 1;
+    REQUESTED_STATE_BACKUP = 2;
+    // The UP decides from its logical port's state (4.4.7, 4.5.47.3):
+    // active while the tracked port's link is up, backup otherwise
+    // (ADR 0038 point 9). Exactly one logical port is then mandatory
+    // (6.7.6). The two members are assumed to sit behind an access
+    // network that brings up one member's port at a time; with both
+    // up, both are active.
+    REQUESTED_STATE_TRACK_LOGICAL_PORT = 3;
+  }
+  // What the CP asks of this member (4.4.10). The member reports what
+  // it is in SrgStatus; the two differ while a change is applied and,
+  // under TRACK_LOGICAL_PORT, by the UP's own decision.
+  RequestedState requested_state = 4;
+
+  // The group's logical ports on this member: parent references
+  // (DataplanePort names today; pseudowire headend and VXLAN
+  // terminator ids later), never tags and never handles (2.3, 6.9.2).
+  // Every circuit on these parents is in the group.
+  repeated string logical_ports = 5;
+
+  enum BackupStrategy {
+    BACKUP_STRATEGY_UNSPECIFIED = 0;
+    // Full state: the backup member installs every session as if
+    // active, minus offloaded control packets (4.4.1, R-108).
+    BACKUP_STRATEGY_FULL = 1;
+    // Partial state: the backup may hold rules without installing
+    // them until it becomes active (4.4.10.1); only for a UP that
+    // advertised the capability, else the group is refused.
+    BACKUP_STRATEGY_PARTIAL = 2;
+  }
+  BackupStrategy backup_strategy = 6;
+
+  // Gateway addresses this group answers for on its circuits (R-109,
+  // R-110, 6.2.2): answered with virtual_mac when active, dropped
+  // when backup. The session is the neighbor entry.
+  repeated string gateway_ipv4_addresses = 7;
+  repeated string gateway_ipv6_addresses = 8;
+
+  // Subscriber prefixes owned by the group with their advertisement
+  // policy (4.4.10, 6.7.7). Realized by the routing entities at
+  // step 8; carried here from v0.2 so the shape never changes.
+  repeated SrgPrefix prefixes = 9;
+
+  // 4.5.47.2: by default the CP activates the backup member and waits
+  // for its SrgStatus before setting the old active to backup; with
+  // this set the two steps overlap, speed over the risk of loss.
+  bool overlap_switchover = 10;
+
+  // Contract v0.15 (ADR 0069 point 2): addresses the group owns, one
+  // per network instance and family. Every member holds the address
+  // in its instance whatever the group's state there (it accepts
+  // packets addressed to it and sources from it) and advertises it as
+  // a host route by the group's state, as the group's prefixes move
+  // and with no blackhole static. Not named for L2TP: any service
+  // that terminates on a group's address uses it (an L2tpTunnel's
+  // local_ip is one). Placed only on a member that advertises
+  // Capabilities.srg_local_addresses.
+  repeated SrgLocalAddress local_addresses = 11;
+}
+
+message SrgLocalAddress {
+  // An IPv4 or IPv6 address, no prefix length.
+  string address = 1;
+  // The Vrf entity id, empty for the default instance.
+  string network_instance = 2;
+  // As SrgPrefix's three fields of the same names.
+  bool advertise_when_backup = 3;
+  string active_policy = 4;
+  string backup_policy = 5;
+}
+
+message SrgPrefix {
+  string prefix = 1;
+  string vrf_id = 2;
+  // Advertise while the group is backup, with backup_policy (6.7.6
+  // Route Advertisement State).
+  bool advertise_when_backup = 3;
+  // Routing policy names on the UP for the active and backup
+  // advertisements (6.7.7 prefix tags); empty means the UP's default.
+  string active_policy = 4;
+  string backup_policy = 5;
+  // Contract v0.13 (ADR 0062 point 13; design/cgnat.md, the fourth
+  // section's reading 2): the prefix is advertised and no blackhole
+  // static is installed for it, because the route to it is the
+  // instance's own (an operator prefix of the group's
+  // advertised-prefixes: a standalone CGNAT group's attractor into its
+  // inside instance). False for a pool's prefix, whose unassigned
+  // addresses the blackhole drops (ADR 0038 point 5).
+  bool advertise_only = 6;
+}
+
+// SrgStatus is the member's operational state for one group (R-33,
+// R-119), carried in StatusReport on every change.
+message SrgStatus {
+  string srg_id = 1;
+
+  enum OperationalState {
+    OPERATIONAL_STATE_UNSPECIFIED = 0;
+    OPERATIONAL_STATE_ACTIVE = 1;
+    OPERATIONAL_STATE_BACKUP = 2;
+  }
+  OperationalState operational_state = 2;
+
+  enum Condition {
+    CONDITION_UNSPECIFIED = 0;
+    // The requested state is applied.
+    CONDITION_UP = 1;
+    // The UP is not ready for a state change (TR-459 6.9.18 value 2,
+    // R-33, R-119; ADR 0066 point 1, ADR 0067 point 1): it is
+    // starting and could not serve the group yet if it were made
+    // active, whatever state it holds it in now, and detail says why.
+    // A UP reports it by its own means (a network instance of one of
+    // the group's prefixes that has not connected yet in this
+    // dataplane life, its dataplane still restoring or applying the
+    // group); a UP that never reports it is ready whenever its
+    // condition is UP. The CP waits, as 6.7.6 Table 49 has it: no
+    // writer moves the active role onto a member that reports it, and
+    // none moves it away from an active member because it does. ERROR
+    // and DOWN outrank it in the one condition a group has.
+    CONDITION_NOT_READY = 2;
+    // The request could not be applied; detail says why.
+    CONDITION_ERROR = 3;
+    // The group is not operational because of a failure (6.9.18
+    // value 1; 6.7.6 Table 49 names the access and core network,
+    // forwarding and routing), detail saying which. Two causes today.
+    // A member requested ACTIVE whose tagged logical port lost its
+    // link holds the group backup on its own (4.4.7), detail naming
+    // the port. A member that lost a network instance of one of the
+    // group's prefixes, one that was connected in this dataplane
+    // life, keeps the state it was asked to hold and reports (ADR
+    // 0067 points 1 and 5; 4.4.5 trigger 7): with its ports up this
+    // is what the CP's promote-on-isolation acts on.
+    CONDITION_DOWN = 4;
+  }
+  Condition condition = 3;
+  string detail = 4;
+}
+
+// SrgAnnounce is the consumed-once action for an operator-requested
+// re-announcement (gratuitous ARP and unsolicited NA from the virtual
+// MAC); a member announces on its own when it becomes active.
+message SrgAnnounce {
+  string srg_id = 1;
+  repeated string addresses = 2;
+}

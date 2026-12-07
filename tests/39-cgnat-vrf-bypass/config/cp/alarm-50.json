@@ -1,0 +1,14 @@
+{
+ "nat": {
+  "pools": {
+   "pool": [
+    {
+     "config": {
+      "name": "cgn-vrf",
+      "utilisation-alarm-percent": 50
+     }
+    }
+   ]
+  }
+ }
+}

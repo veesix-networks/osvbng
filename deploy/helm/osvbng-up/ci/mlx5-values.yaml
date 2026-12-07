@@ -1,0 +1,22 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The mlx5 shape `make helm-check` renders (ADR 0052 amendment of
+# 2026-11-30): the access role a ConnectX port, its address and verbs
+# device from the device plugin's veesix.net/access0 (isRdma) and its
+# kernel netdev moved in beside it; the core role af_packet.
+logicalUp: up-1
+cp:
+  sci: osvbng-cp.osvbng-cp.svc:9500
+  cpri: osvbng-cp.osvbng-cp.svc:9501
+cpus: 3
+hugepages:
+  size: 2Mi
+  amount: 512Mi
+ports:
+  - role: access0
+    resource: veesix.net/access0
+    device: ens2f0np0
+  - role: core0
+    device: ens1f1
