@@ -109,13 +109,19 @@ jobs:
       - name: Push the charts
         if: env.PUBLISH == 'true'
         run: make helm-push registry=oci://ghcr.io/veesix-networks/charts
-      - name: Create the release
+      # release-please made the release with its changelog; a tag pushed
+      # by hand has none yet, and gets one with generated notes.
+      - name: Attach the binary to the release
         if: env.PUBLISH == 'true'
         run: |
-          prerelease=
-          [ "$STABLE" = true ] || prerelease=--prerelease
-          gh release create "$VERSION" $prerelease --verify-tag --title "osvbng $SEMVER" --generate-notes \
-            dist/release/*
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release upload "$VERSION" --clobber dist/release/*
+          else
+            prerelease=
+            [ "$STABLE" = true ] || prerelease=--prerelease
+            gh release create "$VERSION" $prerelease --verify-tag --title "osvbng $SEMVER" --generate-notes \
+              dist/release/*
+          fi
       - name: Log out of the registries
         if: always()
         run: |

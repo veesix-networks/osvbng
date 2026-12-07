@@ -283,8 +283,12 @@ software; what is paid is optional support, never the product. There is
 no closed edition and no open-core split. Contributors keep their
 copyright and certify each commit with a Signed-off-by line (the
 Developer Certificate of Origin), which the PR gate checks
-(scripts/dco-check.sh). A `v*` tag is released by
-`.github/workflows/release.yml` (ADR 0093): the images
+(scripts/dco-check.sh). Releases are cut by release-please as v0's
+were (`.github/workflows/release-please.yml`): each push to main
+updates the release PR and its changelog from the PR titles and tells
+Discord; merging the release PR tags the version, announces it on
+Discord and starts `.github/workflows/release.yml` (ADR 0093), which
+publishes the images
 `veesixnetworks/osvbng-cp` and `veesixnetworks/osvbng-up` on Docker Hub
 and ghcr.io, the charts on ghcr.io as OCI artifacts, the `osvbng` CLI
 binary on the GitHub release; `veesixnetworks/osvbng` is v0's. One box
