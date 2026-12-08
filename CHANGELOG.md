@@ -1,6 +1,10 @@
 # Changelog
 
-## [1.0.0](https://github.com/veesix-networks/osvbng/compare/v0.16.0...v1.0.0) (2026-12-08)
+## [1.0.0](https://github.com/veesix-networks/osvbng/releases/tag/v1.0.0) (2026-12-08)
+
+osvbng 1.0.0 is a new code base that follows TR-459: the control plane and the VPP user planes are separate programs, on one box, a pair of boxes, or a central control plane with user planes at the sites. It covers everything v0 did. v0 and its documentation stay on the `v0` branch and at [docs.osvbng.v6n.io/v0](https://docs.osvbng.v6n.io/v0/). What it holds is in the [release notes](https://docs.osvbng.v6n.io/changelog/); one box with a ConnectX-5 port held 100,000 dual-stack subscribers, 50,000 IPoE and 50,000 PPPoE together.
+
+Changed since the code base was published:
 
 
 ### Added
@@ -20,6 +24,3 @@
 * **ipam:** a pool's cursor is circular, so a second pass over a pool is not a rescan per subscriber ([#531](https://github.com/veesix-networks/osvbng/issues/531)) ([83cf642](https://github.com/veesix-networks/osvbng/commit/83cf64210ece286a91169eef6312814db5d6ea70))
 
 
-### Chores
-
-* release 1.0.0 ([#522](https://github.com/veesix-networks/osvbng/issues/522)) ([6e37e79](https://github.com/veesix-networks/osvbng/commit/6e37e797088286b9d3fac94588c7ab0dcf1a5418))
