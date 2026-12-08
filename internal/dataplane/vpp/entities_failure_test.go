@@ -498,7 +498,7 @@ func TestIpoeSessionFailures(t *testing.T) {
 	// Counters need the API; without it nothing is reported.
 	mustApply(t, d, "ipoe_session", "s", sessionEntity("s", "ac-1", "02:00:00:00:00:07", "10.1.1.10"))
 	disconnect(d)
-	if _, ok := d.SessionCounters("ipoe_session", "s"); ok {
+	if _, ok := sessionCounters(d, "ipoe_session", "s"); ok {
 		t.Fatal("counters without an api")
 	}
 

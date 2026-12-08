@@ -69,7 +69,7 @@ func TestLoggedTracesAndDelegates(t *testing.T) {
 	if err := d.DeleteEntity("vrf", "vrf-1"); err != nil || inner.(*mock.Driver).Has("vrf", "vrf-1") {
 		t.Fatalf("delete not delegated: %v", err)
 	}
-	if _, ok := d.SessionCounters("vrf", "vrf-1"); ok || d.Capabilities().GetDataplane() != "mock" || !d.Capabilities().GetServerCpri() {
+	if len(d.SessionCounters([][2]string{{"vrf", "vrf-1"}})) != 0 || d.Capabilities().GetDataplane() != "mock" || !d.Capabilities().GetServerCpri() {
 		t.Fatal("promoted methods")
 	}
 	// A routed inject (ADR 0039 point 2) names the instance, not a circuit.

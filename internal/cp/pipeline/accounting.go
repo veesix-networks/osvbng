@@ -738,11 +738,9 @@ func (p *Pipeline) tickAccounting(now time.Time) {
 		p.jmu.Lock()
 		p.mu.Lock()
 		for _, id := range ids[start:min(start+sessionChunk, len(ids))] {
-			s, ok := p.sessions[id]
-			if !ok {
-				continue
+			if s, ok := p.sessions[id]; ok {
+				p.tickSessionAccounting(now, v, id, s, &w, &interims, &queries, &folded)
 			}
-			p.tickSessionAccounting(now, v, id, s, &w, &interims, &queries, &folded)
 		}
 		p.mu.Unlock()
 		p.write(&w)

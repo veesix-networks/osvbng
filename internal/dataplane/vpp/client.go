@@ -67,11 +67,13 @@ type apiClient interface {
 	SetUnnumbered(ctx context.Context, numbered, borrower uint32, isAdd bool) error
 	SetInterfaceTag(ctx context.Context, swIfIndex uint32, tag string) error
 
-	// The per-session counters of both session plugins (TR-459 4.5.46),
-	// by each session's identity in its plugin, read in one dump for
-	// every session the plugin holds.
-	PppoeSessionCounters(ctx context.Context) ([]pppoeCounters, error)
-	IpoeSessionCounters(ctx context.Context) ([]ipoeCounters, error)
+	// The counters of the sessions named, from their plugin (TR-459
+	// 4.5.46), by the indexes the plugin gave them at their adds: a
+	// read costs those sessions and one call, never a dump of every
+	// session and never a call per session (ADR 0097). An index the
+	// plugin holds no session at is absent from the answer.
+	PppoeSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]pppoeCounters, error)
+	IpoeSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]ipoeCounters, error)
 	// The pppoe shows (ADR 0044 point 5): every session with its echo
 	// state and counters, and the backup gate's interfaces.
 	PppoeSessionsShow(ctx context.Context) ([]pppoeShown, error)
@@ -79,11 +81,11 @@ type apiClient interface {
 
 	// bng_ipoe (ADR 0036): a session by its circuit and address, the
 	// anti-spoof filter per circuit, and the dumps for adoption.
-	IpoeSessionAdd(ctx context.Context, s *ipoeDetail) error
+	IpoeSessionAdd(ctx context.Context, s *ipoeDetail) (uint32, error)
 	IpoeSessionDel(ctx context.Context, k ipoeKey) error
 	IpoeInterfaceEnableDisable(ctx context.Context, swIfIndex uint32, enable bool) error
 	IpoeInterfaceDump(ctx context.Context) ([]uint32, error)
-	IpoeSessionDump(ctx context.Context) ([]ipoeDetail, error)
+	IpoeSessionDump(ctx context.Context) ([]ipoeHeld, error)
 
 	// bng_qos's own binapi (ADR 0060 point 5): a port's tree, set in
 	// place or removed, and the dump for adoption. The policers and the
@@ -146,6 +148,7 @@ type apiClient interface {
 	L2tpBridgeAdd(ctx context.Context, a *l2tpBridgeArgs) (uint32, error)
 	L2tpSessionDel(ctx context.Context, k l2tpSessionKey) error
 	L2tpSessionDump(ctx context.Context) ([]l2tpHeldSession, error)
+	L2tpSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]l2tpCounters, error)
 	L2tpCircuitAdd(ctx context.Context, a *l2tpCircuitArgs) (uint32, error)
 	L2tpCircuitDel(ctx context.Context, k l2tpCircuitKey) error
 	L2tpCircuitDump(ctx context.Context) (map[uint32]l2tpCircuitArgs, error)
@@ -199,12 +202,13 @@ type apiClient interface {
 	// bng_l2gw (ADR 0091 point 5, design/l2gw.md "The UP"): an L2GW
 	// circuit's arming, a line's add (its new shape when its access
 	// tuple is held) and delete by that tuple (absent succeeds), a
-	// group's state as the line gate reads it, every line's counters.
+	// group's state as the line gate reads it, one line's counters by
+	// its access tuple (false for a tuple that names no line).
 	L2gwArm(ctx context.Context, a l2gwArmArgs, isAdd bool) error
 	L2gwLineAdd(ctx context.Context, a l2gwLineArgs) error
 	L2gwLineDel(ctx context.Context, swIfIndex uint32, outer, inner uint16, transparent bool) error
 	L2gwGroupSet(ctx context.Context, name string, active bool) error
-	L2gwLineCounters(ctx context.Context) ([]l2gwCounters, error)
+	L2gwLineCounters(ctx context.Context, k l2gwKey) (l2gwCounters, bool, error)
 
 	// MPLS on a core interface (ADR 0057 point 5): the default MPLS
 	// table once per dataplane life, the one enable call per interface

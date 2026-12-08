@@ -600,7 +600,7 @@ func TestSessionCountersCarryNat(t *testing.T) {
 	api.ipoeCounters = []ipoeCounters{{ipoeKey: ipoeKey{SwIfIndex: 101, IPv4: "100.64.0.10"}, RxPackets: 10}}
 	api.natCounters = map[natKey]natMappingCounters{{1, "100.64.0.10"}: {ActiveSessions: 3, PortsInUse: 5,
 		In2outPackets: 100, Out2inPackets: 90, PortExhaustionDrops: 2, SessionLimitDrops: 1}}
-	c, ok := d.SessionCounters("ipoe_session", "sess-1")
+	c, ok := sessionCounters(d, "ipoe_session", "sess-1")
 	if !ok || c.GetIpv4RxPackets() != 10 || c.GetNat() != nil {
 		t.Fatalf("without a mapping: %+v %v", c, ok)
 	}
@@ -610,14 +610,14 @@ func TestSessionCountersCarryNat(t *testing.T) {
 	if err := d.ApplyEntity("nat_mapping", "map-1", mappingEntity(cgnatMapping())); err != nil {
 		t.Fatal(err)
 	}
-	c, ok = d.SessionCounters("ipoe_session", "sess-1")
+	c, ok = sessionCounters(d, "ipoe_session", "sess-1")
 	n := c.GetNat()
 	if !ok || n.GetActiveSessions() != 3 || n.GetPortsInUse() != 5 || n.GetIn2OutPackets() != 100 || n.GetOut2InPackets() != 90 ||
 		n.GetPortExhaustionDrops() != 2 || n.GetSessionLimitDrops() != 1 {
 		t.Fatalf("with a mapping: %+v %v", c, ok)
 	}
 	api.failDump = "nat_counters"
-	if c, ok := d.SessionCounters("ipoe_session", "sess-1"); !ok || c.GetNat() != nil {
+	if c, ok := sessionCounters(d, "ipoe_session", "sess-1"); !ok || c.GetNat() != nil {
 		t.Fatalf("plugin not answering: %+v %v", c, ok)
 	}
 }

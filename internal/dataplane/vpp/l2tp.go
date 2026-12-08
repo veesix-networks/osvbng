@@ -999,67 +999,6 @@ func (st *l2tpState) takeBridgeOrphan(index uint32) (l2tpHeldSession, bool) {
 	return l2tpHeldSession{}, false
 }
 
-// l2tpSessionCounters serves SessionCounters for the L2tpSession kind
-// from bng_l2tp's per-session counters (ADR 0073 point 9).
-func (d *Driver) l2tpSessionCounters(id string) (*upv1.SessionCounters, bool) {
-	d.l2tpMu.Lock()
-	s, ok := d.l2tpLocked().sessions[id]
-	var idx uint32
-	if ok {
-		idx = s.Index
-	}
-	d.l2tpMu.Unlock()
-	if !ok {
-		return nil, false
-	}
-	snap, err := d.l2tpStats()
-	if err != nil {
-		d.log.Warn("l2tp counters unavailable", "err", err)
-		return nil, false
-	}
-	c, ok := snap[idx]
-	if !ok {
-		return nil, false
-	}
-	return &upv1.SessionCounters{Ipv4RxPackets: c.RxPackets, Ipv4RxBytes: c.RxBytes, Ipv4TxPackets: c.TxPackets, Ipv4TxBytes: c.TxBytes,
-		Ipv6RxPackets: c.Rx6Packets, Ipv6RxBytes: c.Rx6Bytes, Ipv6TxPackets: c.Tx6Packets, Ipv6TxBytes: c.Tx6Bytes,
-		UpstreamPolicer: policerCountersProto(s.UpPolicer, c.Up), DownstreamPolicer: policerCountersProto(s.DownPolicer, c.Down),
-		DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: d.natCounters(id)}, true
-}
-
-// l2tpStats is bng_l2tp's counters for every terminated session by its
-// index, dumped at most once per statsCache like the other plugins'.
-func (d *Driver) l2tpStats() (map[uint32]l2tpCounters, error) {
-	d.statsMu.Lock()
-	defer d.statsMu.Unlock()
-	if d.l2tpStatsSnap != nil && time.Since(d.l2tpStatsSnap.at) < statsCache {
-		return d.l2tpStatsSnap.counters, nil
-	}
-	api, err := d.api()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
-	defer cancel()
-	all, err := api.L2tpSessionDump(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snap := &l2tpStatsSnapshot{at: time.Now(), counters: make(map[uint32]l2tpCounters, len(all))}
-	for _, s := range all {
-		if !s.Bridged {
-			snap.counters[s.Index] = s.Counters
-		}
-	}
-	d.l2tpStatsSnap = snap
-	return snap.counters, nil
-}
-
-type l2tpStatsSnapshot struct {
-	at       time.Time
-	counters map[uint32]l2tpCounters
-}
-
 // gateL2tpGroup marks a group backup or active in bng_l2tp, the echo
 // offload's gate (TR-459 R-108), under gateGroup's rule: one call per
 // change, none without the plugin. Callers hold groupMu.

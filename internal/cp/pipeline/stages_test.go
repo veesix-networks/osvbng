@@ -41,7 +41,11 @@ type stubStore struct {
 	// away is the one UP with no SCi association; every other is
 	// associated, which is the rig's normal state.
 	away string
-	caps map[string]*upv1.Capabilities
+	// onAssociated runs inside each Associated call, where the core
+	// holds no lock: a test changes the sessions there, between two
+	// walks of them.
+	onAssociated func(logicalUP string)
+	caps         map[string]*upv1.Capabilities
 	// queries records every StatsQuery as "up:session"; queryErr
 	// refuses them all.
 	queries  []string
@@ -79,7 +83,12 @@ func (s *stubStore) QueryStats(logicalUP string, ids []string) error {
 	return s.queryErr
 }
 
-func (s *stubStore) Associated(logicalUP string) bool { return logicalUP != s.away }
+func (s *stubStore) Associated(logicalUP string) bool {
+	if s.onAssociated != nil {
+		s.onAssociated(logicalUP)
+	}
+	return logicalUP != s.away
+}
 
 func (s *stubStore) Apply(e []*upv1.Entity, d []*upv1.Deletion) (uint64, error) {
 	if s.err != nil {

@@ -257,14 +257,6 @@ type Driver struct {
 	// mapping this driver does not hold or holds for no session.
 	natEventsForwarded atomic.Uint64
 	natEventsUnknown   atomic.Uint64
-
-	// The last counters dump of each session plugin (stats.go), one per
-	// statsCache.
-	statsMu       sync.Mutex
-	stats         *statsSnapshot
-	ipoeStats     *ipoeStatsSnapshot
-	l2tpStatsSnap *l2tpStatsSnapshot
-	l2gwStats     *l2gwStatsSnapshot
 }
 
 func New(log *slog.Logger, cfg Config, parents map[uint32]string) *Driver {
