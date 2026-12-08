@@ -69,12 +69,14 @@ type Env struct {
 	KeysDir        string
 	DataFormatFile string
 	OSRelease      string
+	Now            func() time.Time
+	Sleep          func(time.Duration)
 }
 
 // Host is the real Env.
 func Host() Env {
 	return Env{Sys: Exec{}, StateDir: DefaultStateDir, KeysDir: DefaultKeysDir,
-		DataFormatFile: DefaultDataFormatFile, OSRelease: osRelease}
+		DataFormatFile: DefaultDataFormatFile, OSRelease: osRelease, Now: time.Now, Sleep: time.Sleep}
 }
 
 // Main is `osvbng update`.
@@ -105,7 +107,7 @@ func Main(ctx context.Context, env Env, args []string, stdout, stderr io.Writer)
 	u := &Updater{Sys: env.Sys, StateDir: env.StateDir, Keys: append(bundle.ReleaseKeys(), keys...),
 		Base: Base(string(rel)), Arch: runtime.GOARCH, DataFormatFile: env.DataFormatFile,
 		HealthTimeout: 60 * time.Second, HealthPoll: time.Second, Out: stdout,
-		Now: time.Now, Sleep: time.Sleep}
+		Now: env.Now, Sleep: env.Sleep}
 	switch args[0] {
 	case "plan":
 		var p *Plan

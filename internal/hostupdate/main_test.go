@@ -24,7 +24,8 @@ func cmdRig(t *testing.T) (*rig, Env) {
 	os.WriteFile(filepath.Join(keys, "test.pub"), []byte(encodeKey(pub)+"\n"), 0o644)
 	rel := filepath.Join(r.dir, "os-release")
 	os.WriteFile(rel, []byte("PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nID=debian\nVERSION_ID=\"13\"\n"), 0o644)
-	return r, Env{Sys: r.h, StateDir: r.u.StateDir, KeysDir: keys, DataFormatFile: r.u.DataFormatFile, OSRelease: rel}
+	return r, Env{Sys: r.h, StateDir: r.u.StateDir, KeysDir: keys, DataFormatFile: r.u.DataFormatFile, OSRelease: rel,
+		Now: r.u.Now, Sleep: r.u.Sleep}
 }
 
 func encodeKey(key []byte) string { return base64.StdEncoding.EncodeToString(key) }
@@ -150,7 +151,7 @@ func TestBaseAndTheRealHost(t *testing.T) {
 	if got := Base(""); got != "" {
 		t.Fatalf("base of nothing %q", got)
 	}
-	if h := Host(); h.StateDir != DefaultStateDir || h.KeysDir != DefaultKeysDir || h.Sys == nil {
+	if h := Host(); h.StateDir != DefaultStateDir || h.KeysDir != DefaultKeysDir || h.Sys == nil || h.Now == nil || h.Sleep == nil {
 		t.Fatalf("host %+v", h)
 	}
 }
