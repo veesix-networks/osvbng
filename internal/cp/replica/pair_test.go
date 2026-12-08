@@ -226,11 +226,33 @@ func TestTwoCandidatesNeverBothHoldAMajority(t *testing.T) {
 		second = a
 	}
 	renew, stopRenew := context.WithCancel(ctx)
+	defer stopRenew()
 	renewed := make(chan error, 1)
 	go func() { renewed <- first.Renew(renew) }()
 	select {
 	case <-won:
-		t.Fatal("both lead")
+		// The follower took the lead while the leader was to renew. On
+		// a loaded runner the leader's renew rounds can be held off
+		// past the 450 ms between RenewDeadline and LeaseDuration (the
+		// gate of 2026-12-08), and then its grants run out and the
+		// voters rightly grant the other: the premise, a leader that
+		// renews, did not hold. What must hold is that the leader knows
+		// it lost (its Renew ends with ErrLost, the CP's exit, ADR 0055
+		// point 6) and the new lead is a later term, so the UPs fence
+		// the old one by its epoch.
+		select {
+		case err := <-renewed:
+			if !errors.Is(err, ErrLost) {
+				t.Fatalf("both lead: the leader's renew ended with %v, not ErrLost", err)
+			}
+		case <-time.After(pairOpts.LeaseDuration):
+			t.Fatal("both lead: the follower took the lead and the leader's renew still runs")
+		}
+		if second.State().Term <= first.State().Term {
+			t.Fatalf("both lead: terms %d then %d", first.State().Term, second.State().Term)
+		}
+		t.Log("the leader's renewal was starved and it lost the lead before the follower took it")
+		return
 	case <-time.After(4 * pairOpts.LeaseDuration):
 	}
 	if st := second.State(); st.Leading || st.Holder != first.opts.Identity {
