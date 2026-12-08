@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 
+	"google.golang.org/grpc/status"
+
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
@@ -80,7 +82,14 @@ func (sess *session) runAction(op *elem) (string, *rpcError) {
 	}
 	out, herr := h.Invoke(ctx, config.ActionCall{Path: act.Path, Input: input, Principal: sess.user})
 	if herr != nil {
-		return "", errOperationFailed("", herr.Error())
+		// A handler answers in gRPC status for the mi service; its
+		// Error() would put "rpc error: code = ... desc = " in front
+		// of the message an operator reads in <error-message>.
+		msg := herr.Error()
+		if st, ok := status.FromError(herr); ok {
+			msg = st.Message()
+		}
+		return "", errOperationFailed("", msg)
 	}
 	checked, oerr := s.ActionOutput(action, out)
 	if oerr != nil { // covskip: a handler's output is fixed by its code and proven by its test against the schema
