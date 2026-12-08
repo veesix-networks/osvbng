@@ -387,8 +387,16 @@ A Session Ending While Its Member Is Dead With Nobody To Promote To Stops At Onc
     Wait Until Keyword Succeeds    30s    1s    IPoE Sessions RX Packets Exceed    ${up1}    ${rx}
     Sleep    5s
     Stop BNG Blaster    ${subscribers}
+    # Every session that started has its Stop. DEV-2's client keeps
+    # running after the Disconnect-Request, so a renewal (T1 30 s) that
+    # falls before bngblaster stops is refused and comes back as a new
+    # session with a Start and a Stop of its own (the closing nightly
+    # of 2026-12-08: 11 for 10); the count of each is the client's
+    # timing, the pairing is the CP's.
     Wait Until Keyword Succeeds    60s    2s
-    ...    Radius Event Count Should Be    ${freeradius}    Stop    ${{ 2 * $sessions }}
+    ...    Every Start Should Have Its Stop    ${freeradius}
+    ${stops} =    Radius Event Count    ${freeradius}    Stop
+    Should Be True    ${stops} >= ${{ 2 * $sessions }}    ${stops} Stops for ${{ 2 * $sessions }} sessions
     ${cause} =    Radius Detail Last For    ${freeradius}    ${idle}[acct]    Stop    Acct-Terminate-Cause
     Should Be Equal    ${cause}    User-Request
     Wait For Sessions Gone From VPP    ${up1}    prefix=${radius-prefix}

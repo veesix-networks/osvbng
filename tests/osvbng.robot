@@ -1261,6 +1261,17 @@ Radius Event Count Should Be
     ${n} =    Radius Event Count    ${freeradius}    ${status}
     Should Be Equal As Integers    ${n}    ${expected}    ${n} ${status} events, want ${expected}
 
+Every Start Should Have Its Stop
+    [Documentation]    Every Acct-Session-Id with a Start has one Stop
+    ...    event and none has a Stop without a Start (rfc2866 5.1).
+    [Arguments]    ${freeradius}
+    ${records} =    Radius Records    ${freeradius}
+    ${starts} =    Evaluate    sorted({r['id'] for r in $records if r['status'] == 'Start'})
+    ${stops} =    Evaluate    sorted({r['id'] for r in $records if r['status'] == 'Stop'})
+    ${twice} =    Evaluate    sorted({i for i in $stops if len({r['event'] for r in $records if r['id'] == i and r['status'] == 'Stop'}) > 1})
+    Lists Should Be Equal    ${starts}    ${stops}    sessions started and stopped differ
+    Should Be Empty    ${twice}    sessions with more than one Stop: ${twice}
+
 Accounting Should Hold
     [Documentation]    The accounting invariants of a restart (RSV-16,
     ...    RSV-18; rfc2866 5.1 and 5.5, rfc2869 2.1): the Accounting-On
