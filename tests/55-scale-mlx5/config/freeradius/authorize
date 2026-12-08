@@ -1,0 +1,8 @@
+# The RADIUS waves of tests/55-scale-mlx5: every user authenticates with
+# the password the policy sends for IPoE and bngblaster's for PPPoE
+# ("test" both), and the Accept carries no address, so the subscriber
+# profile's pools assign them as in the local waves: what the waves add
+# is the server's round trip and the accounting, not a second address
+# plan. The interim interval is one an ISP runs (rfc2869 5.16).
+DEFAULT	Cleartext-Password := "test"
+	Acct-Interim-Interval := 300

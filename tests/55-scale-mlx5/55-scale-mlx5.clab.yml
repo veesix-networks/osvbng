@@ -37,6 +37,17 @@ topology:
         - config/core/frr.conf:/etc/frr/frr.conf:ro
       cmd: /lib/frr-core.sh
 
+    # The RADIUS waves' server (-v aaa:radius): threaded, never -X, whose
+    # one thread would be the wave's bottleneck. The compose CP joins
+    # the management network at 172.31.100.10 to reach it.
+    freeradius:
+      kind: linux
+      image: freeradius/freeradius-server:3.2.7
+      mgmt-ipv4: 172.31.100.20
+      binds:
+        - config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
+        - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
+
     osvbng-acc-scl:
       kind: bridge
 

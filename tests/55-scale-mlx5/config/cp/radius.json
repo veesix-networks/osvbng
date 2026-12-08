@@ -1,0 +1,46 @@
+{
+  "subscriber-management": {
+    "aaa": {
+      "radius": {
+        "server-groups": {
+          "server-group": [
+            {
+              "config": {"name": "scale", "nas-identifier": "osvbng-scale"},
+              "servers": {
+                "server": [
+                  {
+                    "config": {
+                      "address": "172.31.100.20",
+                      "secret-key": "testing123",
+                      "source-address": "172.31.100.10",
+                      "timeout": 2,
+                      "retransmit-attempts": 3
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "policies": {
+        "policy": [
+          {
+            "config": {"name": "radius-ipoe", "authentication-provider": "RADIUS", "username-format": "$mac-address$"},
+            "radius": {"config": {"authentication-group": "scale", "accounting-group": "scale", "password": "test"}}
+          },
+          {
+            "config": {"name": "radius-ppp", "authentication-provider": "RADIUS", "username-format": "$peer-id$"},
+            "radius": {"config": {"authentication-group": "scale", "accounting-group": "scale"}}
+          }
+        ]
+      }
+    },
+    "subscriber-profiles": {
+      "subscriber-profile": [
+        {"config": {"name": "homes-ipoe", "aaa-policy": "radius-ipoe"}},
+        {"config": {"name": "homes-ppp", "aaa-policy": "radius-ppp"}}
+      ]
+    }
+  }
+}
