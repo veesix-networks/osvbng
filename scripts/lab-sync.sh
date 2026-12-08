@@ -51,8 +51,8 @@ CGO_ENABLED=0 go build -o "$bin/" ./cmd/osvbng-cp ./cmd/osvbng-up ./cmd/osvbng .
 if [ -n "$plugins" ]; then
   rm -rf .lab/plugins && mkdir -p .lab/plugins
   names=$(ls vpp/plugins | sed 's/$/_plugin.so/' | tr '\n' ' ')
-  docker run --rm -v osvbng-vpp-work:/work:ro -v "$PWD/.lab/plugins":/out \
-    ubuntu:24.04 sh -c "cd /work/vpp/build-root/build-vpp-native/vpp/lib && for n in $names; do f=\$(find . -path '*/vpp_plugins/*' -name \$n -print -quit); [ -n \"\$f\" ] && cp \$f /out/; done; true"
+  docker run --rm -v osvbng-vpp-work-debian13:/work:ro -v "$PWD/.lab/plugins":/out \
+    debian:13 sh -c "cd /work/vpp/build-root/build-vpp-native/vpp/lib && for n in $names; do f=\$(find . -path '*/vpp_plugins/*' -name \$n -print -quit); [ -n \"\$f\" ] && cp \$f /out/; done; true"
   ls .lab/plugins/*.so >/dev/null 2>&1 || {
     echo "no plugin .so in the dev build volume: run make vpp-dev first" >&2
     exit 1

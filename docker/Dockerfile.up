@@ -21,7 +21,9 @@ ARG VERSION=dev
 ARG GOFLAGS=
 RUN CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -ldflags "-X main.version=${VERSION}" -o /out/osvbng-up ./cmd/osvbng-up
 
-FROM ubuntu:24.04
+# Debian 13, the base the VPP debs are built on (ADR 0098 point 1): a
+# host installed from the packages and this image run the same debs.
+FROM debian:13
 # tini as a subreaper: VPP runs in its own session and outlives the
 # agent (ADR 0022), so something must reap it when it finally exits.
 # procps gives the recovery suite pkill.
@@ -35,7 +37,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # point 7, DPP-25).
 COPY vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
      vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb /tmp/debs/
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# VPP's postinst runs `sysctl --system` over its hugepage settings,
+# which a container build may not write and Debian's sysctl reports as
+# a failure; the hugepages are the host's or the pod's to reserve, so
+# the postinst's own knob skips it.
+RUN apt-get update && VPP_INSTALL_SKIP_SYSCTL=1 apt-get install -y --no-install-recommends \
     /tmp/debs/libvppinfra_*.deb /tmp/debs/vpp_*.deb \
     /tmp/debs/vpp-plugin-core_*.deb /tmp/debs/vpp-plugin-dpdk_*.deb \
     && rm -rf /tmp/debs /var/lib/apt/lists/*
@@ -45,10 +51,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # production image run the same daemons, with frr-pythontools for
 # frr-reload.py. The daemons are started by the entrypoint under
 # watchfrr and never by the agent.
-ARG FRR_VERSION=10.7.1-0~ubuntu24.04.1
+ARG FRR_VERSION=10.7.1-0~deb13u1
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
     && curl -fsSL https://deb.frrouting.org/frr/keys.gpg | gpg --dearmor -o /usr/share/keyrings/frrouting.gpg \
-    && echo "deb [signed-by=/usr/share/keyrings/frrouting.gpg] https://deb.frrouting.org/frr noble frr-10.7" \
+    && echo "deb [signed-by=/usr/share/keyrings/frrouting.gpg] https://deb.frrouting.org/frr trixie frr-10.7" \
        > /etc/apt/sources.list.d/frr.list \
     && apt-get update && apt-get install -y --no-install-recommends \
        frr=${FRR_VERSION} frr-pythontools=${FRR_VERSION} \
