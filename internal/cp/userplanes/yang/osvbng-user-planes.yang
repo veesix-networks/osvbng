@@ -14,7 +14,11 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.8.0";
+  osvbng:version "0.9.0";
+  revision 2026-12-08 {
+    description "The dataplane's stats-size, its statistics memory: VPP's default ran out at about 46,600 subscribers. The state's last-dataplane-exit. The punt-policers list, the node-wide punt rates.";
+    reference "tests/55-scale-mlx5; contract v0.19";
+  }
   revision 2026-12-07 {
     description "vbng #633: the vxlan-evpn capability.";
     reference "ADR 0091 points 3 and 4 and its amendment of 2026-12-07";
@@ -87,6 +91,17 @@ module osvbng-user-planes {
       units "megabytes";
       osvbng:help "The dataplane's main memory in megabytes";
       description "The dataplane's main memory. Unset is 512.";
+    }
+    leaf stats-size {
+      type uint32 { range "32..65536"; }
+      units "megabytes";
+      osvbng:help "The dataplane's statistics memory in megabytes";
+      description
+        "The dataplane's statistics memory: every subscriber adds
+         counters per thread for its adjacency, its FIB entries and its
+         session, and the dataplane stops when this is full. Unset is
+         256, room for about 300,000 subscribers by the scale suite's
+         measurement (32 MB, VPP's own default, held about 46,600).";
     }
     leaf profile {
       type enumeration {
@@ -267,6 +282,15 @@ module osvbng-user-planes {
          (UPS-17, ADR 0048 point 7). Never true on a UP that refused
          the settings.";
     }
+    leaf last-dataplane-exit {
+      type string;
+      description
+        "How the UP's dataplane last ended, as the UP reports it (for
+         example \"vpp died (signal: aborted)\"); absent while none has
+         ended in the agent's life. Read beside dataplane-epoch: a
+         dataplane that keeps dying shows its epoch climbing and why,
+         and the UP waits longer between each restart, up to 30 s.";
+    }
   }
 
   grouping port-state {
@@ -370,7 +394,66 @@ module osvbng-user-planes {
             }
           }
         }
+        container punt-policers {
+          description
+            "The UP's node-wide punt rates, one per protocol: what bounds
+             the control packets its dataplane sends the CP. A protocol
+             not listed keeps the dataplane's default (bng_punt: DHCPv4
+             and DHCPv6 5000 packets a second, PPPoE discovery 5000,
+             PPPoE session and PPP 20000, L2TP and packet triggers 500).
+             A dual-stack PPPoE setup is about 10 session frames and 3
+             discovery frames, a DHCP setup about 2 frames a family, so
+             the rate bounds the setups a second the UP passes on.";
+          list punt-policer {
+            key "protocol";
+            description "One protocol's punt rate.";
+            leaf protocol {
+              type leafref { path "../config/protocol"; }
+              description "The punted protocol.";
+            }
+            container config {
+              description "The protocol's rate and burst.";
+              uses punt-policer-config;
+            }
+            container state {
+              config false;
+              description "The protocol's rate and burst as committed.";
+              uses punt-policer-config;
+            }
+          }
+        }
       }
+    }
+  }
+
+  grouping punt-policer-config {
+    description "One protocol's node-wide punt rate (contract v0.19 PuntPolicer).";
+    leaf protocol {
+      type enumeration {
+        enum DHCPV4 { description "DHCPv4 from subscribers."; }
+        enum DHCPV6 { description "DHCPv6 from subscribers."; }
+        enum PPPOE_DISCOVERY { description "PPPoE discovery (PADI, PADR, PADT)."; }
+        enum PPPOE_SESSION { description "PPP control inside PPPoE sessions (LCP, authentication, NCPs)."; }
+        enum L2TP { description "L2TP tunnel control."; }
+        enum ANY_TRIGGER { description "The first frame of an L2GW line."; }
+        enum PPP { description "PPP control of sessions terminated inside an L2TP tunnel (the LNS)."; }
+      }
+      mandatory true;
+      osvbng:help "The punted protocol";
+      description "The punted protocol.";
+    }
+    leaf rate-pps {
+      type uint32 { range "1..10000000"; }
+      units "packets per second";
+      mandatory true;
+      osvbng:help "The protocol's punt rate in packets a second";
+      description "The protocol's aggregate punt rate across the UP's workers.";
+    }
+    leaf burst {
+      type uint32 { range "1..1000000"; }
+      units "packets";
+      osvbng:help "The burst a worker passes above the rate";
+      description "The burst above the rate; unset keeps the protocol's own.";
     }
   }
 

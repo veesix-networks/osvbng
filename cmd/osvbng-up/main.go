@@ -153,7 +153,12 @@ func main() {
 		case <-ctx.Done():
 			return
 		}
-		agent.Retry(ctx, log, "dataplane", time.Second, dp.Run)
+		// A dataplane life counts as healthy after two minutes; one that
+		// dies sooner backs off up to 30 s, and how it ended reaches the
+		// CP in the next StatusReport.
+		agent.RetryHealthy(ctx, log, "dataplane", time.Second, 2*time.Minute, func(ctx context.Context) error {
+			return a.RunDataplane(ctx, dp.Run)
+		})
 	}()
 
 	agent.Retry(ctx, log, "sci", time.Second, sciRun)

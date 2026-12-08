@@ -186,6 +186,10 @@ type Driver struct {
 	// nil between attachments.
 	vppPID    int
 	endAttach context.CancelFunc
+	// vppExit is how the VPP this driver launched last ended, as the
+	// reaper saw it ("signal: aborted"), empty until one ends or when
+	// another supervisor runs VPP: the reason a "vpp died" carries.
+	vppExit string
 	// kernel is the dataplane namespace's netlink access (mirror.go),
 	// opened on first use under its own lock: the open is syscalls,
 	// and mu is what every inject takes.
@@ -555,6 +559,12 @@ func (d *Driver) Run(ctx context.Context) error {
 				// vpp-kill case). The API socket refusing is the
 				// signal; the next Run relaunches or re-attaches.
 				if d.cfg.APISocket != "" && !apiAlive(d.cfg.APISocket) {
+					d.mu.Lock()
+					exit := d.vppExit
+					d.mu.Unlock()
+					if exit != "" {
+						return fmt.Errorf("vpp api %s not answering: vpp died (%s)", d.cfg.APISocket, exit)
+					}
 					return fmt.Errorf("vpp api %s not answering: vpp died", d.cfg.APISocket)
 				}
 				continue

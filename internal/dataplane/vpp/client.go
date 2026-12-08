@@ -42,6 +42,9 @@ type apiClient interface {
 	SetInterfaceUp(ctx context.Context, swIfIndex uint32, up bool) error
 	PuntEnableDisable(ctx context.Context, swIfIndex uint32, protocol uint8,
 		enable bool) error
+	// PuntPolicerConfigure sets one protocol's node-wide punt rate and
+	// burst; a negative rate restores the plugin's default.
+	PuntPolicerConfigure(ctx context.Context, protocol uint8, rate float64, burst uint32) error
 
 	IPTableAddDel(ctx context.Context, tableID uint32, isIP6 bool, name string,
 		isAdd bool) error
@@ -307,6 +310,17 @@ func (c *govppClient) PuntEnableDisable(ctx context.Context, swIfIndex uint32,
 		Enable:    enable,
 	}); err != nil {
 		return fmt.Errorf("bng_punt_enable_disable: %w", err)
+	}
+	return nil
+}
+
+func (c *govppClient) PuntPolicerConfigure(ctx context.Context, protocol uint8, rate float64, burst uint32) error {
+	if _, err := c.punt.BngPuntPolicerConfigure(ctx, &bngpunt.BngPuntPolicerConfigure{
+		Protocol: protocol,
+		Rate:     rate,
+		Burst:    burst,
+	}); err != nil {
+		return fmt.Errorf("bng_punt_policer_configure: %w", err)
 	}
 	return nil
 }

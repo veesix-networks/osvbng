@@ -45,6 +45,34 @@ sites.
 - Docker Compose for one box or a pair, Helm charts for Kubernetes
 - Free software under the AGPL-3.0-or-later, with optional paid support
 
+## Measured scale
+
+One box, a ConnectX-5 port through DPDK, the user plane on three CPUs
+(VPP's main thread and two workers), the product's defaults,
+bngblaster offering 1,000 dual-stack setups a second
+([tests/55-scale-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/55-scale-mlx5)):
+
+Each protocol alone, one wave after another:
+
+| Subscribers | IPoE: time to full, setups a second | PPPoE: time to full, setups a second |
+| --- | --- | --- |
+| 5,000 | 10 s, 828 | 13 s, 478 |
+| 10,000 | 17 s, 806 | 27 s, 378 |
+| 20,000 | 29 s, 801 | 49 s, 500 |
+| 50,000 | 67 s, 779 | 92 s, 533 |
+
+Then both together: 50,000 IPoE and 50,000 PPPoE subscribers, 100,000
+in all, came up at once in 171 s (788 a second) and were held.
+
+Every session of every wave came up, and was gone from the dataplane
+within a minute of its clients' release (129 s for the 100,000). At
+100,000 subscribers the control plane held 1.5 GB, the user plane's
+agent 500 MB and VPP 790 MB; idle they are 62, 30 and 370 MB. Per
+subscriber that is about 8 KB of control plane for IPoE and 15 KB for
+PPPoE, 5 KB of agent and 1 to 3 KB of VPP. The punt rates that bound
+how many setups a second reach the control plane are a setting per user
+plane (`punt-policers`), as is VPP's statistics memory (`stats-size`).
+
 ## Get Started
 
 ### One box with Docker Compose

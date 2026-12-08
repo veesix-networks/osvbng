@@ -89,6 +89,8 @@ func (d *Driver) ApplyEntity(typeName, id string, e *upv1.Entity) error {
 		return d.applyNatBypass(id, e.GetNatBypass())
 	case "dataplane_launch":
 		return d.applyLaunch(e.GetDataplaneLaunch())
+	case "punt_policer":
+		return d.applyPuntPolicer(id, e.GetPuntPolicer())
 	default:
 		return fmt.Errorf("%w (%s %s)", ErrNotImplemented, typeName, id)
 	}
@@ -134,6 +136,8 @@ func (d *Driver) DeleteEntity(typeName, id string) error {
 	case "dataplane_launch":
 		d.deleteLaunch()
 		return nil
+	case "punt_policer":
+		return d.deletePuntPolicer(id)
 	default:
 		return fmt.Errorf("%w (%s %s)", ErrNotImplemented, typeName, id)
 	}

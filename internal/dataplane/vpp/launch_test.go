@@ -47,7 +47,7 @@ func TestRenderStartupConf(t *testing.T) {
 		"shm-path /dev/shm/x",
 		"event-socket /run/vpp/x.evt",
 		"socksvr { socket-name /run/vpp/api.sock }",
-		"statseg { socket-name /run/vpp/stats.sock }",
+		"statseg { socket-name /run/vpp/stats.sock size 256M }",
 	} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("rendered conf missing %q:\n%s", want, conf)
@@ -64,13 +64,15 @@ func TestRenderStartupConf(t *testing.T) {
 func TestRenderStartupConfLaunchSettings(t *testing.T) {
 	lc := defaultLaunchConfig()
 	conf := renderStartupConf(lc, settingsOf(nil), "/dev/shm/x", "/run/vpp/x.evt")
-	for _, want := range []string{"cpu { relative main-core 0 }", "memory { main-heap-size 512M }", "buffers { buffers-per-numa 16384 }"} {
+	// The statistics memory's default is 256M, not VPP's 32M, which ran
+	// out at about 46,600 subscribers (tests/55-scale-mlx5).
+	for _, want := range []string{"cpu { relative main-core 0 }", "memory { main-heap-size 512M }", "buffers { buffers-per-numa 16384 }", "size 256M }"} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("defaults: missing %q:\n%s", want, conf)
 		}
 	}
 	got := settingsOf(&upv1.DataplaneLaunch{Workers: 2})
-	if got != (launchSettings{Workers: 2, PacketBuffers: 16384, HeapSizeMB: 512, Profile: profileBNG}) {
+	if got != (launchSettings{Workers: 2, PacketBuffers: 16384, HeapSizeMB: 512, StatsSizeMB: 256, Profile: profileBNG}) {
 		t.Fatalf("workers only = %+v", got)
 	}
 	// ADR 0062 point 13: the CGNAT profile loads no session plugin and
@@ -89,8 +91,8 @@ func TestRenderStartupConfLaunchSettings(t *testing.T) {
 	if !strings.Contains(conf, "bng_ipoe_plugin.so { enable }") || settingsOf(&upv1.DataplaneLaunch{Profile: upv1.DataplaneLaunch_PROFILE_CGNAT}).Profile != profileCGNAT {
 		t.Fatal("the BNG profile or the CGNAT record is wrong")
 	}
-	conf = renderStartupConf(lc, settingsOf(&upv1.DataplaneLaunch{Workers: 2, PacketBuffers: 32768, HeapSizeMb: 1024}), "/dev/shm/x", "/run/vpp/x.evt")
-	for _, want := range []string{"cpu { relative main-core 0 workers 2 }", "memory { main-heap-size 1024M }", "buffers { buffers-per-numa 32768 }"} {
+	conf = renderStartupConf(lc, settingsOf(&upv1.DataplaneLaunch{Workers: 2, PacketBuffers: 32768, HeapSizeMb: 1024, StatsSizeMb: 512}), "/dev/shm/x", "/run/vpp/x.evt")
+	for _, want := range []string{"cpu { relative main-core 0 workers 2 }", "memory { main-heap-size 1024M }", "buffers { buffers-per-numa 32768 }", "statseg { socket-name /run/vpp/stats.sock size 512M }"} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("set: missing %q:\n%s", want, conf)
 		}

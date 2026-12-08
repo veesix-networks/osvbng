@@ -89,6 +89,9 @@ func (p provider) upState(name string) map[string]any {
 		// whether its running dataplane started with the launch
 		// settings it holds; the restart is the acknowledgement.
 		obj["pending-dataplane-restart"] = r.GetDataplaneRestartPending()
+		if exit := r.GetDataplaneLastExit(); exit != "" {
+			obj["last-dataplane-exit"] = exit
+		}
 	}
 	if at, mismatched := p.src.LastAudit(name); !at.IsZero() {
 		obj["last-audit-at"] = at.UnixNano()

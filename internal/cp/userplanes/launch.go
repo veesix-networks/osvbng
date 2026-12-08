@@ -29,6 +29,7 @@ type launchConfig struct {
 	Workers       *uint32 `json:"workers"`
 	PacketBuffers *uint32 `json:"packet-buffers"`
 	HeapSize      *uint32 `json:"heap-size"`
+	StatsSize     *uint32 `json:"stats-size"`
 	// Profile is the plugin set (ADR 0062 point 13), BNG materialised by
 	// the schema's default whenever the container exists.
 	Profile string `json:"profile"`
@@ -156,13 +157,18 @@ func (r *reconciler) Priority() int { return 0 }
 
 // rendered are the entity types this module places; anything else on
 // a UP is another module's.
-var rendered = map[string]bool{launchType: true, portType: true}
+var rendered = map[string]bool{launchType: true, portType: true, puntPolicerType: true}
 
-// Reconcile places on each UP its DataplanePorts (ports.go) and one
-// DataplaneLaunch, id the UP's name, when it has a launch setting,
-// and deletes what is no longer configured (ULS-4): a UP that loses
-// its settings returns to the defaults at its next start, and a port
-// that is no longer named goes down.
+// puntPolicerType is the contract's node-wide punt rate (v0.19), one per
+// protocol the operator sized, id the protocol's name.
+const puntPolicerType = "punt_policer"
+
+// Reconcile places on each UP its DataplanePorts (ports.go), its
+// PuntPolicers, and one DataplaneLaunch, id the UP's name, when it has
+// a launch setting, and deletes what is no longer configured (ULS-4): a
+// UP that loses its settings returns to the defaults at its next start,
+// a port that is no longer named goes down, and a protocol no longer
+// listed gets the dataplane's default rate back.
 func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, error) {
 	cfg, err := decode(committed)
 	if err != nil { // covskip: decode only fails in the ways marked there
@@ -174,8 +180,17 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 		for _, p := range up.Ports.Port {
 			desired[name] = append(desired[name], portEntity(p.Config.Name, p.Config.MTU))
 		}
+		for _, p := range up.PuntPolicers.PuntPolicer {
+			pp := &upv1.PuntPolicer{Id: p.Config.Protocol,
+				Protocol: upv1.PuntProtocol(upv1.PuntProtocol_value["PUNT_PROTOCOL_"+p.Config.Protocol]),
+				RatePps:  float64(p.Config.RatePps)}
+			if p.Config.Burst != nil {
+				pp.Burst = *p.Config.Burst
+			}
+			desired[name] = append(desired[name], &upv1.Entity{Kind: &upv1.Entity_PuntPolicer{PuntPolicer: pp}})
+		}
 		lc := up.Dataplane.Config
-		if lc == nil || (lc.Workers == nil && lc.PacketBuffers == nil && lc.HeapSize == nil && lc.Profile == "") {
+		if lc == nil || (lc.Workers == nil && lc.PacketBuffers == nil && lc.HeapSize == nil && lc.StatsSize == nil && lc.Profile == "") {
 			continue
 		}
 		e := &upv1.DataplaneLaunch{Id: name, Profile: profileOf(lc.Profile)}
@@ -187,6 +202,9 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 		}
 		if lc.HeapSize != nil {
 			e.HeapSizeMb = *lc.HeapSize
+		}
+		if lc.StatsSize != nil {
+			e.StatsSizeMb = *lc.StatsSize
 		}
 		desired[name] = append(desired[name], &upv1.Entity{Kind: &upv1.Entity_DataplaneLaunch{DataplaneLaunch: e}})
 	}

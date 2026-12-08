@@ -1139,8 +1139,13 @@ type StatusReport struct {
 	// Contract v0.17 (ADR 0091 point 4): every VxlanTerminator this UP
 	// holds, the full set on every report.
 	VxlanTerminators []*VxlanTerminatorStatus `protobuf:"bytes,9,rep,name=vxlan_terminators,json=vxlanTerminators,proto3" json:"vxlan_terminators,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Contract v0.19: how the dataplane's last life ended, as the UP saw
+	// it ("vpp died (signal: aborted)"), empty while none has ended in
+	// this agent's life. Read beside dataplane_epoch: a dataplane that
+	// keeps dying shows its epoch climbing and why.
+	DataplaneLastExit string `protobuf:"bytes,10,opt,name=dataplane_last_exit,json=dataplaneLastExit,proto3" json:"dataplane_last_exit,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *StatusReport) Reset() {
@@ -1234,6 +1239,13 @@ func (x *StatusReport) GetVxlanTerminators() []*VxlanTerminatorStatus {
 		return x.VxlanTerminators
 	}
 	return nil
+}
+
+func (x *StatusReport) GetDataplaneLastExit() string {
+	if x != nil {
+		return x.DataplaneLastExit
+	}
+	return ""
 }
 
 // VxlanTerminatorStatus is the remote a terminator forwards to on this
@@ -1537,7 +1549,7 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"\x16TYPE_KEEPALIVE_TIMEOUT\x10\x01\x12\x18\n" +
 	"\x14TYPE_QUOTA_EXHAUSTED\x10\x02\x12\x1c\n" +
 	"\x18TYPE_NAT_PORTS_EXHAUSTED\x10\x03\x12\x1a\n" +
-	"\x16TYPE_NAT_SESSION_LIMIT\x10\x04\"\xbe\x04\n" +
+	"\x16TYPE_NAT_SESSION_LIMIT\x10\x04\"\xee\x04\n" +
 	"\fStatusReport\x12.\n" +
 	"\x05ports\x18\x01 \x03(\v2\x18.osvbng.up.v1.PortStatusR\x05ports\x12P\n" +
 	"\x11network_instances\x18\x02 \x03(\v2#.osvbng.up.v1.NetworkInstanceStatusR\x10networkInstances\x12G\n" +
@@ -1547,7 +1559,9 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"\x04srgs\x18\x06 \x03(\v2\x17.osvbng.up.v1.SrgStatusR\x04srgs\x12:\n" +
 	"\x19dataplane_restart_pending\x18\a \x01(\bR\x17dataplaneRestartPending\x128\n" +
 	"\tnat_pools\x18\b \x03(\v2\x1b.osvbng.up.v1.NatPoolStatusR\bnatPools\x12P\n" +
-	"\x11vxlan_terminators\x18\t \x03(\v2#.osvbng.up.v1.VxlanTerminatorStatusR\x10vxlanTerminators\"\xa0\x01\n" +
+	"\x11vxlan_terminators\x18\t \x03(\v2#.osvbng.up.v1.VxlanTerminatorStatusR\x10vxlanTerminators\x12.\n" +
+	"\x13dataplane_last_exit\x18\n" +
+	" \x01(\tR\x11dataplaneLastExit\"\xa0\x01\n" +
 	"\x15VxlanTerminatorStatus\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0eremote_address\x18\x02 \x01(\tR\rremoteAddress\x128\n" +

@@ -83,6 +83,15 @@ type tree struct {
 				} `json:"config"`
 			} `json:"port"`
 		} `json:"ports"`
+		PuntPolicers struct {
+			PuntPolicer []struct {
+				Config struct {
+					Protocol string  `json:"protocol"`
+					RatePps  uint32  `json:"rate-pps"`
+					Burst    *uint32 `json:"burst"`
+				} `json:"config"`
+			} `json:"punt-policer"`
+		} `json:"punt-policers"`
 	} `json:"user-plane"`
 }
 

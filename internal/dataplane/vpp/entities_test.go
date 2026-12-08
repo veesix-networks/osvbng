@@ -214,6 +214,10 @@ func (f *fakeAPI) PuntEnableDisable(_ context.Context, swIfIndex uint32,
 	return f.record("punt %d proto=%d enable=%v", swIfIndex, protocol, enable)
 }
 
+func (f *fakeAPI) PuntPolicerConfigure(_ context.Context, protocol uint8, rate float64, burst uint32) error {
+	return f.record("punt_policer proto=%d rate=%g burst=%d", protocol, rate, burst)
+}
+
 func (f *fakeAPI) IPTableAddDel(_ context.Context, tableID uint32, isIP6 bool,
 	name string, isAdd bool) error {
 	return f.record("ip_table %d ip6=%v add=%v", tableID, isIP6, isAdd)

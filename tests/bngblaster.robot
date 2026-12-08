@@ -42,14 +42,16 @@ Stop BNG Blaster
     ...    report; the keyword returns once the report exists. From a
     ...    suite teardown on a kept lab it does nothing, so the
     ...    standing lab keeps its subscribers for the next case (ADR
-    ...    0063); a case's own stop still stops.
-    [Arguments]    ${container}
+    ...    0063); a case's own stop still stops. The clean stop releases
+    ...    every session at the stop rate first, so a large wave names a
+    ...    longer timeout.
+    [Arguments]    ${container}    ${timeout}=60s
     ${keep} =    Lab Is Kept
     ${in_test} =    In A Test
     IF    ${keep} and not ${in_test}    RETURN
     # The image carries pidof, not pkill.
     Docker Exec    ${container}    kill -INT $(pidof bngblaster)
-    Wait Until Keyword Succeeds    60s    1s
+    Wait Until Keyword Succeeds    ${timeout}    1s
     ...    BNG Blaster Report Written    ${container}
 
 BNG Blaster Report Written

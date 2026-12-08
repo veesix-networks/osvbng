@@ -27,7 +27,16 @@ import (
 // promoted away (ADR 0046 amendment; tests/12 saw an 8 s backoff do
 // exactly that).
 func Retry(ctx context.Context, log *slog.Logger, name string, base time.Duration, run func(context.Context) error) {
-	healthy := 10 * base
+	RetryHealthy(ctx, log, name, base, 10*base, run)
+}
+
+// RetryHealthy is Retry with the run that counts as healthy named. The
+// dataplane needs a longer one: a VPP that is launched, reprogrammed and
+// then dies again lives tens of seconds, which ten times a second's base
+// reads as healthy, so the backoff never grew while it died over and
+// over (tests/55-scale-mlx5, a stats segment too small: eight lives in
+// a minute, each reprogramming 46,000 sessions).
+func RetryHealthy(ctx context.Context, log *slog.Logger, name string, base, healthy time.Duration, run func(context.Context) error) {
 	backoff := base
 	for ctx.Err() == nil {
 		started := time.Now()

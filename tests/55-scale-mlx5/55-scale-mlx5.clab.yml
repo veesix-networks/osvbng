@@ -1,0 +1,49 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# What stands around the box of tests/55-scale-mlx5: tests/49-box-compose's
+# shape (deploy/box's compose file on the mlx5 host, access0 the
+# ConnectX-5's port 0 through DPDK, bngblaster on the access bridge
+# beside port 1), with bngblaster's configurations written per wave by
+# the suite into the waves directory. The core router is there for the
+# box's static routes; the waves carry no traffic.
+
+name: osvbng-scale-mlx5
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - waves:/waves
+
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    osvbng-acc-scl:
+      kind: bridge
+
+  links:
+    - endpoints: [subscribers:eth1, osvbng-acc-scl:acc-sub]
+      mtu: 1500
+    - endpoints: [core:eth1, host:box-core0]
+      mtu: 1500
+    - endpoints: [subscribers:eth2, core:eth2]
+      mtu: 1500

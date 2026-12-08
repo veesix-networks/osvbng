@@ -140,11 +140,11 @@ func TestLaunchSettingsClassifiedDataplaneRestart(t *testing.T) {
 func TestLaunchEntityPlacedPerUP(t *testing.T) {
 	p := &fakePlacer{byUP: map[string]map[string]*upv1.Entity{}}
 	comp := startPlaced(t, p)
-	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"workers":2,"heap-size":1024}}},{"config":{"name":"up2"}}]}`, config.DataplaneRestart); err != nil {
+	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"workers":2,"heap-size":1024,"stats-size":512}}},{"config":{"name":"up2"}}]}`, config.DataplaneRestart); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "placed", func() bool { return p.launch("up1") != nil })
-	if l := p.launch("up1"); l.GetWorkers() != 2 || l.GetHeapSizeMb() != 1024 || l.GetPacketBuffers() != 0 || l.GetProfile() != upv1.DataplaneLaunch_PROFILE_BNG {
+	if l := p.launch("up1"); l.GetWorkers() != 2 || l.GetHeapSizeMb() != 1024 || l.GetStatsSizeMb() != 512 || l.GetPacketBuffers() != 0 || l.GetProfile() != upv1.DataplaneLaunch_PROFILE_BNG {
 		t.Fatalf("up1 %v", l)
 	}
 	if p.launch("up2") != nil {

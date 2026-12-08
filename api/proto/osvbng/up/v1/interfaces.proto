@@ -69,6 +69,12 @@ message DataplaneLaunch {
     PROFILE_CGNAT = 2;
   }
   Profile profile = 5;
+  // Contract v0.19: the dataplane's statistics memory, in megabytes.
+  // Each subscriber adds counters per thread (its adjacency, its FIB
+  // entries, its session); VPP's own default of 32 MB ran out at about
+  // 46,600 IPoE subscribers on the scale suite (tests/55-scale-mlx5),
+  // and VPP aborts when it does. Zero is the UP's default.
+  uint32 stats_size_mb = 6;
 }
 
 message Vrf {

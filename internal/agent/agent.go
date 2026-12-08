@@ -45,7 +45,10 @@ type Agent struct {
 
 	mu         sync.Mutex
 	appliedGen uint64
-	epoch      uint64
+	// dataplaneExit is how the dataplane's last run ended (RunDataplane),
+	// reported as StatusReport.dataplane_last_exit; empty while none has.
+	dataplaneExit string
+	epoch         uint64
 	// dpEpoch counts dataplane lives this UP has programmed (UPS-8);
 	// it is what StatusReport carries, never the node-local identity.
 	dpEpoch uint64
@@ -1104,7 +1107,28 @@ func (a *Agent) sendStatus(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 		// The UP is the one party that knows what its running
 		// dataplane started with (ADR 0048 point 7).
 		DataplaneRestartPending: a.dp.RestartPending(),
+		DataplaneLastExit:       a.lastDataplaneExit(),
 	}}})
+}
+
+func (a *Agent) lastDataplaneExit() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.dataplaneExit
+}
+
+// RunDataplane is one run of the dataplane, run is the driver's: how it
+// ended is kept for the StatusReport and a report is asked for, so the
+// CP shows why a dataplane that keeps dying does.
+func (a *Agent) RunDataplane(ctx context.Context, run func(context.Context) error) error {
+	err := run(ctx)
+	if err != nil && ctx.Err() == nil {
+		a.mu.Lock()
+		a.dataplaneExit = err.Error()
+		a.mu.Unlock()
+		a.RequestStatus()
+	}
+	return err
 }
 
 // RequestStatus asks for a StatusReport on the next loop turn; the
