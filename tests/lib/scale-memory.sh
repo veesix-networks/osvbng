@@ -18,7 +18,14 @@ rss() {
   docker top "$1" -o pid,rss,comm | awk -v want="$2" 'NR > 1 && $3 ~ want { s += $2 } END { print s + 0 }'
 }
 
-journal=$(sudo du -sb "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$cp")" | cut -f1)
+# A CP whose /data is no volume (a tmpfs, to tell the disk from the
+# code) has no host path to measure: its journal reads 0.
+src=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$cp")
+if [ -n "$src" ]; then
+  journal=$(sudo du -sb "$src" | cut -f1)
+else
+  journal=0
+fi
 redis_used=$(docker exec "$redis" redis-cli INFO memory | awk -F: '/^used_memory:/ { print $2 + 0 }')
 
 printf '{"cp_kib": %d, "redis_kib": %d, "redis_used_bytes": %d, "agent_kib": %d, "vpp_kib": %d, "frr_kib": %d, "journal_bytes": %d}\n' \

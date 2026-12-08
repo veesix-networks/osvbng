@@ -24,9 +24,14 @@ journal's bytes, before, at full and after the release (what does not
 come back is a leak). The figures land in scale-results.json beside
 the log and on the console.
 
+With -v aaa:radius every subscriber authenticates and is accounted
+through FreeRADIUS (config/cp/radius.json over the base): the wave
+holds only when the server logged one Start and one Stop per
+subscriber, and each wave records the counts.
+
 Run by hand, never by a schedule: make lab suite=55-scale-mlx5
 ROBOT_ARGS="-v waves:5000_10000_20000_50000 -v rate:1000" on the
-mlx5 host.
+mlx5 host, with -v aaa:radius for the RADIUS waves.
 
 *** Settings ***
 Library             OperatingSystem
@@ -59,14 +64,29 @@ ${rate}             1000
 # IPoE and PPPoE together: bngblaster shares the sessions between its
 # two access interfaces, so 100000 is 50,000 of each held at once.
 ${mixed}            100000
+# local: the base configuration's ACCEPT_ALL and LOCAL policies;
+# radius: FreeRADIUS for both (config/cp/radius.json).
+${aaa}              local
+# bngblaster's sessions in setup at once (its own default, 800): the
+# setup rate is at most this over one session's setup time, so a wave
+# that should find the box's ceiling and not the tool's raises it.
+${outstanding}      800
+${freeradius}       clab-${lab-name}-freeradius
 
 *** Test Cases ***
 The CP And Redis Come Up From The Compose File
     Compose Should Succeed    up -d cp redis
     Wait For Log Line    ${cp}    "msg":"gnmi serving"    30s
+    # The RADIUS server is on containerlab's management network; the
+    # CP joins it at the address the server's clients.conf admits.
+    ${rc}    ${out} =    Run And Return Rc And Output    docker network connect --ip 172.31.100.10 osvbng-clab ${cp} 2>&1
+    Should Be True    ${rc} == 0 or 'already exists' in $out    the CP did not join the management network: ${out}
 
 Configuration Commits Over gNMI Before The UP Exists
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json
+    IF    '${aaa}' == 'radius'
+        Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/radius.json
+    END
 
 The UP Comes Up, Attaches And Converges
     Compose Should Succeed    up -d up
@@ -119,8 +139,10 @@ Wave
     ${template} =    Get File    ${CURDIR}/config/subscribers/${protocol}.json
     ${config} =    Replace String    ${template}    @COUNT@    ${count}
     ${config} =    Replace String    ${config}    @RATE@    ${rate}
+    ${config} =    Replace String    ${config}    @OUTSTANDING@    ${outstanding}
     Create File    ${CURDIR}/waves/${protocol}-${count}.json    ${config}
     ${before} =    Memory Sample
+    ${acct0} =    Accounting Counts
     # The window: the wave at its rate six times over, and two minutes
     # for the last retries. Holding means every session establishes; the
     # time it took is the measurement, and at 50,000 the rate has fallen
@@ -161,14 +183,25 @@ Wave
     ${released} =    Run Keyword And Return Status    Wait For Release    ${protocol}    ${stop-window}s
     ${released_at} =    Get Time    epoch
     ${seconds_to_released} =    Evaluate    ${released_at} - ${stop_at} if ${released} else None
+    # With RADIUS, every subscriber has one Start and one Stop at the
+    # server (rfc2866 5.1) by the end of the release window.
+    ${accounted} =    Set Variable    ${True}
+    IF    '${aaa}' == 'radius'
+        ${accounted} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${stop-window}s    5s
+        ...    Accounting Should Have Grown By    ${acct0}    ${count}
+    END
+    ${acct} =    Accounting Counts
     Sleep    10s    the CP's journal and Redis settle after the last release
     ${after} =    Memory Sample
     ${seconds} =    Evaluate    ${full_at} - ${start}
     # Each figure in bytes: the KiB of a resident set times 1024.
     ${per} =    Evaluate    {k.rsplit("_", 1)[0]: round(($full[k] - $before[k]) * (1024 if k.endswith("_kib") else 1) / max(int($established), 1)) for k in $full}
     ${kept} =    Evaluate    {k.rsplit("_", 1)[0]: ($after[k] - $before[k]) * (1024 if k.endswith("_kib") else 1) for k in $after}
-    ${held} =    Evaluate    bool($complete and $released)
-    ${result} =    Create Dictionary    protocol=${protocol}    count=${count}    rate=${rate}
+    ${held} =    Evaluate    bool($complete and $released and $accounted)
+    ${starts} =    Evaluate    $acct[0] - $acct0[0]
+    ${stops} =    Evaluate    $acct[1] - $acct0[1]
+    ${result} =    Create Dictionary    protocol=${protocol}    count=${count}    rate=${rate}    aaa=${aaa}    outstanding=${outstanding}
+    ...    accounting_starts=${starts}    accounting_stops=${stops}
     ...    held=${held}    established=${established}    released=${released}
     ...    seconds_to_full=${seconds}    setup_rate_cps_avg=${setup_rate}
     ...    seconds_to_released=${seconds_to_released}
@@ -192,6 +225,22 @@ No IPoE Sessions In VPP
     ${rc}    ${n} =    Run And Return Rc And Output
     ...    docker exec ${up} sh -c "vppctl -s ${VPPCTL_SOCK} show bng_ipoe sessions | grep -c ' 100\\.64\\.' || true"
     Should Be Equal As Integers    ${n.strip()}    0    ${n.strip()} IPoE sessions still in VPP
+
+Accounting Counts
+    [Documentation]    The Starts and the Stops in FreeRADIUS's detail
+    ...    files, two zeros when the waves run without RADIUS.
+    IF    '${aaa}' != 'radius'    RETURN    ${{ (0, 0) }}
+    ${rc}    ${out} =    Run And Return Rc And Output
+    ...    docker exec ${freeradius} sh -c "cat /var/log/freeradius/radacct/*/detail-* 2>/dev/null | grep -c 'Acct-Status-Type = Start'; cat /var/log/freeradius/radacct/*/detail-* 2>/dev/null | grep -c 'Acct-Status-Type = Stop'"
+    @{n} =    Split To Lines    ${out}
+    RETURN    ${{ (int($n[0]), int($n[1])) }}
+
+Accounting Should Have Grown By
+    [Arguments]    ${base}    ${count}
+    ${now} =    Accounting Counts
+    ${starts} =    Evaluate    $now[0] - $base[0]
+    ${stops} =    Evaluate    $now[1] - $base[1]
+    Should Be True    ${starts} >= ${count} and ${stops} >= ${count}    ${starts} Starts and ${stops} Stops for ${count} subscribers
 
 Memory Sample
     ${out} =    Host Should Succeed    ${sample} ${cp} ${redis} ${up}

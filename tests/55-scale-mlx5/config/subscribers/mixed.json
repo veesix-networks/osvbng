@@ -31,7 +31,8 @@
   "sessions": {
     "count": @COUNT@,
     "start-rate": @RATE@,
-    "stop-rate": @RATE@
+    "stop-rate": @RATE@,
+    "max-outstanding": @OUTSTANDING@
   },
   "pppoe": {
     "reconnect": false,

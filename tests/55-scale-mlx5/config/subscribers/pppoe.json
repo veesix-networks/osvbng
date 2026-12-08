@@ -8,7 +8,7 @@
        "outer-vlan": 100, "inner-vlan": 7, "authentication-protocol": "CHAP"}
     ]
   },
-  "sessions": {"count": @COUNT@, "start-rate": @RATE@, "stop-rate": @RATE@},
+  "sessions": {"count": @COUNT@, "start-rate": @RATE@, "stop-rate": @RATE@, "max-outstanding": @OUTSTANDING@},
   "pppoe": {"reconnect": false, "discovery-timeout": 5, "discovery-retry": 10, "host-uniq": true},
   "ppp": {
     "authentication": {"username": "user1", "password": "test", "timeout": 10, "retry": 10},
