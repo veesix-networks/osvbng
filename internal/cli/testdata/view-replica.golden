@@ -2,11 +2,11 @@ role: LEADER
 name: osvbng-cp-0
 holder: osvbng-cp-0
 term: 3
-acquired-at: 1794139200000000000
+acquired-at: 2026-11-08T12:00:00Z
 followers
   follower[name=osvbng-cp-1]
     state
       name: osvbng-cp-1
       acknowledged-generation: 41
       lag: 0
-      last-ack-at: 1794139260000000000
+      last-ack-at: 2026-11-08T12:01:00Z

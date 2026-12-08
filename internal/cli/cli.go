@@ -44,7 +44,8 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
   announce <group> [-m text]        re-announce the group's gateways from its active members
   nat reverse <address> <port>      the subscriber behind an outside address and port (rfc7422)
   configure                         open a candidate configuration (a copy of running)
-  set <path> <value>                set a leaf to the value, or a node to a JSON document, in the candidate
+  set <path> <value>                merge a leaf's value, or a node's JSON document, into the candidate;
+                                    a leaf-list gains the values, nothing is removed (delete first to replace)
   delete <path>                     remove the node from the candidate
   diff                              the candidate's changes against running, with their impact
   commit [-m text] [-acknowledge class]...
