@@ -1,0 +1,139 @@
+# Testing
+
+What is tested, where it runs, and what is not tested yet. A feature
+is described in these docs as working when a lab suite proves it, and
+the suite is named on the feature's page.
+
+## Layers
+
+**Unit and in-process tests.** `make test` runs the Go tests,
+including whole associations between a control plane and a user
+plane agent over an in-memory connection. `make ci` runs everything
+the pull request gate runs: lint, protobuf drift, build, unit tests,
+dead code, the sign-off check and the design memory checks.
+
+**The compose rig.** `make up` starts a control plane and a mock user
+plane under Docker Compose (`deploy/compose/`), talking over the SCi.
+It proves packaging, flags and the association without a dataplane.
+
+**Lab suites.** Each suite under `tests/<nn>-<name>/` is Robot
+Framework over a containerlab topology: the real control plane and
+user plane images, VPP with the osvbng plugins, and real peers around
+them:
+
+| Peer | Image | Plays |
+| --- | --- | --- |
+| BNG Blaster 0.9.30 | `veesixnetworks/bngblaster` | IPoE, PPPoE and L2TP subscribers, an L2TP LAC and LNS, wholesale handoffs, traffic |
+| FRR 10.7.1 | `quay.io/frrouting/frr` | core routers, a P router, an EVPN leaf |
+| FreeRADIUS 3.2.7 | `freeradius/freeradius-server` | authentication, accounting, CoA and Disconnect |
+| ISC Kea | built in `tests/kea` | the DHCPv4 and DHCPv6 servers behind a relay |
+| xl2tpd and pppd | built in `tests/xl2tpd`, `tests/pppd` | a Linux LAC and Linux PPP subscribers |
+| netopeer2 and ncclient | `sysrepo/netopeer2` | a NETCONF client |
+| k3s | `rancher/k3s` | the Helm install |
+
+A suite asserts what a subscriber and its peers see on the wire and
+what the control plane reports, never only that a process started.
+Many suites run on a resilience group of two user planes and switch
+it over in both directions.
+
+**Hardware suites.** Suites that need real NICs run on hosts with an
+Intel X520 and a Mellanox ConnectX-5 (see
+[Hardware](../hardware/index.md)).
+
+## When they run
+
+- On every pull request: `make ci`, on the maintainers' runners.
+- On a pull request, by its author: the cases that prove the change,
+  on a lab kept standing between runs (`make lab-up`, `lab-sync`,
+  `lab-case`). The pull request names the cases it ran.
+- Every night on main, when main has moved: every lab suite, from a
+  fresh build of VPP and the images, with the coverage check. The
+  hardware suites run on their hosts on the same schedule, and on
+  every release tag.
+- On a release tag: every suite, the hardware suites, and the
+  dataplane performance build on the hardware hosts.
+
+Statement coverage per package is a ratchet: it is checked nightly
+with every suite's coverage profile merged in, and it only moves up.
+
+## The suites
+
+| Suite | What it proves |
+| --- | --- |
+| 01-ipoe-punt | One IPoE subscriber comes online through the CP and UP |
+| 02-recovery | The CP and the UP recover their state after each kind of restart |
+| 03-srg-switchover | A CP-managed switchover of a two-UP resilience group, with routing following |
+| 04-ipoe-local | IPoE with local authentication, both address families |
+| 05-vrf-isolation | A pool in a VRF with its own gateway and uplink |
+| 06-dhcpv4-client | DHCPv4 client states BNG Blaster cannot produce: option 82, INIT-REBOOT, INFORM, DECLINE |
+| 06-pppoe-radius | PPPoE with RADIUS, CHAP and PAP |
+| 07-pppoe-local | PPPoE with local authentication |
+| 08-pppoe-max-payload | PPP-Max-Payload (RFC 4638) and the MSS clamp on the wire |
+| 09-pppoe-cp-restart | PPPoE sessions across a CP restart |
+| 10-pppoe-switchover | A PPPoE subscriber across a switchover |
+| 11-ipoe-radius | IPoE with RADIUS |
+| 12-routing | OSPF and iBGP from both members of a group, the pool from the active one |
+| 13-radius-switchover | RADIUS accounting across a switchover |
+| 13-routing-policy | Routing policy on eBGP |
+| 14-dhcp-relay-proxy | DHCPv4 and DHCPv6 relay and proxy to Kea, across a switchover |
+| 15-dhcpv6-client | DHCPv6 server rules, one case per rule |
+| 16-dhcpv6-ldra | The DHCPv6 LDRA (RFC 6221) under server, relay and proxy |
+| 17-ipoe-families | IPv4 only, IPv6 only and dual stack profiles, toggled live |
+| 18-radius-coa | CoA and Disconnect (RFC 5176) on a two-UP group |
+| 19-reconnect-storm | The session setup rate under a reconnect storm |
+| 20-restart-survival | Agent, VPP and CP restarts and a member stopped dead, sessions kept |
+| 21-k3s-install | The Helm charts installed on k3s |
+| 22-dpdk-vdev | The UP's DPDK path on a virtual device |
+| 23-hw-x520 | DPDK ports on an Intel X520, PF and VFs |
+| 24-radius-vrf | RADIUS reached only through a management VRF |
+| 25-http-aaa | The HTTP AAA provider |
+| 25-l3vpn | MPLS L3VPN with LDP and VPNv4 from both members of a group |
+| 26-gnmi-tls | The gNMI listener with TLS and its user store |
+| 27-cli-config | The `osvbng` CLI: configure, set, delete, diff, commit |
+| 28-gnmi-subscribers | The subscribers tree read whole over gNMI |
+| 29-cp-takeover | CP takeover under a Kubernetes Lease |
+| 30-radius-failover | The active member stopped dead, RADIUS addresses and accounting kept |
+| 31-vrf-leaking | VRF route leaking through the VPN RIB |
+| 32-ipoe-qos | Per-subscriber policing and shaping and the port tree, IPoE |
+| 33-pppoe-qos | Per-subscriber QoS, PPPoE |
+| 34-netconf | NETCONF configuration and retrieval |
+| 35-netconf-notifications | NETCONF notifications and subscriptions |
+| 36-cgnat-ipoe | CGNAT with port block allocation, IPoE |
+| 37-cgnat-pppoe | CGNAT with PPPoE |
+| 38-cgnat-deterministic | Deterministic CGNAT (RFC 7422) |
+| 39-cgnat-vrf-bypass | CGNAT across network instances, the destination bypass |
+| 40-cgnat-icmp | CGNAT ICMP errors, hairpinning, fragments |
+| 41-cgnat-ipfix | CGNAT logging over IPFIX |
+| 42-cgnat-standalone | A standalone CGNAT user plane |
+| 43-load-balancing | Subscribers balanced across two resilience groups |
+| 44-hw-mlx5 | DPDK ports on a Mellanox ConnectX-5 |
+| 45-l2tp-lac | The L2TP LAC |
+| 46-l2tp-lns | The L2TP LNS against xl2tpd and pppd |
+| 47-l2tp-radius | RADIUS tunnel attributes on the LAC |
+| 48-l2tp-switchover | L2TP across a switchover and a CP takeover |
+| 49-box-compose | One box under Docker Compose on a ConnectX-5 |
+| 50-cp-pair | CP failover on a pair without Kubernetes |
+| 51-vxlan-access | Subscribers inside a VXLAN tunnel |
+| 52-evpn-access | VXLAN access with EVPN type-3 against an FRR leaf |
+| 53-l2gw | The layer 2 wholesale gateway on ports |
+| 54-l2gw-vxlan | The wholesale gateway with both sides inside VXLAN |
+| 55-scale-mlx5 | How many subscribers one box holds and how fast they come up |
+
+Every suite runs on any Linux host with Docker, containerlab and
+2 MiB hugepages, except the hardware suites. See
+[Contributing](contributing.md) for how to run one.
+
+## What is not tested
+
+- Load. Only IPoE and PPPoE with local authentication are measured at
+  scale ([Measured scale](../hardware/scale.md)). RADIUS, L2TP,
+  VXLAN, DHCP relay and CGNAT work in the lab suites, at a handful of
+  subscribers, and have not been load tested.
+- Soak. No suite runs for days, so slow leaks and timer drift are not
+  covered.
+- Throughput. The suites check that traffic flows, not how much. The
+  dataplane plugins are measured in CPU clocks a packet on the
+  hardware hosts at each release; there is no line rate test of the
+  whole box.
+- A port on vfio-pci under Docker Compose (the Intel families). The
+  same port type is proven under the Helm charts.

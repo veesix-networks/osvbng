@@ -62,16 +62,10 @@ Each protocol alone, one wave after another:
 | 50,000 | 67 s, 779 | 92 s, 533 |
 
 Then both together: 50,000 IPoE and 50,000 PPPoE subscribers, 100,000
-in all, came up at once in 171 s (788 a second) and were held.
-
-Every session of every wave came up, and was gone from the dataplane
-within a minute of its clients' release (129 s for the 100,000). At
+in all, came up at once in 171 s (788 a second) and were held. At
 100,000 subscribers the control plane held 1.5 GB, the user plane's
-agent 500 MB and VPP 790 MB; idle they are 62, 30 and 370 MB. Per
-subscriber that is about 8 KB of control plane for IPoE and 15 KB for
-PPPoE, 5 KB of agent and 1 to 3 KB of VPP. The punt rates that bound
-how many setups a second reach the control plane are a setting per user
-plane (`punt-policers`), as is VPP's statistics memory (`stats-size`).
+agent 500 MB and VPP 790 MB. The setup and the memory per subscriber
+are on [Measured scale](https://docs.osvbng.v6n.io/hardware/scale/).
 
 ## Get Started
 
@@ -85,8 +79,7 @@ host, as two images:
 
 The host needs Docker Engine with the Compose plugin, hugepages reserved
 at boot, CPUs set aside for VPP's workers, and its ports: a ConnectX
-port through DPDK, a port bound to vfio-pci, or any kernel interface
-through af_packet.
+port through DPDK, or any kernel interface through af_packet.
 
 ```bash
 git clone https://github.com/veesix-networks/osvbng.git
@@ -94,8 +87,8 @@ cd osvbng/deploy/box
 cp env.example .env           # the images, the node, the ports, the CPUs
 docker compose up -d cp redis
 
-# your configuration (config.json, written for your network; the guide
-# below walks through it), committed before the user plane first starts
+# your configuration (config.json, written for your network; the guides
+# walk through it), committed before the user plane first starts
 docker compose exec cp osvbng configure
 docker compose exec cp osvbng set / "$(cat config.json)"
 docker compose exec cp osvbng commit -m "first configuration"
@@ -103,35 +96,54 @@ docker compose exec cp osvbng commit -m "first configuration"
 docker compose up -d up
 ```
 
-The full guide, with the pair of boxes and each kind of port, is
-[deploy/box/README.md](https://github.com/veesix-networks/osvbng/blob/main/deploy/box/README.md).
+The full guide is [One box](https://docs.osvbng.v6n.io/deploy/one-box/);
+two boxes with control plane failover is
+[A pair](https://docs.osvbng.v6n.io/deploy/pair/).
 
 ### Kubernetes with Helm
 
 The `osvbng-cp` and `osvbng-up` charts install the control plane as a
 StatefulSet with leader election and a user plane per node. See
-[deploy/helm/README.md](https://github.com/veesix-networks/osvbng/blob/main/deploy/helm/README.md).
+[Kubernetes](https://docs.osvbng.v6n.io/deploy/kubernetes/).
 
 ### Configuration
 
 Configuration is YANG. The `osvbng` CLI, gNMI and NETCONF all edit the
 same datastore, and a commit is checked as a whole before anything is
 applied. The modules ship in the control plane image; `yangtree` there
-prints them as trees.
+prints them as trees. Start with the
+[Concepts](https://docs.osvbng.v6n.io/start/concepts/), then a
+[guide](https://docs.osvbng.v6n.io/guides/) close to your network; every
+module is in the
+[configuration reference](https://docs.osvbng.v6n.io/config/).
 
 ## Limitations
 
-- The images are the supported install. Distribution packages (`.deb`)
-  are the next piece of work.
-- Under Docker Compose, a NIC on vfio-pci (the Intel families) is not
-  yet proven on hardware; a ConnectX port and a kernel interface are.
+What is proven and what is not:
+
+- Only IPoE and PPPoE with local authentication are measured at scale
+  (above). RADIUS, L2TP, VXLAN, DHCP relay and CGNAT work in the lab
+  suites, at a handful of subscribers each, and are not load tested.
+- There is no soak test: nothing has run for days under load, so slow
+  leaks and timer drift are not ruled out.
+- There are no distribution packages (`.deb`, `.rpm`) yet. The images
+  and the Helm charts are the install.
+- Under Docker Compose, a port on vfio-pci (the Intel families) is not
+  proven on hardware; a ConnectX port and a kernel interface are. Under
+  the Helm charts vfio-pci ports are proven on an Intel X520.
+- The compose file for a pair (`pair.yml`) has not run on two hosts;
+  the pair's control plane failover is proven with the same programs
+  and flags under containerlab.
+
+Every lab suite and what it proves is on
+[Testing](https://docs.osvbng.v6n.io/project/testing/).
 
 ## Design and contributing
 
 Every design decision, research note and design document is in
 [context/](https://github.com/veesix-networks/osvbng/tree/main/context),
 the osvbng-context repository. To contribute, read
-[CONTRIBUTING.md](https://github.com/veesix-networks/osvbng/blob/main/CONTRIBUTING.md).
+[Contributing](https://docs.osvbng.v6n.io/project/contributing/).
 
 The VPP plugins are in
 [osvbng-vpp](https://github.com/veesix-networks/osvbng-vpp), under
