@@ -430,8 +430,8 @@ func TestPuntsWithoutAFrontendAreNotOurs(t *testing.T) {
 func TestSubscriberProfileFollowsTheGeneration(t *testing.T) {
 	r := newRig(t)
 	r.frame("ac-1")
-	gen := r.p.profiles.generation
-	if r.frame("ac-1").Trigger().SubscriberProfile != "homes" || r.p.profiles.generation != gen {
+	gen := r.p.profiles.Load().generation
+	if r.frame("ac-1").Trigger().SubscriberProfile != "homes" || r.p.profiles.Load().generation != gen {
 		t.Fatal("view re-rendered within a generation")
 	}
 	commit(t, r.ds, `{"subscriber-management": {"subscriber-profiles": {"subscriber-profile": [{"config": {"name": "other", "service-profile": "basic"}}]}},

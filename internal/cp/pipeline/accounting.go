@@ -698,6 +698,13 @@ func (p *Pipeline) foldInto(sc *journalv1.SessionContext, c *acctClocks, member 
 // Stops past the final-report bound, and the interims due. The
 // provider is called outside the lock (its acknowledgements come
 // back through AccountingAcked under it).
+// interim is one Interim-Update a tick sends, its context cloned and
+// its total taken under mu.
+type interim struct {
+	sc    *journalv1.SessionContext
+	total *upv1.SessionCounters
+}
+
 func (p *Pipeline) tickAccounting(now time.Time) {
 	if p.acct == nil {
 		return
@@ -712,15 +719,10 @@ func (p *Pipeline) tickAccounting(now time.Time) {
 		}
 	}
 	var stops []*stopping
-	type interim struct {
-		sc    *journalv1.SessionContext
-		total *upv1.SessionCounters
-	}
 	var interims []interim
 	var queries [][2]string
 	var folded []string
 	var w journalWrites
-	p.jmu.Lock()
 	p.mu.Lock()
 	for _, st := range p.stopping {
 		if !st.deadline.IsZero() && !now.Before(st.deadline) {
@@ -728,83 +730,110 @@ func (p *Pipeline) tickAccounting(now time.Time) {
 			stops = append(stops, st)
 		}
 	}
-	for id, s := range p.sessions {
-		c := &s.acct
-		if c.foldFrom != "" && !now.Before(c.foldBy) {
-			p.counts["baseline-folds-without-answer"]++
-			p.foldInto(s.sc, c, c.foldTo, now)
-			w.rewrite(s)
-			folded = append(folded, id)
-		}
-		if c.nextInterimAt.IsZero() || now.Before(c.nextInterimAt) || s.sc.GetAccountingState() != journalv1.AccountingState_ACCOUNTING_STATE_STARTED {
-			continue
-		}
-		interval := time.Duration(s.sc.GetAcctInterimIntervalSeconds()) * time.Second
-		active, member := v.placementFor(s.sc).forwarding(), s.sc.GetAccountingMember()
-		// An interim due unsettled waits (RAD-54: the total it carries
-		// must be the session's, not the old active's last push): the
-		// active member is queried at once so its report settles it
-		// (the first report, or the start of the switchover's fold),
-		// the wait ends with interimDefer when no fold is in flight,
-		// and a fold in flight ends it at its own bound above. The
-		// interim stays due meanwhile and keeps its cadence.
-		// A contributor's report older than half the push period is
-		// unsettled too (Brandon, 2026-11-01, #299): the push clock is
-		// armed at the apply and the interim's at Commit, so an interim
-		// whose jitter is shorter than that skew falls just before the
-		// push, and the report it held was a full interval old; the
-		// first one was the agent's report before the install's change,
-		// taken before any forwarding (tests/06: output zero).
-		push := time.Duration(pushInterval(s.sc, v.services[s.sc.GetServiceProfile()].statsInterval)) * time.Second
-		stale := c.last[member] != nil && now.Sub(c.lastAt) > push/2
-		if c.last[member] == nil || stale || (active != "" && active != member) {
-			if c.heldSince.IsZero() {
-				c.heldSince = now
-				if active != "" && c.foldFrom == "" {
-					queries = append(queries, [2]string{active, id})
-				}
-			}
-			if c.foldFrom != "" || now.Sub(c.heldSince) < interimDefer {
-				continue
-			}
-			// No report from the contributor since this CP took the
-			// session (a takeover, a restart) and an interim already
-			// acknowledged: the record's floor is the last
-			// acknowledgement the journal holds, and the CP before
-			// this one may have sent a later interim whose
-			// acknowledgement never reached it. An interim from the
-			// floor would then go backwards (rfc2869 2.1: cumulative;
-			// tests/50-cp-pair's leader cut sent 1,863 packets after
-			// 3,630), so this one is skipped and the next carries
-			// the report the query draws. The first interim has no
-			// floor and goes with what the core holds.
-			if c.last[member] == nil && s.sc.GetAccountingFloor() != nil {
-				c.heldSince = time.Time{}
-				if c.nextInterimAt = c.nextInterimAt.Add(interval); c.nextInterimAt.Before(now) {
-					c.nextInterimAt = now.Add(interval)
-				}
-				p.counts["interims-skipped-without-a-report"]++
-				continue
-			}
-		}
-		c.heldSince = time.Time{}
-		// A UP that cannot push is polled (ADR 0033 point 6): no report
-		// from the active member within the interval draws a query,
-		// and this interim carries what the core holds.
-		if active != "" && (c.lastAt.IsZero() || now.Sub(c.lastAt) >= interval) {
-			queries = append(queries, [2]string{active, id})
-		}
-		if c.nextInterimAt = c.nextInterimAt.Add(interval); c.nextInterimAt.Before(now) {
-			c.nextInterimAt = now.Add(interval)
-		}
-		interims = append(interims, interim{sc: proto.Clone(s.sc).(*journalv1.SessionContext), total: total(s.sc, c.last[s.sc.GetAccountingMember()])})
-	}
 	p.mu.Unlock()
-	p.write(&w)
-	p.jmu.Unlock()
+	// The sessions a chunk at a time (eachSession's reason), each
+	// chunk's rewrites journaled before the next.
+	ids := p.sessionIDs()
+	for start := 0; start < len(ids); start += sessionChunk {
+		p.jmu.Lock()
+		p.mu.Lock()
+		for _, id := range ids[start:min(start+sessionChunk, len(ids))] {
+			s, ok := p.sessions[id]
+			if !ok {
+				continue
+			}
+			p.tickSessionAccounting(now, v, id, s, &w, &interims, &queries, &folded)
+		}
+		p.mu.Unlock()
+		p.write(&w)
+		w = journalWrites{}
+		p.jmu.Unlock()
+	}
 	for _, id := range folded {
 		p.changed(id)
 	}
+	p.sendAccounting(now, stops, interims, queries)
+}
+
+// tickSessionAccounting is one session's turn of tickAccounting, under
+// jmu and mu.
+func (p *Pipeline) tickSessionAccounting(now time.Time, v *profilesView, id string, s *session, w *journalWrites,
+	interims *[]interim, queries *[][2]string, folded *[]string) {
+	c := &s.acct
+	if c.foldFrom != "" && !now.Before(c.foldBy) {
+		p.counts["baseline-folds-without-answer"]++
+		p.foldInto(s.sc, c, c.foldTo, now)
+		w.rewrite(s)
+		*folded = append(*folded, id)
+	}
+	if c.nextInterimAt.IsZero() || now.Before(c.nextInterimAt) || s.sc.GetAccountingState() != journalv1.AccountingState_ACCOUNTING_STATE_STARTED {
+		return
+	}
+	interval := time.Duration(s.sc.GetAcctInterimIntervalSeconds()) * time.Second
+	active, member := v.placementFor(s.sc).forwarding(), s.sc.GetAccountingMember()
+	// An interim due unsettled waits (RAD-54: the total it carries
+	// must be the session's, not the old active's last push): the
+	// active member is queried at once so its report settles it
+	// (the first report, or the start of the switchover's fold),
+	// the wait ends with interimDefer when no fold is in flight,
+	// and a fold in flight ends it at its own bound above. The
+	// interim stays due meanwhile and keeps its cadence.
+	// A contributor's report older than half the push period is
+	// unsettled too (Brandon, 2026-11-01, #299): the push clock is
+	// armed at the apply and the interim's at Commit, so an interim
+	// whose jitter is shorter than that skew falls just before the
+	// push, and the report it held was a full interval old; the
+	// first one was the agent's report before the install's change,
+	// taken before any forwarding (tests/06: output zero).
+	push := time.Duration(pushInterval(s.sc, v.services[s.sc.GetServiceProfile()].statsInterval)) * time.Second
+	stale := c.last[member] != nil && now.Sub(c.lastAt) > push/2
+	if c.last[member] == nil || stale || (active != "" && active != member) {
+		if c.heldSince.IsZero() {
+			c.heldSince = now
+			if active != "" && c.foldFrom == "" {
+				*queries = append(*queries, [2]string{active, id})
+			}
+		}
+		if c.foldFrom != "" || now.Sub(c.heldSince) < interimDefer {
+			return
+		}
+		// No report from the contributor since this CP took the
+		// session (a takeover, a restart) and an interim already
+		// acknowledged: the record's floor is the last
+		// acknowledgement the journal holds, and the CP before
+		// this one may have sent a later interim whose
+		// acknowledgement never reached it. An interim from the
+		// floor would then go backwards (rfc2869 2.1: cumulative;
+		// tests/50-cp-pair's leader cut sent 1,863 packets after
+		// 3,630), so this one is skipped and the next carries
+		// the report the query draws. The first interim has no
+		// floor and goes with what the core holds.
+		if c.last[member] == nil && s.sc.GetAccountingFloor() != nil {
+			c.heldSince = time.Time{}
+			if c.nextInterimAt = c.nextInterimAt.Add(interval); c.nextInterimAt.Before(now) {
+				c.nextInterimAt = now.Add(interval)
+			}
+			p.counts["interims-skipped-without-a-report"]++
+			return
+		}
+	}
+	c.heldSince = time.Time{}
+	// A UP that cannot push is polled (ADR 0033 point 6): no report
+	// from the active member within the interval draws a query,
+	// and this interim carries what the core holds.
+	if active != "" && (c.lastAt.IsZero() || now.Sub(c.lastAt) >= interval) {
+		*queries = append(*queries, [2]string{active, id})
+	}
+	if c.nextInterimAt = c.nextInterimAt.Add(interval); c.nextInterimAt.Before(now) {
+		c.nextInterimAt = now.Add(interval)
+	}
+	*interims = append(*interims, interim{sc: proto.Clone(s.sc).(*journalv1.SessionContext), total: total(s.sc, c.last[s.sc.GetAccountingMember()])})
+}
+
+// sendAccounting is what a tick sends once its walk is done, outside
+// both locks: the queries for missing pushes, the Stops whose bound
+// passed, the interims.
+func (p *Pipeline) sendAccounting(now time.Time, stops []*stopping, interims []interim, queries [][2]string) {
 	for _, q := range queries {
 		if err := p.store.QueryStats(q[0], []string{q[1]}); err != nil {
 			p.count("stats-query-failures")
@@ -831,28 +860,33 @@ func (p *Pipeline) tickAccounting(now time.Time) {
 func (p *Pipeline) idle(now time.Time) []string {
 	// The contributors' associations are read outside the lock, as
 	// everywhere in this file: the store's lock is the SCi server's.
-	p.mu.Lock()
+	// Both walks go a chunk at a time (eachSession).
+	ids := p.sessionIDs()
 	contributors := map[string]bool{}
-	for _, s := range p.sessions {
+	p.eachSession(ids, func(s *session) {
 		if m := s.sc.GetAccountingMember(); m != "" && s.sc.GetIdleTimeoutSeconds() != 0 {
 			contributors[m] = false
 		}
-	}
-	p.mu.Unlock()
+	})
 	for m := range contributors {
 		contributors[m] = p.store.Associated(m)
 	}
 	var keys []string
-	p.mu.Lock()
-	for _, s := range p.sessions {
+	p.eachSession(ids, func(s *session) {
 		t := s.sc.GetIdleTimeoutSeconds()
 		if t == 0 {
-			continue
+			return
 		}
 		c := &s.acct
 		if c.lastAt.IsZero() {
 			p.counts["idle-verdicts-withheld"]++
-			continue
+			return
+		}
+		// A contributor that moved since the first walk has no answer
+		// yet: the verdict waits a tick rather than read it as absent.
+		associated, known := contributors[s.sc.GetAccountingMember()]
+		if !known {
+			return
 		}
 		// A watermark nobody moves is not silence: the contributor
 		// whose reports set it has no association (its member died and
@@ -862,16 +896,15 @@ func (p *Pipeline) idle(now time.Time) []string {
 		// 2026-11-15 point 5, RAD-85): a member back after an outage
 		// longer than the idle timeout must not end every session on
 		// the watermark its absence froze.
-		if c.idleHeld || !contributors[s.sc.GetAccountingMember()] {
+		if c.idleHeld || !associated {
 			c.idleHeld = true
 			p.counts["idle-verdicts-withheld"]++
-			continue
+			return
 		}
 		if !now.Before(c.movedAt.Add(time.Duration(t) * time.Second)) {
 			keys = append(keys, s.key)
 		}
-	}
-	p.mu.Unlock()
+	})
 	return keys
 }
 
