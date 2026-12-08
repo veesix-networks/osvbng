@@ -344,8 +344,9 @@ func (a *Allocator) offerPD(v *poolsView, req pipeline.AddressRequest, want pipe
 }
 
 // next6 claims the next free address of the pool: the cursor, then a
-// sweep from the first identifier for the holes released since (the
-// IPv4 shape). The subnet-router anycast (identifier zero), the
+// sweep from the first identifier for the holes released since, the
+// cursor moving in both (next4's circular next fit). The subnet-router
+// anycast (identifier zero), the
 // reserved identifiers and the instance's interface addresses (the
 // gateway inside the prefix) are never handed out.
 func (sp *space) next6(v *poolsView, p *pool6, key string) (net.IP, bool) {
@@ -366,6 +367,7 @@ func (sp *space) next6(v *poolsView, p *pool6, key string) (net.IP, bool) {
 		}
 	}
 	for cur := increment(first); p.prefix.Contains(cur); cur = increment(cur) {
+		sp.cursor6 = increment(cur)
 		if claim(cur) {
 			return cur, true
 		}
@@ -374,7 +376,8 @@ func (sp *space) next6(v *poolsView, p *pool6, key string) (net.IP, bool) {
 }
 
 // nextPD claims the next free prefix of the pool at its delegated
-// length: the aggregate's prefixes in order from the first.
+// length: the aggregate's prefixes in order from the cursor, then from
+// the first, the cursor moving in both (next4's circular next fit).
 func (sp *space) nextPD(p *pdPool, key string) (*net.IPNet, bool) {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
@@ -388,6 +391,7 @@ func (sp *space) nextPD(p *pdPool, key string) (*net.IPNet, bool) {
 		}
 	}
 	for cur := uint64(0); cur < count; cur++ {
+		sp.cursorPD = cur + 1
 		if pfx := nthPrefix(p, cur); sp.claimLocked(pfx.String(), key) {
 			return pfx, true
 		}

@@ -634,10 +634,16 @@ func (p *pool) contains(ip net.IP) bool {
 	return v >= p.lo && v <= p.hi
 }
 
-// next4 claims the pool's next free address. Fast path: the cursor.
-// Slow path when the cursor has run off the end: sweep the range for
-// holes released or freed since (the cursor alone would leak every
-// released address forever).
+// next4 claims the pool's next free address: the cursor to the end of
+// the range, then from its start for the holes released or freed since
+// (the cursor alone would leak every released address forever). The
+// cursor moves in both, so it is circular, next fit: once it had run
+// off the end, the sweep from the start without it rescanned every
+// address the wave had taken for each new one, and a pool's second
+// pass cost a wave of n subscribers n squared lookups (tests/55's
+// IPoE and PPPoE subscribers together, after the ramps, at a fifth of
+// the setup rate, ipam's prefix search 55 percent of the CP's CPU). A
+// just-released address is also the last to be handed out again.
 func (sp *space) next4(p *pool, key string) (net.IP, bool) {
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
@@ -652,6 +658,7 @@ func (sp *space) next4(p *pool, key string) (net.IP, bool) {
 		}
 	}
 	for cur := p.lo; cur <= p.hi && cur >= p.lo; cur++ {
+		sp.cursor = cur + 1
 		if ip := ip4(cur); sp.claimLocked(ip.String(), key) {
 			return ip, true
 		}

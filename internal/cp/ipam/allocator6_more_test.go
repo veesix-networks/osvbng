@@ -6,6 +6,7 @@ package ipam
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -134,6 +135,49 @@ func TestIpv6ArmEdges(t *testing.T) {
 	}
 	if _, err := a.Bind6("ac-1/nobody", true, false, life6); err == nil {
 		t.Fatal("bind6 of nothing succeeded")
+	}
+}
+
+// Next fit: once a pool's cursor has run off the end, the sweep from
+// the start moves it too, so a second pass over a pool finds each free
+// address or prefix right after the last one taken. The sweep that left
+// the cursor at the end rescanned every one the pass had taken for each
+// new one, n squared lookups for a wave of n (tests/55, a 100,000
+// subscriber wave after the ramps at a fifth of its rate).
+func TestTheCursorIsCircular(t *testing.T) {
+	sp := &space{inUse: map[string]string{}, withheld: map[string]time.Time{}}
+	p := &pdPool{name: "pd", prefix: cidr("2001:db8::/48"), delegatedLen: 56}
+	for i := range 256 {
+		if _, ok := sp.nextPD(p, fmt.Sprint("first-", i)); !ok {
+			t.Fatalf("first pass refused prefix %d", i)
+		}
+	}
+	clear(sp.inUse)
+	for i := range 10 {
+		pfx, ok := sp.nextPD(p, fmt.Sprint("second-", i))
+		if !ok || pfx.String() != nthPrefix(p, uint64(i)).String() || sp.cursorPD != uint64(i+1) {
+			t.Fatalf("second pass %d: %v %v, cursor %d", i, pfx, ok, sp.cursorPD)
+		}
+	}
+
+	v4 := &pool{lo: u32(net.ParseIP("100.64.0.1")), hi: u32(net.ParseIP("100.64.0.8"))}
+	for i := range 8 {
+		sp.next4(v4, fmt.Sprint("a-", i))
+	}
+	clear(sp.inUse)
+	if ip, ok := sp.next4(v4, "b-0"); !ok || ip.String() != "100.64.0.1" || sp.cursor != v4.lo+1 {
+		t.Fatalf("ipv4 second pass: %v %v, cursor %d", ip, ok, sp.cursor-v4.lo)
+	}
+
+	p6 := &pool6{prefix: cidr("2001:db8:1::/120")}
+	v := &poolsView{interfaces6: map[string]map[string]bool{}}
+	for i := range 20 {
+		sp.next6(v, p6, fmt.Sprint("c-", i))
+	}
+	sp.cursor6 = increment(ip6("2001:db8:1::ff"))
+	clear(sp.inUse)
+	if ip, ok := sp.next6(v, p6, "d-0"); !ok || !sp.cursor6.Equal(increment(ip)) {
+		t.Fatalf("ipv6 second pass: %v %v, cursor %v", ip, ok, sp.cursor6)
 	}
 }
 
