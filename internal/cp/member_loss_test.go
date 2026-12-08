@@ -114,7 +114,10 @@ func next(t *testing.T, got events, topic string) bus.Event {
 	select {
 	case ev := <-got[topic]:
 		return ev
-	case <-time.After(5 * time.Second):
+	// The wait only bounds a missing event. A drop is a journaled write
+	// behind WatchFaults' one-second tick, and on a box at load 28 on
+	// 24 cores it came after 5 s.
+	case <-time.After(30 * time.Second):
 		t.Fatalf("no %s event", topic)
 	}
 	return bus.Event{}
