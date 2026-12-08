@@ -133,6 +133,14 @@ func TestCapabilities(t *testing.T) {
 		if m.Name == "t" && m.Version == "2026-10-16" {
 			found = true
 		}
+		// Each module reports its own organization statement: an IETF
+		// module the CP loads is not ours.
+		if m.Name == "osvbng-types" && m.Organization != "veesix ::networks" {
+			t.Fatalf("osvbng-types organization %q", m.Organization)
+		}
+		if m.Name == "t" && m.Organization != "" {
+			t.Fatalf("module t has no organization statement, reported %q", m.Organization)
+		}
 	}
 	if !found {
 		t.Fatalf("module t with revision not reported: %+v", resp.SupportedModels)
