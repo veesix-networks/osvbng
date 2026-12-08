@@ -187,7 +187,7 @@ func (s *Server) Capabilities(ctx context.Context, _ *gpb.CapabilityRequest) (*g
 	}
 	for _, m := range s.ds.Schema().Modules() {
 		resp.SupportedModels = append(resp.SupportedModels, &gpb.ModelData{
-			Name: m.Name, Organization: "veesix ::networks", Version: m.Revision,
+			Name: m.Name, Organization: m.Organization, Version: m.Revision,
 		})
 	}
 	return resp, nil

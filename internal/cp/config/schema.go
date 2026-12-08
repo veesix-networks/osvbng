@@ -72,10 +72,13 @@ type Module struct {
 // what the YANG library lists (rfc8525 3; ImportOnly selects the
 // import-only-module list).
 type ModuleInfo struct {
-	Name       string
-	Namespace  string
-	Revision   string
-	ImportOnly bool
+	Name      string
+	Namespace string
+	Revision  string
+	// Organization is the module's own organization statement, so the
+	// IETF modules the CP loads are not reported as ours.
+	Organization string
+	ImportOnly   bool
 }
 
 // Schema is the assembled, checked schema of every registered module.
@@ -181,7 +184,11 @@ func Load(mods []Module, opts ...Option) (*Schema, error) {
 		if len(mm.Revision) > 0 {
 			rev = mm.Revision[0].Name
 		}
-		s.modules = append(s.modules, ModuleInfo{Name: m.Name, Namespace: mm.Namespace.Name, Revision: rev, ImportOnly: m.ImportOnly})
+		org := ""
+		if mm.Organization != nil {
+			org = mm.Organization.Name
+		}
+		s.modules = append(s.modules, ModuleInfo{Name: m.Name, Namespace: mm.Namespace.Name, Revision: rev, Organization: org, ImportOnly: m.ImportOnly})
 		s.nsOf[m.Name] = mm.Namespace.Name
 		s.modOf[mm.Namespace.Name] = m.Name
 		if mm.Prefix != nil { // covskip: goyang refuses a module without a prefix statement
