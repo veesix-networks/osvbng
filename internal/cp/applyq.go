@@ -36,6 +36,19 @@ const (
 	applyQueueMax = 64 * applyBatchMax
 )
 
+// A resync happens on the association's own stream, never by ending
+// it. Ending it was how a UP behind the bound, or an audit that
+// disagreed, got its full sync, and the gap before the agent came
+// back refused every punt from the UP (pipeline.HandlePunt): in a
+// release storm those were the releases. tests/55-scale-mlx5's
+// 100,000 subscribers overflowed the queue as they went, and about
+// half of them were reinstalled by the full sync that followed, with
+// their clients long gone. The agent takes a SyncBegin at any point
+// in a stream (mark and sweep), so the CP owes the sync instead:
+// nothing more is queued for the UP, and once the window has drained
+// the stream loop sends the UP's whole state, which carries every
+// change the queue would have.
+
 // applyQueue is one association's live batches waiting for the window.
 // Its lock is its own: ApplyTo pushes under the server's applyMu, the
 // stream loop takes, the receive loop acknowledges, and none of them
@@ -45,6 +58,8 @@ type applyQueue struct {
 	pending  []*upv1.Apply
 	queued   int // entities in pending
 	inflight int
+	// resync is a full sync owed in place of the queue (see above).
+	resync bool
 	// kick wakes the stream loop when a batch may be sendable.
 	kick chan struct{}
 }
@@ -55,12 +70,20 @@ func size(a *upv1.Apply) int { return len(a.GetUpserts()) + len(a.GetDeletions()
 
 // push queues one live Apply, split into batches of at most
 // applyBatchMax entities (its upserts first, then its deletions, the
-// order the agent applies one Apply in). False when the queue would
-// pass its bound: the caller resyncs the UP instead.
+// order the agent applies one Apply in). While a resync is owed the
+// Apply is dropped: the caller has put it in the server's state, which
+// the sync sends. False when the queue would pass its bound: the queue
+// is dropped and the resync owed in its place.
 func (q *applyQueue) push(a *upv1.Apply) bool {
 	q.mu.Lock()
-	if q.queued+size(a) > applyQueueMax {
+	if q.resync {
 		q.mu.Unlock()
+		return true
+	}
+	if q.queued+size(a) > applyQueueMax {
+		q.pending, q.queued, q.resync = nil, 0, true
+		q.mu.Unlock()
+		q.wake()
 		return false
 	}
 	q.queued += size(a)
@@ -117,12 +140,37 @@ func (q *applyQueue) next() *upv1.Apply {
 	return batch
 }
 
-// idle reports nothing queued and nothing unacknowledged: the agent
-// has applied every batch the server's state holds for it.
+// owe drops the queue and owes the UP a full sync (an audit that
+// disagreed).
+func (q *applyQueue) owe() {
+	q.mu.Lock()
+	q.pending, q.queued, q.resync = nil, 0, true
+	q.mu.Unlock()
+	q.wake()
+}
+
+// takeResync is true once an owed resync may go: every batch before it
+// acknowledged, so the sync starts from a settled stream. It takes a
+// place in the window, which the sync's SyncAck releases as a live
+// batch's does. Called under the server's lock with the state
+// snapshot, so every Apply pushed after it is newer than the sync.
+func (q *applyQueue) takeResync() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.resync || q.inflight > 0 {
+		return false
+	}
+	q.resync = false
+	q.inflight++
+	return true
+}
+
+// idle reports nothing queued, owed or unacknowledged: the agent has
+// applied every batch the server's state holds for it.
 func (q *applyQueue) idle() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return len(q.pending) == 0 && q.inflight == 0
+	return len(q.pending) == 0 && q.inflight == 0 && !q.resync
 }
 
 // acked releases one batch of the window.

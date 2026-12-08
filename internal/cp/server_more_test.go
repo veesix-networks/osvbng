@@ -306,9 +306,10 @@ func TestAuditWaitsForTheWindowToDrain(t *testing.T) {
 	}
 }
 
-// A UP whose queue is at its bound is resynced (its association
-// ended), never sent a partial picture; the batch is journaled all the
-// same and reaches it in the full sync.
+// A UP whose queue is at its bound is owed a resync on its stream
+// (applyq.go), never sent a partial picture and never disassociated;
+// the batch is journaled all the same and reaches it in the full sync,
+// as does everything applied while the sync is owed.
 func TestStalledAgentPastTheQueueBoundIsResynced(t *testing.T) {
 	s, err := NewServer(slog.Default(), "shard-test", newJournal(t))
 	if err != nil {
@@ -321,8 +322,11 @@ func TestStalledAgentPastTheQueueBoundIsResynced(t *testing.T) {
 	s.assoc["up-1"] = &association{q: q, cancel: func() { ended = true }, audits: make(chan struct{}, 1), capabilities: advertising()}
 	s.mu.Unlock()
 	gen, err := s.Apply([]*upv1.Entity{circuitOn("ac-1", "access0"), session("s1")}, nil)
-	if err != nil || gen != 1 || !ended || len(q.pending) != 0 {
-		t.Fatalf("apply with a stalled agent: gen %d err %v ended %v pending %d", gen, err, ended, len(q.pending))
+	if err != nil || gen != 1 || ended || !q.resync || len(q.pending) != 0 || q.queued != 0 {
+		t.Fatalf("apply with a stalled agent: gen %d err %v ended %v resync %v pending %d", gen, err, ended, q.resync, len(q.pending))
+	}
+	if _, err := s.Apply([]*upv1.Entity{session("s2")}, nil); err != nil || len(q.pending) != 0 || !s.Associated("up-1") {
+		t.Fatalf("an apply while the resync is owed was queued (%d) or ended the association", len(q.pending))
 	}
 	// An audit request for a UP that is not associated is dropped; a
 	// second one while the first is pending coalesces.

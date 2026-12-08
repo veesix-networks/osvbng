@@ -177,3 +177,95 @@ func TestAssociationEndsOnASendFailureInTheSyncOrTheAudit(t *testing.T) {
 		})
 	}
 }
+
+// expectSync reads one full sync and returns the session ids it
+// carried, skipping heartbeats and anything before its SyncBegin.
+func (r *recordingStream) expectSync(t *testing.T) []string {
+	t.Helper()
+	var ids []string
+	begun := false
+	deadline := time.After(30 * time.Second)
+	for {
+		select {
+		case m := <-r.out:
+			switch {
+			case m.GetSyncBegin() != nil:
+				begun = true
+			case begun && m.GetApply() != nil:
+				ids = append(ids, sessionIDs(m.GetApply().GetUpserts())...)
+			case begun && m.GetSyncEnd() != nil:
+				return ids
+			}
+		case <-deadline:
+			t.Fatal("no full sync")
+		}
+	}
+}
+
+// The resync of a UP behind its queue's bound, or of one whose audit
+// disagreed, goes on the association's own stream (applyq.go): the UP
+// stays associated throughout, so its punts are never refused for
+// want of an association, and the sync carries the server's state at
+// the time it is sent. Ending the association for it lost releases in
+// tests/55-scale-mlx5's 100,000-subscriber wave.
+func TestResyncStaysOnTheStream(t *testing.T) {
+	s, err := NewServer(slog.Default(), "shard-test", newJournal(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyTo("up-1", []*upv1.Entity{session("s1")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	st := &recordingStream{ctx: ctx, cancel: cancel, done: make(chan struct{}), in: make(chan *upv1.UpMessage, 8), out: make(chan *upv1.CpMessage, 64)}
+	st.in <- hello("up-1", 1)
+	done := make(chan error, 1)
+	go func() { defer close(st.done); done <- s.Associate(st) }()
+	defer st.stop()
+	if got := st.expectSync(t); len(got) != 1 {
+		t.Fatalf("first sync %v", got)
+	}
+	ack := &upv1.UpMessage{Kind: &upv1.UpMessage_SyncAck{SyncAck: &upv1.SyncAck{}}}
+	st.in <- ack
+
+	// Over the bound: the next Apply owes the resync instead of
+	// queueing, and the window is empty, so it goes at once with s2.
+	s.mu.Lock()
+	a := s.assoc["up-1"]
+	s.mu.Unlock()
+	a.q.mu.Lock()
+	a.q.queued = applyQueueMax
+	a.q.mu.Unlock()
+	if _, err := s.ApplyTo("up-1", []*upv1.Entity{session("s2")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.expectSync(t); len(got) != 2 {
+		t.Fatalf("resync after the bound %v", got)
+	}
+	if !s.Associated("up-1") {
+		t.Fatal("the resync ended the association")
+	}
+	st.in <- ack
+	deadline := time.Now().Add(30 * time.Second)
+	for !a.q.idle() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if !a.q.idle() {
+		t.Fatal("the resync's SyncAck did not release its place in the window")
+	}
+
+	// An audit that disagrees (the UP reports nothing) resyncs the same
+	// way.
+	st.in <- &upv1.UpMessage{Kind: &upv1.UpMessage_AuditReport{AuditReport: &upv1.AuditReport{}}}
+	if got := st.expectSync(t); len(got) != 2 {
+		t.Fatalf("resync after the audit %v", got)
+	}
+	if !s.Associated("up-1") {
+		t.Fatal("the audit's resync ended the association")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("association ended: %v", err)
+	default:
+	}
+}

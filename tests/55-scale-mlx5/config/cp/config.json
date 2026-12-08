@@ -44,7 +44,8 @@
                 "user-plane": "up-box-1",
                 "type": "LOOPBACK",
                 "ipv4-address": [
-                  "100.64.0.1/16"
+                  "100.64.0.1/16",
+                  "100.65.0.1/16"
                 ],
                 "ipv6-address": [
                   "2001:db8:1::1/64"
@@ -116,6 +117,17 @@
             "prefix": "100.64.0.0/16",
             "range-start": "100.64.0.10",
             "range-end": "100.64.255.250",
+            "dns-server": [
+              "9.9.9.9"
+            ]
+          }
+        },
+        {
+          "config": {
+            "name": "homes-ppp",
+            "prefix": "100.65.0.0/16",
+            "range-start": "100.65.0.10",
+            "range-end": "100.65.255.250",
             "dns-server": [
               "9.9.9.9"
             ]
@@ -213,7 +225,7 @@
             "aaa-policy": "local",
             "service-profile": "basic",
             "ipv4-pool": [
-              "homes"
+              "homes-ppp"
             ],
             "slaac-pool": [
               "ppp-slaac"

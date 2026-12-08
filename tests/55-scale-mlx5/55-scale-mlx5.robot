@@ -54,6 +54,9 @@ ${sample}           ${CURDIR}/../lib/scale-memory.sh
 ${logical-up}       up-box-1
 ${waves}            5000 10000 20000 50000
 ${rate}             1000
+# IPoE and PPPoE together: bngblaster shares the sessions between its
+# two access interfaces, so 100000 is 50,000 of each held at once.
+${mixed}            100000
 
 *** Test Cases ***
 The CP And Redis Come Up From The Compose File
@@ -75,6 +78,16 @@ IPoE Subscribers Ramp Until A Wave Does Not Hold
 PPPoE Subscribers Ramp Until A Wave Does Not Hold
     [Tags]    slow
     Ramp    pppoe
+
+IPoE And PPPoE Subscribers Held Together
+    [Documentation]    One wave of ${mixed} dual-stack subscribers, half
+    ...    IPoE and half PPPoE, up at once: the box as an ISP runs it,
+    ...    both access protocols sharing the control plane, the punt
+    ...    path and the dataplane.
+    [Tags]    slow
+    ${result} =    Wave    mixed    ${mixed}
+    Record Result    ${result}
+    Should Be True    ${result}[held]    ${mixed} IPoE and PPPoE subscribers together did not hold
 
 *** Keywords ***
 Ramp
@@ -106,9 +119,11 @@ Wave
     ${config} =    Replace String    ${config}    @RATE@    ${rate}
     Create File    ${CURDIR}/waves/${protocol}-${count}.json    ${config}
     ${before} =    Memory Sample
-    # The window: the wave at its rate three times over, and two
-    # minutes for the last retries.
-    ${window} =    Evaluate    int(${count} / ${rate} * 3) + 120
+    # The window: the wave at its rate six times over, and two minutes
+    # for the last retries. Holding means every session establishes; the
+    # time it took is the measurement, and at 50,000 the rate has fallen
+    # to about half what was offered.
+    ${window} =    Evaluate    int(${count} / ${rate} * 6) + 120
     ${start} =    Get Time    epoch
     Start BNG Blaster In Background    ${subscribers}    /waves/${protocol}-${count}.json
     ${complete} =    Run Keyword And Return Status
@@ -156,9 +171,10 @@ Wait For Release
     [Documentation]    Every session of the wave gone from the dataplane
     ...    within 120 s of bngblaster's stop.
     [Arguments]    ${protocol}
-    IF    '${protocol}' == 'pppoe'
+    IF    '${protocol}' in ('pppoe', 'mixed')
         Wait For PPPoE Sessions Gone From VPP    ${up}    120s
-    ELSE
+    END
+    IF    '${protocol}' in ('ipoe', 'mixed')
         Wait Until Keyword Succeeds    120s    2s    No IPoE Sessions In VPP
     END
 

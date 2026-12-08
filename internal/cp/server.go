@@ -851,14 +851,39 @@ func (s *Server) ApplyTo(logicalUP string, upserts []*upv1.Entity, deletions []*
 			continue
 		}
 		if !a.q.push(wire) {
-			// A UP this far behind the window is resynced at once
-			// rather than fed a longer queue (applyq.go): the full
-			// sync carries everything the queue held.
+			// A UP this far behind the window is resynced on its
+			// stream rather than fed a longer queue (applyq.go): the
+			// full sync carries everything the queue held.
 			s.sample.Warn("apply queue over its bound, resyncing", "logical_up", up)
-			a.cancel()
 		}
 	}
 	return next, nil
+}
+
+// sendSync sends a full sync of entities at gen: SyncBegin, the
+// entities in batches of ADR 0010's size (the agent makes one batch
+// durable at a time, so a batch per entity was a synced write per
+// entity), SyncEnd.
+func sendSync(send func(*upv1.CpMessage) error, entities []*upv1.Entity, gen uint64) error {
+	if err := send(&upv1.CpMessage{Kind: &upv1.CpMessage_SyncBegin{SyncBegin: &upv1.SyncBegin{
+		Generation: &upv1.Generation{Value: gen},
+	}}}); err != nil {
+		return err
+	}
+	for rest := entities; len(rest) > 0; {
+		n := min(len(rest), applyBatchMax)
+		if err := send(&upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: &upv1.Apply{
+			Generation: &upv1.Generation{Value: gen},
+			Upserts:    rest[:n],
+		}}}); err != nil {
+			return err
+		}
+		rest = rest[n:]
+	}
+	return send(&upv1.CpMessage{Kind: &upv1.CpMessage_SyncEnd{SyncEnd: &upv1.SyncEnd{
+		Generation:  &upv1.Generation{Value: gen},
+		EntityCount: uint64(len(entities)),
+	}}})
 }
 
 func (s *Server) Register(g *grpc.Server) {
@@ -1005,28 +1030,7 @@ func (s *Server) Associate(stream grpc.BidiStreamingServer[upv1.UpMessage, upv1.
 	}}}); err != nil {
 		return err
 	}
-	if err := send(&upv1.CpMessage{Kind: &upv1.CpMessage_SyncBegin{SyncBegin: &upv1.SyncBegin{
-		Generation: &upv1.Generation{Value: gen},
-	}}}); err != nil {
-		return err
-	}
-	// The sync in batches of ADR 0010's size: the agent makes one batch
-	// durable at a time, so a batch per entity was a synced write per
-	// entity.
-	for rest := entities; len(rest) > 0; {
-		n := min(len(rest), applyBatchMax)
-		if err := send(&upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: &upv1.Apply{
-			Generation: &upv1.Generation{Value: gen},
-			Upserts:    rest[:n],
-		}}}); err != nil {
-			return err
-		}
-		rest = rest[n:]
-	}
-	if err := send(&upv1.CpMessage{Kind: &upv1.CpMessage_SyncEnd{SyncEnd: &upv1.SyncEnd{
-		Generation:  &upv1.Generation{Value: gen},
-		EntityCount: uint64(len(entities)),
-	}}}); err != nil {
+	if err := sendSync(send, entities, gen); err != nil {
 		return err
 	}
 
@@ -1093,11 +1097,10 @@ func (s *Server) Associate(stream grpc.BidiStreamingServer[upv1.UpMessage, upv1.
 				}
 			case *upv1.UpMessage_AuditReport:
 				if s.checkAudit(logicalUP, a, k.AuditReport) {
-					// A drifted UP is resynced, not reasoned about:
-					// ending the association makes the agent come
-					// back for a full sync (ADR 0010; per-type
+					// A drifted UP is resynced, not reasoned about,
+					// on its stream (applyq.go; ADR 0010, per-type
 					// dump-and-diff when generation resume lands).
-					cancel()
+					a.q.owe()
 				}
 			case *upv1.UpMessage_SessionEvent:
 				// A UP-detected session fact (a keepalive timeout, a
@@ -1173,8 +1176,21 @@ func (s *Server) Associate(stream grpc.BidiStreamingServer[upv1.UpMessage, upv1.
 				return err
 			}
 		case <-a.q.kick:
-			// As many batches as the window has room for; an ack from
-			// the receive loop kicks again.
+			// An owed resync first, once the window has drained
+			// (applyq.go); then as many batches as the window has room
+			// for. An ack from the receive loop kicks again.
+			s.mu.Lock()
+			resync := a.q.takeResync()
+			if resync {
+				entities, gen = s.entitiesForLocked(logicalUP), s.gen
+			}
+			s.mu.Unlock()
+			if resync {
+				s.log.Info("resync", "logical_up", logicalUP, "epoch", epoch, "gen", gen, "entities", len(entities))
+				if err := sendSync(send, entities, gen); err != nil {
+					return err
+				}
+			}
 			for batch := a.q.next(); batch != nil; batch = a.q.next() {
 				if err := send(&upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: batch}}); err != nil {
 					return err
