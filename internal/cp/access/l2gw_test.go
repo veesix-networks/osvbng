@@ -94,6 +94,24 @@ func TestTheL2gwViewHoldsAnAAAAnswer(t *testing.T) {
 }
 
 // design/l2gw.md "The verifier", each refused by name (rule 8a).
+// Two circuits that are not L2GW share an S-VLAN, told apart by their
+// C-VLANs (QinQ): only an L2GW circuit's S-VLANs are its own. The
+// first form of the check refused every IPoE suite's access0.
+func TestCircuitsThatAreNotL2gwShareAnSvlan(t *testing.T) {
+	comp, _ := start(t, l2gw.Registration())
+	if err := commit(t, comp.Datastore(), l2gwWorld); err != nil {
+		t.Fatal(err)
+	}
+	qinq := `{"access": {"circuits": {"circuit": [
+	  {"config": {"id": "q1", "punt-protocol": ["DHCPV4"]}, "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+	    "tags": {"tag": [{"config": {"position": 1, "vid": 700}}, {"config": {"position": 2, "vid": 10}}]}}},
+	  {"config": {"id": "q2", "punt-protocol": ["DHCPV4"]}, "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+	    "tags": {"tag": [{"config": {"position": 1, "vid": 700}}, {"config": {"position": 2, "vid": 20}}]}}}]}}}`
+	if err := commit(t, comp.Datastore(), qinq); err != nil {
+		t.Fatalf("two QinQ circuits on one S-VLAN refused: %v", err)
+	}
+}
+
 func TestTheL2gwVerifierRefusesByName(t *testing.T) {
 	comp, _ := start(t, l2gw.Registration())
 	if err := commit(t, comp.Datastore(), l2gwWorld); err != nil {

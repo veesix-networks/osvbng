@@ -315,6 +315,7 @@ func (v *view) verifyParents(egress map[string]string) error {
 	type span struct {
 		first, last uint32
 		owner       string
+		l2gw        bool
 	}
 	byParent := map[string][]span{}
 	for i := range v.acc.Circuits.Circuit {
@@ -323,13 +324,16 @@ func (v *view) verifyParents(egress map[string]string) error {
 		if first == 0 {
 			continue
 		}
-		byParent[circuitParent(c)] = append(byParent[circuitParent(c)], span{first, last, "circuit " + c.Config.ID})
+		byParent[circuitParent(c)] = append(byParent[circuitParent(c)], span{first, last, "circuit " + c.Config.ID, c.mode() != ""})
 	}
 	overlap := func(a, b span) bool { return a.first <= b.last && b.first <= a.last }
 	for parent, spans := range byParent {
 		for i := range spans {
 			for j := i + 1; j < len(spans); j++ {
-				if overlap(spans[i], spans[j]) {
+				// Two circuits that are not L2GW share an S-VLAN as
+				// QinQ does, told apart by their C-VLANs (every IPoE
+				// and PPPoE suite's access0 shape).
+				if (spans[i].l2gw || spans[j].l2gw) && overlap(spans[i], spans[j]) {
 					return fmt.Errorf("%s and %s share S-VLANs on %s: an L2GW circuit's range takes every frame of its S-VLANs", spans[i].owner, spans[j].owner, parent)
 				}
 			}
@@ -340,7 +344,7 @@ func (v *view) verifyParents(egress map[string]string) error {
 		if sf == 0 {
 			continue
 		}
-		mine := span{sf, sl, "l2gw handoff-group " + g.Name}
+		mine := span{sf, sl, "l2gw handoff-group " + g.Name, true}
 		for _, s := range byParent[g.ParentKey()] {
 			if overlap(mine, s) {
 				return fmt.Errorf("%s's S-VLANs %d to %d on %s overlap %s's: a line's pair would take that circuit's frames", g.Name, sf, sl, g.ParentKey(), s.owner)
