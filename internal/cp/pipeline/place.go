@@ -474,7 +474,7 @@ func (p *Pipeline) expirePending(now time.Time) {
 // (true) or leaving, as loadChanged does for a session. Caller holds
 // p.mu.
 func (p *Pipeline) pendingChanged(pend *pendingPlacement, entered bool) {
-	v := p.profiles
+	v := p.profiles.Load()
 	if !p.load.valid || v == nil || p.load.view != v.seq {
 		p.load.valid = false
 		return
@@ -648,7 +648,7 @@ func (p *Pipeline) activeSessions(v *profilesView) map[string]uint64 {
 // leaving the index. Caller holds p.mu. A load of another generation
 // than the cached view's is left alone: the next read rebuilds it.
 func (p *Pipeline) loadChanged(s *session, entered bool) {
-	v := p.profiles
+	v := p.profiles.Load()
 	if !p.load.valid || v == nil || p.load.view != v.seq {
 		p.load.valid = false
 		return

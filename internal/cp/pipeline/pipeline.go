@@ -48,6 +48,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -921,7 +922,11 @@ type Pipeline struct {
 	// The circuits' subscriber profile bindings, their placement and
 	// the profiles' service profiles, rendered once per configuration
 	// generation (the same pattern as the frontend's delivery view).
-	profiles *profilesView
+	// Stored under mu, read without it: every frame asks for the view,
+	// and taking mu for it put every punt worker in line behind the
+	// timers' walks (tests/55-scale-mlx5's profile, a quarter of the
+	// CP's lock wait).
+	profiles atomic.Pointer[profilesView]
 	viewSeq  uint64
 	// Derived, never stored (RS-7): the sessions by id, the keys with
 	// an admission in flight, the server's drops not yet converged on
@@ -1154,13 +1159,9 @@ func (p *Pipeline) view() *profilesView {
 	// view is built leaves it stale by this number, and the next
 	// caller builds again.
 	orders := p.store.SrgOrders()
-	p.mu.Lock()
-	if p.profiles != nil && p.profiles.generation == gen && p.profiles.orders == orders {
-		v := p.profiles
-		p.mu.Unlock()
+	if v := p.profiles.Load(); v != nil && v.generation == gen && v.orders == orders {
 		return v
 	}
-	p.mu.Unlock()
 	// A caller racing this one renders the same generation again, which
 	// is harmless.
 	tree, gen := p.ds.Running()
@@ -1294,7 +1295,7 @@ func (p *Pipeline) view() *profilesView {
 			upstream: policerList[names.Upstream], downstream: policerList[names.Downstream], upstreamName: names.Upstream, downstreamName: names.Downstream,
 			scheduler: names.Scheduler, downstreamRate: names.DownstreamRate, natPool: profileNat[s.Config.Name]}
 	}
-	p.profiles = v
+	p.profiles.Store(v)
 	return v
 }
 
@@ -2347,13 +2348,11 @@ func (p *Pipeline) Tick(now time.Time) int {
 		}
 	}
 	var timedOut []string
-	p.mu.Lock()
-	for _, s := range p.sessions {
+	p.eachSession(p.sessionIDs(), func(s *session) {
 		if !s.timeoutAt.IsZero() && !now.Before(s.timeoutAt) {
 			timedOut = append(timedOut, s.key)
 		}
-	}
-	p.mu.Unlock()
+	})
 	for _, key := range timedOut {
 		if err := p.Terminate(key, journalv1.TerminateCause_TERMINATE_CAUSE_SESSION_TIMEOUT); err != nil {
 			p.sample.Error("session timeout terminate failed", "key", key, "err", err)
@@ -2365,6 +2364,41 @@ func (p *Pipeline) Tick(now time.Time) int {
 		n++
 	}
 	return n
+}
+
+// The timers walk every session each second (the timeouts, the
+// interims, the idle verdicts). A walk under one hold of mu stopped
+// every punt worker for as long as it took: at 100,000 sessions three
+// walks a second were a seventh of the CP's lock wait and capped the
+// setup rate (tests/55-scale-mlx5's profile). So a walk takes the ids
+// under mu, then visits them sessionChunk at a time, mu held per chunk:
+// each session is still seen whole, and the workers run between the
+// chunks.
+const sessionChunk = 256
+
+// sessionIDs is every session's id now.
+func (p *Pipeline) sessionIDs() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := make([]string, 0, len(p.sessions))
+	for id := range p.sessions {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// eachSession calls fn under mu for each session of ids still held,
+// sessionChunk to a hold of mu.
+func (p *Pipeline) eachSession(ids []string, fn func(s *session)) {
+	for start := 0; start < len(ids); start += sessionChunk {
+		p.mu.Lock()
+		for _, id := range ids[start:min(start+sessionChunk, len(ids))] {
+			if s, ok := p.sessions[id]; ok {
+				fn(s)
+			}
+		}
+		p.mu.Unlock()
+	}
 }
 
 // Run drives the timer until ctx ends. One second is finer than any

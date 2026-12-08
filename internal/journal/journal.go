@@ -237,7 +237,22 @@ func Open(dir string) (*Journal, error) {
 // panics rather than erroring on a closed database, so a failing
 // filesystem is the only way to reach the error paths below).
 func open(dir string, fs vfs.FS) (*Journal, error) {
-	db, err := pebble.Open(dir, &pebble.Options{FS: fs})
+	// Pebble's defaults (a 4 MB memtable, writes stopped while two wait
+	// to flush) suit a read-mostly store. The journal is the CP's
+	// write path: every admission, lease and apply is a record, and at
+	// a thousand setups a second the memtable filled every few seconds.
+	// On a disk whose fsync takes 20 ms (a VM's virtual disk) each
+	// flush stalled the writer, the writer's queue filled, every punt
+	// worker waited on Append, and the punt queues dropped frames: a
+	// million in tests/55-scale-mlx5's RADIUS run, DHCPRELEASEs among
+	// them, which are never resent. A memtable eight times larger with
+	// four allowed to wait for their flush rides out the disk at most
+	// 128 MB of memory, a tenth of the CP's at 100,000 subscribers.
+	db, err := pebble.Open(dir, &pebble.Options{
+		FS:                          fs,
+		MemTableSize:                32 << 20,
+		MemTableStopWritesThreshold: 4,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("open journal: %w", err)
 	}
