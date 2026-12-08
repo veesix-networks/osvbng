@@ -127,19 +127,21 @@ Inform From The Bound Client Is Acked Without A Lease
     Reply Should End With Relay Agent    ${reply}
     Sessions In VPP Should Be    ${up1}    1
 
-Inform From An Unknown Client Is Dropped At The UP As Spoofed
-    [Documentation]    ADR 0036 point 2 (TR-459 6.8.1.5): an INFORM
-    ...    sourced from an address no session binds on the circuit
-    ...    never reaches the control plane; bng_ipoe's filter drops it
-    ...    and counts it, and the CP's own "we do not hold" drop (4.3.5)
-    ...    stays the rule for a frame that does reach it.
-    ${before} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    no_session
+Inform From An Unknown Client Reaches The CP And Is Answered With Silence
+    [Documentation]    A DHCPv4 client message from an address no session
+    ...    binds on the circuit passes bng_ipoe's filter to the punt,
+    ...    counted apart (osvbng-vpp #42: a RENEWING request and a
+    ...    DHCPRELEASE come from the client's address, rfc2131 4.4.5 and
+    ...    4.4.6, and only the CP can judge them). For an INFORM from a
+    ...    client it does not hold, the CP's 4.3.5 rule answers nothing
+    ...    and logs the drop.
+    ${before} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    dhcp_no_session
+    ${seen} =    Count Log Lines    ${cp}    inform from a client we do not hold
     ${reply} =    Client Inform    ${subscribers}    ${iface}    ${mac-b}    10.1.1.50    ${opt82}
     Reply Should Be Silence    ${reply}
-    ${after} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    no_session
-    Should Be True    ${after} > ${before}    the UP did not drop the unknown source (${before} before, ${after} after)
-    ${seen} =    Count Log Lines    ${cp}    inform from a client we do not hold
-    Should Be Equal As Integers    ${seen}    0    the spoofed INFORM reached the CP
+    ${after} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    dhcp_no_session
+    Should Be True    ${after} > ${before}    the UP did not pass the INFORM to the punt (${before} before, ${after} after)
+    Wait For New Log Line    ${cp}    inform from a client we do not hold    ${seen}    5s
 
 Decline Withholds The Address And Ends The Session
     [Documentation]    4.3.3 (DH4-13): the client found its address in
