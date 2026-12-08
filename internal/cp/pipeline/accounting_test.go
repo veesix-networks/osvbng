@@ -867,6 +867,40 @@ func TestResetByEpochWhenTheNewCountersOvertakeTheOld(t *testing.T) {
 // 10 percent of the interval (3 s of 60), never at once for all and
 // never a full interval late. A context without the instant takes a
 // full interval plus the offset from the restore, as before.
+// tests/50-cp-pair's leader cut: the CP that takes a session over holds
+// the record's floor, the last acknowledgement its journal has, and no
+// report yet. The CP before it may have sent a later interim whose
+// acknowledgement never reached the journal (3,630 packets sent, 1,863
+// replicated), so an interim from the floor would go backwards
+// (rfc2869 2.1). With an interim already acknowledged and no report,
+// the interim is skipped and counted; the next carries the report.
+func TestInterimWithoutAReportAfterATakeoverIsSkipped(t *testing.T) {
+	r, _ := acctRig(t)
+	t0 := r.now
+	sc := r.online(t, "ac-1", key1, AuthResult{AcctInterimInterval: 60})
+	id := SessionID(key1)
+	r.p.AccountingAcked(AccountingAck{Kind: AckStart, SubscriberKey: key1, AcctSessionID: sc.GetAccountingSessionId()})
+	r.now = t0.Add(30 * time.Second)
+	r.p.AccountingAcked(AccountingAck{Kind: AckInterim, SubscriberKey: key1, AcctSessionID: sc.GetAccountingSessionId(), Total: counters(1000)})
+
+	r.now = t0.Add(80 * time.Second)
+	r2, acct := r.restarted(t)
+	r2.p.Tick(t0.Add(90 * time.Second))
+	r2.p.Tick(t0.Add(93 * time.Second))
+	if acct.count("interim:") != 0 || r2.p.counted()["interims-skipped-without-a-report"] != 1 {
+		t.Fatalf("an interim from the floor with no report: %v counters %v", acct.calls, r2.p.counted())
+	}
+	if len(r2.store.queries) == 0 || r2.store.queries[0] != "up1:"+id {
+		t.Fatalf("the member was not queried: %v", r2.store.queries)
+	}
+	r2.now = t0.Add(145 * time.Second)
+	r2.report("up1", id, counters(3000), false)
+	r2.p.Tick(t0.Add(150 * time.Second))
+	if acct.last() != fmt.Sprintf("interim:%s:3000", sc.GetAccountingSessionId()) {
+		t.Fatalf("the next interim %v", acct.calls)
+	}
+}
+
 func TestRestoreKeepsTheInterimCadence(t *testing.T) {
 	r, _ := acctRig(t)
 	t0 := r.now

@@ -767,6 +767,25 @@ func (p *Pipeline) tickAccounting(now time.Time) {
 			if c.foldFrom != "" || now.Sub(c.heldSince) < interimDefer {
 				continue
 			}
+			// No report from the contributor since this CP took the
+			// session (a takeover, a restart) and an interim already
+			// acknowledged: the record's floor is the last
+			// acknowledgement the journal holds, and the CP before
+			// this one may have sent a later interim whose
+			// acknowledgement never reached it. An interim from the
+			// floor would then go backwards (rfc2869 2.1: cumulative;
+			// tests/50-cp-pair's leader cut sent 1,863 packets after
+			// 3,630), so this one is skipped and the next carries
+			// the report the query draws. The first interim has no
+			// floor and goes with what the core holds.
+			if c.last[member] == nil && s.sc.GetAccountingFloor() != nil {
+				c.heldSince = time.Time{}
+				if c.nextInterimAt = c.nextInterimAt.Add(interval); c.nextInterimAt.Before(now) {
+					c.nextInterimAt = now.Add(interval)
+				}
+				p.counts["interims-skipped-without-a-report"]++
+				continue
+			}
 		}
 		c.heldSince = time.Time{}
 		// A UP that cannot push is polled (ADR 0033 point 6): no report

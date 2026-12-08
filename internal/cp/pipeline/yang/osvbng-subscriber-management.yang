@@ -26,7 +26,11 @@ module osvbng-subscriber-management {
      touches nothing here (YM-20). A protocol profile carries delivery
      knobs only; anything that applies to a PPPoE and an IPoE subscriber
      alike belongs on the subscriber profile (Brandon, 2026-10-17).";
-  osvbng:version "0.9.0";
+  osvbng:version "0.10.0";
+  revision 2026-12-08 {
+    description "The core's counter interims-skipped-without-a-report: an interim a CP that took a session over skips rather than send the floor, which may be below an interim the CP before it sent (rfc2869 2.1).";
+    reference "tests/50-cp-pair";
+  }
   revision 2026-11-25 {
     description "vbng #485 (ADR 0065 point 3): the Place stage's counters punts-dropped-not-the-groups-active, place-refused and pool-of-another-group-refused.";
     reference "ADR 0065, context/design/access-handover-and-srg.md Placement";
@@ -515,6 +519,10 @@ module osvbng-subscriber-management {
     description "What the admission pipeline's core counted outside the frontends (ADR 0044 point 7): the session events and the accounting folds by outcome.";
     container counters {
       description "The core's counters since the CP started.";
+      leaf interims-skipped-without-a-report {
+        type uint64;
+        description "Interims skipped because the CP held no report from the contributor since it took the session (a takeover, a restart) and an interim had been acknowledged: the record's floor may be below an interim the CP before it sent (rfc2869 2.1 cumulative); the next interim carries the report the query draws.";
+      }
       leaf keepalive-timeouts {
         type uint64;
         description "KEEPALIVE_TIMEOUT events from the active member that ended a session through the routine (TR-459 4.5.39, ADR 0032 point 4).";
