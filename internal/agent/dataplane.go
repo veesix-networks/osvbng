@@ -160,15 +160,15 @@ type mockKey struct {
 // Mock records applied entities and injected frames, and exposes a punt
 // channel tests drive by hand; safe for concurrent use.
 type Mock struct {
-	mu        sync.Mutex
-	entries   map[mockKey]*upv1.Entity
-	injected  []*cpriv1.CpFrame
-	punts     chan *cpriv1.UpFrame
-	srgs      []*upv1.SrgStatus
-	ports     []*upv1.PortStatus
-	natPools  []*upv1.NatPoolStatus
-	caps      *upv1.Capabilities
-	counters  map[mockKey]*upv1.SessionCounters
+	mu       sync.Mutex
+	entries  map[mockKey]*upv1.Entity
+	injected []*cpriv1.CpFrame
+	punts    chan *cpriv1.UpFrame
+	srgs     []*upv1.SrgStatus
+	ports    []*upv1.PortStatus
+	natPools []*upv1.NatPoolStatus
+	caps     *upv1.Capabilities
+	counters map[mockKey]*upv1.SessionCounters
 	// counterReads counts SessionCounters calls.
 	counterReads int
 	announced    []string
