@@ -162,6 +162,7 @@ func TestStatsPushQueryAndFinalReport(t *testing.T) {
 	}
 	// The deletion: the final report leaves first, then the clock goes.
 	dp.SetCounters("pppoe_session", "sess-1", &upv1.SessionCounters{Ipv4RxBytes: 250})
+	readsBeforeDeletion := dp.CounterReads()
 	st.msgs <- &upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: &upv1.Apply{Generation: gen(4), Deletions: []*upv1.Deletion{{EntityType: "pppoe_session", EntityId: "sess-1"}, {EntityType: "pppoe_session", EntityId: "sess-2"}}}}}
 	waitFor(t, "deleted", func() bool { return !dp.Has("pppoe_session", "sess-1") })
 	reports := statsReports(st)
@@ -169,7 +170,13 @@ func TestStatsPushQueryAndFinalReport(t *testing.T) {
 	if len(reports) != 3 || !last.GetFinal() || last.GetCounters().GetIpv4RxBytes() != 250 {
 		t.Fatalf("final report: %+v", reports)
 	}
-	if _, ok := dp.SessionCounters("pppoe_session", "sess-1"); ok {
+	// The batch's two finals came from one read of the dataplane (ADR
+	// 0097), and the read came before the deletion: after it the
+	// dataplane counts nothing for the session.
+	if got := dp.CounterReads(); got != readsBeforeDeletion+1 {
+		t.Fatalf("%d reads of the dataplane for a batch of two deletions", got-readsBeforeDeletion)
+	}
+	if len(dp.SessionCounters([][2]string{{"pppoe_session", "sess-1"}})) != 0 {
 		t.Fatal("counters after the deletion")
 	}
 	a.mu.Lock()
@@ -290,8 +297,11 @@ func TestAReportBeforeAChangeOnAnEndingStreamIsDropped(t *testing.T) {
 	st := &scriptedStream{ctx: ctx, msgs: make(chan *upv1.CpMessage), failAt: 1}
 	changed := statsSession("sess-1", 60)
 	changed.GetPppoeSession().Services.MssClamp = &upv1.MssClamp{Enabled: true, Ipv4Mss: 1300}
-	a.reportBeforeChange(st, "pppoe_session", "sess-1", changed)
+	a.applyBatch(st, &upv1.Apply{Generation: gen(2), Upserts: []*upv1.Entity{changed}}, false, nil)
 	if r := statsReports(st); len(r) != 1 || r[0].GetCounters().GetIpv4RxPackets() != 7 {
 		t.Fatalf("the report was not attempted once: %+v", r)
+	}
+	if !dp.Entity("pppoe_session", "sess-1").GetPppoeSession().GetServices().GetMssClamp().GetEnabled() {
+		t.Fatal("the change was not applied after its report failed")
 	}
 }

@@ -129,6 +129,14 @@ func TestGovppClientL2tpRoundTrip(t *testing.T) {
 	if got := sessions[1]; !got.Bridged || got.Bridge != (l2tpBridgeArgs{TunnelIndex: 4, LocalID: 7, PeerID: 9, Access: 500}) || got.key() != (l2tpSessionKey{4, 7}) {
 		t.Fatalf("bridged %+v", got)
 	}
+	// The terminated sessions' counters by their indexes (ADR 0097); a
+	// bridged session at an index has none of its own, and an index
+	// the plugin holds no session at is absent from the answer.
+	counted, err := stream(&bng_l2tp.BngL2tpSessionDetails{SessionIndex: 8, RxPackets: 3, Tx6Bytes: 600},
+		&bng_l2tp.BngL2tpSessionDetails{SessionIndex: 9, Bridged: true}).L2tpSessionCounters(ctx, []uint32{8, 9, 10})
+	if err != nil || len(counted) != 1 || counted[8].RxPackets != 3 || counted[8].Tx6Bytes != 600 {
+		t.Fatalf("session counters %+v %v", counted, err)
+	}
 
 	circuits, err := stream(&bng_l2tp.BngL2tpCircuitDetails{CircuitIndex: 6, LocalAddress: mustAddress(t, "192.0.2.1"),
 		SetupRate: 5, SetupBurst: 2, Peers: []ip_types.Prefix{mustPrefix(t, "198.51.100.0/24"), mustPrefix(t, "203.0.113.9/32")}},

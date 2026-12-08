@@ -24,8 +24,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_l2gw"
-	APIVersion = "1.0.0"
-	VersionCrc = 0x89d3e23b
+	APIVersion = "1.1.0"
+	VersionCrc = 0xc441762f
 )
 
 // Arm or disarm an interface's S-VLANs: a frame of a tuple with
@@ -489,13 +489,25 @@ func (m *BngL2gwLineCountersDetails) Unmarshal(b []byte) error {
 	return nil
 }
 
-// Every line's counters.
+// Every line's counters, or one line's.
+//   - by_line - read the one line the tuple names (1.1); false,
+//     every line, which is what a request of zeroes asks
+//   - sw_if_index - the access interface of the line, with its
+//     outer, inner and transparent as its add gave them. A tuple
+//     that names no line is answered with no details.
+//
 // BngL2gwLineCountersDump defines message 'bng_l2gw_line_counters_dump'.
-type BngL2gwLineCountersDump struct{}
+type BngL2gwLineCountersDump struct {
+	ByLine      bool                           `binapi:"bool,name=by_line" json:"by_line,omitempty"`
+	SwIfIndex   interface_types.InterfaceIndex `binapi:"interface_index,name=sw_if_index" json:"sw_if_index,omitempty"`
+	Outer       uint16                         `binapi:"u16,name=outer" json:"outer,omitempty"`
+	Inner       uint16                         `binapi:"u16,name=inner" json:"inner,omitempty"`
+	Transparent bool                           `binapi:"bool,name=transparent" json:"transparent,omitempty"`
+}
 
 func (m *BngL2gwLineCountersDump) Reset()               { *m = BngL2gwLineCountersDump{} }
 func (*BngL2gwLineCountersDump) GetMessageName() string { return "bng_l2gw_line_counters_dump" }
-func (*BngL2gwLineCountersDump) GetCrcString() string   { return "51077d14" }
+func (*BngL2gwLineCountersDump) GetCrcString() string   { return "5d2c68f5" }
 func (*BngL2gwLineCountersDump) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -504,6 +516,11 @@ func (m *BngL2gwLineCountersDump) Size() (size int) {
 	if m == nil {
 		return 0
 	}
+	size += 1 // m.ByLine
+	size += 4 // m.SwIfIndex
+	size += 2 // m.Outer
+	size += 2 // m.Inner
+	size += 1 // m.Transparent
 	return size
 }
 func (m *BngL2gwLineCountersDump) Marshal(b []byte) ([]byte, error) {
@@ -511,9 +528,20 @@ func (m *BngL2gwLineCountersDump) Marshal(b []byte) ([]byte, error) {
 		b = make([]byte, m.Size())
 	}
 	buf := codec.NewBuffer(b)
+	buf.EncodeBool(m.ByLine)
+	buf.EncodeUint32(uint32(m.SwIfIndex))
+	buf.EncodeUint16(m.Outer)
+	buf.EncodeUint16(m.Inner)
+	buf.EncodeBool(m.Transparent)
 	return buf.Bytes(), nil
 }
 func (m *BngL2gwLineCountersDump) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.ByLine = buf.DecodeBool()
+	m.SwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
+	m.Outer = buf.DecodeUint16()
+	m.Inner = buf.DecodeUint16()
+	m.Transparent = buf.DecodeBool()
 	return nil
 }
 
@@ -612,7 +640,7 @@ func file_bng_l2gw_binapi_init() {
 	api.RegisterMessage((*BngL2gwLineAdd)(nil), "bng_l2gw_line_add_1cace3e9")
 	api.RegisterMessage((*BngL2gwLineAddReply)(nil), "bng_l2gw_line_add_reply_c5ae43a6")
 	api.RegisterMessage((*BngL2gwLineCountersDetails)(nil), "bng_l2gw_line_counters_details_2361d623")
-	api.RegisterMessage((*BngL2gwLineCountersDump)(nil), "bng_l2gw_line_counters_dump_51077d14")
+	api.RegisterMessage((*BngL2gwLineCountersDump)(nil), "bng_l2gw_line_counters_dump_5d2c68f5")
 	api.RegisterMessage((*BngL2gwLineDel)(nil), "bng_l2gw_line_del_0af0965c")
 	api.RegisterMessage((*BngL2gwLineDelReply)(nil), "bng_l2gw_line_del_reply_e8d4e804")
 }

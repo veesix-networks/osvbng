@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"go.fd.io/govpp/api"
 
@@ -43,8 +42,16 @@ func (f *fakeAPI) L2gwGroupSet(_ context.Context, name string, active bool) erro
 	return f.record("l2gw group %s active=%t", name, active)
 }
 
-func (f *fakeAPI) L2gwLineCounters(context.Context) ([]l2gwCounters, error) {
-	return f.l2gwCounters, f.dump("l2gw_counters")
+func (f *fakeAPI) L2gwLineCounters(_ context.Context, k l2gwKey) (l2gwCounters, bool, error) {
+	if err := f.dump("l2gw_counters"); err != nil {
+		return l2gwCounters{}, false, err
+	}
+	for _, c := range f.l2gwCounters {
+		if (l2gwKey{c.SwIfIndex, c.Outer, c.Inner, c.Transparent}) == k {
+			return c, true, nil
+		}
+	}
+	return l2gwCounters{}, false, nil
 }
 
 // withL2gw is an entity driver whose VPP answered for bng_l2gw, with a
@@ -147,7 +154,7 @@ func TestAnL2gwLineIsOneAddKeyedByItsTuple(t *testing.T) {
 		t.Fatalf("moved tuple: %v", got)
 	}
 	api.l2gwCounters = []l2gwCounters{{SwIfIndex: 1, Outer: 150, Inner: 43, UpPackets: 5, UpBytes: 500, DownPackets: 7, DownBytes: 700}}
-	c, ok := d.SessionCounters("l2gw_circuit", "s1")
+	c, ok := sessionCounters(d, "l2gw_circuit", "s1")
 	if !ok || c.GetL2RxPackets() != 5 || c.GetL2TxBytes() != 700 {
 		t.Fatalf("counters %v %v", c, ok)
 	}
@@ -509,47 +516,41 @@ func TestAnL2gwLineChangeOrDeleteRefusedKeepsItsKey(t *testing.T) {
 	assertCalls(t, api.calls, []string{"l2gw line del sw=1 s=150 c=43 transparent=false"})
 }
 
-// A line's counters come from one dump per statsCache: a line not held
-// or not in the dump has none, a failed dump or a missing dataplane
-// reports none rather than zeros, and within the window the cached dump
-// answers.
-func TestL2gwLineCountersAreOneDumpPerWindow(t *testing.T) {
+// A line's counters are read by its access tuple, one line per read
+// (ADR 0097): a line not held or one the plugin does not hold has
+// none, a failed read or a missing dataplane reports none rather than
+// zeros, and every read is the plugin's count at that moment.
+func TestL2gwLineCountersAreReadByLine(t *testing.T) {
 	d, api := withL2gw(t)
 	if err := d.applyAttachmentCircuit("wh", l2gwAC(upv1.L2GwMode_L2GW_MODE_DHCP, &upv1.Tag{Vid: 100})); err != nil {
 		t.Fatal(err)
 	}
 	mustApply(t, d, "l2gw_circuit", "s1", l2gwLineEntity(&upv1.L2GwCircuit{AccessAcId: "wh", AccessOuterVlan: 100,
 		Handoff: &upv1.Handover{Parent: &upv1.Handover_Port{Port: "handoff0"}, Stack: []*upv1.Tag{{Vid: 200}}}}))
-	expire := func() {
-		d.statsMu.Lock()
-		d.l2gwStats = nil
-		d.statsMu.Unlock()
-	}
 	none := func(why string) {
 		t.Helper()
-		if c, ok := d.SessionCounters("l2gw_circuit", "s1"); ok {
+		if c, ok := sessionCounters(d, "l2gw_circuit", "s1"); ok {
 			t.Fatalf("%s reported counters %v", why, c)
 		}
 	}
 
-	if _, ok := d.SessionCounters("l2gw_circuit", "nope"); ok {
+	if _, ok := sessionCounters(d, "l2gw_circuit", "nope"); ok {
 		t.Fatal("a line not held reported counters")
 	}
 	api.failDump = "l2gw_counters"
 	none("a failed dump")
 	api.failDump = ""
 	api.l2gwCounters = []l2gwCounters{{SwIfIndex: 1, Outer: 101, UpPackets: 1}}
-	none("a line the plugin does not list")
+	none("a line the plugin does not hold")
 	api.l2gwCounters = []l2gwCounters{{SwIfIndex: 1, Outer: 100, UpPackets: 5, UpBytes: 500, DownPackets: 7, DownBytes: 700}}
-	none("the cached dump without the line")
-	d.statsMu.Lock()
-	d.l2gwStats.at = time.Now().Add(-2 * statsCache)
-	d.statsMu.Unlock()
-	if c, ok := d.SessionCounters("l2gw_circuit", "s1"); !ok || c.GetL2RxPackets() != 5 || c.GetL2RxBytes() != 500 ||
+	if c, ok := sessionCounters(d, "l2gw_circuit", "s1"); !ok || c.GetL2RxPackets() != 5 || c.GetL2RxBytes() != 500 ||
 		c.GetL2TxPackets() != 7 || c.GetL2TxBytes() != 700 {
 		t.Fatalf("counters %v %v", c, ok)
 	}
-	expire()
+	api.l2gwCounters[0].UpPackets = 6
+	if c, _ := sessionCounters(d, "l2gw_circuit", "s1"); c.GetL2RxPackets() != 6 {
+		t.Fatalf("a second read answered an older count: %v", c)
+	}
 	disconnect(d)
 	none("no dataplane")
 }
@@ -626,12 +627,16 @@ func TestGovppClientL2gw(t *testing.T) {
 		t.Fatalf("requests %+v", conn.requests)
 	}
 
-	got, err := newGovppClient(&fakeConn{stream: fakeStream{msgs: []api.Message{&bng_l2gw.BngL2gwLineCountersDetails{
+	got, found, err := newGovppClient(&fakeConn{stream: fakeStream{msgs: []api.Message{&bng_l2gw.BngL2gwLineCountersDetails{
 		SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true, UpPackets: 5, UpBytes: 500, DownPackets: 7, DownBytes: 700,
-	}}}}).L2gwLineCounters(ctx)
-	if err != nil || len(got) != 1 || got[0] != (l2gwCounters{SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true,
+	}}}}).L2gwLineCounters(ctx, l2gwKey{SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true})
+	if err != nil || !found || got != (l2gwCounters{SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true,
 		UpPackets: 5, UpBytes: 500, DownPackets: 7, DownBytes: 700}) {
-		t.Fatalf("L2gwLineCounters = %+v, %v", got, err)
+		t.Fatalf("L2gwLineCounters = %+v, %v, %v", got, found, err)
+	}
+	// A tuple the plugin holds no line at answers nothing.
+	if _, found, err := newGovppClient(&fakeConn{}).L2gwLineCounters(ctx, l2gwKey{SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true}); found || err != nil {
+		t.Fatalf("L2gwLineCounters of no line = %v, %v", found, err)
 	}
 }
 

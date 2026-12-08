@@ -176,7 +176,7 @@ func TestIpoeSessionPolicersAreOneUpsert(t *testing.T) {
 	// The counters: the policed direction's block, the other absent.
 	api.ipoeCounters = []ipoeCounters{{ipoeKey: ipoeKey{SwIfIndex: 101, IPv4: "10.1.1.10"}, RxPackets: 10,
 		Down: policerCounters{ConformPackets: 7, ConformBytes: 700, ExceedPackets: 2, ExceedBytes: 200, ViolatePackets: 1, ViolateBytes: 100}}}
-	c, ok := d.SessionCounters("ipoe_session", "sess-1")
+	c, ok := sessionCounters(d, "ipoe_session", "sess-1")
 	if !ok || c.GetUpstreamPolicer() != nil || c.GetDownstreamPolicer().GetConformPackets() != 7 || c.GetDownstreamPolicer().GetViolateBytes() != 100 {
 		t.Fatalf("counters %v %v", c, ok)
 	}
@@ -369,7 +369,7 @@ func TestIpoeSessionSchedulerIsOneUpsert(t *testing.T) {
 	// The counters: the four classes in order for the shaped session.
 	api.ipoeCounters = []ipoeCounters{{ipoeKey: ipoeKey{SwIfIndex: 101, IPv4: "10.1.1.10"}, TxPackets: 10,
 		Sched: schedulerCounters{Voice: classCounters{EnqueuedPackets: 2, DequeuedPackets: 2}, BestEffort: classCounters{EnqueuedPackets: 8, DequeuedPackets: 5, OverflowPackets: 2, OverflowBytes: 2000, CodelPackets: 1, CodelBytes: 1000}}}}
-	c, ok := d.SessionCounters("ipoe_session", "sess-1")
+	c, ok := sessionCounters(d, "ipoe_session", "sess-1")
 	classes := c.GetDownstreamScheduler().GetClasses()
 	if !ok || len(classes) != 4 || classes[0].GetClass() != upv1.ClassCounters_CLASS_VOICE || classes[0].GetDequeuedPackets() != 2 ||
 		classes[2].GetClass() != upv1.ClassCounters_CLASS_BEST_EFFORT || classes[2].GetOverflowBytes() != 2000 || classes[2].GetCodelPackets() != 1 || classes[3].GetClass() != upv1.ClassCounters_CLASS_BULK {
@@ -381,7 +381,7 @@ func TestIpoeSessionSchedulerIsOneUpsert(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCalls(t, api.calls, []string{base})
-	if c, ok := d.SessionCounters("ipoe_session", "sess-1"); !ok || c.GetDownstreamScheduler() != nil {
+	if c, ok := sessionCounters(d, "ipoe_session", "sess-1"); !ok || c.GetDownstreamScheduler() != nil {
 		t.Fatalf("a block for an unshaped session: %v", c)
 	}
 	if err := d.DeleteEntity("scheduler_profile", "shaped"); err != nil {
@@ -538,7 +538,7 @@ func TestPppoeSessionSchedulerIsOneUpsert(t *testing.T) {
 	assertCalls(t, api.calls, nil)
 	api.pppoeCounters = []pppoeCounters{{SessionID: 42, ClientMAC: "02:00:00:00:00:07", TxPackets: 3,
 		Sched: schedulerCounters{Bulk: classCounters{EnqueuedPackets: 3, DequeuedPackets: 3, DequeuedBytes: 300}}}}
-	if c, ok := d.SessionCounters("pppoe_session", "sess-1"); !ok || c.GetDownstreamScheduler().GetClasses()[3].GetDequeuedBytes() != 300 {
+	if c, ok := sessionCounters(d, "pppoe_session", "sess-1"); !ok || c.GetDownstreamScheduler().GetClasses()[3].GetDequeuedBytes() != 300 {
 		t.Fatalf("counters %v %v", c, ok)
 	}
 	api.calls = nil
