@@ -14,9 +14,11 @@ product's defaults for every timer.
 IPoE (dual stack: DHCPv4, DHCPv6 IA_NA and IA_PD) and PPPoE (CHAP,
 IPCP, IP6CP, DHCPv6 IA_PD) each ramp through ${waves} subscribers at
 ${rate} a second. A wave holds when every session establishes within
-its window and is released within 120 s of bngblaster's stop; the ramp
-stops at the first that does not, which is the ceiling it records.
-Each wave records the time to full, bngblaster's average setup rate,
+its window and is gone from the dataplane within the stop window of
+the end of bngblaster's stop; the ramp stops at the first that does
+not, which is the ceiling it records. Each wave records the time to
+full, bngblaster's average setup rate, the time from the stop to the
+last session gone,
 and the memory of the CP, Redis, the UP's agent, VPP and FRR with the
 journal's bytes, before, at full and after the release (what does not
 come back is a leak). The figures land in scale-results.json beside
@@ -144,6 +146,7 @@ Wave
     # minutes. Past that it is killed, so the next wave starts on a
     # free access port, and the wave has no setup rate of its own.
     ${stop-window} =    Evaluate    int(${count} / ${rate} * 2) + 120
+    ${stop_at} =    Get Time    epoch
     ${stopped} =    Run Keyword And Return Status    Stop BNG Blaster    ${subscribers}    ${stop-window}s
     IF    not ${stopped}
         Log    ${protocol} ${count}: bngblaster's clean stop did not finish in ${stop-window} s, killed    console=yes
@@ -151,7 +154,13 @@ Wave
     END
     ${setup_rate} =    Run Keyword If    ${stopped}    Report Field    ${subscribers}    $r.get("setup-rate-cps-avg", 0)
     ...    ELSE    Set Variable    ${None}
-    ${released} =    Run Keyword And Return Status    Wait For Release    ${protocol}
+    # The release window is the stop window again from the clean stop's
+    # end: every release has reached the CP by then, and the dataplane
+    # drains what the CP deleted at the UP's apply rate (the time it
+    # took is the measurement).
+    ${released} =    Run Keyword And Return Status    Wait For Release    ${protocol}    ${stop-window}s
+    ${released_at} =    Get Time    epoch
+    ${seconds_to_released} =    Evaluate    ${released_at} - ${stop_at} if ${released} else None
     Sleep    10s    the CP's journal and Redis settle after the last release
     ${after} =    Memory Sample
     ${seconds} =    Evaluate    ${full_at} - ${start}
@@ -162,6 +171,7 @@ Wave
     ${result} =    Create Dictionary    protocol=${protocol}    count=${count}    rate=${rate}
     ...    held=${held}    established=${established}    released=${released}
     ...    seconds_to_full=${seconds}    setup_rate_cps_avg=${setup_rate}
+    ...    seconds_to_released=${seconds_to_released}
     ...    before=${before}    full=${full}    after=${after}
     ...    per_subscriber_bytes=${per}    not_returned_bytes=${kept}
     Log    ${protocol} ${count}: ${result}    console=yes
@@ -169,13 +179,13 @@ Wave
 
 Wait For Release
     [Documentation]    Every session of the wave gone from the dataplane
-    ...    within 120 s of bngblaster's stop.
-    [Arguments]    ${protocol}
+    ...    within ${window} of the end of bngblaster's stop.
+    [Arguments]    ${protocol}    ${window}
     IF    '${protocol}' in ('pppoe', 'mixed')
-        Wait For PPPoE Sessions Gone From VPP    ${up}    120s
+        Wait For PPPoE Sessions Gone From VPP    ${up}    ${window}
     END
     IF    '${protocol}' in ('ipoe', 'mixed')
-        Wait Until Keyword Succeeds    120s    2s    No IPoE Sessions In VPP
+        Wait Until Keyword Succeeds    ${window}    2s    No IPoE Sessions In VPP
     END
 
 No IPoE Sessions In VPP
