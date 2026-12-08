@@ -167,6 +167,13 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 		defer cancel()
 		out, err := d.run(ctx, d.cfg.Vtysh, "-c", cmd)
 		if err != nil {
+			if strings.Contains(out, "bgpd is not running") {
+				d.mu.Lock()
+				if d.bgpRestartUntil.IsZero() {
+					d.bgpdGoneLocked()
+				}
+				d.mu.Unlock()
+			}
 			d.log.Warn("routing neighbors not read", "command", cmd, "err", err, "output", lastLines(out))
 			return false
 		}
@@ -175,13 +182,67 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 		}
 		return true
 	}
+	bgpOrHeld := func(out string) bool {
+		if bgpConverged(out) {
+			d.mu.Lock()
+			if !d.bgpRestartUntil.IsZero() {
+				d.bgpRestartUntil = time.Time{}
+				d.log.Info("bgp converged after the restart, hold ended")
+			}
+			d.mu.Unlock()
+			return true
+		}
+		return d.bgpRestartHeld(vrf)
+	}
 	ok := check(w.ospf, "show ip ospf"+in+" neighbor json", func(out string) bool { return ospfFull(out, vrf) },
 		"ospf has no neighbor in Full") &&
 		check(w.ospf6, "show ipv6 ospf6"+in+" neighbor json", ospf6Full,
 			"ospfv3 has no neighbor in Full") &&
-		check(w.bgp, "show bgp"+in+" neighbors json", bgpConverged,
+		check(w.bgp, "show bgp"+in+" neighbors json", bgpOrHeld,
 			"bgp has no neighbor Established with the End-of-RIB received and sent (rfc4724 section 2)")
 	return strings.Join(reasons, "; "), ok
+}
+
+// A restart of this UP's own bgpd under graceful restart is not lost
+// connectivity. The restarting speaker keeps its forwarding state
+// (rfc4724 section 4) and zebra keeps the routes (ADR 0038 point 11),
+// so the member forwards throughout; reading it as isolated moved the
+// group to the other member for nothing, and the move itself cost the
+// upstream a second or more (tests/52's bgpd kill, whenever the read
+// landed after bgpd was back and before its sessions sent End-of-RIB).
+// So from the moment this UP's bgpd is seen gone (the daemon watch, or
+// vtysh saying it is not running) the BGP part of an instance with
+// graceful restart on is held converged, until the sessions converge
+// again or the restart time FRR advertises has passed, after which the
+// routes are gone and the reason stands. A failure on the far side
+// leaves this bgpd running and is never held.
+
+// bgpdGoneLocked starts the hold when an instance has graceful restart
+// on. Called under d.mu.
+func (d *Driver) bgpdGoneLocked() {
+	for _, inst := range d.st.instances {
+		if inst.GetBgp().GetGracefulRestart() {
+			d.bgpRestartUntil = time.Now().Add(grRestartTime)
+			d.log.Info("bgpd restarting under graceful restart, connectivity held", "until", d.bgpRestartUntil)
+			return
+		}
+	}
+}
+
+// bgpRestartHeld reports whether the VRF's BGP is held converged
+// through a restart of this UP's bgpd.
+func (d *Driver) bgpRestartHeld(vrf string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.bgpRestartUntil.IsZero() || !time.Now().Before(d.bgpRestartUntil) {
+		return false
+	}
+	for _, inst := range d.st.instances {
+		if inst.GetVrfId() == vrf && inst.GetBgp().GetGracefulRestart() {
+			return true
+		}
+	}
+	return false
 }
 
 // ospfNeighbors is `show ip ospf neighbor json` (FRR 10.7.1): the

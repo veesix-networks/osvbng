@@ -284,3 +284,60 @@ func TestARouteRemovedAsksForAReadOnceConnected(t *testing.T) {
 		t.Fatalf("%d reads in %s with a gap of %s", reads, time.Since(first), d.readGap)
 	}
 }
+
+// tests/52's bgpd kill under graceful restart: this UP's own bgpd gone
+// and back is not lost connectivity (rfc4724 section 4, the restarting
+// speaker forwards throughout), so the BGP part is held converged from
+// the daemon watch seeing it go until its sessions converge again. A
+// session lost with bgpd running is the far side's failure and is not
+// held, and without graceful restart nothing is.
+func TestALocalBgpdRestartUnderGracefulRestartIsNotIsolation(t *testing.T) {
+	for _, gr := range []bool{true, false} {
+		d, f, _ := testDriver(t)
+		d.st = labState(t)
+		mustApply(t, d.st, "routing_instance", "default", &upv1.RoutingInstance{Id: "default", RouterId: "10.254.0.1",
+			Bgp: &upv1.Bgp{Asn: 65000, GracefulRestart: gr}})
+		d.kn = vrfList{vrfs: map[string]uint32{"internet": 3}}
+		for _, table := range []uint32{kernelnet.MainTable, 3} {
+			d.tracker.Apply(kernelnet.RouteEvent{Table: table, Dst: "0.0.0.0/0", Protocol: unix.RTPROT_OSPF, Add: true})
+		}
+		healthy := func() bool {
+			for _, s := range d.InstanceStatuses() {
+				if s.GetVrfId() == "" {
+					return s.GetHealthy()
+				}
+			}
+			return false
+		}
+		converge(t, f)
+		f.answers["vtysh show daemons"] = " zebra bgpd ospfd staticd\n"
+		d.checkDaemons()
+		d.readConvergence()
+		if !healthy() {
+			t.Fatalf("graceful restart %v: converged instance not connected", gr)
+		}
+		// bgpd killed: the daemon watch sees it gone, and back under
+		// watchfrr its sessions are not yet Established.
+		f.answers["vtysh show daemons"] = " zebra ospfd staticd\n"
+		d.checkDaemons()
+		f.answers["vtysh show bgp neighbors json"] = `{}`
+		d.readConvergence()
+		if healthy() != gr {
+			t.Fatalf("graceful restart %v: connected %v while bgpd restarts", gr, healthy())
+		}
+		// Converged again: the hold ends, so a session lost later with
+		// bgpd running is the far side's and is not held.
+		f.answers["vtysh show daemons"] = " zebra bgpd ospfd staticd\n"
+		d.checkDaemons()
+		converge(t, f)
+		d.readConvergence()
+		if !healthy() || !d.bgpRestartUntil.IsZero() {
+			t.Fatalf("graceful restart %v: reconverged %v, hold %v", gr, healthy(), d.bgpRestartUntil)
+		}
+		f.answers["vtysh show bgp neighbors json"] = `{}`
+		d.readConvergence()
+		if healthy() {
+			t.Fatalf("graceful restart %v: a session lost with bgpd running was held", gr)
+		}
+	}
+}
