@@ -25,6 +25,8 @@ internal/cp/dhcpv6 100.00 100.00
 internal/cp/gnmi 100.00 100.00
 internal/cp/ipam 100.00 100.00
 internal/cp/ipoe 100.00 100.00
+internal/cp/l2gw 100.00 100.00
+internal/cp/l2gw/line 100.00 100.00
 internal/cp/l2tp 100.00 100.00
 internal/cp/lock 100.00 100.00
 internal/cp/metrics 100.00 100.00
