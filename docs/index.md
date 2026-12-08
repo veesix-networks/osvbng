@@ -45,6 +45,29 @@ sites.
 - Docker Compose for one box or a pair, Helm charts for Kubernetes
 - Free software under the AGPL-3.0-or-later, with optional paid support
 
+## Measured scale
+
+One box, a ConnectX-5 port through DPDK, the user plane on three CPUs
+(VPP's main thread and two workers), the product's defaults,
+bngblaster offering 1,000 dual-stack setups a second
+([tests/55-scale-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/55-scale-mlx5)):
+
+| Subscribers | IPoE: time to full, average setups a second | PPPoE: time to full, average setups a second |
+| --- | --- | --- |
+| 5,000 | 10 s, 803 | 13 s, 470 |
+| 10,000 | 15 s, 844 | 24 s, 465 |
+| 20,000 | 28 s, 785 | 40 s, 519 |
+| 50,000 | 168 s, 551 | 258 s, 363 |
+
+Every session of every wave came up and was released. At 50,000
+subscribers the control plane held about 630 MB (IPoE) and 1.1 GB
+(PPPoE), the user plane's agent about 350 MB and VPP about 700 MB;
+idle they are 65, 30 and 370 MB. The setup rate falls beyond 20,000
+subscribers; that is the next performance work. The punt rates that
+bound how many setups a second reach the control plane are a setting
+per user plane (`punt-policers`), as is VPP's statistics memory
+(`stats-size`).
+
 ## Get Started
 
 ### One box with Docker Compose

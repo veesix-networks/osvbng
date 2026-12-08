@@ -116,7 +116,8 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 			Transports:         []upv1.Transport{upv1.Transport_TRANSPORT_QINQ},
 			RoutingProtocols:   []upv1.RoutingProtocol{upv1.RoutingProtocol_ROUTING_PROTOCOL_BGP}},
 		status: &upv1.StatusReport{AppliedGeneration: &upv1.Generation{Value: 7}, MirrorGeneration: &upv1.Generation{Value: 7}, DataplaneEpoch: 2,
-			Ports: []*upv1.PortStatus{{Port: "access0", LinkUp: true, SpeedMbps: 10000}}},
+			DataplaneLastExit: "vpp died (signal: aborted)",
+			Ports:             []*upv1.PortStatus{{Port: "access0", LinkUp: true, SpeedMbps: 10000}}},
 		auditAt: time.Now(), auditOK: true,
 	}
 	comp, ctx := start(t, src)
@@ -132,6 +133,7 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 		"capabilities/access-technology": "IPOE PPPOE", "capabilities/routing-protocol": "BGP", "capabilities/transport": "QINQ",
 		"applied-generation": "7", "mirror-generation": "7", "desired-generation": "9", "dataplane-epoch": "2",
 		"last-audit-clean": "true", "pending-dataplane-restart": "false",
+		"last-dataplane-exit": "vpp died (signal: aborted)",
 	} {
 		if got := leaf(t, tree, up1+p); got != want {
 			t.Errorf("%s = %q, want %q", p, got, want)

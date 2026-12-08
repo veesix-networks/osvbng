@@ -241,6 +241,11 @@ message StatusReport {
   // Contract v0.17 (ADR 0091 point 4): every VxlanTerminator this UP
   // holds, the full set on every report.
   repeated VxlanTerminatorStatus vxlan_terminators = 9;
+  // Contract v0.19: how the dataplane's last life ended, as the UP saw
+  // it ("vpp died (signal: aborted)"), empty while none has ended in
+  // this agent's life. Read beside dataplane_epoch: a dataplane that
+  // keeps dying shows its epoch climbing and why.
+  string dataplane_last_exit = 10;
 }
 
 // VxlanTerminatorStatus is the remote a terminator forwards to on this

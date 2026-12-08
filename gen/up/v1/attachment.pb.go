@@ -160,6 +160,10 @@ const (
 	// dampened plugin-side). Enables the TR-459 packet-trigger flows; an
 	// ARP frame arriving this way is circuit discovery, not ARP handling.
 	PuntProtocol_PUNT_PROTOCOL_ANY_TRIGGER PuntProtocol = 6
+	// Contract v0.19: the PPP control of sessions terminated inside an
+	// L2TP tunnel (the LNS). Names a PuntPolicer's protocol only; it is
+	// never a circuit's punt protocol, which the tunnel implies.
+	PuntProtocol_PUNT_PROTOCOL_PPP PuntProtocol = 7
 )
 
 // Enum value maps for PuntProtocol.
@@ -172,6 +176,7 @@ var (
 		4: "PUNT_PROTOCOL_PPPOE_SESSION",
 		5: "PUNT_PROTOCOL_L2TP",
 		6: "PUNT_PROTOCOL_ANY_TRIGGER",
+		7: "PUNT_PROTOCOL_PPP",
 	}
 	PuntProtocol_value = map[string]int32{
 		"PUNT_PROTOCOL_UNSPECIFIED":     0,
@@ -181,6 +186,7 @@ var (
 		"PUNT_PROTOCOL_PPPOE_SESSION":   4,
 		"PUNT_PROTOCOL_L2TP":            5,
 		"PUNT_PROTOCOL_ANY_TRIGGER":     6,
+		"PUNT_PROTOCOL_PPP":             7,
 	}
 )
 
@@ -1502,7 +1508,11 @@ func (x *Tag) GetVidLast() uint32 {
 
 // PuntPolicer rate-limits one punted protocol node-wide. Day-one
 // requirement: punt storms traverse the management link when the CP is
-// remote (up-node-lifecycle: CPRi sizing).
+// remote (up-node-lifecycle: CPRi sizing). Contract v0.19: the CP sends
+// one per protocol the operator sized (user-plane punt-policers), its id
+// the protocol's name without the PUNT_PROTOCOL_ prefix; the UP sets the
+// rate and burst, and its removal gives the protocol its default back.
+// rate_pps zero is unlimited; burst zero keeps the protocol's burst.
 type PuntPolicer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1820,7 +1830,7 @@ const file_osvbng_up_v1_attachment_proto_rawDesc = "" +
 	"\x10TPID_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"TPID_DOT1Q\x10\x01\x12\x0f\n" +
-	"\vTPID_DOT1AD\x10\x02*\xdc\x01\n" +
+	"\vTPID_DOT1AD\x10\x02*\xf3\x01\n" +
 	"\fPuntProtocol\x12\x1d\n" +
 	"\x19PUNT_PROTOCOL_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PUNT_PROTOCOL_DHCPV4\x10\x01\x12\x18\n" +
@@ -1828,7 +1838,8 @@ const file_osvbng_up_v1_attachment_proto_rawDesc = "" +
 	"\x1dPUNT_PROTOCOL_PPPOE_DISCOVERY\x10\x03\x12\x1f\n" +
 	"\x1bPUNT_PROTOCOL_PPPOE_SESSION\x10\x04\x12\x16\n" +
 	"\x12PUNT_PROTOCOL_L2TP\x10\x05\x12\x1d\n" +
-	"\x19PUNT_PROTOCOL_ANY_TRIGGER\x10\x06B2Z0github.com/veesix-networks/osvbng/gen/up/v1;upv1b\x06proto3"
+	"\x19PUNT_PROTOCOL_ANY_TRIGGER\x10\x06\x12\x15\n" +
+	"\x11PUNT_PROTOCOL_PPP\x10\aB2Z0github.com/veesix-networks/osvbng/gen/up/v1;upv1b\x06proto3"
 
 var (
 	file_osvbng_up_v1_attachment_proto_rawDescOnce sync.Once

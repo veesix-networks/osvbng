@@ -133,3 +133,28 @@ func TestRestartPendingRidesTheStatusReport(t *testing.T) {
 		return st != nil && !st.GetDataplaneRestartPending()
 	})
 }
+
+// A dataplane run that ends is kept for the StatusReport and asks for
+// one, so the CP shows why a dataplane that keeps dying does; a run
+// the agent's own context ended is no dataplane exit.
+func TestRunDataplaneReportsHowItEnded(t *testing.T) {
+	a := &Agent{statusReq: make(chan struct{}, 1)}
+	died := errors.New("vpp api /run/vpp/api.sock not answering: vpp died (signal: aborted)")
+	if err := a.RunDataplane(context.Background(), func(context.Context) error { return died }); !errors.Is(err, died) {
+		t.Fatalf("run returned %v", err)
+	}
+	if got := a.lastDataplaneExit(); got != died.Error() {
+		t.Fatalf("last exit %q", got)
+	}
+	select {
+	case <-a.statusReq:
+	default:
+		t.Fatal("no status report asked for")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = a.RunDataplane(ctx, func(context.Context) error { return context.Canceled })
+	if got := a.lastDataplaneExit(); got != died.Error() {
+		t.Fatalf("the agent's own stop overwrote the last exit: %q", got)
+	}
+}

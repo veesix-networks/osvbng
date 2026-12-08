@@ -312,11 +312,19 @@ enum PuntProtocol {
   // dampened plugin-side). Enables the TR-459 packet-trigger flows; an
   // ARP frame arriving this way is circuit discovery, not ARP handling.
   PUNT_PROTOCOL_ANY_TRIGGER = 6;
+  // Contract v0.19: the PPP control of sessions terminated inside an
+  // L2TP tunnel (the LNS). Names a PuntPolicer's protocol only; it is
+  // never a circuit's punt protocol, which the tunnel implies.
+  PUNT_PROTOCOL_PPP = 7;
 }
 
 // PuntPolicer rate-limits one punted protocol node-wide. Day-one
 // requirement: punt storms traverse the management link when the CP is
-// remote (up-node-lifecycle: CPRi sizing).
+// remote (up-node-lifecycle: CPRi sizing). Contract v0.19: the CP sends
+// one per protocol the operator sized (user-plane punt-policers), its id
+// the protocol's name without the PUNT_PROTOCOL_ prefix; the UP sets the
+// rate and burst, and its removal gives the protocol its default back.
+// rate_pps zero is unlimited; burst zero keeps the protocol's burst.
 message PuntPolicer {
   string id = 1;
   PuntProtocol protocol = 2;

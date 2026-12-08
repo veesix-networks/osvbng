@@ -178,8 +178,14 @@ type DataplaneLaunch struct {
 	// Packet buffers per NUMA node.
 	PacketBuffers uint32 `protobuf:"varint,3,opt,name=packet_buffers,json=packetBuffers,proto3" json:"packet_buffers,omitempty"`
 	// The dataplane's main memory, in megabytes.
-	HeapSizeMb    uint32                  `protobuf:"varint,4,opt,name=heap_size_mb,json=heapSizeMb,proto3" json:"heap_size_mb,omitempty"`
-	Profile       DataplaneLaunch_Profile `protobuf:"varint,5,opt,name=profile,proto3,enum=osvbng.up.v1.DataplaneLaunch_Profile" json:"profile,omitempty"`
+	HeapSizeMb uint32                  `protobuf:"varint,4,opt,name=heap_size_mb,json=heapSizeMb,proto3" json:"heap_size_mb,omitempty"`
+	Profile    DataplaneLaunch_Profile `protobuf:"varint,5,opt,name=profile,proto3,enum=osvbng.up.v1.DataplaneLaunch_Profile" json:"profile,omitempty"`
+	// Contract v0.19: the dataplane's statistics memory, in megabytes.
+	// Each subscriber adds counters per thread (its adjacency, its FIB
+	// entries, its session); VPP's own default of 32 MB ran out at about
+	// 46,600 IPoE subscribers on the scale suite (tests/55-scale-mlx5),
+	// and VPP aborts when it does. Zero is the UP's default.
+	StatsSizeMb   uint32 `protobuf:"varint,6,opt,name=stats_size_mb,json=statsSizeMb,proto3" json:"stats_size_mb,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -247,6 +253,13 @@ func (x *DataplaneLaunch) GetProfile() DataplaneLaunch_Profile {
 		return x.Profile
 	}
 	return DataplaneLaunch_PROFILE_UNSPECIFIED
+}
+
+func (x *DataplaneLaunch) GetStatsSizeMb() uint32 {
+	if x != nil {
+		return x.StatsSizeMb
+	}
+	return 0
 }
 
 type Vrf struct {
@@ -606,14 +619,15 @@ const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\rDataplanePort\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x10\n" +
-	"\x03mtu\x18\a \x01(\rR\x03mtuJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\vpci_addressR\trx_queuesR\ttx_queuesR\vdescription\"\x8d\x02\n" +
+	"\x03mtu\x18\a \x01(\rR\x03mtuJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\vpci_addressR\trx_queuesR\ttx_queuesR\vdescription\"\xb1\x02\n" +
 	"\x0fDataplaneLaunch\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aworkers\x18\x02 \x01(\rR\aworkers\x12%\n" +
 	"\x0epacket_buffers\x18\x03 \x01(\rR\rpacketBuffers\x12 \n" +
 	"\fheap_size_mb\x18\x04 \x01(\rR\n" +
 	"heapSizeMb\x12?\n" +
-	"\aprofile\x18\x05 \x01(\x0e2%.osvbng.up.v1.DataplaneLaunch.ProfileR\aprofile\"F\n" +
+	"\aprofile\x18\x05 \x01(\x0e2%.osvbng.up.v1.DataplaneLaunch.ProfileR\aprofile\x12\"\n" +
+	"\rstats_size_mb\x18\x06 \x01(\rR\vstatsSizeMb\"F\n" +
 	"\aProfile\x12\x17\n" +
 	"\x13PROFILE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vPROFILE_BNG\x10\x01\x12\x11\n" +

@@ -75,6 +75,7 @@ type launchSettings struct {
 	Workers       uint32 `json:"workers"`
 	PacketBuffers uint32 `json:"packet_buffers"`
 	HeapSizeMB    uint32 `json:"heap_size_mb"`
+	StatsSizeMB   uint32 `json:"stats_size_mb"`
 	// Profile is the plugin set (ADR 0062 point 13): "BNG" is every
 	// plugin, "CGNAT" the standalone translator with no session plugin.
 	Profile string `json:"profile"`
@@ -89,21 +90,29 @@ const (
 // The defaults of an unset leaf, stated in osvbng-user-planes: no
 // workers, VPP's own buffers-per-numa default (src/vlib/buffer.c
 // VLIB_BUFFER_DEFAULT_BUFFERS_PER_NUMA) and the heap the lab ran with
-// before the settings were the CP's.
+// before the settings were the CP's. The statistics memory's default is
+// not VPP's: its 32 MB (src/vlib/stats/stats.h STAT_SEGMENT_DEFAULT_SIZE)
+// ran out at about 46,600 IPoE subscribers on tests/55-scale-mlx5, where
+// an adjacency's per-thread counters failed to grow and VPP aborted.
 const (
 	defaultPacketBuffers = 16384
 	defaultHeapSizeMB    = 512
+	defaultStatsSizeMB   = 256
 )
 
 // settingsOf fills the entity's zeros with the defaults; nil is all
 // defaults (no entity held).
 func settingsOf(e *upv1.DataplaneLaunch) launchSettings {
-	s := launchSettings{Workers: e.GetWorkers(), PacketBuffers: e.GetPacketBuffers(), HeapSizeMB: e.GetHeapSizeMb(), Profile: profileBNG}
+	s := launchSettings{Workers: e.GetWorkers(), PacketBuffers: e.GetPacketBuffers(), HeapSizeMB: e.GetHeapSizeMb(),
+		StatsSizeMB: e.GetStatsSizeMb(), Profile: profileBNG}
 	if s.PacketBuffers == 0 {
 		s.PacketBuffers = defaultPacketBuffers
 	}
 	if s.HeapSizeMB == 0 {
 		s.HeapSizeMB = defaultHeapSizeMB
+	}
+	if s.StatsSizeMB == 0 {
+		s.StatsSizeMB = defaultStatsSizeMB
 	}
 	if e.GetProfile() == upv1.DataplaneLaunch_PROFILE_CGNAT {
 		s.Profile = profileCGNAT
@@ -438,8 +447,15 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 	fmt.Fprintf(&b, "socksvr { socket-name %s/api.sock }\n", lc.RunDir)
 	// The stats segment beside the API socket: the errors show reads
 	// the node error counters from it (ADR 0044 point 5), with the
-	// full reason text the CLI column truncates.
-	fmt.Fprintf(&b, "statseg { socket-name %s/stats.sock }\n", lc.RunDir)
+	// full reason text the CLI column truncates. Its size is the
+	// statistics memory every subscriber's counters take (stats-size;
+	// src/vlib/stats/init.c reads "size" with unformat_memory_size). A
+	// launch record from a UP before contract v0.19 carries no size.
+	stats := ls.StatsSizeMB
+	if stats == 0 {
+		stats = defaultStatsSizeMB
+	}
+	fmt.Fprintf(&b, "statseg { socket-name %s/stats.sock size %dM }\n", lc.RunDir, stats)
 	// The sizing (ADR 0048, ULS-5), in the grammar of the pinned VPP:
 	// cpu's "<thread type> <count>" for the registration named
 	// "workers" (src/vlib/threads.c cpu_config, src/vlib/main.c),
@@ -670,7 +686,7 @@ func (d *Driver) launchVPP() error {
 		return fmt.Errorf("launch: %w", err)
 	}
 	d.log.Info("vpp launch settings", "profile", ls.Profile, "workers", ls.Workers,
-		"packet_buffers", ls.PacketBuffers, "heap_size_mb", ls.HeapSizeMB,
+		"packet_buffers", ls.PacketBuffers, "heap_size_mb", ls.HeapSizeMB, "stats_size_mb", ls.StatsSizeMB,
 		"cpus", formatCPUList(cpus))
 
 	cmd := exec.Command(lc.Binary, "-c", confPath)
@@ -685,9 +701,20 @@ func (d *Driver) launchVPP() error {
 	d.log.Info("vpp launched", "pid", cmd.Process.Pid, "conf", confPath)
 
 	// Reap in the background so a crashed VPP does not zombie; the
-	// liveness machinery notices the dead dataplane on its own.
+	// liveness machinery notices the dead dataplane on its own and
+	// reports how it ended ("signal: aborted" for an os_panic).
 	waited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(waited) }()
+	go func() {
+		exit := "exited normally"
+		if err := cmd.Wait(); err != nil {
+			exit = err.Error()
+		}
+		d.log.Warn("vpp ended", "pid", cmd.Process.Pid, "exit", exit)
+		d.mu.Lock()
+		d.vppExit = exit
+		d.mu.Unlock()
+		close(waited)
+	}()
 
 	apiSock := filepath.Join(lc.RunDir, "api.sock")
 	deadline := time.Now().Add(launchTimeout)
