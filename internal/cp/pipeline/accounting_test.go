@@ -1344,6 +1344,35 @@ func TestFoldAtOnceWhenTheOldActiveHasNoAssociation(t *testing.T) {
 	}
 }
 
+// The idle walk reads the contributors' associations between two walks
+// of the sessions, with no lock held. A session whose contributor
+// changed in that gap has no answer for its new one: its verdict waits
+// a tick, never read as a contributor without an association (which
+// would hold the verdict until the next report) nor as one with.
+func TestIdleVerdictWaitsATickWhenTheContributorMovedDuringTheWalk(t *testing.T) {
+	r, _ := acctRig(t)
+	r.online(t, "ac-1", key1, AuthResult{IdleTimeout: 120})
+	id := SessionID(key1)
+	t0 := r.now
+	r.report("up1", id, counters(100), false)
+	withheld := r.p.counted()["idle-verdicts-withheld"]
+	r.store.onAssociated = func(string) {
+		r.store.onAssociated = nil
+		r.p.mu.Lock()
+		r.p.sessions[id].sc.AccountingMember = "up2"
+		r.p.mu.Unlock()
+	}
+	if n := r.p.Tick(t0.Add(time.Hour)); n != 0 {
+		t.Fatal("idled out on an association read for another contributor")
+	}
+	if r.p.counted()["idle-verdicts-withheld"] != withheld {
+		t.Fatal("the wait was counted as a verdict withheld")
+	}
+	if n := r.p.Tick(t0.Add(time.Hour + time.Second)); n != 1 {
+		t.Fatalf("the next tick gave %d idle endings, want the one", n)
+	}
+}
+
 // RAD-85, ADR 0033 amendment of 2026-11-15: the idle verdict is withheld
 // while the contributor has no association, since a watermark nobody
 // moves is a dead member's last report, not the subscriber's silence
