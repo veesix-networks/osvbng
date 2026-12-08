@@ -90,7 +90,7 @@ module osvbng-pppoe {
       description
         "The AC-Name tag the PADO carries (rfc2516 5.2, App A 0x0102)
          and the Name field of every CHAP Challenge (rfc1994 4.1).
-         Mandatory with no default (Brandon, 2026-10-18): the name is
+         Mandatory with no default: the name is
          visible in every subscriber's PPPoE client log and is the
          operator's choice, never a hostname the product picks. It is
          not the NAS identity RADIUS sees; that is the server group's
@@ -104,7 +104,7 @@ module osvbng-pppoe {
         "Which of the two rfc2516 section 9 policies answers a PADI.
          ACCEPT_ANY is the default because the section recommends it
          and the alternative advertises the service list to
-         unauthenticated hosts (Brandon, 2026-10-18).";
+         unauthenticated hosts.";
     }
     leaf-list service-names {
       type string { length "1..255"; }

@@ -205,8 +205,7 @@ module osvbng-aaa {
          Password field (rfc1334 2.2.2) and the CHAP secret the Response
          Value is recomputed from (rfc1994 4.1, at least one octet by
          2.3). Optional because many deployments identify the line by
-         the Agent-Remote-Id in place of a password (Brandon,
-         2026-10-18): a user without one is admitted under PAP whatever
+         the Agent-Remote-Id in place of a password: a user without one is admitted under PAP whatever
          password the peer sent and under NONE, and a CHAP Response for
          it is refused, since nothing can verify it. DHCP carries no
          credential and never reads it. Stored plain: the local store
