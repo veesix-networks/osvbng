@@ -437,9 +437,9 @@ func TestOperations(t *testing.T) {
 	c.close()
 	waitFor(t, func() bool { h, _ := r.ds.LockHolder(); return h == "" })
 	waitFor(t, func() bool { _, err := r.ds.Candidate("netconf/" + itoa(c.id)); return err != nil })
-	if r.sink.count(`"msg":"netconf session ended"`) < 3 {
-		t.Fatalf("session end audit lines: %s", r.sink.text())
-	}
+	// The end line is logged after the lock and the candidate are
+	// released, so it is waited for, not read once.
+	waitFor(t, func() bool { return r.sink.count(`"msg":"netconf session ended"`) >= 3 })
 	// The listener's stop ends every session.
 	d := r.dial("alice", ssh.Password("alice-s3cret"), true)
 	d.ok(`<lock><target><running/></target></lock>`)
