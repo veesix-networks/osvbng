@@ -104,6 +104,9 @@ type Driver struct {
 	conv      map[string]string
 	convKnown bool
 	convKick  chan struct{}
+	// bgpRestartUntil is the end of a local bgpd restart's hold under
+	// graceful restart (converge.go, bgpRestarting): zero when none.
+	bgpRestartUntil time.Time
 	// readGap is the least time between two reads once every instance
 	// has converged (watchConvergence): one second, ADR 0067 point 6.
 	readGap time.Duration
@@ -202,6 +205,10 @@ func (d *Driver) checkDaemons() {
 	}
 	d.mu.Lock()
 	changed := !d.protocolsKnown || !slices.Equal(d.protocols, protos)
+	bgp := upv1.RoutingProtocol_ROUTING_PROTOCOL_BGP
+	if d.protocolsKnown && slices.Contains(d.protocols, bgp) && !slices.Contains(protos, bgp) {
+		d.bgpdGoneLocked()
+	}
 	d.protocols, d.protocolsKnown = protos, true
 	d.mu.Unlock()
 	if changed {
