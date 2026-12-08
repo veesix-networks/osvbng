@@ -124,19 +124,20 @@ func (s *fakeStream) RecvMsg() (api.Message, error) {
 
 var errVPP = errors.New("vpp said no")
 
-// ADR 0097: a counter read asks the plugin for the one session, by the
-// index its add returned (a line by its access tuple), and the dumps
-// adoption and the shows read still ask for every session. A request
-// that named no session would be answered with all of them, which is
-// the cost the read exists to avoid.
-func TestCounterReadsNameTheirSession(t *testing.T) {
+// ADR 0097: a counter read asks the plugin for the sessions it is
+// about, by the indexes their adds returned (a line by its access
+// tuple), in one request, and the dumps adoption and the shows read
+// still ask for every session. A request that named no session would
+// be answered with all of them, which is the cost the read exists to
+// avoid.
+func TestCounterReadsNameTheirSessions(t *testing.T) {
 	ctx := context.Background()
 	var sent []api.Message
 	c := newGovppClient(&fakeConn{stream: fakeStream{sent: &sent}})
 	for _, read := range []func() error{
-		func() error { _, _, err := c.IpoeSessionCounters(ctx, 7); return err },
-		func() error { _, _, err := c.PppoeSessionCounters(ctx, 8); return err },
-		func() error { _, _, err := c.L2tpSessionCounters(ctx, 9); return err },
+		func() error { _, err := c.IpoeSessionCounters(ctx, []uint32{7, 17}); return err },
+		func() error { _, err := c.PppoeSessionCounters(ctx, []uint32{8}); return err },
+		func() error { _, err := c.L2tpSessionCounters(ctx, []uint32{9}); return err },
 		func() error {
 			_, _, err := c.L2gwLineCounters(ctx, l2gwKey{SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true})
 			return err
@@ -158,9 +159,9 @@ func TestCounterReadsNameTheirSession(t *testing.T) {
 		}
 	}
 	want := []api.Message{
-		&bng_ipoe.BngIpoeSessionDump{ByIndex: true, SessionIndex: 7},
-		&bng_pppoe.BngPppoeSessionDump{ByIndex: true, SessionIndex: 8},
-		&bng_l2tp.BngL2tpSessionDump{ByIndex: true, SessionIndex: 9},
+		&bng_ipoe.BngIpoeSessionDump{ByIndex: true, SessionIndexes: []uint32{7, 17}},
+		&bng_pppoe.BngPppoeSessionDump{ByIndex: true, SessionIndexes: []uint32{8}},
+		&bng_l2tp.BngL2tpSessionDump{ByIndex: true, SessionIndexes: []uint32{9}},
 		&bng_l2gw.BngL2gwLineCountersDump{ByLine: true, SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true},
 		&bng_ipoe.BngIpoeSessionDump{},
 		&bng_pppoe.BngPppoeSessionDump{},
@@ -492,11 +493,11 @@ func dumps(c *govppClient) map[string]func() error {
 		"ip_unnumbered_dump":              func() error { _, err := c.DumpUnnumbered(ctx); return err },
 		"bng_punt_registration_dump":      func() error { _, err := c.DumpPuntRegistrations(ctx, 5); return err },
 		"bng_pppoe_session_dump":          func() error { _, err := c.PppoeSessionDump(ctx); return err },
-		"bng_pppoe_session_dump counters": func() error { _, _, err := c.PppoeSessionCounters(ctx, 3); return err },
+		"bng_pppoe_session_dump counters": func() error { _, err := c.PppoeSessionCounters(ctx, []uint32{3}); return err },
 		"bng_pppoe_session_dump show":     func() error { _, err := c.PppoeSessionsShow(ctx); return err },
 		"bng_pppoe_group_dump":            func() error { _, err := c.PppoeGroupDump(ctx); return err },
 		"bng_ipoe_session_dump":           func() error { _, err := c.IpoeSessionDump(ctx); return err },
-		"bng_ipoe_session_dump counters":  func() error { _, _, err := c.IpoeSessionCounters(ctx, 2); return err },
+		"bng_ipoe_session_dump counters":  func() error { _, err := c.IpoeSessionCounters(ctx, []uint32{2}); return err },
 		"bng_ipoe_interface_dump":         func() error { _, err := c.IpoeInterfaceDump(ctx); return err },
 		"bng_srg_dump":                    func() error { _, err := c.SrgDump(ctx); return err },
 		"bng_srg_member_dump":             func() error { _, err := c.SrgMembers(ctx, "g"); return err },
@@ -510,7 +511,7 @@ func dumps(c *govppClient) map[string]func() error {
 		"cgnat_mapping_dump":              func() error { _, err := c.NatMappingDump(ctx); return err },
 		"bng_l2tp_tunnel_dump":            func() error { _, err := c.L2tpTunnelDump(ctx); return err },
 		"bng_l2tp_session_dump":           func() error { _, err := c.L2tpSessionDump(ctx); return err },
-		"bng_l2tp_session_dump counters":  func() error { _, _, err := c.L2tpSessionCounters(ctx, 8); return err },
+		"bng_l2tp_session_dump counters":  func() error { _, err := c.L2tpSessionCounters(ctx, []uint32{8}); return err },
 		"bng_l2tp_circuit_dump":           func() error { _, err := c.L2tpCircuitDump(ctx); return err },
 		"bng_l2tp_group_dump":             func() error { _, err := c.L2tpGroupDump(ctx); return err },
 		"bng_l2gw_line_counters_dump":     func() error { _, _, err := c.L2gwLineCounters(ctx, l2gwKey{SwIfIndex: 1}); return err },
@@ -803,14 +804,12 @@ func TestGovppClientDecodesDumpDetails(t *testing.T) {
 	if err != nil || len(sessions) != 1 || sessions[0].pppoeDetail != want || sessions[0].Index != 3 {
 		t.Fatalf("PppoeSessionDump = %+v, %v", sessions, err)
 	}
-	// One session's counters are the dump that names its index (ADR
-	// 0097); an index the plugin holds no session at answers nothing.
-	stats, ok, err := stream(&bng_pppoe.BngPppoeSessionDetails{SessionID: 42, ClientMac: mac, RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}).PppoeSessionCounters(ctx, 3)
-	if err != nil || !ok || stats != (pppoeCounters{SessionID: 42, ClientMAC: "02:00:00:00:00:01", RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}) {
-		t.Fatalf("PppoeSessionCounters = %+v, %v, %v", stats, ok, err)
-	}
-	if _, ok, err := stream().PppoeSessionCounters(ctx, 3); ok || err != nil {
-		t.Fatalf("PppoeSessionCounters of no session = %v, %v", ok, err)
+	// The sessions' counters are the dump that names their indexes
+	// (ADR 0097), answered by index; an index the plugin holds no
+	// session at is absent.
+	stats, err := stream(&bng_pppoe.BngPppoeSessionDetails{SessionIndex: 3, SessionID: 42, ClientMac: mac, RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}).PppoeSessionCounters(ctx, []uint32{3, 4})
+	if err != nil || len(stats) != 1 || stats[3] != (pppoeCounters{SessionID: 42, ClientMAC: "02:00:00:00:00:01", RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}) {
+		t.Fatalf("PppoeSessionCounters = %+v, %v", stats, err)
 	}
 	// The show's row is the three together, the echo state from api 1.3.
 	shown, err := stream(&bng_pppoe.BngPppoeSessionDetails{
@@ -838,12 +837,9 @@ func TestGovppClientDecodesDumpDetails(t *testing.T) {
 	if err != nil || len(ipoeSessions) != 1 || ipoeSessions[0] != (ipoeHeld{ipoeDetail: wantIpoe, Index: 2}) {
 		t.Fatalf("IpoeSessionDump = %+v, %v", ipoeSessions, err)
 	}
-	ipoeStats, ok, err := stream(ipoeDetails).IpoeSessionCounters(ctx, 2)
-	if err != nil || !ok || ipoeStats != (ipoeCounters{ipoeKey: ipoeKey{SwIfIndex: 5, IPv4: "10.1.1.10"}, RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}) {
-		t.Fatalf("IpoeSessionCounters = %+v, %v, %v", ipoeStats, ok, err)
-	}
-	if _, ok, err := stream().IpoeSessionCounters(ctx, 2); ok || err != nil {
-		t.Fatalf("IpoeSessionCounters of no session = %v, %v", ok, err)
+	ipoeStats, err := stream(ipoeDetails).IpoeSessionCounters(ctx, []uint32{2, 9})
+	if err != nil || len(ipoeStats) != 1 || ipoeStats[2] != (ipoeCounters{ipoeKey: ipoeKey{SwIfIndex: 5, IPv4: "10.1.1.10"}, RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}) {
+		t.Fatalf("IpoeSessionCounters = %+v, %v", ipoeStats, err)
 	}
 	filtered, err := stream(&bng_ipoe.BngIpoeInterfaceDetails{SwIfIndex: 5}, &bng_ipoe.BngIpoeInterfaceDetails{SwIfIndex: 6}).IpoeInterfaceDump(ctx)
 	if err != nil || len(filtered) != 2 || filtered[0] != 5 || filtered[1] != 6 {

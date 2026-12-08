@@ -341,34 +341,8 @@ func (d *Driver) l2gwGroupState(ctx context.Context, api apiClient, name string,
 	return api.L2gwGroupSet(ctx, name, active)
 }
 
-// l2gwLineCounters is one line's counters, read from bng_l2gw by the
-// line's access tuple (ADR 0097): up is what crossed from the access
-// side (rx from the subscriber), down what crossed to it.
-func (d *Driver) l2gwLineCounters(id string) (*upv1.SessionCounters, bool) {
-	d.circuits.mu.RLock()
-	l, ok := d.circuits.l2gwLines[id]
-	d.circuits.mu.RUnlock()
-	if !ok {
-		return nil, false
-	}
-	api, ctx, cancel, ok := d.statsAPI("l2gw")
-	if !ok {
-		return nil, false
-	}
-	defer cancel()
-	c, ok, err := api.L2gwLineCounters(ctx, l2gwKey{l.SwIfIndex, l.Outer, l.Inner, l.Transparent})
-	if err != nil {
-		d.log.Warn("l2gw counters unavailable", "err", err)
-		return nil, false
-	}
-	if !ok {
-		return nil, false
-	}
-	return &upv1.SessionCounters{L2RxPackets: c.UpPackets, L2RxBytes: c.UpBytes,
-		L2TxPackets: c.DownPackets, L2TxBytes: c.DownBytes}, true
-}
-
-// l2gwKey is a line's access tuple, how bng_l2gw names it.
+// l2gwKey is a line's access tuple, how bng_l2gw names it and how its
+// counters are read (stats.go).
 type l2gwKey struct {
 	SwIfIndex    uint32
 	Outer, Inner uint16

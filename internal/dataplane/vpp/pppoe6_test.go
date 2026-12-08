@@ -138,7 +138,7 @@ func TestPppoeSessionProgramsTheIpv6MembersAndTheLinkRa(t *testing.T) {
 
 	api.pppoeCounters = []pppoeCounters{{SessionID: 42, ClientMAC: "02:00:00:00:00:07", RxPackets: 10, RxBytes: 1000,
 		TxPackets: 20, TxBytes: 2000, Rx6Packets: 30, Rx6Bytes: 3000, Tx6Packets: 40, Tx6Bytes: 4000}}
-	c, ok := d.SessionCounters("pppoe_session", "sess-6")
+	c, ok := sessionCounters(d, "pppoe_session", "sess-6")
 	if !ok || c.GetIpv4RxPackets() != 10 || c.GetIpv6RxPackets() != 30 || c.GetIpv6RxBytes() != 3000 ||
 		c.GetIpv6TxPackets() != 40 || c.GetIpv6TxBytes() != 4000 {
 		t.Fatalf("counters %+v %v", c, ok)
@@ -288,9 +288,9 @@ func TestPppoeDumpAndLinkRaEncodeTheIpv6Members(t *testing.T) {
 		sessions[0].DelegatedPrefix != "2001:db8:300:100::/56" || sessions[0].IPv6 != "2001:db8:2::10" || sessions[0].LinkLocal != "fe80::1" {
 		t.Fatalf("dump %+v %v", sessions, err)
 	}
-	counters, ok, err := newGovppClient(&fakeConn{stream: fakeStream{msgs: msgs}}).PppoeSessionCounters(ctx, 0)
-	if err != nil || !ok || counters.Rx6Packets != 3 || counters.Tx6Bytes != 400 {
-		t.Fatalf("counters %+v %v %v", counters, ok, err)
+	counters, err := newGovppClient(&fakeConn{stream: fakeStream{msgs: msgs}}).PppoeSessionCounters(ctx, []uint32{0})
+	if err != nil || len(counters) != 1 || counters[0].Rx6Packets != 3 || counters[0].Tx6Bytes != 400 {
+		t.Fatalf("counters %+v %v", counters, err)
 	}
 
 	var sent *bng_srg.BngSrgRaConfig

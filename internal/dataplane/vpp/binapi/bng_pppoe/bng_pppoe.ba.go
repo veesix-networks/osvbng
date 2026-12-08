@@ -27,7 +27,7 @@ const _ = api.GoVppAPIPackageIsVersion2
 const (
 	APIFile    = "bng_pppoe"
 	APIVersion = "2.3.0"
-	VersionCrc = 0xe2d30f0c
+	VersionCrc = 0x7e3cc28a
 )
 
 // What this plugin implements. Asked before a control plane
@@ -1524,21 +1524,25 @@ func (m *BngPppoeSessionDetails) Unmarshal(b []byte) error {
 
 // Dump sessions, so a control plane that restarted adopts them,
 //
-//	or one session, so its counters are read at the cost of one session
-//	- by_index - read the one session session_index names (2.3);
+//	or the sessions named, so their counters are read at the cost of
+//	those sessions and of one call
+//	- by_index - read the sessions session_indexes names (2.3);
 //	       false, every session, which is what a request of zeroes asks
-//	- session_index - the index the add returned. One that names
-//	       no session is answered with no details.
+//	- n_session_indexes - how many are named
+//	- session_indexes - the indexes the adds returned, answered in
+//	       this order. One that names no session is answered with no
+//	       details.
 //
 // BngPppoeSessionDump defines message 'bng_pppoe_session_dump'.
 type BngPppoeSessionDump struct {
-	ByIndex      bool   `binapi:"bool,name=by_index" json:"by_index,omitempty"`
-	SessionIndex uint32 `binapi:"u32,name=session_index" json:"session_index,omitempty"`
+	ByIndex         bool     `binapi:"bool,name=by_index" json:"by_index,omitempty"`
+	NSessionIndexes uint32   `binapi:"u32,name=n_session_indexes" json:"-"`
+	SessionIndexes  []uint32 `binapi:"u32[n_session_indexes],name=session_indexes" json:"session_indexes,omitempty"`
 }
 
 func (m *BngPppoeSessionDump) Reset()               { *m = BngPppoeSessionDump{} }
 func (*BngPppoeSessionDump) GetMessageName() string { return "bng_pppoe_session_dump" }
-func (*BngPppoeSessionDump) GetCrcString() string   { return "965dd2ee" }
+func (*BngPppoeSessionDump) GetCrcString() string   { return "53b906c7" }
 func (*BngPppoeSessionDump) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -1547,8 +1551,9 @@ func (m *BngPppoeSessionDump) Size() (size int) {
 	if m == nil {
 		return 0
 	}
-	size += 1 // m.ByIndex
-	size += 4 // m.SessionIndex
+	size += 1                         // m.ByIndex
+	size += 4                         // m.NSessionIndexes
+	size += 4 * len(m.SessionIndexes) // m.SessionIndexes
 	return size
 }
 func (m *BngPppoeSessionDump) Marshal(b []byte) ([]byte, error) {
@@ -1557,13 +1562,24 @@ func (m *BngPppoeSessionDump) Marshal(b []byte) ([]byte, error) {
 	}
 	buf := codec.NewBuffer(b)
 	buf.EncodeBool(m.ByIndex)
-	buf.EncodeUint32(m.SessionIndex)
+	buf.EncodeUint32(uint32(len(m.SessionIndexes)))
+	for i := 0; i < len(m.SessionIndexes); i++ {
+		var x uint32
+		if i < len(m.SessionIndexes) {
+			x = uint32(m.SessionIndexes[i])
+		}
+		buf.EncodeUint32(x)
+	}
 	return buf.Bytes(), nil
 }
 func (m *BngPppoeSessionDump) Unmarshal(b []byte) error {
 	buf := codec.NewBuffer(b)
 	m.ByIndex = buf.DecodeBool()
-	m.SessionIndex = buf.DecodeUint32()
+	m.NSessionIndexes = buf.DecodeUint32()
+	m.SessionIndexes = make([]uint32, m.NSessionIndexes)
+	for i := 0; i < len(m.SessionIndexes); i++ {
+		m.SessionIndexes[i] = buf.DecodeUint32()
+	}
 	return nil
 }
 
@@ -1659,7 +1675,7 @@ func file_bng_pppoe_binapi_init() {
 	api.RegisterMessage((*BngPppoeSessionDel)(nil), "bng_pppoe_session_del_578ce3ba")
 	api.RegisterMessage((*BngPppoeSessionDelReply)(nil), "bng_pppoe_session_del_reply_e8d4e804")
 	api.RegisterMessage((*BngPppoeSessionDetails)(nil), "bng_pppoe_session_details_67533afb")
-	api.RegisterMessage((*BngPppoeSessionDump)(nil), "bng_pppoe_session_dump_965dd2ee")
+	api.RegisterMessage((*BngPppoeSessionDump)(nil), "bng_pppoe_session_dump_53b906c7")
 	api.RegisterMessage((*WantBngPppoeKeepaliveEvents)(nil), "want_bng_pppoe_keepalive_events_c5e2af94")
 	api.RegisterMessage((*WantBngPppoeKeepaliveEventsReply)(nil), "want_bng_pppoe_keepalive_events_reply_e8d4e804")
 }

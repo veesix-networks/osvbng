@@ -26,6 +26,8 @@ type fakeAPI struct {
 	hostMAC  net.HardwareAddr
 	failNext string // substring; the matching call fails once
 	failDump string // the dump that fails, see dump
+	// failDumpSkip is how many times failDump still answers first.
+	failDumpSkip int
 
 	// The live dataplane as adoption will read it.
 	ifs        []ifDetail
@@ -452,20 +454,23 @@ func (f *fakeAPI) IpoeSessionDump(context.Context) ([]ipoeHeld, error) {
 	return out, f.dump("ipoe_sessions")
 }
 
-// IpoeSessionCounters answers for the session held at the index with
-// the counters a test staged under its addresses.
-func (f *fakeAPI) IpoeSessionCounters(_ context.Context, index uint32) (ipoeCounters, bool, error) {
+// IpoeSessionCounters answers for the sessions held at the indexes
+// with the counters a test staged under their addresses.
+func (f *fakeAPI) IpoeSessionCounters(_ context.Context, indexes []uint32) (map[uint32]ipoeCounters, error) {
 	f.counterReads++
 	if err := f.dump("ipoe_counters"); err != nil {
-		return ipoeCounters{}, false, err
+		return nil, err
 	}
-	k, held := f.ipoeKeyAt[index]
-	for _, c := range f.ipoeCounters {
-		if held && c.ipoeKey == k {
-			return c, true, nil
+	out := map[uint32]ipoeCounters{}
+	for _, index := range indexes {
+		k, held := f.ipoeKeyAt[index]
+		for _, c := range f.ipoeCounters {
+			if held && c.ipoeKey == k {
+				out[index] = c
+			}
 		}
 	}
-	return ipoeCounters{}, false, nil
+	return out, nil
 }
 
 func (f *fakeAPI) InterfaceMAC(_ context.Context, swIfIndex uint32) (net.HardwareAddr, error) {
@@ -562,19 +567,20 @@ func (f *fakeAPI) PppoeSessionDump(context.Context) ([]pppoeHeld, error) {
 	return out, f.dump("pppoe_sessions")
 }
 
-// PppoeSessionCounters answers for the session held at the index with
-// the counters a test staged under its wire identity.
-func (f *fakeAPI) PppoeSessionCounters(_ context.Context, index uint32) (pppoeCounters, bool, error) {
+// PppoeSessionCounters answers for the sessions held at the indexes
+// with the counters a test staged under their wire identities.
+func (f *fakeAPI) PppoeSessionCounters(_ context.Context, indexes []uint32) (map[uint32]pppoeCounters, error) {
 	f.counterReads++
 	if err := f.dump("pppoe_counters"); err != nil {
-		return pppoeCounters{}, false, err
+		return nil, err
 	}
+	out := map[uint32]pppoeCounters{}
 	for _, c := range f.pppoeCounters {
-		if idx, held := f.pppoeIdx[pppoeKey{c.SessionID, c.ClientMAC}]; held && idx == index {
-			return c, true, nil
+		if idx, held := f.pppoeIdx[pppoeKey{c.SessionID, c.ClientMAC}]; held && slices.Contains(indexes, idx) {
+			out[idx] = c
 		}
 	}
-	return pppoeCounters{}, false, nil
+	return out, nil
 }
 
 // PppoeSessionsShow joins the staged sessions with the staged counters
@@ -633,10 +639,17 @@ func (f *fakeAPI) SrgGateways(_ context.Context, name string) ([]string, error) 
 // names the one dump that fails, the VPP that dies mid-adoption.
 func (f *fakeAPI) dump(name string) error {
 	if f.failDump == name {
+		if f.failDumpSkip > 0 {
+			f.failDumpSkip--
+			return nil
+		}
 		return fmt.Errorf("injected failure at %s", name)
 	}
 	return nil
 }
+
+// failDumpAfter fails the dump named once it has answered n times.
+func (f *fakeAPI) failDumpAfter(name string, n int) { f.failDump, f.failDumpSkip = name, n }
 
 func (f *fakeAPI) DumpInterfaces(context.Context) ([]ifDetail, error) {
 	return f.ifs, f.dump("interfaces")

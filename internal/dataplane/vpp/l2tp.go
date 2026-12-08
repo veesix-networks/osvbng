@@ -999,38 +999,6 @@ func (st *l2tpState) takeBridgeOrphan(index uint32) (l2tpHeldSession, bool) {
 	return l2tpHeldSession{}, false
 }
 
-// l2tpSessionCounters serves SessionCounters for the L2tpSession kind
-// from bng_l2tp's per-session counters (ADR 0073 point 9).
-func (d *Driver) l2tpSessionCounters(id string) (*upv1.SessionCounters, bool) {
-	d.l2tpMu.Lock()
-	s, ok := d.l2tpLocked().sessions[id]
-	var idx uint32
-	if ok {
-		idx = s.Index
-	}
-	d.l2tpMu.Unlock()
-	if !ok {
-		return nil, false
-	}
-	api, ctx, cancel, ok := d.statsAPI("l2tp")
-	if !ok {
-		return nil, false
-	}
-	defer cancel()
-	c, ok, err := api.L2tpSessionCounters(ctx, idx)
-	if err != nil {
-		d.log.Warn("l2tp counters unavailable", "err", err)
-		return nil, false
-	}
-	if !ok {
-		return nil, false
-	}
-	return &upv1.SessionCounters{Ipv4RxPackets: c.RxPackets, Ipv4RxBytes: c.RxBytes, Ipv4TxPackets: c.TxPackets, Ipv4TxBytes: c.TxBytes,
-		Ipv6RxPackets: c.Rx6Packets, Ipv6RxBytes: c.Rx6Bytes, Ipv6TxPackets: c.Tx6Packets, Ipv6TxBytes: c.Tx6Bytes,
-		UpstreamPolicer: policerCountersProto(s.UpPolicer, c.Up), DownstreamPolicer: policerCountersProto(s.DownPolicer, c.Down),
-		DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: d.natCounters(id)}, true
-}
-
 // gateL2tpGroup marks a group backup or active in bng_l2tp, the echo
 // offload's gate (TR-459 R-108), under gateGroup's rule: one call per
 // change, none without the plugin. Callers hold groupMu.

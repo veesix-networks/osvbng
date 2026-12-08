@@ -233,35 +233,34 @@ func (c *govppClient) IpoeSessionDump(ctx context.Context) ([]ipoeHeld, error) {
 	}
 }
 
-// IpoeSessionCounters reads one session's counters with the dump that
-// names its index (bng_ipoe 1.9, ADR 0097); the plugin's per-thread
-// counters are summed by the plugin before they reach the API. The
-// stream is read to its end either way: the reply that ends it is the
-// next call's otherwise.
-func (c *govppClient) IpoeSessionCounters(ctx context.Context, index uint32) (ipoeCounters, bool, error) {
-	stream, err := c.ipoe.BngIpoeSessionDump(ctx, &bng_ipoe.BngIpoeSessionDump{ByIndex: true, SessionIndex: index})
+// IpoeSessionCounters reads the counters of the sessions at the
+// indexes given, in the one dump that names them (bng_ipoe 1.9, ADR
+// 0097), by index; an index the plugin holds no session at is absent
+// from the answer. The plugin's per-thread counters are summed by the
+// plugin before they reach the API.
+func (c *govppClient) IpoeSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]ipoeCounters, error) {
+	stream, err := c.ipoe.BngIpoeSessionDump(ctx, &bng_ipoe.BngIpoeSessionDump{ByIndex: true, SessionIndexes: indexes})
 	if err != nil {
-		return ipoeCounters{}, false, fmt.Errorf("bng_ipoe_session_dump: %w", err)
+		return nil, fmt.Errorf("bng_ipoe_session_dump: %w", err)
 	}
-	var out ipoeCounters
-	found := false
+	out := make(map[uint32]ipoeCounters, len(indexes))
 	for {
 		d, err := stream.Recv()
 		if err == io.EOF {
-			return out, found, nil
+			return out, nil
 		}
 		if err != nil {
-			return ipoeCounters{}, false, fmt.Errorf("bng_ipoe_session_dump: %w", err)
+			return nil, fmt.Errorf("bng_ipoe_session_dump: %w", err)
 		}
 		ipv6, prefix := ip6Text(d.ClientIP6, d.DelegatedPrefix)
 		k := ipoeKey{SwIfIndex: uint32(d.EncapSwIfIndex), IPv6: ipv6, DelegatedPrefix: prefix}
 		if d.ClientIP4 != (ip_types.IP4Address{}) {
 			k.IPv4 = d.ClientIP4.String()
 		}
-		out, found = ipoeCounters{ipoeKey: k,
+		out[d.SessionIndex] = ipoeCounters{ipoeKey: k,
 			RxPackets: d.RxPackets, RxBytes: d.RxBytes, TxPackets: d.TxPackets, TxBytes: d.TxBytes,
 			Rx6Packets: d.Rx6Packets, Rx6Bytes: d.Rx6Bytes, Tx6Packets: d.Tx6Packets, Tx6Bytes: d.Tx6Bytes,
 			Up: policerCountersOf(d.UpCounters), Down: policerCountersOf(d.DownCounters),
-			Sched: schedulerCountersOf(d.DownSchedCounters)}, true
+			Sched: schedulerCountersOf(d.DownSchedCounters)}
 	}
 }

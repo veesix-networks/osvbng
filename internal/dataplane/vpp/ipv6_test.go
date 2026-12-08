@@ -103,7 +103,7 @@ func TestIpoeSessionProgramsIPv6Members(t *testing.T) {
 		"ipoe add client=02:00:00:00:00:07 local=02:fe:00:00:00:01 if=101 tags=100/200/8100 ip=10.1.1.10 table=0 ip6=2001:db8:1::10 pd=2001:db8:100::/56 ll=fe80::1",
 		"srg ra-listener 101 mac=02:00:00:00:00:07 ll=fe80::1 tags=100/200/8100 add=true",
 	})
-	if c, ok := d.SessionCounters("ipoe_session", "sess-1"); ok || c != nil {
+	if c, ok := sessionCounters(d, "ipoe_session", "sess-1"); ok || c != nil {
 		t.Fatal("counters before any dump")
 	}
 
@@ -328,10 +328,10 @@ func TestIPv6DumpsDecode(t *testing.T) {
 		sessions[0].DelegatedPrefix != "2001:db8:100::/56" || sessions[0].LinkLocal != "fe80::1" {
 		t.Fatalf("sessions %+v, %v", sessions, err)
 	}
-	counters, found, err := stream(det).IpoeSessionCounters(ctx, 0)
+	counters, err := stream(det).IpoeSessionCounters(ctx, []uint32{0})
 	want := ipoeKey{SwIfIndex: 5, IPv4: "10.1.1.10", IPv6: "2001:db8:1::10", DelegatedPrefix: "2001:db8:100::/56"}
-	if err != nil || !found || counters.ipoeKey != want || counters.Rx6Packets != 2 || counters.Tx6Bytes != 300 {
-		t.Fatalf("counters %+v, %v, %v", counters, found, err)
+	if err != nil || len(counters) != 1 || counters[0].ipoeKey != want || counters[0].Rx6Packets != 2 || counters[0].Tx6Bytes != 300 {
+		t.Fatalf("counters %+v, %v", counters, err)
 	}
 
 	dns, _ := ip_types.ParseIP6Address("2001:db8::53")

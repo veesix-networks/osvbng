@@ -931,19 +931,19 @@ func TestL2tpSessionCounters(t *testing.T) {
 		{Index: 20, Counters: l2tpCounters{RxPackets: 3, RxBytes: 300, TxPackets: 4, TxBytes: 400, Rx6Packets: 5, Tx6Bytes: 600}},
 		{Index: 21, Bridged: true},
 	}
-	c, ok := d.SessionCounters("l2tp_session", "s-1")
+	c, ok := sessionCounters(d, "l2tp_session", "s-1")
 	if !ok || c.GetIpv4RxPackets() != 3 || c.GetIpv4TxBytes() != 400 || c.GetIpv6RxPackets() != 5 || c.GetIpv6TxBytes() != 600 {
 		t.Fatalf("counters %v %v", c, ok)
 	}
-	if _, ok := d.SessionCounters("l2tp_session", "s-9"); ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-9"); ok {
 		t.Fatal("counters for a session not held")
 	}
 	api.l2tpSessions = nil
-	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-1"); ok {
 		t.Fatal("counters for a session the plugin no longer counts")
 	}
 	api.failDump = "l2tp_counters"
-	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-1"); ok {
 		t.Fatal("counters from a failed read")
 	}
 }
@@ -1010,12 +1010,12 @@ func TestL2tpPathsBetween(t *testing.T) {
 	api.failNext = ""
 
 	api.l2tpSessions = []l2tpHeldSession{{Index: 20, Counters: l2tpCounters{RxPackets: 1}}}
-	if _, ok := d.SessionCounters("l2tp_session", "s-1"); !ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-1"); !ok {
 		t.Fatal("no counters")
 	}
 
 	disconnect(d)
-	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-1"); ok {
 		t.Fatal("counters with no api")
 	}
 	for _, tc := range []struct {

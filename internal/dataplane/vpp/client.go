@@ -67,12 +67,13 @@ type apiClient interface {
 	SetUnnumbered(ctx context.Context, numbered, borrower uint32, isAdd bool) error
 	SetInterfaceTag(ctx context.Context, swIfIndex uint32, tag string) error
 
-	// One session's counters from its plugin (TR-459 4.5.46), by the
-	// index the plugin gave it at its add: a read costs that session,
-	// never a dump of every session (ADR 0097). False for an index the
-	// plugin holds no session at.
-	PppoeSessionCounters(ctx context.Context, index uint32) (pppoeCounters, bool, error)
-	IpoeSessionCounters(ctx context.Context, index uint32) (ipoeCounters, bool, error)
+	// The counters of the sessions named, from their plugin (TR-459
+	// 4.5.46), by the indexes the plugin gave them at their adds: a
+	// read costs those sessions and one call, never a dump of every
+	// session and never a call per session (ADR 0097). An index the
+	// plugin holds no session at is absent from the answer.
+	PppoeSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]pppoeCounters, error)
+	IpoeSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]ipoeCounters, error)
 	// The pppoe shows (ADR 0044 point 5): every session with its echo
 	// state and counters, and the backup gate's interfaces.
 	PppoeSessionsShow(ctx context.Context) ([]pppoeShown, error)
@@ -147,7 +148,7 @@ type apiClient interface {
 	L2tpBridgeAdd(ctx context.Context, a *l2tpBridgeArgs) (uint32, error)
 	L2tpSessionDel(ctx context.Context, k l2tpSessionKey) error
 	L2tpSessionDump(ctx context.Context) ([]l2tpHeldSession, error)
-	L2tpSessionCounters(ctx context.Context, index uint32) (l2tpCounters, bool, error)
+	L2tpSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]l2tpCounters, error)
 	L2tpCircuitAdd(ctx context.Context, a *l2tpCircuitArgs) (uint32, error)
 	L2tpCircuitDel(ctx context.Context, k l2tpCircuitKey) error
 	L2tpCircuitDump(ctx context.Context) (map[uint32]l2tpCircuitArgs, error)

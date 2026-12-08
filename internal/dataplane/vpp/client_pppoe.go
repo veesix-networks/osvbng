@@ -279,26 +279,26 @@ func (c *govppClient) PppoeSessionDump(ctx context.Context) ([]pppoeHeld, error)
 	}
 }
 
-// PppoeSessionCounters reads one session's counters with the dump that
-// names its index (bng_pppoe 2.3, ADR 0097); the plugin's per-thread
-// counters are summed by the plugin before they reach the API. The
-// stream is read to its end, as IpoeSessionCounters does.
-func (c *govppClient) PppoeSessionCounters(ctx context.Context, index uint32) (pppoeCounters, bool, error) {
-	stream, err := c.pppoe.BngPppoeSessionDump(ctx, &bng_pppoe.BngPppoeSessionDump{ByIndex: true, SessionIndex: index})
+// PppoeSessionCounters reads the counters of the sessions at the
+// indexes given, in the one dump that names them (bng_pppoe 2.3, ADR
+// 0097), by index; an index the plugin holds no session at is absent
+// from the answer. The plugin's per-thread counters are summed by the
+// plugin before they reach the API.
+func (c *govppClient) PppoeSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]pppoeCounters, error) {
+	stream, err := c.pppoe.BngPppoeSessionDump(ctx, &bng_pppoe.BngPppoeSessionDump{ByIndex: true, SessionIndexes: indexes})
 	if err != nil {
-		return pppoeCounters{}, false, fmt.Errorf("bng_pppoe_session_dump: %w", err)
+		return nil, fmt.Errorf("bng_pppoe_session_dump: %w", err)
 	}
-	var out pppoeCounters
-	found := false
+	out := make(map[uint32]pppoeCounters, len(indexes))
 	for {
 		d, err := stream.Recv()
 		if err == io.EOF {
-			return out, found, nil
+			return out, nil
 		}
 		if err != nil {
-			return pppoeCounters{}, false, fmt.Errorf("bng_pppoe_session_dump: %w", err)
+			return nil, fmt.Errorf("bng_pppoe_session_dump: %w", err)
 		}
-		out, found = pppoeCountersOf(d), true
+		out[d.SessionIndex] = pppoeCountersOf(d)
 	}
 }
 

@@ -154,7 +154,7 @@ func TestAnL2gwLineIsOneAddKeyedByItsTuple(t *testing.T) {
 		t.Fatalf("moved tuple: %v", got)
 	}
 	api.l2gwCounters = []l2gwCounters{{SwIfIndex: 1, Outer: 150, Inner: 43, UpPackets: 5, UpBytes: 500, DownPackets: 7, DownBytes: 700}}
-	c, ok := d.SessionCounters("l2gw_circuit", "s1")
+	c, ok := sessionCounters(d, "l2gw_circuit", "s1")
 	if !ok || c.GetL2RxPackets() != 5 || c.GetL2TxBytes() != 700 {
 		t.Fatalf("counters %v %v", c, ok)
 	}
@@ -529,12 +529,12 @@ func TestL2gwLineCountersAreReadByLine(t *testing.T) {
 		Handoff: &upv1.Handover{Parent: &upv1.Handover_Port{Port: "handoff0"}, Stack: []*upv1.Tag{{Vid: 200}}}}))
 	none := func(why string) {
 		t.Helper()
-		if c, ok := d.SessionCounters("l2gw_circuit", "s1"); ok {
+		if c, ok := sessionCounters(d, "l2gw_circuit", "s1"); ok {
 			t.Fatalf("%s reported counters %v", why, c)
 		}
 	}
 
-	if _, ok := d.SessionCounters("l2gw_circuit", "nope"); ok {
+	if _, ok := sessionCounters(d, "l2gw_circuit", "nope"); ok {
 		t.Fatal("a line not held reported counters")
 	}
 	api.failDump = "l2gw_counters"
@@ -543,12 +543,12 @@ func TestL2gwLineCountersAreReadByLine(t *testing.T) {
 	api.l2gwCounters = []l2gwCounters{{SwIfIndex: 1, Outer: 101, UpPackets: 1}}
 	none("a line the plugin does not hold")
 	api.l2gwCounters = []l2gwCounters{{SwIfIndex: 1, Outer: 100, UpPackets: 5, UpBytes: 500, DownPackets: 7, DownBytes: 700}}
-	if c, ok := d.SessionCounters("l2gw_circuit", "s1"); !ok || c.GetL2RxPackets() != 5 || c.GetL2RxBytes() != 500 ||
+	if c, ok := sessionCounters(d, "l2gw_circuit", "s1"); !ok || c.GetL2RxPackets() != 5 || c.GetL2RxBytes() != 500 ||
 		c.GetL2TxPackets() != 7 || c.GetL2TxBytes() != 700 {
 		t.Fatalf("counters %v %v", c, ok)
 	}
 	api.l2gwCounters[0].UpPackets = 6
-	if c, _ := d.SessionCounters("l2gw_circuit", "s1"); c.GetL2RxPackets() != 6 {
+	if c, _ := sessionCounters(d, "l2gw_circuit", "s1"); c.GetL2RxPackets() != 6 {
 		t.Fatalf("a second read answered an older count: %v", c)
 	}
 	disconnect(d)
