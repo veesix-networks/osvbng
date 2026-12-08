@@ -25,7 +25,7 @@ module osvbng-subscriber-management {
      augment from their own modules, so a second access protocol
      touches nothing here (YM-20). A protocol profile carries delivery
      knobs only; anything that applies to a PPPoE and an IPoE subscriber
-     alike belongs on the subscriber profile (Brandon, 2026-10-17).";
+     alike belongs on the subscriber profile.";
   osvbng:version "0.10.0";
   revision 2026-12-08 {
     description "The core's counter interims-skipped-without-a-report: an interim a CP that took a session over skips rather than send the floor, which may be below an interim the CP before it sent (rfc2869 2.1).";

@@ -203,7 +203,7 @@ module osvbng-nat {
       description
         "The allocator's usage above which the CP logs a warning once
          when it is crossed upward and once when it is crossed back
-         (rfc7422 2.2's utilisation alarm, CGN-71; Brandon 2026-11-23),
+         (rfc7422 2.2's utilisation alarm, CGN-71),
          with utilisation-alarm-raised in state. The usage is the
          pool's usage-percent: blocks allocated over blocks total under
          PBA, the dynamic range's blocks under DETERMINISTIC, so it is
@@ -225,8 +225,8 @@ module osvbng-nat {
          network instance, so two instances sharing one prefix are two
          entries (rfc6598 section 4, CGN-74). Two pools may list
          overlapping prefixes in one instance: a session's pool is its
-         profile's or the Accept's, never found by its address
-         (Brandon, 2026-11-23). Under DETERMINISTIC the inside
+         profile's or the Accept's, never found by its address.
+         Under DETERMINISTIC the inside
          prefixes, in (network-instance, prefix) order with every
          address of each, are rfc7422's inside range I, the
          enumeration the block is computed from.";
@@ -512,7 +512,7 @@ module osvbng-nat {
          before it is dropped for that collector and counted (rfc7011
          10.4.1: dropped records MUST be accounted for). Events are
          journal records kept until every collector has them or this
-         has passed (Brandon, 2026-11-24: a day by default).";
+         has passed, a day by default.";
     }
   }
 
@@ -554,7 +554,7 @@ module osvbng-nat {
       type vt:ipv4-address;
       osvbng:validate "nat-logging";
       osvbng:help "The local address the exporter binds; unset, the default";
-      description "The local address the exporter binds, the observation point the collector sees (Brandon, 2026-11-24: in place of a network instance, which the CP has none of). Unset, the default route's.";
+      description "The local address the exporter binds, the observation point the collector sees, in place of a network instance, which the CP has none of. Unset, the default route's.";
     }
     leaf template-refresh {
       type uint32 { range "1..86400"; }

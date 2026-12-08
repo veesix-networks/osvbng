@@ -83,7 +83,7 @@ module osvbng-ipoe {
     reference "ADR 0039, design/dhcpv4-relay-and-proxy.md, research/dhcpv4-ipoe.md DH4-31 to DH4-64";
   }
   revision 2026-10-18 {
-    description "max-sessions-per-client removed: one client identity on one circuit is one session by the subscriber key's construction (Brandon, 2026-10-18).";
+    description "max-sessions-per-client removed: one client identity on one circuit is one session by the subscriber key's construction.";
     reference "design/subscriber-management.md, the session records";
   }
   revision 2026-10-17 {

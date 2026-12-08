@@ -102,7 +102,7 @@ module osvbng-l2gw {
         "True, a dynamic line's egress C-VLAN is its access C-VLAN and
          the allocator gives it the lowest S-VLAN of the range with that
          C free; AAA's Veesix-L2GW-CVLAN still wins. Refused with a C-VLAN
-         range (Brandon, 2026-12-07; design/l2gw.md, decision 4).";
+         range (design/l2gw.md, decision 4).";
     }
   }
 
