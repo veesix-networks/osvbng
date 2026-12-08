@@ -31,7 +31,7 @@ out=${2:?usage: deploy/deb/build.sh <version> <out-dir>}
 arch=amd64
 # FRR as the release was tested (ADR 0038 point 2), the same pin as
 # docker/Dockerfile.up.
-frr_version=10.7.1-0~deb13u1
+frr_version=$(cat deploy/deb/frr-version)
 
 vpp_deb=$(ls vpp/dist/vpp_*.deb 2>/dev/null | head -1)
 [ -n "$vpp_deb" ] || { echo "no VPP debs in vpp/dist: run make vpp-build first" >&2; exit 1; }
@@ -46,7 +46,7 @@ vpp_version=$(dpkg-deb -f "$vpp_deb" Version)
 # is refused.
 own_revision=$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M --format=%cd.%h -- \
   docker/up-entrypoint.sh docker/frr-daemons docker/frr-restart.sh \
-  deploy/deb/osvbng-up.service deploy/deb/up.env deploy/deb/dataplane.preinst deploy/deb/build.sh)
+  deploy/deb/osvbng-up.service deploy/deb/up.env deploy/deb/dataplane.preinst deploy/deb/frr-version)
 # Shallow is a property of this commit's history, not of the clone: a
 # clone that fetched some other branch shallow still has all of ours.
 shallow=$(git rev-parse --git-common-dir)/shallow

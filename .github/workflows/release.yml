@@ -46,7 +46,11 @@ jobs:
     steps:
       - name: Reclaim workspace
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      # The whole history: the dataplane package's version is the date
+      # of the last change to its inputs (deploy/deb/build.sh).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Submodules
         run: git submodule update --init
       - uses: actions/setup-go@v5
@@ -81,6 +85,29 @@ jobs:
             -o "dist/release/osvbng-$SEMVER-linux-amd64" ./cmd/osvbng
           (cd dist/release && sha256sum "osvbng-$SEMVER-linux-amd64" > "osvbng-$SEMVER-linux-amd64.sha256")
           helm package -d dist/charts --version "$SEMVER" --app-version "$SEMVER" deploy/helm/osvbng-cp deploy/helm/osvbng-up
+      # The host packages and the release bundle (ADR 0098 points 2 and
+      # 4): osvbng's four debs, the VPP debs of this build and FRR's at
+      # the pinned version, in one archive signed with the release key.
+      # The bundle and its signature join the release's assets. A
+      # release is never published with an unsigned bundle or without
+      # one; a dispatch that publishes nothing may run without the key
+      # and then builds the debs only.
+      - name: Build the packages and the bundle
+        env:
+          OSVBNG_RELEASE_KEY: ${{ secrets.OSVBNG_RELEASE_KEY }}
+        run: |
+          ./deploy/deb/build.sh "$SEMVER" dist/debs
+          ./deploy/deb/fetch-frr.sh dist/frr
+          if [ -z "$OSVBNG_RELEASE_KEY" ]; then
+            [ "$PUBLISH" = true ] && { echo "OSVBNG_RELEASE_KEY is not set as a secret" >&2; exit 1; }
+            echo "no release key: the debs are built, no bundle is written"
+            exit 0
+          fi
+          # data-format 1: the CP's data directory has had one format.
+          go run ./cmd/bundle create -version "$SEMVER" -base debian13 -arch amd64 -data-format 1 \
+            -out "dist/release/osvbng-$SEMVER-debian13-amd64.bundle" \
+            dist/debs/*.deb vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
+            vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb dist/frr/*.deb
       - name: Log in to the registries
         if: env.PUBLISH == 'true'
         # The names osvbng's v0 publishing already set in the repository.
