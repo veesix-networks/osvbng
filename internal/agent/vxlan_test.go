@@ -59,3 +59,18 @@ func TestMockHoldsTerminatorsWithTheDriversRefusals(t *testing.T) {
 		t.Fatalf("terminator without the transport: %v", err)
 	}
 }
+
+// Contract v0.18 at the mock, as the VPP driver answers (design/l2gw.md
+// "The UP"): a line rides an L2GW circuit applied before it, so one on
+// a circuit that is no L2GW circuit is refused by name.
+func TestMockRefusesALineOnACircuitThatIsNotL2gw(t *testing.T) {
+	m := NewMock()
+	if err := m.ApplyEntity("attachment_circuit", "ac-1", circuit("ac-1")); err != nil {
+		t.Fatal(err)
+	}
+	line := &upv1.Entity{Kind: &upv1.Entity_L2GwCircuit{L2GwCircuit: &upv1.L2GwCircuit{Id: "line-1", AccessAcId: "ac-1"}}}
+	err := m.ApplyEntity("l2gw_circuit", "line-1", line)
+	if err == nil || !strings.Contains(err.Error(), "circuit \"ac-1\" is no L2GW circuit here") {
+		t.Fatalf("a line on a circuit that is not L2GW: %v", err)
+	}
+}

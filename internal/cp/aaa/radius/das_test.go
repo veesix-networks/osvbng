@@ -655,7 +655,9 @@ func TestCoAReplies(t *testing.T) {
 	if p := exchange(acctID("s1"), profile); p.Code != radius.CodeCoAACK || len(all(p, rfc3576.ErrorCause_Type)) != 0 {
 		t.Fatalf("ack %v", p.Code)
 	}
-	for err, want := range map[error]rfc3576.ErrorCause{pipeline.ErrNoSession: 503, fmt.Errorf("x: %w", pipeline.ErrUnknownProfile): 407, errors.New("journal refused"): 506} {
+	// An L2GW line takes no policy (L2GW-8): rfc5176 3.5's 405.
+	for err, want := range map[error]rfc3576.ErrorCause{pipeline.ErrNoSession: 503, fmt.Errorf("x: %w", pipeline.ErrUnknownProfile): 407,
+		fmt.Errorf("%w: L2GW sessions", pipeline.ErrUnchangeable): 405, errors.New("journal refused"): 506} {
 		rig.core.set(err, nil)
 		if p := exchange(acctID("s1"), profile); p.Code != radius.CodeCoANAK || errorCause(p) != want {
 			t.Fatalf("%v: %v %d", err, p.Code, errorCause(p))
@@ -676,7 +678,7 @@ func TestCoAReplies(t *testing.T) {
 	if shadowed != 1 || floored != 1 {
 		t.Fatalf("drops %d %d", shadowed, floored)
 	}
-	if rig.d.counted("127.0.0.1", "coa-naks") != 4 {
+	if rig.d.counted("127.0.0.1", "coa-naks") != 5 {
 		t.Fatalf("coa-naks %d", rig.d.counted("127.0.0.1", "coa-naks"))
 	}
 }

@@ -5,6 +5,8 @@
 package access
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,6 +60,32 @@ func TestAnL2gwCircuitIsPlacedWithItsArming(t *testing.T) {
 	if st.GetMode() != upv1.L2GwMode_L2GW_MODE_STATIC || st.GetHandoff().GetPort() != "handoff0" ||
 		len(st.GetHandoff().GetStack()) != 0 || st.GetSrgId() != "srg-1" {
 		t.Fatalf("static circuit %v", st)
+	}
+}
+
+// Contract v0.18: an L2GW circuit is placed only on a member whose Hello
+// advertises ACCESS_TECHNOLOGY_L2GW (bng_l2gw loaded), refused by name
+// on another; the rest still reaches both. A member not heard from, or
+// no Hello source at all, is placed as any other.
+func TestAnL2gwCircuitIsNotPlacedOnAMemberWithoutL2gw(t *testing.T) {
+	comp, _ := start(t, l2gw.Registration())
+	if err := commit(t, comp.Datastore(), l2gwWorld); err != nil {
+		t.Fatal(err)
+	}
+	tree, _ := comp.Datastore().Running()
+	techs := []upv1.AccessTechnology{upv1.AccessTechnology_ACCESS_TECHNOLOGY_IPOE}
+	own := newFakePlacer()
+	own.hellos["up1"] = &upv1.Capabilities{AccessTechnologies: append(slices.Clone(techs), upv1.AccessTechnology_ACCESS_TECHNOLOGY_L2GW)}
+	own.hellos["up2"] = &upv1.Capabilities{AccessTechnologies: techs}
+	_, err := (&reconciler{placer: own}).Reconcile(context.Background(), tree)
+	if err == nil || !strings.Contains(err.Error(), "circuit wh: user-plane up2 does not advertise ACCESS_TECHNOLOGY_L2GW") {
+		t.Fatalf("want the refusal by name, got %v", err)
+	}
+	if own.circuit("up2", "wh") != nil || own.circuit("up1", "wh") == nil {
+		t.Fatal("the L2GW circuit went to the member without L2GW, or not to the one with it")
+	}
+	if lacksL2GW(nil, "up1") {
+		t.Fatal("no Hello source refused the circuit")
 	}
 }
 

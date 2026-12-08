@@ -5,6 +5,7 @@
 package radius
 
 import (
+	"encoding/binary"
 	"log/slog"
 	"net"
 	"reflect"
@@ -372,5 +373,41 @@ func TestReadAcceptRates(t *testing.T) {
 	}), nil, n, nil, 0)
 	if err != nil || res.UpstreamRateBps != 0 || pr.drops["veesix-upstream-rate is not a 32 bit integer"] != 1 {
 		t.Fatalf("a short rate: %v %d %v", err, res.UpstreamRateBps, pr.drops)
+	}
+}
+
+// ADR 0091 point 5 (L2GW-4, L2GW-7): an Accept may say where a
+// wholesale line leaves, its handoff group and egress S-VLAN and
+// C-VLAN. A VLAN is a four-octet integer in 1 to 4094 (TR-459 R-138);
+// anything else is an answer that cannot be used and is refused, not
+// guessed (rule 8a).
+func TestReadAcceptL2gwHandoff(t *testing.T) {
+	pr, n := reader()
+	vlan := func(sub byte, vid uint32) radius.Attribute {
+		return veesixVSA(sub, string(binary.BigEndian.AppendUint32(nil, vid)))
+	}
+	res, err := pr.readAccept(acceptPacket(func(p *radius.Packet) {
+		p.Add(rfc2865.VendorSpecific_Type, veesixVSA(veesixL2gwHandoffGroup, "isp-green"))
+		p.Add(rfc2865.VendorSpecific_Type, vlan(veesixL2gwSvlan, 300))
+		p.Add(rfc2865.VendorSpecific_Type, vlan(veesixL2gwCvlan, 42))
+	}), nil, n, nil, 0)
+	if err != nil || res.L2gwHandoffGroup != "isp-green" || res.L2gwSvlan != 300 || res.L2gwCvlan != 42 {
+		t.Fatalf("the handoff: %v %+v", err, res)
+	}
+	for _, c := range []struct {
+		name string
+		attr radius.Attribute
+		want string
+	}{
+		{"a short S-VLAN", veesixVSA(veesixL2gwSvlan, "xy"), "Veesix-L2GW-SVLAN is not a 32 bit integer"},
+		{"a C-VLAN of 0", vlan(veesixL2gwCvlan, 0), "Veesix-L2GW-CVLAN 0 is not a VLAN id"},
+		{"an S-VLAN of 4095", vlan(veesixL2gwSvlan, 4095), "Veesix-L2GW-SVLAN 4095 is not a VLAN id"},
+	} {
+		_, err := pr.readAccept(acceptPacket(func(p *radius.Packet) {
+			p.Add(rfc2865.VendorSpecific_Type, c.attr)
+		}), nil, n, nil, 0)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
 	}
 }

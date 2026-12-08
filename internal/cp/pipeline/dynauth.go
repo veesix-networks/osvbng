@@ -285,32 +285,30 @@ func (p *Pipeline) Change(m Match, c Change) (Changed, error) {
 	}
 	// A STOP_PENDING context never matches a CoA: nothing of it remains
 	// to change (research/coa-disconnect.md, Decisions 8 of round 2).
+	// A frontend whose sessions take no policy (an L2GW line, ADR 0091
+	// point 5: the retail BNG's policy, not ours) refuses the whole
+	// request, nothing changed (rfc5176 3.5: 405 Unsupported Service).
+	// Judged in the same hold as the match, so a session matched is the
+	// session judged.
 	var keys []string
+	unchangeable := ""
 	p.mu.Lock()
 	for _, s := range p.sessions {
-		if m.matches(s.sc) {
-			keys = append(keys, s.key)
+		if !m.matches(s.sc) {
+			continue
+		}
+		keys = append(keys, s.key)
+		if fe, ok := p.byAccess[s.sc.GetAccessProtocol()].(interface{ Changeable() bool }); ok && !fe.Changeable() {
+			unchangeable = s.sc.GetAccessProtocol()
 		}
 	}
 	p.mu.Unlock()
 	if len(keys) == 0 {
 		return Changed{}, ErrNoSession
 	}
-	// A frontend whose sessions take no policy (an L2GW line, ADR 0091
-	// point 5: the retail BNG's policy, not ours) refuses the whole
-	// request, nothing changed (rfc5176 3.5: 405 Unsupported Service).
-	p.mu.Lock()
-	for _, key := range keys {
-		s := p.sessions[SessionID(key)]
-		if s == nil {
-			continue
-		}
-		if fe, ok := p.byAccess[s.sc.GetAccessProtocol()].(interface{ Changeable() bool }); ok && !fe.Changeable() {
-			p.mu.Unlock()
-			return Changed{}, fmt.Errorf("%w: %s sessions", ErrUnchangeable, s.sc.GetAccessProtocol())
-		}
+	if unchangeable != "" {
+		return Changed{}, fmt.Errorf("%w: %s sessions", ErrUnchangeable, unchangeable)
 	}
-	p.mu.Unlock()
 	unlock, err := p.lockAll(keys)
 	if err != nil {
 		return Changed{}, fmt.Errorf("change: %w", err)

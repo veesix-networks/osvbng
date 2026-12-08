@@ -486,6 +486,17 @@ func TestTheTerminatorVerifierRefusesByName(t *testing.T) {
 func TestATerminatorsMembersStateIsTheirReports(t *testing.T) {
 	comp, p := startVxlan(t)
 	waitFor(t, "converged", comp.Converged)
+	// A member whose report names only another terminator, and one that
+	// has not reported: no member of vx1 has state, so it has no list.
+	p.reportStatus("up1", &upv1.StatusReport{VxlanTerminators: []*upv1.VxlanTerminatorStatus{{Id: "vx-other"}}})
+	waitFor(t, "placed", func() bool { return p.terminator("up1", "vx1") != nil && p.terminator("up2", "vx1") != nil })
+	none, err := comp.State(context.Background(), nil, []config.Path{config.MustParsePath("/access/vxlan-terminators/vxlan-terminator[name=vx1]/state")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := none.Get(config.MustParsePath("/access/vxlan-terminators/vxlan-terminator[name=vx1]/state/members")); err == nil {
+		t.Fatal("members of a terminator no member reports")
+	}
 	p.reportStatus("up1", &upv1.StatusReport{VxlanTerminators: []*upv1.VxlanTerminatorStatus{{Id: "vx1", RemoteAddress: "203.0.113.9",
 		LearnedRemoteAddresses: []string{"203.0.113.9"}}}})
 	p.reportStatus("up2", &upv1.StatusReport{VxlanTerminators: []*upv1.VxlanTerminatorStatus{{Id: "vx1",

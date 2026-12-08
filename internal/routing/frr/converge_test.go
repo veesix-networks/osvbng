@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -338,6 +339,94 @@ func TestALocalBgpdRestartUnderGracefulRestartIsNotIsolation(t *testing.T) {
 		d.readConvergence()
 		if healthy() {
 			t.Fatalf("graceful restart %v: a session lost with bgpd running was held", gr)
+		}
+	}
+}
+
+// ADR 0067 point 6: a converged driver's reads are held readGap apart,
+// so a table's churn costs a read per gap; the second kick waits.
+func TestAConvergedDriversReadsAreHeldApart(t *testing.T) {
+	d, f, _ := testDriver(t)
+	var reads atomic.Int32
+	d.onChange = func() {}
+	d.st = labState(t)
+	d.kn = vrfList{vrfs: map[string]uint32{"internet": 3}}
+	for _, table := range []uint32{kernelnet.MainTable, 3} {
+		d.tracker.Apply(kernelnet.RouteEvent{Table: table, Dst: "0.0.0.0/0", Protocol: unix.RTPROT_BGP, Add: true})
+	}
+	converge(t, f)
+	run := d.run
+	var mu sync.Mutex
+	var at []time.Time
+	d.run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if len(args) > 1 && args[1] == "show bgp neighbors json" {
+			mu.Lock()
+			at = append(at, time.Now())
+			mu.Unlock()
+			reads.Add(1)
+		}
+		return run(ctx, name, args...)
+	}
+	d.readGap = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.watchConvergence(ctx)
+	d.kick()
+	deadline := time.Now().Add(5 * time.Second)
+	for reads.Load() < 1 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	d.kick()
+	for reads.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(at) < 2 {
+		t.Fatalf("%d reads, want 2", len(at))
+	}
+	if gap := at[1].Sub(at[0]); gap < d.readGap {
+		t.Fatalf("a converged driver read again after %s, under the %s gap", gap, d.readGap)
+	}
+}
+
+// The other sign of the restart: a read that finds bgpd gone before the
+// daemon watch has seen it (vtysh: "bgpd is not running") starts the
+// hold too, so the read after bgpd is back, with its sessions not yet
+// converged, is held; any other failed read starts nothing.
+func TestBgpdNotRunningOnAReadStartsTheHold(t *testing.T) {
+	d, f, _ := testDriver(t)
+	d.st = labState(t)
+	mustApply(t, d.st, "routing_instance", "default", &upv1.RoutingInstance{Id: "default", RouterId: "10.254.0.1",
+		Bgp: &upv1.Bgp{Asn: 65000, GracefulRestart: true}})
+	d.kn = vrfList{vrfs: map[string]uint32{"internet": 3}}
+	for _, table := range []uint32{kernelnet.MainTable, 3} {
+		d.tracker.Apply(kernelnet.RouteEvent{Table: table, Dst: "0.0.0.0/0", Protocol: unix.RTPROT_OSPF, Add: true})
+	}
+	converge(t, f)
+	d.readConvergence()
+
+	f.fail["vtysh show bgp neighbors json"] = true
+	d.readConvergence()
+	if !d.bgpRestartUntil.IsZero() {
+		t.Fatal("a failed read that is not bgpd's absence started the hold")
+	}
+	f.failOutput = map[string]string{"vtysh show bgp neighbors json": "bgpd is not running"}
+	d.readConvergence()
+	if d.bgpRestartUntil.IsZero() {
+		t.Fatal("bgpd not running did not start the hold")
+	}
+	until := d.bgpRestartUntil
+	d.readConvergence()
+	if d.bgpRestartUntil != until {
+		t.Fatal("a second read of bgpd's absence moved the hold")
+	}
+	f.fail["vtysh show bgp neighbors json"] = false
+	f.answers["vtysh show bgp neighbors json"] = `{}`
+	d.readConvergence()
+	for _, s := range d.InstanceStatuses() {
+		if s.GetVrfId() == "" && !s.GetHealthy() {
+			t.Fatalf("bgpd back and not yet converged was not held: %v", s)
 		}
 	}
 }

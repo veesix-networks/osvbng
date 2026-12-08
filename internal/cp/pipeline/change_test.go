@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,6 +52,31 @@ func scope(sc *journalv1.SessionContext) []string { return []string{sc.GetAaaPol
 // DA-25 (rfc5176 2.2, 3.6 Note 3): what the change carries replaces the
 // session's value and what it omits stays; a profile change brings the
 // new profile's timers where the AAA layer set none (ADR 0045 point 9).
+// unchangeableFrontend is a frontend whose sessions take no policy, as
+// an L2GW line's (ADR 0091 point 5).
+type unchangeableFrontend struct{ captureFrontend }
+
+func (*unchangeableFrontend) Changeable() bool { return false }
+
+// rfc5176 3.5: a CoA that matches a session of a frontend that takes no
+// policy is refused whole (405 Unsupported Service), nothing changed;
+// one that matches nothing is ErrNoSession first.
+func TestChangeOfAnUnchangeableSessionIsRefused(t *testing.T) {
+	r := newRig(t)
+	sc := r.bound(t, 1, "alice", AuthResult{})
+	r.p.byAccess[sc.GetAccessProtocol()] = &unchangeableFrontend{}
+	if _, err := r.p.Change(Match{UserName: "nobody", Policies: scope(sc)}, Change{ServiceProfile: "limited"}); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("no match: %v", err)
+	}
+	_, err := r.p.Change(Match{UserName: "alice", Policies: scope(sc)}, Change{ServiceProfile: "limited"})
+	if !errors.Is(err, ErrUnchangeable) || !strings.Contains(err.Error(), sc.GetAccessProtocol()) {
+		t.Fatalf("change of an unchangeable session: %v", err)
+	}
+	if now := r.context(sc); now.GetServiceProfile() == "limited" {
+		t.Fatal("the refused change was applied")
+	}
+}
+
 func TestChangeReplacesWhatIsPresent(t *testing.T) {
 	r := newRig(t)
 	sc := r.bound(t, 1, "alice", AuthResult{Class: [][]byte{[]byte("accept")}})
