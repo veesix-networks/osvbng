@@ -136,6 +136,37 @@ func TestDaemonSetChangesCallBack(t *testing.T) {
 	}
 }
 
+// The daemons are read again on every daemonsEvery, not only at the
+// start: a daemon watchfrr restarts later is found by the period.
+func TestDaemonsAreReadAgainEachPeriod(t *testing.T) {
+	d, _, _ := testDriver(t)
+	d.daemonsEvery = time.Millisecond
+	reads := make(chan struct{}, 64)
+	d.run = func(context.Context, string, ...string) (string, error) {
+		reads <- struct{}{}
+		return " zebra bgpd staticd\n", nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		d.watchDaemons(ctx)
+		close(done)
+	}()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-reads:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("read %d of the daemons never came", i+1)
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch did not stop with the context")
+	}
+}
+
 // ADR 0038 point 6: the whole configuration is tested then reloaded,
 // once per commit, and a commit with nothing new runs nothing. An
 // unconfigured UP never touches FRR.

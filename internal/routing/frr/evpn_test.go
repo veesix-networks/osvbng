@@ -19,12 +19,14 @@ import (
 )
 
 // fakeNamespace records the mirrors the driver keeps; left is the VNIs
-// an earlier life left, and fail refuses every mirror call.
+// an earlier life left, fail refuses every mirror call and delFail the
+// removals alone.
 type fakeNamespace struct {
 	vrfList
-	calls []string
-	left  []uint32
-	fail  error
+	calls   []string
+	left    []uint32
+	fail    error
+	delFail error
 }
 
 func (f *fakeNamespace) EnsureEvpnMirror(m kernelnet.EvpnMirror) error {
@@ -34,6 +36,9 @@ func (f *fakeNamespace) EnsureEvpnMirror(m kernelnet.EvpnMirror) error {
 
 func (f *fakeNamespace) DeleteEvpnMirror(vni uint32) error {
 	f.calls = append(f.calls, fmt.Sprintf("delete %d", vni))
+	if f.delFail != nil {
+		return f.delFail
+	}
 	return f.fail
 }
 
@@ -287,5 +292,80 @@ func TestEvpnRemotesFollowTheFloodEntries(t *testing.T) {
 	// only that it learns remotes when bgpd runs.
 	if !d.Evpn() {
 		t.Fatal("frr does not learn remotes")
+	}
+}
+
+// EVPN-9: a refused listing of an earlier life's mirrors, or a refused
+// removal, fails the commit with the namespace's error and leaves the
+// step owed: the sweep runs again at the next commit, and a VNI gone
+// keeps its mirror on the books until the removal succeeds.
+func TestARefusedSweepOrRemovalIsRetried(t *testing.T) {
+	d, f, _ := testDriver(t)
+	f.answers["vtysh show daemons"] = " zebra bgpd staticd\n"
+	ns := &fakeNamespace{fail: errors.New("listing refused")}
+	d.kn = ns
+	d.SetEvpnVni("vx1", evpnTerminator("vx1", 10101, "10.254.1.1", &upv1.VxlanEvpn{}))
+	if err := d.Commit(); err == nil || !strings.Contains(err.Error(), "listing refused") || d.evpn.swept || len(ns.calls) != 0 {
+		t.Fatalf("a refused listing: %v, swept %v, calls %v", err, d.evpn.swept, ns.calls)
+	}
+
+	ns.fail, ns.left, ns.delFail = nil, []uint32{777}, errors.New("removal refused")
+	if err := d.Commit(); err == nil || !strings.Contains(err.Error(), "removal refused") || d.evpn.swept ||
+		!slices.Equal(ns.calls, []string{"delete 777"}) {
+		t.Fatalf("a refused sweep: %v, swept %v, calls %v", err, d.evpn.swept, ns.calls)
+	}
+	ns.calls, ns.delFail = nil, nil
+	if err := d.Commit(); err != nil || !d.evpn.swept || !slices.Equal(ns.calls, []string{"delete 777", "ensure 10101 10.254.1.1 4789"}) {
+		t.Fatalf("the sweep retried: %v, calls %v", err, ns.calls)
+	}
+
+	ns.calls, ns.delFail = nil, errors.New("removal refused")
+	d.DeleteEvpnVni("vx1")
+	if err := d.Commit(); err == nil || !strings.Contains(err.Error(), "removal refused") {
+		t.Fatalf("a refused removal of a VNI gone: %v", err)
+	}
+	if _, kept := d.evpn.made[10101]; !kept {
+		t.Fatal("a mirror whose removal was refused was forgotten")
+	}
+	ns.calls, ns.delFail = nil, nil
+	if err := d.Commit(); err != nil || !slices.Equal(ns.calls, []string{"delete 10101"}) || len(d.evpn.made) != 0 {
+		t.Fatalf("the removal retried: %v, calls %v, made %v", err, ns.calls, d.evpn.made)
+	}
+}
+
+// A terminator set again as it is changes nothing, so an agent that
+// re-asserts its entities (a full sync) costs no commit; a changed one
+// makes the driver dirty.
+func TestAnUnchangedEvpnVniLeavesTheDriverClean(t *testing.T) {
+	d, f, _ := testDriver(t)
+	f.answers["vtysh show daemons"] = " zebra bgpd staticd\n"
+	d.kn = &fakeNamespace{}
+	vt := evpnTerminator("vx1", 10101, "10.254.1.1", &upv1.VxlanEvpn{})
+	d.SetEvpnVni("vx1", vt)
+	if err := d.Commit(); err != nil || d.Dirty() {
+		t.Fatalf("commit %v, dirty %v", err, d.Dirty())
+	}
+	d.SetEvpnVni("vx1", evpnTerminator("vx1", 10101, "10.254.1.1", &upv1.VxlanEvpn{}))
+	if d.Dirty() {
+		t.Fatal("the same terminator again made the driver dirty")
+	}
+	d.SetEvpnVni("vx1", evpnTerminator("vx1", 10101, "10.254.1.2", &upv1.VxlanEvpn{}))
+	if !d.Dirty() {
+		t.Fatal("a new VTEP left the driver clean")
+	}
+}
+
+// EVPN-7: a VNI with several remotes reports them in address order,
+// whatever order their flood entries arrived in, so the agent's one-
+// remote rule reads a stable set.
+func TestEvpnRemotesAreSorted(t *testing.T) {
+	d, _, _ := testDriver(t)
+	d.SetEvpnVni("vx1", evpnTerminator("vx1", 10101, "10.254.1.1", &upv1.VxlanEvpn{}))
+	d.onListed()
+	low, high := netip.MustParseAddr("10.100.3.2"), netip.MustParseAddr("10.100.4.2")
+	d.onFlood(kernelnet.FloodEvent{VNI: 10101, Remote: high, Add: true})
+	d.onFlood(kernelnet.FloodEvent{VNI: 10101, Remote: low, Add: true})
+	if got, known := d.EvpnRemotes(); !known || !slices.Equal(got["vx1"], []netip.Addr{low, high}) {
+		t.Fatalf("remotes %v %v", got, known)
 	}
 }

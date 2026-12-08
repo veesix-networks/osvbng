@@ -5,24 +5,28 @@
 package kernelnet
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
 
 // fakeMirrorLink records the mirror's netlink calls over a set of
-// devices by name; fail makes the named call fail.
+// devices by name; fail makes the named call fail, and lookupFail the
+// lookup of the device named with an error other than its absence.
 type fakeMirrorLink struct {
-	links map[string]netlink.Link
-	calls []string
-	next  int
-	fail  string
+	links      map[string]netlink.Link
+	calls      []string
+	next       int
+	fail       string
+	lookupFail string
 }
 
 func newFakeMirrorLink() *fakeMirrorLink {
@@ -38,6 +42,9 @@ func (f *fakeMirrorLink) call(c string) error {
 }
 
 func (f *fakeMirrorLink) LinkByName(name string) (netlink.Link, error) {
+	if name == f.lookupFail {
+		return nil, unix.EIO
+	}
 	if l, ok := f.links[name]; ok {
 		return l, nil
 	}
@@ -165,6 +172,20 @@ func TestEnsureEvpnMirrorRefusesByName(t *testing.T) {
 	if err := ensureEvpnMirror(f, m); err == nil || !strings.Contains(err.Error(), "evpn mirror evbr7: a dummy device holds the name") {
 		t.Fatalf("a dummy under the bridge's name: %v", err)
 	}
+	// A lookup that fails for a reason other than absence is no licence
+	// to add a device: the mirror stops there, naming the device, and
+	// nothing is made.
+	for _, name := range []string{"evbr7", "evpn7"} {
+		f := newFakeMirrorLink()
+		f.lookupFail = name
+		err := ensureEvpnMirror(f, m)
+		if err == nil || !strings.HasPrefix(err.Error(), "evpn mirror "+name+": ") || !errors.Is(err, unix.EIO) {
+			t.Errorf("a failed lookup of %s: %v", name, err)
+		}
+		if slices.Contains(f.calls, "add "+name) {
+			t.Errorf("a failed lookup of %s added it: %v", name, f.calls)
+		}
+	}
 }
 
 func TestDeleteEvpnMirror(t *testing.T) {
@@ -183,6 +204,13 @@ func TestDeleteEvpnMirror(t *testing.T) {
 	f.fail = "del"
 	if err := deleteEvpnMirror(f, 9); err == nil || err.Error() != "evpn mirror evpn9: del: refused" {
 		t.Fatalf("a refused delete: %v", err)
+	}
+	// A lookup that fails other than by absence is not taken for an
+	// absent device: the removal reports it.
+	f = newFakeMirrorLink()
+	f.lookupFail = "evbr9"
+	if err := deleteEvpnMirror(f, 9); err == nil || !strings.HasPrefix(err.Error(), "evpn mirror evbr9: ") || !errors.Is(err, unix.EIO) {
+		t.Fatalf("a failed lookup: %v", err)
 	}
 }
 
@@ -208,6 +236,7 @@ func TestFloodEvent(t *testing.T) {
 		"another device":                {entry(zero, "10.100.3.2"), "vxlan-acc"},
 		"no destination":                {netlink.Neigh{Family: unix.AF_BRIDGE, HardwareAddr: zero}, "evpn10101"},
 		"not the bridge's":              {netlink.Neigh{Family: unix.AF_INET, HardwareAddr: zero, IP: net.ParseIP("10.0.0.1")}, "evpn10101"},
+		"a destination of no family":    {netlink.Neigh{Family: unix.AF_BRIDGE, HardwareAddr: zero, IP: net.IP{10, 0, 0}}, "evpn10101"},
 	} {
 		if _, ok := floodEvent(c.n, c.dev, true); ok {
 			t.Errorf("%s read as a remote", name)
@@ -224,5 +253,85 @@ func TestEvpnMirrorNames(t *testing.T) {
 		if _, ok := evpnMirrorVNI(name); ok != want {
 			t.Errorf("%s: %v", name, ok)
 		}
+	}
+}
+
+// The mirror on the test's own namespace, as TestHandleOnOwnNamespace
+// treats a VRF: listing the mirrors needs no privilege; making one needs
+// CAP_NET_ADMIN, so a plain user's refusal names the device, and as root
+// (the lab image) the mirror is made, listed by its VNI and removed
+// again. Removing an absent mirror is success either way.
+func TestEvpnMirrorOnOwnNamespace(t *testing.T) {
+	k, err := Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	const vni = 16777001
+	_, brName := EvpnMirrorNames(vni)
+	if vnis, err := k.EvpnMirrorVNIs(); err != nil || slices.Contains(vnis, vni) {
+		t.Fatalf("mirrors before the test: %v %v", vnis, err)
+	}
+	if err := k.DeleteEvpnMirror(vni); err != nil {
+		t.Fatalf("removing an absent mirror: %v", err)
+	}
+	if err := k.EnsureEvpnMirror(EvpnMirror{VNI: vni, Local: netip.MustParseAddr("192.0.2.1"), Port: 4789}); err != nil {
+		if !strings.Contains(err.Error(), brName) {
+			t.Fatalf("refusal without the name: %v", err)
+		}
+		return
+	}
+	defer k.DeleteEvpnMirror(vni)
+	if vnis, err := k.EvpnMirrorVNIs(); err != nil || !slices.Contains(vnis, vni) {
+		t.Fatalf("the mirror made is not listed: %v %v", vnis, err)
+	}
+	if err := k.DeleteEvpnMirror(vni); err != nil {
+		t.Fatal(err)
+	}
+	if vnis, err := k.EvpnMirrorVNIs(); err != nil || slices.Contains(vnis, vni) {
+		t.Fatalf("the mirror removed is still listed: %v %v", vnis, err)
+	}
+}
+
+// EVPN-7, design/vxlan.md "The watch": the flood watch resets its
+// consumer, lists what the namespace's bridges hold, says the listing is
+// done, and stops with the context. Every event it feeds is a remote of
+// a mirror device; any other bridge's entries are not one.
+func TestWatchFloodEntriesListsAndStopsWithContext(t *testing.T) {
+	k, err := Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	WatchRetry = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	steps := make(chan string, 1024)
+	done := make(chan struct{})
+	go func() {
+		k.WatchFloodEntries(ctx, func() { steps <- "reset" }, func(ev FloodEvent) {
+			if ev.VNI == 0 || !ev.Remote.IsValid() {
+				steps <- "bad event"
+			}
+		}, func() { steps <- "listed" })
+		close(done)
+	}()
+	var got []string
+	for len(got) < 2 {
+		select {
+		case s := <-steps:
+			got = append(got, s)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the watch stalled after %v", got)
+		}
+	}
+	if !slices.Equal(got, []string{"reset", "listed"}) {
+		t.Fatalf("steps %v, want a reset then the listing's end", got)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch did not stop with the context")
 	}
 }

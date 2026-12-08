@@ -82,6 +82,52 @@ func TestATriggerIsReadFromItsFrame(t *testing.T) {
 	}
 }
 
+// rfc8415 9 and 18.2: a DHCPv6 datagram is a trigger only when it is
+// whole, UDP to the server port and a client's SOLICIT or REQUEST,
+// directly or inside a RELAY-FORW whose options are whole; anything
+// cut short or of another shape is no trigger rather than a guess.
+func TestAMalformedDhcpv6DatagramIsNoTrigger(t *testing.T) {
+	opt := func(code uint16, v []byte) []byte {
+		b := binary.BigEndian.AppendUint16(nil, code)
+		b = binary.BigEndian.AppendUint16(b, uint16(len(v)))
+		return append(b, v...)
+	}
+	relay := func(opts ...[]byte) []byte {
+		m := append([]byte{12, 0}, make([]byte, 32)...)
+		for _, o := range opts {
+			m = append(m, o...)
+		}
+		return m
+	}
+	notUDP := dhcp6([]byte{1, 0, 0, 1})
+	notUDP[6] = 6
+	otherPort := dhcp6([]byte{1, 0, 0, 1})
+	binary.BigEndian.PutUint16(otherPort[42:], 546)
+	for name, ip := range map[string][]byte{
+		"a header cut short":              make([]byte, 40),
+		"not UDP":                         notUDP,
+		"not to the server port":          otherPort,
+		"no message":                      dhcp6(nil),
+		"a relay header cut short":        dhcp6([]byte{12, 0, 0}),
+		"a relayed option cut short":      dhcp6(relay(opt(9, []byte{1, 0, 0, 1})[:6])),
+		"a relayed INFORMATION-REQUEST":   dhcp6(relay(opt(9, []byte{11, 0, 0, 1}))),
+		"a relay with no relayed message": dhcp6(relay(opt(18, []byte("olt1")))),
+	} {
+		if _, err := parse(frame(150, 0, 0x86dd, ip), "DHCP"); err != errNotTrigger {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A Remote-Id of an enterprise number alone carries no remote id
+	// (rfc4649 3); the relayed SOLICIT is still the trigger.
+	tr, err := parse(frame(150, 0, 0x86dd, dhcp6(relay(opt(37, []byte{0, 0, 0x0d, 0xe9}), opt(9, []byte{1, 0, 0, 1})))), "DHCP")
+	if err != nil || tr.evidence.RemoteID != "" {
+		t.Fatalf("an empty Remote-Id: %+v %v", tr, err)
+	}
+	if _, err := parse(make([]byte, 17), "PACKET"); err == nil || err.Error() != "short frame: 17 bytes" {
+		t.Fatalf("a frame shorter than a tagged header: %v", err)
+	}
+}
+
 // L2GW-4, L2GW-15: AAA's pair as given, refused when another line holds
 // it; AAA's S with the lowest free C; else the lowest free S then C; a
 // group with no C range is a one-tag egress, one line per S; the pairs
