@@ -35,7 +35,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The schedule runs every night, but a night with no new commit on
+  # main would only repeat the last run: the scheduled run goes ahead
+  # only when main has moved since the last successful nightly. A tag or
+  # a dispatch always runs.
+  changed:
+    runs-on: [self-hosted, vbng-ci]
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            last=$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightly.yml --branch main --status success -L 1 --json headSha -q '.[0].headSha')
+            if [ "$last" = "$GITHUB_SHA" ]; then
+              run=false
+              echo "::notice::main is still ${GITHUB_SHA::8}, which the last successful nightly tested; nothing to run"
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   release-cycle:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
     runs-on: [self-hosted, vbng-lab]
     timeout-minutes: 720
     permissions:

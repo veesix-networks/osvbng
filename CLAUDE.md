@@ -509,8 +509,10 @@ repositories.
 gotchas; their addresses and logins are the maintainers', in
 osvbng-internal). Three self-hosted runners on this repo only:
 `vbng-lab` (the dev box, every suite and the ratchet in
-`.github/workflows/nightly.yml` at 01:00 UTC on main, on a `v*` tag
-and by dispatch with a suite list, and `release.yml` on a `v*` tag),
+`.github/workflows/nightly.yml` at 01:00 UTC on main when main has
+moved since the last successful nightly, on a `v*` tag and by dispatch
+with a suite list, and `release.yml` on a `v*` tag; hw.yml's schedule
+skips an unchanged main the same way),
 `hw-x520` (the X520 host, an X520 loop with SR-IOV VFs) and `hw-mlx5`
 (the mlx5 host, a ConnectX-5 and two NUMA nodes).
 `.github/workflows/hw.yml` runs each hardware host's suites
