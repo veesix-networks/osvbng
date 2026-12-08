@@ -36,6 +36,7 @@ func TestAnL2tpSessionNeedsTheLnsAndHasAStatsInterval(t *testing.T) {
 		"ipoe_session":  upv1.AccessTechnology_ACCESS_TECHNOLOGY_IPOE,
 		"pppoe_session": upv1.AccessTechnology_ACCESS_TECHNOLOGY_PPPOE,
 		"l2tp_session":  upv1.AccessTechnology_ACCESS_TECHNOLOGY_L2TP_LNS,
+		"l2gw_circuit":  upv1.AccessTechnology_ACCESS_TECHNOLOGY_L2GW,
 		"l2tp_tunnel":   upv1.AccessTechnology_ACCESS_TECHNOLOGY_UNSPECIFIED,
 		"nat_mapping":   upv1.AccessTechnology_ACCESS_TECHNOLOGY_UNSPECIFIED,
 	} {

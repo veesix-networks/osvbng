@@ -26,6 +26,8 @@ type scriptedFRR struct {
 	runs    [][]string
 	answers map[string]string
 	fail    map[string]bool
+	// failOutput is what a failing command prints, "% boom" when unset.
+	failOutput map[string]string
 }
 
 func (f *scriptedFRR) run(_ context.Context, name string, args ...string) (string, error) {
@@ -38,6 +40,9 @@ func (f *scriptedFRR) run(_ context.Context, name string, args ...string) (strin
 		key = filepath.Base(name) + " " + args[1]
 	}
 	if f.fail[key] {
+		if out, ok := f.failOutput[key]; ok {
+			return out, errors.New("exit status 1")
+		}
 		return "% boom\nline 2", errors.New("exit status 1")
 	}
 	return f.answers[key], nil

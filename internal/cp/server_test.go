@@ -269,3 +269,43 @@ func TestResyncStaysOnTheStream(t *testing.T) {
 	default:
 	}
 }
+
+// A resync whose send finds the UP gone ends the association with the
+// send's error, as every other send of the stream does.
+func TestAResyncThatCannotBeSentEndsTheAssociation(t *testing.T) {
+	s, err := NewServer(slog.Default(), "shard-test", newJournal(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyTo("up-1", []*upv1.Entity{session("s1")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	begins := 0
+	st := &failingStream{ctx: ctx, hello: make(chan *upv1.UpMessage, 1), fail: func(m *upv1.CpMessage) bool {
+		if m.GetSyncBegin() != nil {
+			begins++
+		}
+		return begins > 1
+	}}
+	st.hello <- hello("up-1", 1)
+	done := make(chan error, 1)
+	go func() { done <- s.Associate(st) }()
+	deadline := time.Now().Add(30 * time.Second)
+	for !s.Associated("up-1") && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	s.mu.Lock()
+	a := s.assoc["up-1"]
+	s.mu.Unlock()
+	a.q.owe()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errUpGone) {
+			t.Fatalf("association ended with %v, want the send error", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the association outlived a resync it could not send")
+	}
+}

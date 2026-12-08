@@ -6,6 +6,7 @@ package radius
 
 import (
 	"context"
+	"encoding/binary"
 	"net"
 	"reflect"
 	"sync/atomic"
@@ -450,5 +451,41 @@ func TestAcctAuthenticRemoteForAnHttpPolicy(t *testing.T) {
 	sc.AcctAuthentic = journalv1.AcctAuthentic_ACCT_AUTHENTIC_REMOTE
 	if p := encodeWithView(t, pr, sc, rfc2866.AcctStatusType_Value_Start, nil, time.Now(), 0); rfc2866.AcctAuthentic_Get(p) != rfc2866.AcctAuthentic_Value_Remote {
 		t.Fatalf("acct-authentic %v", rfc2866.AcctAuthentic_Get(p))
+	}
+}
+
+// ADR 0091 point 5 (L2GW-7): every accounting record of a wholesale line
+// says what the allocator gave it, its handoff group and egress S-VLAN,
+// and the C-VLAN of a two-tag egress; a session that is no line carries
+// none of them.
+func TestAccountingOfALineCarriesItsHandoff(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		e    *journalv1.L2GwEvidence
+		want map[byte]uint32
+	}{
+		{"two tags", &journalv1.L2GwEvidence{HandoffGroup: "isp-green", EgressOuterVlan: 300, EgressInnerVlan: 42},
+			map[byte]uint32{veesixL2gwSvlan: 300, veesixL2gwCvlan: 42}},
+		{"one tag", &journalv1.L2GwEvidence{HandoffGroup: "isp-green", EgressOuterVlan: 300},
+			map[byte]uint32{veesixL2gwSvlan: 300}},
+		{"no line", nil, nil},
+	} {
+		p := radius.New(radius.CodeAccountingRequest, []byte("secret"))
+		l2gwAccounting(p, c.e)
+		vsa := veesixAttributes(p)
+		if c.e == nil {
+			if len(vsa) != 0 {
+				t.Errorf("%s: %v", c.name, vsa)
+			}
+			continue
+		}
+		if string(vsa[veesixL2gwHandoffGroup]) != c.e.GetHandoffGroup() || len(vsa) != 1+len(c.want) {
+			t.Errorf("%s: %v", c.name, vsa)
+		}
+		for sub, vid := range c.want {
+			if got := binary.BigEndian.Uint32(vsa[sub]); got != vid {
+				t.Errorf("%s: sub-attribute %d is %d, want %d", c.name, sub, got, vid)
+			}
+		}
 	}
 }

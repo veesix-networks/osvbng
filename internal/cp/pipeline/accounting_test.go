@@ -899,6 +899,22 @@ func TestInterimWithoutAReportAfterATakeoverIsSkipped(t *testing.T) {
 	if acct.last() != fmt.Sprintf("interim:%s:3000", sc.GetAccountingSessionId()) {
 		t.Fatalf("the next interim %v", acct.calls)
 	}
+
+	// A restored CP whose ticks stall past an interval while the interim
+	// is held skips it the same way, and the next falls an interval from
+	// the skip, not in the past.
+	late := t0.Add(20 * time.Minute)
+	r2.now = late
+	r3, acct3 := r2.restarted(t)
+	r3.p.Tick(late.Add(4 * time.Second))
+	stalled := late.Add(2 * time.Minute)
+	r3.p.Tick(stalled)
+	if acct3.count("interim:") != 0 {
+		t.Fatalf("an overdue interim from the floor: %v", acct3.calls)
+	}
+	if next := r3.p.sessions[id].acct.nextInterimAt; !next.Equal(stalled.Add(60 * time.Second)) {
+		t.Fatalf("the next interim at %v after the stall, want an interval after it", next.Sub(stalled))
+	}
 }
 
 func TestRestoreKeepsTheInterimCadence(t *testing.T) {

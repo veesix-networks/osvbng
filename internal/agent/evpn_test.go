@@ -52,6 +52,18 @@ func TestTheOneRemoteRule(t *testing.T) {
 	if s := status(); s.GetRemoteAddress() != "" || s.GetDetail() != "no remote learned" {
 		t.Fatalf("status %v", s)
 	}
+	// A static terminator beside it is reported with its own remote and
+	// nothing the stack learned, in id order.
+	if err := a.applyEntity("vxlan_terminator", "vx0", terminatorEntity("vx0", false)); err != nil {
+		t.Fatal(err)
+	}
+	if all := a.vxlanTerminatorStatuses(); len(all) != 2 || all[0].GetId() != "vx0" || all[1].GetId() != "vx1" ||
+		all[0].GetRemoteAddress() == "" || len(all[0].GetLearnedRemoteAddresses()) != 0 || all[0].GetDetail() != "" {
+		t.Fatalf("statuses with a static terminator %v", all)
+	}
+	if err := a.deleteEntity("vxlan_terminator", "vx0"); err != nil {
+		t.Fatal(err)
+	}
 
 	leaf, leaf2 := netip.MustParseAddr("10.100.3.2"), netip.MustParseAddr("10.100.4.2")
 	r.SetEvpnRemotes("vx1", leaf)
