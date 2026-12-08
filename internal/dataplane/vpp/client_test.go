@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,6 +16,8 @@ import (
 
 	afpacket "github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/af_packet"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_ipoe"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_l2gw"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_l2tp"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_pppoe"
 	bngpunt "github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_punt"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_qos"
@@ -94,11 +97,19 @@ type fakeStream struct {
 	msgs    []api.Message
 	recvErr error
 	next    int
+	// sent collects what the client sent on the stream, for a test
+	// that reads the request.
+	sent *[]api.Message
 }
 
-func (s *fakeStream) Context() context.Context  { return context.Background() }
-func (s *fakeStream) SendMsg(api.Message) error { return nil }
-func (s *fakeStream) Close() error              { return nil }
+func (s *fakeStream) Context() context.Context { return context.Background() }
+func (s *fakeStream) SendMsg(m api.Message) error {
+	if s.sent != nil {
+		*s.sent = append(*s.sent, m)
+	}
+	return nil
+}
+func (s *fakeStream) Close() error { return nil }
 func (s *fakeStream) RecvMsg() (api.Message, error) {
 	if s.next < len(s.msgs) {
 		m := s.msgs[s.next]
@@ -112,6 +123,60 @@ func (s *fakeStream) RecvMsg() (api.Message, error) {
 }
 
 var errVPP = errors.New("vpp said no")
+
+// ADR 0097: a counter read asks the plugin for the one session, by the
+// index its add returned (a line by its access tuple), and the dumps
+// adoption and the shows read still ask for every session. A request
+// that named no session would be answered with all of them, which is
+// the cost the read exists to avoid.
+func TestCounterReadsNameTheirSession(t *testing.T) {
+	ctx := context.Background()
+	var sent []api.Message
+	c := newGovppClient(&fakeConn{stream: fakeStream{sent: &sent}})
+	for _, read := range []func() error{
+		func() error { _, _, err := c.IpoeSessionCounters(ctx, 7); return err },
+		func() error { _, _, err := c.PppoeSessionCounters(ctx, 8); return err },
+		func() error { _, _, err := c.L2tpSessionCounters(ctx, 9); return err },
+		func() error {
+			_, _, err := c.L2gwLineCounters(ctx, l2gwKey{SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true})
+			return err
+		},
+		func() error { _, err := c.IpoeSessionDump(ctx); return err },
+		func() error { _, err := c.PppoeSessionDump(ctx); return err },
+		func() error { _, err := c.PppoeSessionsShow(ctx); return err },
+		func() error { _, err := c.L2tpSessionDump(ctx); return err },
+	} {
+		if err := read(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each dump is its request and the control ping that ends it.
+	var reqs []api.Message
+	for _, m := range sent {
+		if _, ping := m.(*memclnt.ControlPing); !ping {
+			reqs = append(reqs, m)
+		}
+	}
+	want := []api.Message{
+		&bng_ipoe.BngIpoeSessionDump{ByIndex: true, SessionIndex: 7},
+		&bng_pppoe.BngPppoeSessionDump{ByIndex: true, SessionIndex: 8},
+		&bng_l2tp.BngL2tpSessionDump{ByIndex: true, SessionIndex: 9},
+		&bng_l2gw.BngL2gwLineCountersDump{ByLine: true, SwIfIndex: 1, Outer: 150, Inner: 42, Transparent: true},
+		&bng_ipoe.BngIpoeSessionDump{},
+		&bng_pppoe.BngPppoeSessionDump{},
+		&bng_pppoe.BngPppoeSessionDump{},
+		&bng_l2tp.BngL2tpSessionDump{},
+	}
+	if !reflect.DeepEqual(reqs, want) {
+		t.Fatalf("requests\n got %+v\nwant %+v", reqs, want)
+	}
+}
+
+// addIpoe is IpoeSessionAdd's error alone, for the tables of calls.
+func addIpoe(ctx context.Context, c *govppClient, s *ipoeDetail) error {
+	_, err := c.IpoeSessionAdd(ctx, s)
+	return err
+}
 
 // Every unary call wraps VPP's refusal with the message name, so a
 // failed apply names what VPP refused, not just that it did.
@@ -139,7 +204,7 @@ func TestGovppClientWrapsEveryUnaryFailure(t *testing.T) {
 		{"af_packet_create_v3", func() error { _, err := c.CreateHostInterface(ctx, "eth1", testKernelMAC); return err }},
 		{"sw_interface_set_unnumbered", func() error { return c.SetUnnumbered(ctx, 3, 5, true) }},
 		{"bng_ipoe_session_add", func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", EncapSwIfIndex: 5, IPv4: "10.1.1.10",
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", EncapSwIfIndex: 5, IPv4: "10.1.1.10",
 				FramedRoutes: "10.1.3.0/26 2001:db8:3::/48"})
 		}},
 		{"bng_ipoe_session_del", func() error { return c.IpoeSessionDel(ctx, ipoeKey{SwIfIndex: 5, IPv4: "10.1.1.10"}) }},
@@ -296,24 +361,24 @@ func TestGovppClientRefusesMalformedAddresses(t *testing.T) {
 	}{
 		"address": {"nope", func() error { return c.AddDelAddress(ctx, 3, "nope", true) }},
 		"ipoe client mac": {"nope", func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "nope", LocalMAC: "02:fe:00:00:00:01", IPv4: "10.1.1.10"})
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "nope", LocalMAC: "02:fe:00:00:00:01", IPv4: "10.1.1.10"})
 		}},
 		"ipoe local mac": {"nope", func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "nope", IPv4: "10.1.1.10"})
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "nope", IPv4: "10.1.1.10"})
 		}},
 		"ipoe address": {"nope", func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", IPv4: "nope"})
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", IPv4: "nope"})
 		}},
 		"ipoe del address": {"nope", func() error { return c.IpoeSessionDel(ctx, ipoeKey{SwIfIndex: 5, IPv4: "nope"}) }},
 		"ipoe del ipv6":    {"nope6", func() error { return c.IpoeSessionDel(ctx, ipoeKey{SwIfIndex: 5, IPv6: "nope6"}) }},
 		"ipoe add ipv6": {"nope6", func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", IPv6: "nope6"})
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", IPv6: "nope6"})
 		}},
 		"ipoe add prefix": {"nope/56", func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", DelegatedPrefix: "nope/56"})
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", DelegatedPrefix: "nope/56"})
 		}},
 		"ipoe add ll": {"nopell", func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", LinkLocal: "nopell"})
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", LinkLocal: "nopell"})
 		}},
 		"ra dns": {"nopedns", func() error {
 			return c.SrgRaConfig(ctx, raTarget{swIfIndex: 5}, &raParams{DNS: []string{"nopedns"}}, true)
@@ -333,7 +398,7 @@ func TestGovppClientRefusesMalformedAddresses(t *testing.T) {
 			return err
 		}},
 		"ipoe framed route": {"nope/99", func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", IPv4: "10.1.1.10", FramedRoutes: "nope/99"})
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", IPv4: "10.1.1.10", FramedRoutes: "nope/99"})
 		}},
 		"pppoe pd": {"nope/56", func() error {
 			_, err := c.PppoeSessionAdd(ctx, &pppoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", DelegatedPrefix: "nope/56"})
@@ -427,11 +492,11 @@ func dumps(c *govppClient) map[string]func() error {
 		"ip_unnumbered_dump":              func() error { _, err := c.DumpUnnumbered(ctx); return err },
 		"bng_punt_registration_dump":      func() error { _, err := c.DumpPuntRegistrations(ctx, 5); return err },
 		"bng_pppoe_session_dump":          func() error { _, err := c.PppoeSessionDump(ctx); return err },
-		"bng_pppoe_session_dump counters": func() error { _, err := c.PppoeSessionCounters(ctx); return err },
+		"bng_pppoe_session_dump counters": func() error { _, _, err := c.PppoeSessionCounters(ctx, 3); return err },
 		"bng_pppoe_session_dump show":     func() error { _, err := c.PppoeSessionsShow(ctx); return err },
 		"bng_pppoe_group_dump":            func() error { _, err := c.PppoeGroupDump(ctx); return err },
 		"bng_ipoe_session_dump":           func() error { _, err := c.IpoeSessionDump(ctx); return err },
-		"bng_ipoe_session_dump counters":  func() error { _, err := c.IpoeSessionCounters(ctx); return err },
+		"bng_ipoe_session_dump counters":  func() error { _, _, err := c.IpoeSessionCounters(ctx, 2); return err },
 		"bng_ipoe_interface_dump":         func() error { _, err := c.IpoeInterfaceDump(ctx); return err },
 		"bng_srg_dump":                    func() error { _, err := c.SrgDump(ctx); return err },
 		"bng_srg_member_dump":             func() error { _, err := c.SrgMembers(ctx, "g"); return err },
@@ -445,9 +510,10 @@ func dumps(c *govppClient) map[string]func() error {
 		"cgnat_mapping_dump":              func() error { _, err := c.NatMappingDump(ctx); return err },
 		"bng_l2tp_tunnel_dump":            func() error { _, err := c.L2tpTunnelDump(ctx); return err },
 		"bng_l2tp_session_dump":           func() error { _, err := c.L2tpSessionDump(ctx); return err },
+		"bng_l2tp_session_dump counters":  func() error { _, _, err := c.L2tpSessionCounters(ctx, 8); return err },
 		"bng_l2tp_circuit_dump":           func() error { _, err := c.L2tpCircuitDump(ctx); return err },
 		"bng_l2tp_group_dump":             func() error { _, err := c.L2tpGroupDump(ctx); return err },
-		"bng_l2gw_line_counters_dump":     func() error { _, err := c.L2gwLineCounters(ctx); return err },
+		"bng_l2gw_line_counters_dump":     func() error { _, _, err := c.L2gwLineCounters(ctx, l2gwKey{SwIfIndex: 1}); return err },
 	}
 }
 
@@ -737,9 +803,14 @@ func TestGovppClientDecodesDumpDetails(t *testing.T) {
 	if err != nil || len(sessions) != 1 || sessions[0].pppoeDetail != want || sessions[0].Index != 3 {
 		t.Fatalf("PppoeSessionDump = %+v, %v", sessions, err)
 	}
-	stats, err := stream(&bng_pppoe.BngPppoeSessionDetails{SessionID: 42, ClientMac: mac, RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}).PppoeSessionCounters(ctx)
-	if err != nil || len(stats) != 1 || stats[0] != (pppoeCounters{SessionID: 42, ClientMAC: "02:00:00:00:00:01", RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}) {
-		t.Fatalf("PppoeSessionCounters = %+v, %v", stats, err)
+	// One session's counters are the dump that names its index (ADR
+	// 0097); an index the plugin holds no session at answers nothing.
+	stats, ok, err := stream(&bng_pppoe.BngPppoeSessionDetails{SessionID: 42, ClientMac: mac, RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}).PppoeSessionCounters(ctx, 3)
+	if err != nil || !ok || stats != (pppoeCounters{SessionID: 42, ClientMAC: "02:00:00:00:00:01", RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}) {
+		t.Fatalf("PppoeSessionCounters = %+v, %v, %v", stats, ok, err)
+	}
+	if _, ok, err := stream().PppoeSessionCounters(ctx, 3); ok || err != nil {
+		t.Fatalf("PppoeSessionCounters of no session = %v, %v", ok, err)
 	}
 	// The show's row is the three together, the echo state from api 1.3.
 	shown, err := stream(&bng_pppoe.BngPppoeSessionDetails{
@@ -764,12 +835,15 @@ func TestGovppClientDecodesDumpDetails(t *testing.T) {
 	ipoeSessions, err := stream(ipoeDetails).IpoeSessionDump(ctx)
 	wantIpoe := ipoeDetail{ClientMAC: "02:00:00:00:00:01", LocalMAC: "02:fe:00:00:00:01",
 		EncapSwIfIndex: 5, Outer: 100, Inner: 200, TPID: 0x8100, IPv4: "10.1.1.10", TableID: 7}
-	if err != nil || len(ipoeSessions) != 1 || ipoeSessions[0] != wantIpoe {
+	if err != nil || len(ipoeSessions) != 1 || ipoeSessions[0] != (ipoeHeld{ipoeDetail: wantIpoe, Index: 2}) {
 		t.Fatalf("IpoeSessionDump = %+v, %v", ipoeSessions, err)
 	}
-	ipoeStats, err := stream(ipoeDetails).IpoeSessionCounters(ctx)
-	if err != nil || len(ipoeStats) != 1 || ipoeStats[0] != (ipoeCounters{ipoeKey: ipoeKey{SwIfIndex: 5, IPv4: "10.1.1.10"}, RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}) {
-		t.Fatalf("IpoeSessionCounters = %+v, %v", ipoeStats, err)
+	ipoeStats, ok, err := stream(ipoeDetails).IpoeSessionCounters(ctx, 2)
+	if err != nil || !ok || ipoeStats != (ipoeCounters{ipoeKey: ipoeKey{SwIfIndex: 5, IPv4: "10.1.1.10"}, RxPackets: 10, RxBytes: 1000, TxPackets: 20, TxBytes: 2000}) {
+		t.Fatalf("IpoeSessionCounters = %+v, %v, %v", ipoeStats, ok, err)
+	}
+	if _, ok, err := stream().IpoeSessionCounters(ctx, 2); ok || err != nil {
+		t.Fatalf("IpoeSessionCounters of no session = %v, %v", ok, err)
 	}
 	filtered, err := stream(&bng_ipoe.BngIpoeInterfaceDetails{SwIfIndex: 5}, &bng_ipoe.BngIpoeInterfaceDetails{SwIfIndex: 6}).IpoeInterfaceDump(ctx)
 	if err != nil || len(filtered) != 2 || filtered[0] != 5 || filtered[1] != 6 {

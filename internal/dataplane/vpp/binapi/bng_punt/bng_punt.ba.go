@@ -258,7 +258,8 @@ func (m *BngPuntEnableDisableReply) Unmarshal(b []byte) error {
 //	per-thread buckets so the punt path stays lock-free. The burst is
 //	each thread's own and is not divided.
 //	- protocol - protocol to configure
-//	- rate - packets per second, 0 for unlimited
+//	- rate - packets per second, 0 for unlimited, negative to
+//	              restore the protocol's default rate and burst
 //	- burst - burst size in packets, 0 to leave unchanged
 //
 // BngPuntPolicerConfigure defines message 'bng_punt_policer_configure'.

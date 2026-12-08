@@ -1012,12 +1012,16 @@ func (d *Driver) l2tpSessionCounters(id string) (*upv1.SessionCounters, bool) {
 	if !ok {
 		return nil, false
 	}
-	snap, err := d.l2tpStats()
+	api, ctx, cancel, ok := d.statsAPI("l2tp")
+	if !ok {
+		return nil, false
+	}
+	defer cancel()
+	c, ok, err := api.L2tpSessionCounters(ctx, idx)
 	if err != nil {
 		d.log.Warn("l2tp counters unavailable", "err", err)
 		return nil, false
 	}
-	c, ok := snap[idx]
 	if !ok {
 		return nil, false
 	}
@@ -1025,39 +1029,6 @@ func (d *Driver) l2tpSessionCounters(id string) (*upv1.SessionCounters, bool) {
 		Ipv6RxPackets: c.Rx6Packets, Ipv6RxBytes: c.Rx6Bytes, Ipv6TxPackets: c.Tx6Packets, Ipv6TxBytes: c.Tx6Bytes,
 		UpstreamPolicer: policerCountersProto(s.UpPolicer, c.Up), DownstreamPolicer: policerCountersProto(s.DownPolicer, c.Down),
 		DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: d.natCounters(id)}, true
-}
-
-// l2tpStats is bng_l2tp's counters for every terminated session by its
-// index, dumped at most once per statsCache like the other plugins'.
-func (d *Driver) l2tpStats() (map[uint32]l2tpCounters, error) {
-	d.statsMu.Lock()
-	defer d.statsMu.Unlock()
-	if d.l2tpStatsSnap != nil && time.Since(d.l2tpStatsSnap.at) < statsCache {
-		return d.l2tpStatsSnap.counters, nil
-	}
-	api, err := d.api()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
-	defer cancel()
-	all, err := api.L2tpSessionDump(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snap := &l2tpStatsSnapshot{at: time.Now(), counters: make(map[uint32]l2tpCounters, len(all))}
-	for _, s := range all {
-		if !s.Bridged {
-			snap.counters[s.Index] = s.Counters
-		}
-	}
-	d.l2tpStatsSnap = snap
-	return snap.counters, nil
-}
-
-type l2tpStatsSnapshot struct {
-	at       time.Time
-	counters map[uint32]l2tpCounters
 }
 
 // gateL2tpGroup marks a group backup or active in bng_l2tp, the echo

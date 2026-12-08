@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_ipoe"
-	APIVersion = "1.8.0"
-	VersionCrc = 0xe5641e70
+	APIVersion = "1.9.0"
+	VersionCrc = 0x94e65431
 )
 
 // What this plugin implements. Asked before a control plane
@@ -1189,16 +1189,23 @@ func (m *BngIpoeSessionDetails) Unmarshal(b []byte) error {
 	return nil
 }
 
-// Dump sessions, so a control plane that restarted adopts them
+// Dump sessions, so a control plane that restarted adopts them,
 //
-//	and reads their counters
+//	or one session, so its counters are read at the cost of one session
+//	- by_index - read the one session session_index names (1.9);
+//	       false, every session, which is what a request of zeroes asks
+//	- session_index - the index the add returned. One that names
+//	       no session is answered with no details.
 //
 // BngIpoeSessionDump defines message 'bng_ipoe_session_dump'.
-type BngIpoeSessionDump struct{}
+type BngIpoeSessionDump struct {
+	ByIndex      bool   `binapi:"bool,name=by_index" json:"by_index,omitempty"`
+	SessionIndex uint32 `binapi:"u32,name=session_index" json:"session_index,omitempty"`
+}
 
 func (m *BngIpoeSessionDump) Reset()               { *m = BngIpoeSessionDump{} }
 func (*BngIpoeSessionDump) GetMessageName() string { return "bng_ipoe_session_dump" }
-func (*BngIpoeSessionDump) GetCrcString() string   { return "51077d14" }
+func (*BngIpoeSessionDump) GetCrcString() string   { return "965dd2ee" }
 func (*BngIpoeSessionDump) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -1207,6 +1214,8 @@ func (m *BngIpoeSessionDump) Size() (size int) {
 	if m == nil {
 		return 0
 	}
+	size += 1 // m.ByIndex
+	size += 4 // m.SessionIndex
 	return size
 }
 func (m *BngIpoeSessionDump) Marshal(b []byte) ([]byte, error) {
@@ -1214,9 +1223,14 @@ func (m *BngIpoeSessionDump) Marshal(b []byte) ([]byte, error) {
 		b = make([]byte, m.Size())
 	}
 	buf := codec.NewBuffer(b)
+	buf.EncodeBool(m.ByIndex)
+	buf.EncodeUint32(m.SessionIndex)
 	return buf.Bytes(), nil
 }
 func (m *BngIpoeSessionDump) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.ByIndex = buf.DecodeBool()
+	m.SessionIndex = buf.DecodeUint32()
 	return nil
 }
 
@@ -1233,7 +1247,7 @@ func file_bng_ipoe_binapi_init() {
 	api.RegisterMessage((*BngIpoeSessionDel)(nil), "bng_ipoe_session_del_c9406cd7")
 	api.RegisterMessage((*BngIpoeSessionDelReply)(nil), "bng_ipoe_session_del_reply_e8d4e804")
 	api.RegisterMessage((*BngIpoeSessionDetails)(nil), "bng_ipoe_session_details_4e469399")
-	api.RegisterMessage((*BngIpoeSessionDump)(nil), "bng_ipoe_session_dump_51077d14")
+	api.RegisterMessage((*BngIpoeSessionDump)(nil), "bng_ipoe_session_dump_965dd2ee")
 }
 
 // Messages returns list of all messages in this module.

@@ -938,19 +938,13 @@ func TestL2tpSessionCounters(t *testing.T) {
 	if _, ok := d.SessionCounters("l2tp_session", "s-9"); ok {
 		t.Fatal("counters for a session not held")
 	}
-	d.statsMu.Lock()
-	d.l2tpStatsSnap = nil
-	d.statsMu.Unlock()
 	api.l2tpSessions = nil
 	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
 		t.Fatal("counters for a session the plugin no longer counts")
 	}
-	d.statsMu.Lock()
-	d.l2tpStatsSnap = nil
-	d.statsMu.Unlock()
-	api.failDump = "l2tp_sessions"
+	api.failDump = "l2tp_counters"
 	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
-		t.Fatal("counters from a failed dump")
+		t.Fatal("counters from a failed read")
 	}
 }
 
@@ -987,7 +981,7 @@ func TestL2tpKeepaliveBecomesASessionEvent(t *testing.T) {
 // table; every apply and every held delete needs the API and says so
 // without it, while a delete of what is not held succeeds; a failed
 // delete on the way to another key is the entity's error; the
-// counters are cached per statsCache and need the API too.
+// counters need the API too.
 func TestL2tpPathsBetween(t *testing.T) {
 	d, api := withL2tp(t)
 	mustApply(t, d, "attachment_circuit", "ac-1", qinqAC(upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_SESSION))
@@ -1019,15 +1013,8 @@ func TestL2tpPathsBetween(t *testing.T) {
 	if _, ok := d.SessionCounters("l2tp_session", "s-1"); !ok {
 		t.Fatal("no counters")
 	}
-	api.l2tpSessions = nil
-	if c, ok := d.SessionCounters("l2tp_session", "s-1"); !ok || c.GetIpv4RxPackets() != 1 {
-		t.Fatalf("the cached dump was not used: %v %v", c, ok)
-	}
 
 	disconnect(d)
-	d.statsMu.Lock()
-	d.l2tpStatsSnap = nil
-	d.statsMu.Unlock()
 	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
 		t.Fatal("counters with no api")
 	}

@@ -87,6 +87,20 @@ func (f *fakeAPI) L2tpSessionDump(context.Context) ([]l2tpHeldSession, error) {
 	return f.l2tpSessions, f.dump("l2tp_sessions")
 }
 
+// L2tpSessionCounters answers for the terminated session a test staged
+// at the index.
+func (f *fakeAPI) L2tpSessionCounters(_ context.Context, index uint32) (l2tpCounters, bool, error) {
+	if err := f.dump("l2tp_counters"); err != nil {
+		return l2tpCounters{}, false, err
+	}
+	for _, s := range f.l2tpSessions {
+		if s.Index == index && !s.Bridged {
+			return s.Counters, true, nil
+		}
+	}
+	return l2tpCounters{}, false, nil
+}
+
 func (f *fakeAPI) L2tpCircuitAdd(_ context.Context, a *l2tpCircuitArgs) (uint32, error) {
 	if err := f.record("l2tp circuit add table=%d local=%s peers=%s rate=%d/%d", a.Table, a.Local, a.Peers, a.Rate, a.Burst); err != nil {
 		return 0, err

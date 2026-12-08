@@ -94,7 +94,7 @@ func (d *Driver) reapplyShaped(id string, p *upv1.SchedulerProfile) error {
 		}
 		next := *s
 		next.DownScheduler = args
-		if err := api.IpoeSessionAdd(ctx, ipoeDetailOf(&next)); err != nil {
+		if _, err := api.IpoeSessionAdd(ctx, ipoeDetailOf(&next)); err != nil {
 			return fmt.Errorf("scheduler_profile %s: ipoe_session %s: %w", id, s.ID, err)
 		}
 		d.circuits.putSession(&next)

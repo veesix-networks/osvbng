@@ -124,22 +124,29 @@ func (c *govppClient) L2gwGroupSet(ctx context.Context, name string, active bool
 	return nil
 }
 
-func (c *govppClient) L2gwLineCounters(ctx context.Context) ([]l2gwCounters, error) {
-	stream, err := c.l2gw.BngL2gwLineCountersDump(ctx, &bng_l2gw.BngL2gwLineCountersDump{})
+// L2gwLineCounters reads one line's counters with the dump that names
+// its access tuple (bng_l2gw 1.1, ADR 0097), read to the stream's end
+// as IpoeSessionCounters does.
+func (c *govppClient) L2gwLineCounters(ctx context.Context, k l2gwKey) (l2gwCounters, bool, error) {
+	stream, err := c.l2gw.BngL2gwLineCountersDump(ctx, &bng_l2gw.BngL2gwLineCountersDump{
+		ByLine: true, SwIfIndex: interface_types.InterfaceIndex(k.SwIfIndex),
+		Outer: k.Outer, Inner: k.Inner, Transparent: k.Transparent,
+	})
 	if err != nil {
-		return nil, fmt.Errorf("bng_l2gw_line_counters_dump: %w", err)
+		return l2gwCounters{}, false, fmt.Errorf("bng_l2gw_line_counters_dump: %w", err)
 	}
-	var out []l2gwCounters
+	var out l2gwCounters
+	found := false
 	for {
 		d, err := stream.Recv()
 		if err == io.EOF {
-			return out, nil
+			return out, found, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("bng_l2gw_line_counters_dump: %w", err)
+			return l2gwCounters{}, false, fmt.Errorf("bng_l2gw_line_counters_dump: %w", err)
 		}
-		out = append(out, l2gwCounters{SwIfIndex: uint32(d.SwIfIndex), Outer: d.Outer, Inner: d.Inner,
+		out, found = l2gwCounters{SwIfIndex: uint32(d.SwIfIndex), Outer: d.Outer, Inner: d.Inner,
 			Transparent: d.Transparent, UpPackets: d.UpPackets, UpBytes: d.UpBytes,
-			DownPackets: d.DownPackets, DownBytes: d.DownBytes})
+			DownPackets: d.DownPackets, DownBytes: d.DownBytes}, true
 	}
 }

@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_pppoe"
-	APIVersion = "2.2.0"
-	VersionCrc = 0x33024e6
+	APIVersion = "2.3.0"
+	VersionCrc = 0xe2d30f0c
 )
 
 // What this plugin implements. Asked before a control plane
@@ -1522,13 +1522,23 @@ func (m *BngPppoeSessionDetails) Unmarshal(b []byte) error {
 	return nil
 }
 
-// Dump sessions, so a control plane that restarted adopts them
+// Dump sessions, so a control plane that restarted adopts them,
+//
+//	or one session, so its counters are read at the cost of one session
+//	- by_index - read the one session session_index names (2.3);
+//	       false, every session, which is what a request of zeroes asks
+//	- session_index - the index the add returned. One that names
+//	       no session is answered with no details.
+//
 // BngPppoeSessionDump defines message 'bng_pppoe_session_dump'.
-type BngPppoeSessionDump struct{}
+type BngPppoeSessionDump struct {
+	ByIndex      bool   `binapi:"bool,name=by_index" json:"by_index,omitempty"`
+	SessionIndex uint32 `binapi:"u32,name=session_index" json:"session_index,omitempty"`
+}
 
 func (m *BngPppoeSessionDump) Reset()               { *m = BngPppoeSessionDump{} }
 func (*BngPppoeSessionDump) GetMessageName() string { return "bng_pppoe_session_dump" }
-func (*BngPppoeSessionDump) GetCrcString() string   { return "51077d14" }
+func (*BngPppoeSessionDump) GetCrcString() string   { return "965dd2ee" }
 func (*BngPppoeSessionDump) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -1537,6 +1547,8 @@ func (m *BngPppoeSessionDump) Size() (size int) {
 	if m == nil {
 		return 0
 	}
+	size += 1 // m.ByIndex
+	size += 4 // m.SessionIndex
 	return size
 }
 func (m *BngPppoeSessionDump) Marshal(b []byte) ([]byte, error) {
@@ -1544,9 +1556,14 @@ func (m *BngPppoeSessionDump) Marshal(b []byte) ([]byte, error) {
 		b = make([]byte, m.Size())
 	}
 	buf := codec.NewBuffer(b)
+	buf.EncodeBool(m.ByIndex)
+	buf.EncodeUint32(m.SessionIndex)
 	return buf.Bytes(), nil
 }
 func (m *BngPppoeSessionDump) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.ByIndex = buf.DecodeBool()
+	m.SessionIndex = buf.DecodeUint32()
 	return nil
 }
 
@@ -1642,7 +1659,7 @@ func file_bng_pppoe_binapi_init() {
 	api.RegisterMessage((*BngPppoeSessionDel)(nil), "bng_pppoe_session_del_578ce3ba")
 	api.RegisterMessage((*BngPppoeSessionDelReply)(nil), "bng_pppoe_session_del_reply_e8d4e804")
 	api.RegisterMessage((*BngPppoeSessionDetails)(nil), "bng_pppoe_session_details_67533afb")
-	api.RegisterMessage((*BngPppoeSessionDump)(nil), "bng_pppoe_session_dump_51077d14")
+	api.RegisterMessage((*BngPppoeSessionDump)(nil), "bng_pppoe_session_dump_965dd2ee")
 	api.RegisterMessage((*WantBngPppoeKeepaliveEvents)(nil), "want_bng_pppoe_keepalive_events_c5e2af94")
 	api.RegisterMessage((*WantBngPppoeKeepaliveEventsReply)(nil), "want_bng_pppoe_keepalive_events_reply_e8d4e804")
 }

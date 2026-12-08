@@ -6,8 +6,6 @@ package vpp
 
 import (
 	"context"
-	"strings"
-	"time"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 )
@@ -17,26 +15,16 @@ import (
 // (rx what it decapsulated from the subscriber, tx what it encapsulated
 // toward it, ADR 0034) and an IPoE session by bng_ipoe (rx what passed
 // its filter from the subscriber, tx what it encapsulated toward it,
-// ADR 0036), IPv4 only as both plugins forward. One dump per plugin
-// answers every session and is kept for statsCache, so a push interval
-// over thousands of sessions costs one dump per second per plugin, not
-// one per session. A session the driver does not hold, one its plugin
-// does not list, or a dump that fails report nothing: the CP accounts
-// from what it holds (never zeros standing in for a count). A session
-// with a NAT mapping carries the mapping's counters too (nat.go
-// natCounters, ADR 0062), absent for one without.
-
-const statsCache = time.Second
-
-type statsSnapshot struct {
-	at       time.Time
-	counters map[pppoeKey]pppoeCounters
-}
-
-type ipoeStatsSnapshot struct {
-	at       time.Time
-	counters map[ipoeKey]ipoeCounters
-}
+// ADR 0036), per family as both plugins forward. A read is one call
+// that names the session by the index its plugin gave it at the add
+// (ADR 0097): it costs that session, whatever the number on the box.
+// The dump of every session it replaced cost 100,000 detail messages
+// for one session's final report, on the core the agent shares with
+// VPP's main thread. A session the driver does not hold, one its
+// plugin does not hold at that index, or a read that fails report
+// nothing: the CP accounts from what it holds (never zeros standing in
+// for a count). A session with a NAT mapping carries the mapping's
+// counters too (nat.go natCounters, ADR 0062), absent for one without.
 
 // SessionCounters is the agent's read of one session.
 func (d *Driver) SessionCounters(typeName, id string) (*upv1.SessionCounters, bool) {
@@ -46,12 +34,16 @@ func (d *Driver) SessionCounters(typeName, id string) (*upv1.SessionCounters, bo
 		if !ok {
 			return nil, false
 		}
-		snap, err := d.pppoeStats()
+		api, ctx, cancel, ok := d.statsAPI("pppoe")
+		if !ok {
+			return nil, false
+		}
+		defer cancel()
+		c, ok, err := api.PppoeSessionCounters(ctx, s.Index)
 		if err != nil {
 			d.log.Warn("pppoe counters unavailable", "err", err)
 			return nil, false
 		}
-		c, ok := snap[pppoeKey{s.SessionID, strings.ToLower(s.ClientMAC)}]
 		if !ok {
 			return nil, false
 		}
@@ -64,12 +56,16 @@ func (d *Driver) SessionCounters(typeName, id string) (*upv1.SessionCounters, bo
 		if !ok {
 			return nil, false
 		}
-		snap, err := d.ipoeStatsMap()
+		api, ctx, cancel, ok := d.statsAPI("ipoe")
+		if !ok {
+			return nil, false
+		}
+		defer cancel()
+		c, ok, err := api.IpoeSessionCounters(ctx, s.Index)
 		if err != nil {
 			d.log.Warn("ipoe counters unavailable", "err", err)
 			return nil, false
 		}
-		c, ok := snap[s.key()]
 		if !ok {
 			return nil, false
 		}
@@ -88,74 +84,15 @@ func (d *Driver) SessionCounters(typeName, id string) (*upv1.SessionCounters, bo
 	return nil, false
 }
 
-// pppoeStats is bng_pppoe's counters for every session, dumped at most
-// once per statsCache.
-func (d *Driver) pppoeStats() (map[pppoeKey]pppoeCounters, error) {
-	d.statsMu.Lock()
-	defer d.statsMu.Unlock()
-	if d.stats != nil && time.Since(d.stats.at) < statsCache {
-		return d.stats.counters, nil
-	}
+// statsAPI is the client and the bound of one counter read. Without a
+// client it says so in the log and answers false: the report then
+// carries nothing.
+func (d *Driver) statsAPI(plugin string) (apiClient, context.Context, context.CancelFunc, bool) {
 	api, err := d.api()
 	if err != nil {
-		return nil, err
+		d.log.Warn(plugin+" counters unavailable", "err", err)
+		return nil, nil, nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
-	defer cancel()
-	all, err := api.PppoeSessionCounters(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snap := &statsSnapshot{at: time.Now(), counters: make(map[pppoeKey]pppoeCounters, len(all))}
-	for _, c := range all {
-		snap.counters[pppoeKey{c.SessionID, strings.ToLower(c.ClientMAC)}] = c
-	}
-	d.stats = snap
-	return snap.counters, nil
-}
-
-// ipoeStatsMap is bng_ipoe's counters for every session, dumped at
-// most once per statsCache.
-func (d *Driver) ipoeStatsMap() (map[ipoeKey]ipoeCounters, error) {
-	d.statsMu.Lock()
-	defer d.statsMu.Unlock()
-	if d.ipoeStats != nil && time.Since(d.ipoeStats.at) < statsCache {
-		return d.ipoeStats.counters, nil
-	}
-	api, err := d.api()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
-	defer cancel()
-	all, err := api.IpoeSessionCounters(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snap := &ipoeStatsSnapshot{at: time.Now(), counters: make(map[ipoeKey]ipoeCounters, len(all))}
-	for _, c := range all {
-		snap.counters[c.ipoeKey] = c
-	}
-	d.ipoeStats = snap
-	return snap.counters, nil
-}
-
-// rekeyIpoeStats moves a session's entry in the cached dump to the key
-// its change gave it (applyIpoeSession): the plugin changed the
-// session in place, so the counters continue, at most statsCache old
-// as any lookup inside the window.
-func (d *Driver) rekeyIpoeStats(old, now ipoeKey) {
-	if old == now {
-		return
-	}
-	d.statsMu.Lock()
-	defer d.statsMu.Unlock()
-	if d.ipoeStats == nil {
-		return
-	}
-	if c, ok := d.ipoeStats.counters[old]; ok {
-		c.ipoeKey = now
-		d.ipoeStats.counters[now] = c
-		delete(d.ipoeStats.counters, old)
-	}
+	return api, ctx, cancel, true
 }

@@ -30,7 +30,7 @@ func TestGovppClientUnaryCallsSucceed(t *testing.T) {
 		"addresses del": func() error { return c.DelAllAddresses(ctx, 3) },
 		"unnumbered":    func() error { return c.SetUnnumbered(ctx, 3, 5, true) },
 		"ipoe add": func() error {
-			return c.IpoeSessionAdd(ctx, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", EncapSwIfIndex: 5, IPv4: "10.1.1.10"})
+			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", EncapSwIfIndex: 5, IPv4: "10.1.1.10"})
 		},
 		"ipoe del":       func() error { return c.IpoeSessionDel(ctx, ipoeKey{SwIfIndex: 5, IPv4: "10.1.1.10"}) },
 		"ipoe filter":    func() error { return c.IpoeInterfaceEnableDisable(ctx, 5, true) },

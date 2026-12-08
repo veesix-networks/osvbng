@@ -288,9 +288,9 @@ func TestPppoeDumpAndLinkRaEncodeTheIpv6Members(t *testing.T) {
 		sessions[0].DelegatedPrefix != "2001:db8:300:100::/56" || sessions[0].IPv6 != "2001:db8:2::10" || sessions[0].LinkLocal != "fe80::1" {
 		t.Fatalf("dump %+v %v", sessions, err)
 	}
-	counters, err := newGovppClient(&fakeConn{stream: fakeStream{msgs: msgs}}).PppoeSessionCounters(ctx)
-	if err != nil || len(counters) != 1 || counters[0].Rx6Packets != 3 || counters[0].Tx6Bytes != 400 {
-		t.Fatalf("counters %+v %v", counters, err)
+	counters, ok, err := newGovppClient(&fakeConn{stream: fakeStream{msgs: msgs}}).PppoeSessionCounters(ctx, 0)
+	if err != nil || !ok || counters.Rx6Packets != 3 || counters.Tx6Bytes != 400 {
+		t.Fatalf("counters %+v %v %v", counters, ok, err)
 	}
 
 	var sent *bng_srg.BngSrgRaConfig

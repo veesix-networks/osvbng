@@ -39,6 +39,14 @@ type fakeAPI struct {
 	ipoeSessions []ipoeDetail
 	ipoeIfs      []uint32
 	ipoeCounters []ipoeCounters
+	// bng_ipoe's index of a session, one per circuit and client MAC
+	// (what a change in place keeps), and the addresses each index is
+	// held under now, which is how a test stages its counters.
+	ipoeIdx   map[string]uint32
+	ipoeKeyAt map[uint32]ipoeKey
+	// counterReads counts the reads of one session's counters, of
+	// either session plugin.
+	counterReads int
 	// The port trees bng_qos holds, for adoption.
 	portTrees []portTreeDetail
 	// The circuits bng_srg's ND node runs on, for adoption.
@@ -280,14 +288,34 @@ func (f *fakeAPI) WatchInterfaceEvents(context.Context) (<-chan ifEvent, error) 
 	return f.ifEvents, nil
 }
 
-func (f *fakeAPI) IpoeSessionAdd(_ context.Context, s *ipoeDetail) error {
+func (f *fakeAPI) IpoeSessionAdd(_ context.Context, s *ipoeDetail) (uint32, error) {
 	v6 := ""
 	if s.IPv6 != "" || s.DelegatedPrefix != "" || s.LinkLocal != "" {
 		v6 = fmt.Sprintf(" ip6=%s pd=%s ll=%s", s.IPv6, s.DelegatedPrefix, s.LinkLocal)
 	}
-	return f.record("ipoe add client=%s local=%s if=%d tags=%d/%d/%x ip=%s table=%d%s%s%s%s%s",
+	if err := f.record("ipoe add client=%s local=%s if=%d tags=%d/%d/%x ip=%s table=%d%s%s%s%s%s",
 		s.ClientMAC, s.LocalMAC, s.EncapSwIfIndex, s.Outer, s.Inner, s.TPID, s.IPv4, s.TableID, v6, mssText(s.MSS4, s.MSS6), framedText(s.FramedRoutes),
-		policerText(s.UpPolicer, s.DownPolicer), schedulerText(s.DownScheduler))
+		policerText(s.UpPolicer, s.DownPolicer), schedulerText(s.DownScheduler)); err != nil {
+		return 0, err
+	}
+	return f.ipoeIndex(s), nil
+}
+
+// ipoeIndex is bng_ipoe's index of a session: one per circuit and
+// client, kept across a change of its addresses as the plugin keeps
+// it, starting at 700, and held under the addresses it has now.
+func (f *fakeAPI) ipoeIndex(s *ipoeDetail) uint32 {
+	if f.ipoeIdx == nil {
+		f.ipoeIdx, f.ipoeKeyAt = map[string]uint32{}, map[uint32]ipoeKey{}
+	}
+	k := fmt.Sprintf("%d %s", s.EncapSwIfIndex, strings.ToLower(s.ClientMAC))
+	idx, ok := f.ipoeIdx[k]
+	if !ok {
+		idx = uint32(700 + len(f.ipoeIdx))
+		f.ipoeIdx[k] = idx
+	}
+	f.ipoeKeyAt[idx] = ipoeKey{SwIfIndex: s.EncapSwIfIndex, IPv4: s.IPv4, IPv6: s.IPv6, DelegatedPrefix: s.DelegatedPrefix}
+	return idx
 }
 
 // schedulerText is the scheduler as the recorded calls print it:
@@ -416,12 +444,28 @@ func portTreeText(t portTreeArgs) string {
 	return s + "]"
 }
 
-func (f *fakeAPI) IpoeSessionDump(context.Context) ([]ipoeDetail, error) {
-	return f.ipoeSessions, f.dump("ipoe_sessions")
+func (f *fakeAPI) IpoeSessionDump(context.Context) ([]ipoeHeld, error) {
+	out := make([]ipoeHeld, 0, len(f.ipoeSessions))
+	for i := range f.ipoeSessions {
+		out = append(out, ipoeHeld{ipoeDetail: f.ipoeSessions[i], Index: f.ipoeIndex(&f.ipoeSessions[i])})
+	}
+	return out, f.dump("ipoe_sessions")
 }
 
-func (f *fakeAPI) IpoeSessionCounters(context.Context) ([]ipoeCounters, error) {
-	return f.ipoeCounters, f.dump("ipoe_counters")
+// IpoeSessionCounters answers for the session held at the index with
+// the counters a test staged under its addresses.
+func (f *fakeAPI) IpoeSessionCounters(_ context.Context, index uint32) (ipoeCounters, bool, error) {
+	f.counterReads++
+	if err := f.dump("ipoe_counters"); err != nil {
+		return ipoeCounters{}, false, err
+	}
+	k, held := f.ipoeKeyAt[index]
+	for _, c := range f.ipoeCounters {
+		if held && c.ipoeKey == k {
+			return c, true, nil
+		}
+	}
+	return ipoeCounters{}, false, nil
 }
 
 func (f *fakeAPI) InterfaceMAC(_ context.Context, swIfIndex uint32) (net.HardwareAddr, error) {
@@ -518,8 +562,19 @@ func (f *fakeAPI) PppoeSessionDump(context.Context) ([]pppoeHeld, error) {
 	return out, f.dump("pppoe_sessions")
 }
 
-func (f *fakeAPI) PppoeSessionCounters(context.Context) ([]pppoeCounters, error) {
-	return f.pppoeCounters, f.dump("pppoe_counters")
+// PppoeSessionCounters answers for the session held at the index with
+// the counters a test staged under its wire identity.
+func (f *fakeAPI) PppoeSessionCounters(_ context.Context, index uint32) (pppoeCounters, bool, error) {
+	f.counterReads++
+	if err := f.dump("pppoe_counters"); err != nil {
+		return pppoeCounters{}, false, err
+	}
+	for _, c := range f.pppoeCounters {
+		if idx, held := f.pppoeIdx[pppoeKey{c.SessionID, c.ClientMAC}]; held && idx == index {
+			return c, true, nil
+		}
+	}
+	return pppoeCounters{}, false, nil
 }
 
 // PppoeSessionsShow joins the staged sessions with the staged counters

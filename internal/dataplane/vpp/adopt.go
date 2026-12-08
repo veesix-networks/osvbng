@@ -347,7 +347,7 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 					"sw_if_index", s.EncapSwIfIndex, "address", s.IPv4)
 				continue
 			}
-			d.circuits.putOrphan(&ipoeSess{ACID: acID, SwIfIndex: s.EncapSwIfIndex,
+			d.circuits.putOrphan(&ipoeSess{ACID: acID, Index: s.Index, SwIfIndex: s.EncapSwIfIndex,
 				TableID: s.TableID, IPv4: s.IPv4, IPv6: s.IPv6, DelegatedPrefix: s.DelegatedPrefix,
 				LinkLocal: s.LinkLocal, MAC: strings.ToLower(s.ClientMAC),
 				LocalMAC: strings.ToLower(s.LocalMAC), Outer: s.Outer, Inner: s.Inner, TPID: s.TPID,
