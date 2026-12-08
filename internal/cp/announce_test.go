@@ -84,7 +84,9 @@ func TestAnnounceReachesTheMembersStream(t *testing.T) {
 	}
 	select {
 	case <-st2.done:
-	case <-time.After(5 * time.Second):
+	// A bound on failure only, as above: at load 28 on 24 cores the
+	// association took longer than 5 s to end.
+	case <-time.After(30 * time.Second):
 		t.Fatal("a failed action send kept the association")
 	}
 	cancel()

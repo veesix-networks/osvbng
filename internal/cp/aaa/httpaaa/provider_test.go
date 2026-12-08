@@ -296,8 +296,10 @@ func TestAnUntrustedServerIsRefused(t *testing.T) {
 	// The verification's outcome must decide, not the client's deadline:
 	// a hosted runner took longer than the default 100 ms to fail the
 	// handshake and net/http reported a timeout wrapping the trust
-	// error (vbng #383's first CI run).
-	noCA := strings.Replace(authJSON(srv, `, "timeout": 50`), `, "ca-certificate": `+jsonEscape(srv.ca()), "", 1)
+	// error (vbng #383's first CI run), and 50 units (1 s) was too
+	// short on a box at load 28 on 24 cores. The refusal returns at
+	// once, so the deadline only bounds a hung handshake: 500 units.
+	noCA := strings.Replace(authJSON(srv, `, "timeout": 500`), `, "ca-certificate": `+jsonEscape(srv.ca()), "", 1)
 	pr, _, _ := newProvider(t, noCA)
 	if _, err := pr.Authenticate("p", "r-7", ipoeRequest()); !errors.Is(err, errTransport) || !strings.Contains(err.Error(), "certificate") {
 		t.Fatalf("untrusted server: %v", err)
