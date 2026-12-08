@@ -129,6 +129,19 @@ func TestGovppClientL2tpRoundTrip(t *testing.T) {
 	if got := sessions[1]; !got.Bridged || got.Bridge != (l2tpBridgeArgs{TunnelIndex: 4, LocalID: 7, PeerID: 9, Access: 500}) || got.key() != (l2tpSessionKey{4, 7}) {
 		t.Fatalf("bridged %+v", got)
 	}
+	// One terminated session's counters by its index (ADR 0097); a
+	// bridged session at the index has none of its own, and an index
+	// the plugin holds no session at answers nothing.
+	counters, found, err := stream(&bng_l2tp.BngL2tpSessionDetails{SessionIndex: 8, RxPackets: 3, Tx6Bytes: 600}).L2tpSessionCounters(ctx, 8)
+	if err != nil || !found || counters.RxPackets != 3 || counters.Tx6Bytes != 600 {
+		t.Fatalf("session counters %+v %v %v", counters, found, err)
+	}
+	if _, found, err := stream(&bng_l2tp.BngL2tpSessionDetails{SessionIndex: 9, Bridged: true}).L2tpSessionCounters(ctx, 9); found || err != nil {
+		t.Fatalf("a bridged session's counters: %v %v", found, err)
+	}
+	if _, found, err := stream().L2tpSessionCounters(ctx, 8); found || err != nil {
+		t.Fatalf("counters of no session: %v %v", found, err)
+	}
 
 	circuits, err := stream(&bng_l2tp.BngL2tpCircuitDetails{CircuitIndex: 6, LocalAddress: mustAddress(t, "192.0.2.1"),
 		SetupRate: 5, SetupBurst: 2, Peers: []ip_types.Prefix{mustPrefix(t, "198.51.100.0/24"), mustPrefix(t, "203.0.113.9/32")}},
