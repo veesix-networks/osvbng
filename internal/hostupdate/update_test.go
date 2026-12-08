@@ -104,7 +104,7 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 			h.installed[parts[0]] = parts[1]
 		}
 		return []byte("Setting up\n"), nil
-	case call == "systemctl mask vpp.service frr.service":
+	case call == "systemctl mask vpp.service frr.service", call == "systemctl daemon-reload":
 		return nil, nil
 	case call == "systemctl restart "+unitCP:
 		h.cpActive = true
@@ -379,6 +379,14 @@ func TestAnUnhealthyControlPlaneRollsBackByItself(t *testing.T) {
 	if r.h.called(filepath.Join(r.u.StateDir, "staging", "post")) {
 		t.Fatal("the post hook ran after a rollback")
 	}
+	// The host runs 1.0.0 again, which is the bundle kept as current:
+	// it is not offered as somewhere to roll back to.
+	if st, _ := r.u.Status(ctx); st.Rollback != "" {
+		t.Fatalf("after a self rollback the status offers %q", st.Rollback)
+	}
+	if err := r.u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "no earlier bundle") {
+		t.Fatalf("a rollback with nothing before the running release: %v", err)
+	}
 	// The host is whole again: the next apply is accepted.
 	r.h.unhealthyVersion = ""
 	if err := r.u.Apply(ctx, r.bundle(v11, 1, false), false); err != nil {
@@ -427,6 +435,7 @@ func TestEachFailingCommandIsReportedAndRolledBack(t *testing.T) {
 		want string
 	}{
 		{"dpkg --install", v11, "dpkg"},
+		{"systemctl daemon-reload", v11, "daemon-reload"},
 		{"systemctl restart " + unitCP, v11, "restarting " + unitCP},
 		{"pkill", v11, "stopping the agent"},
 		{"systemctl mask", v12, "masking"},

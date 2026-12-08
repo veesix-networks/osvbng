@@ -47,8 +47,11 @@ vpp_version=$(dpkg-deb -f "$vpp_deb" Version)
 own_revision=$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M --format=%cd.%h -- \
   docker/up-entrypoint.sh docker/frr-daemons docker/frr-restart.sh \
   deploy/deb/osvbng-up.service deploy/deb/up.env deploy/deb/dataplane.preinst deploy/deb/build.sh)
-if [ -z "$own_revision" ] || [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-  echo "cannot date the dataplane package's inputs: needs a full git history" >&2
+# Shallow is a property of this commit's history, not of the clone: a
+# clone that fetched some other branch shallow still has all of ours.
+shallow=$(git rev-parse --git-common-dir)/shallow
+if [ -z "$own_revision" ] || { [ -s "$shallow" ] && git rev-list HEAD | grep -q -x -F -f "$shallow"; }; then
+  echo "cannot date the dataplane package's inputs: needs this commit's full git history" >&2
   exit 1
 fi
 vpp_revision=${vpp_version##*+osvbng}

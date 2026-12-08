@@ -54,9 +54,10 @@ func (u *Updater) pid(ctx context.Context, args ...string) string {
 
 func (u *Updater) agentPID(ctx context.Context) string { return u.pid(ctx, "-x", "osvbng-up") }
 
-// vppPID is the oldest process whose command line is the agent's
-// launch of VPP (internal/dataplane/vpp/launch.go: `vpp -c <conf>`).
-func (u *Updater) vppPID(ctx context.Context) string { return u.pid(ctx, "-o", "-f", "vpp -c ") }
+// vppPID is VPP's process: its main thread names the process
+// vpp_main (measured on the VPP 26.06 the agent launches), which no
+// shell or pager that merely mentions vpp can match.
+func (u *Updater) vppPID(ctx context.Context) string { return u.pid(ctx, "-o", "-x", "vpp_main") }
 
 // restartAndCheck performs an update's restarts and waits for each
 // daemon it touched to be healthy, the control plane first: a user

@@ -361,6 +361,12 @@ func (u *Updater) install(ctx context.Context, c *bundle.Contents, plan *Plan) e
 	if out, err := u.Sys.Run(ctx, dpkgTimeout, "dpkg", args...); err != nil {
 		return fmt.Errorf("dpkg: %w: %s", err, tail(out))
 	}
+	// The debs carry unit files and no maintainer script that tells
+	// systemd: without this a restart runs the unit as it was (seen on
+	// the first install VM, "unit file changed on disk").
+	if out, err := u.Sys.Run(ctx, queryTimeout, "systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload: %w: %s", err, strings.TrimSpace(string(out)))
+	}
 	return nil
 }
 
@@ -502,6 +508,18 @@ func (u *Updater) checkDataFormat(m *bundle.Manifest) error {
 	return nil
 }
 
+// rollbackTarget is the kept bundle a rollback installs. After an
+// update that finished, or one that rolled itself back, the host runs
+// the bundle kept as current and the way back is the one before it.
+// An update that stopped half way left the host between two releases,
+// and the one it started from is still kept as current.
+func (u *Updater) rollbackTarget(j *Journal) string {
+	if j != nil && j.Phase != phaseCompleted && j.Phase != phaseRolledBack {
+		return u.keptPath("current")
+	}
+	return u.keptPath("previous")
+}
+
 // Rollback is the operator's (UPD-4): back to the release before the
 // last update, with the user plane restart it needs allowed by the
 // same word as an apply's.
@@ -513,12 +531,7 @@ func (u *Updater) Rollback(ctx context.Context, restartDataplane bool) error {
 	if j == nil {
 		return errors.New("this host was never updated: there is nothing to roll back to")
 	}
-	target := u.keptPath("previous")
-	if j.Phase != phaseCompleted {
-		// An apply that did not finish left the host between two
-		// releases; the one it started from is still kept as current.
-		target = u.keptPath("current")
-	}
+	target := u.rollbackTarget(j)
 	if _, err := os.Stat(target); err != nil {
 		return errors.New("no earlier bundle is kept on this host to roll back to")
 	}
@@ -539,7 +552,7 @@ func (u *Updater) Rollback(ctx context.Context, restartDataplane bool) error {
 		u.writeJournal(nj)
 		return err
 	}
-	if j.Phase == phaseCompleted {
+	if target == u.keptPath("previous") {
 		// The two kept bundles change places: a second rollback goes
 		// forward again.
 		cur, prev, tmp := u.keptPath("current"), u.keptPath("previous"), u.keptPath("swap")
@@ -580,11 +593,7 @@ func (u *Updater) Status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	s := &Status{Installed: have, Journal: j}
-	target := u.keptPath("previous")
-	if j != nil && j.Phase != phaseCompleted {
-		target = u.keptPath("current")
-	}
-	if c, err := readManifest(target); err == nil {
+	if c, err := readManifest(u.rollbackTarget(j)); err == nil {
 		s.Rollback = c.Version
 	}
 	return s, nil
