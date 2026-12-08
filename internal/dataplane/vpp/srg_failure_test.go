@@ -87,6 +87,28 @@ func TestSrgProgrammingFailures(t *testing.T) {
 		// holds are not re-sent (ADR 0047).
 		assertCalls(t, api.calls, []string{"srg srg-1 vmac=02:00:5e:00:01:01 members=[101 102] add=true"})
 	})
+
+	// bng_l2gw's copy of the state (design/l2gw.md "The UP") is part of
+	// the group's programming: refused at creation the group is removed,
+	// refused on a state change the change is the entity's error.
+	t.Run("l2gw group state refusals", func(t *testing.T) {
+		d, api := withL2gw(t)
+		mustApply(t, d, "attachment_circuit", "ac-1", qinqAC())
+		api.calls, api.failNext = nil, "l2gw group srg-1 active=false"
+		mustFail(t, d.ApplyEntity("srg", "srg-1", srgEntity(upv1.Srg_REQUESTED_STATE_BACKUP)), "srg srg-1: injected failure")
+		if last := api.calls[len(api.calls)-1]; last != "srg srg-1 vmac=02:00:5e:00:01:01 members=[101] add=false" {
+			t.Fatalf("the last call was %q, want the group removed", last)
+		}
+		if len(d.SrgStatuses()) != 0 {
+			t.Fatal("failed group reported in status")
+		}
+		mustApply(t, d, "srg", "srg-1", srgEntity(upv1.Srg_REQUESTED_STATE_BACKUP))
+		if last := api.calls[len(api.calls)-1]; last != "l2gw group srg-1 active=false" {
+			t.Fatalf("the group's state did not reach bng_l2gw: %q", last)
+		}
+		api.failNext = "l2gw group srg-1 active=true"
+		mustFail(t, d.ApplyEntity("srg", "srg-1", srgEntity(upv1.Srg_REQUESTED_STATE_ACTIVE)), "srg srg-1: injected failure")
+	})
 }
 
 // StatusReport carries the groups sorted by id whatever order they

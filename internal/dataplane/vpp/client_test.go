@@ -219,6 +219,12 @@ func TestGovppClientWrapsEveryUnaryFailure(t *testing.T) {
 		{"ip_reassembly_set", func() error { return c.IP4ShallowReassemblySet(ctx, 1024, 100) }},
 		{"cgnat_mapping_counters", func() error { _, err := c.NatMappingCounters(ctx, natKey{1, "100.64.0.10"}); return err }},
 		{"cgnat_capabilities_get", func() error { _, err := queryNatCapabilities(ctx, c.conn); return err }},
+		{"bng_punt_policer_configure", func() error { return c.PuntPolicerConfigure(ctx, protoPPP, 15000, 0) }},
+		{"bng_l2gw_capabilities_get", func() error { _, err := queryL2gwCapabilities(ctx, c.conn); return err }},
+		{"bng_l2gw_arm_add_del", func() error { return c.L2gwArm(ctx, l2gwArmArgs{SwIfIndex: 1, OuterFirst: 100, OuterLast: 199}, true) }},
+		{"bng_l2gw_line_add", func() error { return c.L2gwLineAdd(ctx, l2gwLineArgs{SwIfIndex: 1, OuterFirst: 100, OuterLast: 100}) }},
+		{"bng_l2gw_line_del", func() error { return c.L2gwLineDel(ctx, 1, 100, 42, false) }},
+		{"bng_l2gw_group_set", func() error { return c.L2gwGroupSet(ctx, "g", true) }},
 	}
 	for _, tc := range calls {
 		err := tc.call()
@@ -441,6 +447,7 @@ func dumps(c *govppClient) map[string]func() error {
 		"bng_l2tp_session_dump":           func() error { _, err := c.L2tpSessionDump(ctx); return err },
 		"bng_l2tp_circuit_dump":           func() error { _, err := c.L2tpCircuitDump(ctx); return err },
 		"bng_l2tp_group_dump":             func() error { _, err := c.L2tpGroupDump(ctx); return err },
+		"bng_l2gw_line_counters_dump":     func() error { _, err := c.L2gwLineCounters(ctx); return err },
 	}
 }
 
