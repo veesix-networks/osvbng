@@ -1,0 +1,185 @@
+# One box
+
+The control plane and one user plane on a single Linux host, as their
+two images under Docker Compose. This is the install for a site that
+runs one BNG, and the base of [a pair of boxes](pair.md). Nothing here
+needs Kubernetes. The files are in
+[deploy/box](https://github.com/veesix-networks/osvbng/tree/main/deploy/box).
+
+## What runs
+
+Three containers:
+
+| Container | Image | What it is |
+| --- | --- | --- |
+| `cp` | `veesixnetworks/osvbng-cp` | The control plane, its journal and configuration in the `cp-data` volume |
+| `redis` | `redis:7-alpine` | The per-subscriber admission lock. Nothing durable: losing it costs re-establishment only |
+| `up` | `veesixnetworks/osvbng-up` | The user plane: the agent, VPP and FRR, its mirror in the `up-data` volume |
+
+The CP and the UP are separate containers so that either restarts
+without the other. A CP restart leaves the dataplane forwarding. A UP
+restart stops forwarding until its VPP is back, a few seconds, and the
+CP gives it its sessions again.
+
+The UP runs on the host's network, with five capabilities
+(`NET_ADMIN`, `SYS_ADMIN`, `IPC_LOCK`, `SYS_NICE`, `NET_RAW`),
+`/dev/net/tun` and `/dev/vhost-net`, and without Docker's AppArmor
+profile, which denies the mount a network namespace needs. It is not
+a privileged container. VPP's kernel mirror and FRR run in a network
+namespace of the container's own, not the host's.
+
+## What is proven
+
+[tests/49-box-compose](https://github.com/veesix-networks/osvbng/tree/main/tests/49-box-compose)
+runs this compose file on a host with a Mellanox ConnectX-5: the
+access port through DPDK, the core port a kernel interface, an IPoE
+and a PPPoE subscriber online, and each container restarted by itself
+(the CP restart leaves the dataplane forwarding, the UP restart brings
+the sessions back without a flap).
+
+Not proven under Compose, and so not described here: a port bound to
+vfio-pci (the Intel ixgbe, i40e and ice families, which the
+[Helm charts](kubernetes.md) support).
+
+## The host
+
+- Docker Engine with the Compose plugin, on Linux x86-64.
+- Hugepages reserved at boot, for VPP's buffers and DPDK, for example
+  `default_hugepagesz=2M hugepagesz=2M hugepages=1024` on the kernel
+  command line. `grep Huge /proc/meminfo` shows them. A kernel
+  interface port alone needs none.
+- CPUs for VPP that the host leaves alone: `isolcpus=` on the kernel
+  command line, or a systemd `CPUAffinity=` that excludes them. The
+  first of them is VPP's main thread, shared with the agent and FRR;
+  each of the others runs one worker at 100 percent.
+- The ports. Each has a role name the configuration uses (`access0`,
+  `core0`), bound here to a device.
+
+### A ConnectX port
+
+A ConnectX port is a DPDK port that stays on its kernel driver:
+nothing is bound to vfio-pci and the IOMMU is not needed.
+
+- Load `mlx5_core`, `mlx5_ib` and `ib_uverbs` at boot (a file in
+  `/etc/modules-load.d/`). On Ubuntu the last two come with
+  `linux-modules-extra`. `ls /dev/infiniband` then lists one `uverbs`
+  device per port.
+- Name the port by its PCI address, which `ethtool -i <interface>`
+  prints as `bus-info`: `OSVBNG_DPDK_PORTS=access0:0000:01:00.0`.
+- Add `nic-mlx5.yml` to every `docker compose` command:
+  `docker compose -f docker-compose.yml -f nic-mlx5.yml ...`. It gives
+  the UP `/dev/infiniband`.
+- Each worker's receive ring on a ConnectX port holds 8192 packet
+  buffers, so the user plane's `dataplane/config/packet-buffers` must
+  be more than 8192 times its workers (65536 for two to four workers).
+  The UP refuses launch settings that are not, and says so.
+
+### A kernel interface
+
+Any interface the host's kernel drives can be a port under af_packet:
+`OSVBNG_HOST_PORTS=eno2:core0`. It needs no preparation and no
+hugepages, and it is slower than DPDK. The port answers with the
+interface's own MAC, which stays the same across restarts.
+
+The interface becomes the UP's alone: the host's network stack no
+longer receives anything on it and makes no IPv6 address for it. Never
+name the interface you manage the host through. This stays in place
+after the UP stops. To give the interface back to the host:
+
+```
+tc qdisc del dev eno2 clsact
+ip link set eno2 addrgenmode eui64
+```
+
+## The settings
+
+Copy `env.example` to `.env` beside the compose file and edit it:
+
+| Variable | Example | What it sets |
+| --- | --- | --- |
+| `OSVBNG_CP_IMAGE` | `veesixnetworks/osvbng-cp:1.0.0` | The CP image, at the same release as the UP's |
+| `OSVBNG_UP_IMAGE` | `veesixnetworks/osvbng-up:1.0.0` | The UP image |
+| `OSVBNG_NODE_ID` | `box-1` | This host's node name |
+| `OSVBNG_LOGICAL_UP` | `up-1` | The user plane this host runs, as the configuration names it under `/user-planes` |
+| `OSVBNG_CPUS` | `2-5` | The CPUs VPP runs on, the main thread's first. Two or more: one CPU leaves VPP no worker |
+| `OSVBNG_DPDK_PORTS` | `access0:0000:01:00.0` | DPDK ports as `role:pci-address`, semicolons between them |
+| `OSVBNG_HOST_PORTS` | `eno2:core0` | Kernel interfaces under af_packet as `interface:role`, semicolons between them |
+| `OSVBNG_HUGEPAGE_SIZE` | `2M` | The hugepage size the host reserved, `2M` or `1G`. A DPDK port needs it |
+| `OSVBNG_HUGEPAGES` | `1073741824` | The hugepage budget in bytes. A DPDK port needs it |
+| `OSVBNG_LOG_LEVEL` | `info` | `info`, or `debug` for a line per event |
+
+## Bring it up
+
+Start the CP and Redis first:
+
+```
+cp env.example .env        # then edit it
+docker compose up -d cp redis
+```
+
+Commit the configuration before the UP first starts, so that VPP is
+launched with the workers and buffers the configuration gives it. The
+CLI is in the CP's image and reaches the CP on the container's
+loopback:
+
+```
+docker compose exec cp osvbng configure
+docker compose exec cp osvbng set / "$(cat config.json)"
+docker compose exec cp osvbng diff
+docker compose exec cp osvbng commit -m "first configuration"
+```
+
+The configuration must name the user plane `OSVBNG_LOGICAL_UP` under
+`/user-planes`, with its ports, and its `dataplane/config/workers` is
+at most the CPUs in `OSVBNG_CPUS` less one. The [guides](../guides/index.md)
+build complete configurations, [IPoE and PPPoE together](../guides/ipoe-pppoe.md)
+among them; the one tests/49-box-compose commits is
+[config/cp/config.json](https://github.com/veesix-networks/osvbng/blob/main/tests/49-box-compose/config/cp/config.json)
+in the suite. Then start the UP:
+
+```
+docker compose up -d up
+docker compose exec cp osvbng show user-planes
+docker compose exec cp osvbng show subscribers
+```
+
+`show user-planes` lists the UP as `associated` once it has connected,
+and `applied-generation` equal to `mirror-generation` once it has
+applied what the CP gave it.
+
+## Day to day
+
+- Logs: `docker compose logs -f cp`, `docker compose logs -f up`. Both
+  log JSON lines (see [Monitoring](../manage/monitoring.md)).
+- VPP's own view: `docker compose exec up vppctl show interface`.
+- The CLI: `docker compose exec cp osvbng <command>`; see
+  [The osvbng CLI](../manage/cli.md).
+- A new version: see [Upgrades](upgrades.md).
+- `docker compose down` stops everything and keeps the volumes.
+  `docker compose down -v` deletes the volumes, and with them the
+  configuration and every session's record.
+
+## Ports and security
+
+- The SCi (9500) and the CPRi (9501) between the CP and the UP carry
+  no TLS yet, so the compose file publishes them on the host's
+  loopback only.
+- gNMI listens on the CP container's loopback, `127.0.0.1:9339`, in
+  plaintext. That is where `docker compose exec cp osvbng` reaches it.
+  To reach gNMI from another machine, give the CP a certificate and a
+  credentials file and publish the port; see [gNMI](../manage/gnmi.md).
+  The CP refuses to listen off loopback without TLS.
+- Metrics are on the CP container's loopback, `127.0.0.1:9502`, and
+  NETCONF is off until the CP is given a host key; see
+  [Monitoring](../manage/monitoring.md) and
+  [NETCONF](../manage/netconf.md).
+- RADIUS, and anything else the CP sends, leaves from the host's
+  address through Docker's bridge.
+
+## Limitations
+
+- vfio-pci ports under Compose are not proven on hardware (above).
+- The SCi and the CPRi carry no TLS; keep them on loopback, or on a
+  network only the boxes are on.
+- The images are the supported install; there are no distribution
+  packages.

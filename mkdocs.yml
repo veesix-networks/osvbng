@@ -36,9 +36,69 @@ theme:
 extra_css:
   - stylesheets/extra.css
 nav:
-  - Intro: index.md
-  - Changelog: changelog.md
-  - v0 documentation: https://docs.osvbng.v6n.io/v0/
+  - Get started:
+    - Intro: index.md
+    - Concepts: start/concepts.md
+  - Deploy:
+    - One box: deploy/one-box.md
+    - A pair: deploy/pair.md
+    - Kubernetes: deploy/kubernetes.md
+    - Upgrades: deploy/upgrades.md
+  - Management:
+    - Configuration model: manage/configuration.md
+    - The osvbng CLI: manage/cli.md
+    - gNMI: manage/gnmi.md
+    - NETCONF: manage/netconf.md
+    - Monitoring: manage/monitoring.md
+  - Configuration:
+    - Overview: config/index.md
+    - System: config/system.md
+    - User planes: config/user-planes.md
+    - Network instances: config/network-instances.md
+    - Circuits: config/circuits.md
+    - Subscriber and service profiles: config/subscriber-profiles.md
+    - Address pools: config/address-pools.md
+    - IPoE and DHCP: config/ipoe.md
+    - PPPoE and PPP: config/pppoe.md
+    - AAA: config/aaa.md
+    - L2TP: config/l2tp.md
+    - L2 wholesale gateway: config/l2gw.md
+    - VXLAN and EVPN: config/vxlan-evpn.md
+    - CGNAT: config/cgnat.md
+    - QoS: config/qos.md
+    - Routing: config/routing.md
+    - Routing policy: config/routing-policy.md
+  - Resilience:
+    - Resilience groups: resilience/groups.md
+    - Control plane failover: resilience/cp-failover.md
+  - Guides:
+    - Overview: guides/index.md
+    - IPoE: guides/ipoe.md
+    - PPPoE: guides/pppoe.md
+    - IPoE and PPPoE: guides/ipoe-pppoe.md
+    - VRF-lite: guides/vrf-lite.md
+    - MPLS L3VPN: guides/l3vpn.md
+    - Routing policy: guides/routing-policy.md
+    - A resilient pair: guides/resilient-pair.md
+    - L2 wholesale: guides/l2gw-wholesale.md
+    - L2TP LAC: guides/l2tp-lac.md
+    - L2TP LNS: guides/l2tp-lns.md
+    - VXLAN access: guides/vxlan-access.md
+    - EVPN access: guides/evpn-access.md
+    - Standalone CGNAT: guides/cgnat-standalone.md
+  - Architecture:
+    - Overview: design/overview.md
+    - The CP and UP contract: design/contract.md
+    - The admission pipeline: design/pipeline.md
+  - Reference:
+    - Hardware: hardware/index.md
+    - Measured scale: hardware/scale.md
+    - Testing: project/testing.md
+  - Project:
+    - Contributing: project/contributing.md
+    - Support: project/support.md
+    - Changelog: changelog.md
+    - v0 documentation: https://docs.osvbng.v6n.io/v0/
 hooks:
   - docs/hooks/packet_diagram.py
   - docs/hooks/v0_docs.py
