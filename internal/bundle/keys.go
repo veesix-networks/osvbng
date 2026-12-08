@@ -14,7 +14,7 @@ import "crypto/ed25519"
 // secret of the repository that only the release workflow reads.
 var releaseKeys = []string{
 	// 2026-12-08, the first release key.
-	"qC5WlfoSqsI4W4cKBxafrngo/faMoKMgqUYL6Mr4w30=",
+	"I3f1LaLPEhGKCSYq9w60FXBA04cYSmXEgILHoAK4Fbk=",
 }
 
 // ReleaseKeys returns the keys built into this binary.
