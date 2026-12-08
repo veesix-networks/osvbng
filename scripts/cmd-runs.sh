@@ -73,6 +73,10 @@ run 1 "$cp" -data "$work/file"
 # A data directory stamped by a later release (ADR 0098 point 7).
 mkdir -p "$work/later" && echo 9 > "$work/later/FORMAT"
 run 1 "$cp" -data "$work/later"
+# A stamped directory the journal cannot write in: the stamp is read
+# and the journal's open is the refusal.
+mkdir -p "$work/stamped" && echo 1 > "$work/stamped/FORMAT" && chmod 0500 "$work/stamped"
+run 1 "$cp" -data "$work/stamped"
 run 1 "$cp" -data "$work/cp1" -gnmi-listen 0.0.0.0:0
 run 1 "$cp" -data "$work/cp4" -gnmi-listen 127.0.0.1:0 -gnmi-insecure-loopback -cpri-listen bad:addr:x
 run 1 "$cp" -data "$work/cp5" -gnmi-listen 127.0.0.1:0 -gnmi-insecure-loopback -cpri-listen 127.0.0.1:0 -listen bad:addr:x
