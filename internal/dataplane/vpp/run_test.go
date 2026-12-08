@@ -22,6 +22,7 @@ import (
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_ipoe"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_l2gw"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_l2tp"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_pppoe"
 	bngpunt "github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_punt"
@@ -336,6 +337,67 @@ func TestRunNoticesADeadDataplane(t *testing.T) {
 			t.Fatal("closed eventfd went unnoticed")
 		}
 	})
+}
+
+// A VPP this driver launched and saw end leaves its exit with the
+// reaper; the liveness check that finds the API gone says how it ended
+// ("signal: aborted" for an os_panic), not only that it died.
+func TestRunSaysHowTheLaunchedVPPEnded(t *testing.T) {
+	f := newFakePlugin(t, 1, 8, 8, 512)
+	conn := &disconnectable{fakeConn: &fakeConn{reply: func(_, reply api.Message) {
+		if r, ok := reply.(*bngpunt.BngPuntCapabilitiesGetReply); ok {
+			r.ShmVersion, r.Ready = shmVersion, true
+		}
+	}}}
+	scriptedVPP(t, conn, nil)
+	cfg := f.config()
+	cfg.APISocket = filepath.Join(t.TempDir(), "api.sock")
+	d := New(slog.Default(), cfg, map[uint32]string{1: "access0"})
+	d.vppExit = "signal: aborted"
+	done := make(chan error, 1)
+	go func() { done <- d.Run(context.Background()) }()
+	select {
+	case err := <-done:
+		mustFail(t, err, "vpp died (signal: aborted)")
+	case <-time.After(3 * livenessInterval):
+		t.Fatal("dead api went unnoticed")
+	}
+}
+
+// With bng_l2gw answering at the attach (ADR 0091 point 5) the driver
+// holds its capabilities, and the Hello names its version and earns
+// L2GW because its trigger reaches bng_punt.
+func TestRunQueriesBngL2gw(t *testing.T) {
+	f := newFakePlugin(t, 1, 8, 8, 512)
+	conn := &disconnectable{fakeConn: &fakeConn{reply: func(_, reply api.Message) {
+		switch r := reply.(type) {
+		case *bngpunt.BngPuntCapabilitiesGetReply:
+			r.ShmVersion, r.Ready, r.ShmPath, r.EventSocket = shmVersion, true, f.shmPath, f.socketPath
+		case *bng_l2gw.BngL2gwCapabilitiesGetReply:
+			r.APIVersion, r.Punt = 1<<16|2, true
+		}
+	}}}
+	scriptedVPP(t, conn, nil)
+	d := New(slog.Default(), Config{APISocket: "/run/vpp/api.sock", PuntQueue: 8}, map[uint32]string{1: "access0"})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(ctx) }()
+	waitFor(t, "attach", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.att != nil
+	})
+	if p := d.PuntCapabilities().L2gw; p == nil || *p != (L2gwCapabilities{APIVersion: 1<<16 | 2, Punt: true}) {
+		t.Fatalf("bng_l2gw capabilities %+v", p)
+	}
+	adv := d.Capabilities()
+	if adv.GetPluginVersions()["bng_l2gw"] != "1.2" || !slices.Contains(adv.GetAccessTechnologies(), upv1.AccessTechnology_ACCESS_TECHNOLOGY_L2GW) {
+		t.Fatalf("advertised %v", adv)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v", err)
+	}
 }
 
 // A descriptor is data from another process: one pointing outside the

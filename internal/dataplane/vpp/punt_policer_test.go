@@ -55,3 +55,15 @@ func TestPuntPolicerApplyAndDelete(t *testing.T) {
 		t.Fatal("a delete of an unpoliced protocol succeeded")
 	}
 }
+
+// Between attachments a policer's apply and its delete fail for the
+// retry, naming the missing API, rather than reporting a rate no
+// plugin was given.
+func TestPuntPolicerWaitsForTheAPI(t *testing.T) {
+	d, api := newEntityDriver(t)
+	disconnect(d)
+	ppp := &upv1.PuntPolicer{Id: "PPP", Protocol: upv1.PuntProtocol_PUNT_PROTOCOL_PPP, RatePps: 15000}
+	mustFail(t, d.ApplyEntity("punt_policer", "PPP", policerEntity(ppp)), "not connected")
+	mustFail(t, d.DeleteEntity("punt_policer", "PPP"), "not connected")
+	assertCalls(t, api.calls, nil)
+}

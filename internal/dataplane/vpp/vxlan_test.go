@@ -1034,3 +1034,55 @@ func TestVxlanRemoteLearnedByEvpn(t *testing.T) {
 	mustFail(t, d2.ApplyEntity("vxlan_terminator", "vx-1", terminatorEntity(func(vt *upv1.VxlanTerminator) { vt.RemoteAddress = "" })),
 		"no remote address, and not learned by evpn")
 }
+
+// A learned remote that cannot reach the tunnel now is an error for the
+// routing stack's retry, and is held for when it can: a terminator
+// whose Vrf left this UP, a dataplane between attachments. A terminator
+// re-applied in a shape its held remote does not fit (the remote is now
+// its local address) is made with none rather than refused (EVPN-10).
+func TestVxlanRemoteThatCannotReachTheTunnel(t *testing.T) {
+	evpn := func(vt *upv1.VxlanTerminator) { vt.RemoteAddress, vt.Evpn = "", &upv1.VxlanEvpn{} }
+	leaf := netip.MustParseAddr("198.51.100.9")
+
+	d, api := withVxlan(t)
+	mustApply(t, d, "vrf", "core", vrfEntity("core"))
+	mustApply(t, d, "vxlan_terminator", "vx-1", terminatorEntity(evpn, func(vt *upv1.VxlanTerminator) { vt.NetworkInstance = "core" }))
+	mustDelete(t, d, "vrf", "core")
+	api.calls = nil
+	mustFail(t, d.SetVxlanRemote("vx-1", leaf), `vxlan_terminator vx-1: network instance "core" is not on this UP`)
+	assertCalls(t, api.calls, nil)
+
+	d, api = withVxlan(t)
+	mustApply(t, d, "vxlan_terminator", "vx-1", terminatorEntity(evpn))
+	disconnect(d)
+	mustFail(t, d.SetVxlanRemote("vx-1", leaf), "not connected")
+	reconnect(d, api)
+	api.calls = nil
+	mustApply(t, d, "vxlan_terminator", "vx-1", terminatorEntity(evpn))
+	assertCalls(t, api.calls, []string{"vxlan update 101 src=192.0.2.1 dst=198.51.100.9 ports=4789/4789 table=0 vni=5001 decap=2"})
+
+	api.calls = nil
+	mustApply(t, d, "vxlan_terminator", "vx-1", terminatorEntity(evpn, func(vt *upv1.VxlanTerminator) { vt.LocalAddress = "198.51.100.9" }))
+	assertCalls(t, api.calls, []string{"vxlan update 101 src=198.51.100.9 dst= ports=4789/4789 table=0 vni=5001 decap=2"})
+}
+
+// The status lists no terminator as none at all, and several sorted by
+// id whatever order they were applied in.
+func TestVxlanTerminatorStatusesAreSortedById(t *testing.T) {
+	d, _ := withVxlan(t)
+	if s := d.VxlanTerminatorStatuses(); s != nil {
+		t.Fatalf("no terminator reads %v", s)
+	}
+	for _, id := range []string{"vx-2", "vx-1", "vx-3"} {
+		mustApply(t, d, "vxlan_terminator", id, terminatorEntity(func(vt *upv1.VxlanTerminator) {
+			vt.Id, vt.Vni = id, 5000+uint32(id[3]-'0')
+		}))
+	}
+	var ids []string
+	for _, s := range d.VxlanTerminatorStatuses() {
+		ids = append(ids, s.GetId())
+	}
+	if strings.Join(ids, ",") != "vx-1,vx-2,vx-3" {
+		t.Fatalf("statuses in order %v", ids)
+	}
+}

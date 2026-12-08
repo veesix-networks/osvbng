@@ -103,7 +103,7 @@ func (d *Driver) SetVxlanRemote(id string, remote netip.Addr) error {
 			return fmt.Errorf("vxlan_terminator %s: %w", id, err)
 		}
 	}
-	if d.evpn.remotes == nil {
+	if d.evpn.remotes == nil { // covskip: New makes the map and nothing sets it back to nil
 		d.evpn.remotes = map[string]netip.Addr{}
 	}
 	d.evpn.remotes[id] = remote
@@ -144,7 +144,7 @@ func remoteText(dst string) string {
 // itself, which a member of its group announces too (EVPN-10).
 func learnedRemoteFits(remote netip.Addr, vt *upv1.VxlanTerminator) error {
 	local, err := netip.ParseAddr(vt.GetLocalAddress())
-	if err != nil {
+	if err != nil { // covskip: both callers hold an entity whose local address vxlanWant already parsed
 		return fmt.Errorf("local address %q: %v", vt.GetLocalAddress(), err)
 	}
 	local = local.Unmap()
@@ -174,7 +174,7 @@ func (d *Driver) applyVxlanTerminator(id string, vt *upv1.VxlanTerminator) error
 	if err := d.applyVxlanTerminatorLocked(id, vt); err != nil {
 		return err
 	}
-	if d.evpn.entities == nil {
+	if d.evpn.entities == nil { // covskip: New makes the map and nothing sets it back to nil
 		d.evpn.entities = map[string]*upv1.VxlanTerminator{}
 	}
 	if vt.GetEvpn() != nil {
@@ -560,7 +560,7 @@ func (d *Driver) adoptTerminators(ctx context.Context, api apiClient, ifs []ifDe
 		// takes its entity's remote whatever this holds.
 		if dst, err := netip.ParseAddr(tun.Dst); err == nil {
 			d.evpn.mu.Lock()
-			if d.evpn.remotes == nil {
+			if d.evpn.remotes == nil { // covskip: New makes the map and nothing sets it back to nil
 				d.evpn.remotes = map[string]netip.Addr{}
 			}
 			if _, given := d.evpn.remotes[id]; !given {
