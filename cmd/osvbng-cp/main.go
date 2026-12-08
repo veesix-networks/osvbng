@@ -30,6 +30,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/component"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
+	"github.com/veesix-networks/osvbng/internal/cp/dataformat"
 	"github.com/veesix-networks/osvbng/internal/cp/gnmi"
 	"github.com/veesix-networks/osvbng/internal/cp/ipam"
 	"github.com/veesix-networks/osvbng/internal/cp/ipoe"
@@ -126,6 +127,11 @@ func main() {
 			fatal("witness", err)
 		}
 		return
+	}
+	// Before anything reads the directory: a CP put back on data a
+	// later release wrote must not open it (ADR 0098 point 7).
+	if err := dataformat.Check(*dataDir); err != nil {
+		fatal("data format", err)
 	}
 	j, err := journal.Open(*dataDir)
 	if err != nil {

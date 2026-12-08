@@ -103,7 +103,7 @@ jobs:
             echo "no release key: the debs are built, no bundle is written"
             exit 0
           fi
-          # data-format 1: the CP's data directory has had one format.
+          # data-format is dataformat.Current (internal/cp/dataformat).
           go run ./cmd/bundle create -version "$SEMVER" -base debian13 -arch amd64 -data-format 1 \
             -out "dist/release/osvbng-$SEMVER-debian13-amd64.bundle" \
             dist/debs/*.deb vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
