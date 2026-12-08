@@ -10,8 +10,10 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/openconfig/goyang/pkg/yang"
 
@@ -31,7 +33,8 @@ import (
 type column struct {
 	name   string
 	path   []string
-	parent int // index into a row's parent key values, when path is nil
+	parent int  // index into a row's parent key values, when path is nil
+	stamp  bool // the leaf is an osvbng-types timestamp
 }
 
 // listPlan is a table path cut where the read stops: get is the path
@@ -130,7 +133,7 @@ func columns(s *config.Schema, lists []*yang.Entry) []column {
 		if (!c.IsLeaf() && !c.IsLeafList()) || slices.Contains(keys, c.Name) {
 			continue
 		}
-		cols = append(cols, column{name: c.Name, path: append(slices.Clone(under), c.Name)})
+		cols = append(cols, column{name: c.Name, path: append(slices.Clone(under), c.Name), stamp: isStamp(c)})
 	}
 	return cols
 }
@@ -156,7 +159,7 @@ func selectColumns(s *config.Schema, lists []*yang.Entry, names []string) ([]col
 		if e == nil || (!e.IsLeaf() && !e.IsLeafList()) {
 			return nil, fmt.Errorf("column %s is not a leaf of %s", name, lists[len(lists)-1].Name)
 		}
-		out = append(out, column{name: name, path: append([]string{"state"}, strings.Split(name, "/")...)})
+		out = append(out, column{name: name, path: append([]string{"state"}, strings.Split(name, "/")...), stamp: isStamp(e)})
 	}
 	return out, nil
 }
@@ -221,7 +224,11 @@ func writeTable(w io.Writer, cols []column, rs []row) error {
 				m, _ := v.(map[string]any)
 				v = m[part]
 			}
-			vals[i] = text(v)
+			if c.stamp {
+				vals[i] = stampText(v)
+			} else {
+				vals[i] = text(v)
+			}
 		}
 		fmt.Fprintln(tw, strings.Join(vals, "\t"))
 	}
@@ -255,6 +262,33 @@ func text(v any) string {
 	}
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// isStamp reports a leaf of osvbng-types' timestamp typedef: an
+// absolute instant as nanoseconds since the Unix epoch, which the CP
+// sends as the number and an operator cannot read.
+func isStamp(e *yang.Entry) bool {
+	return e.IsLeaf() && e.Type != nil && e.Type.Name == "timestamp" && e.Type.Kind == yang.Yuint64
+}
+
+// stampText is a timestamp as UTC in RFC 3339 with its nanoseconds. A
+// uint64 arrives as a string (RFC 7951 6.1) or a number; anything that
+// does not parse prints as text would.
+func stampText(v any) string {
+	var s string
+	switch x := v.(type) {
+	case string:
+		s = x
+	case json.Number:
+		s = x.String()
+	default:
+		return text(v)
+	}
+	ns, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return text(v)
+	}
+	return time.Unix(0, ns).UTC().Format(time.RFC3339Nano)
 }
 
 // writeTree prints the value of node e: a leaf as name: value, a
@@ -308,6 +342,8 @@ func writeTree(w io.Writer, s *config.Schema, e *yang.Entry, v any, indent strin
 
 func writeNode(w io.Writer, s *config.Schema, c *yang.Entry, val any, indent string) {
 	switch {
+	case c.IsLeaf() && isStamp(c):
+		fmt.Fprintf(w, "%s%s: %s\n", indent, c.Name, stampText(val))
 	case c.IsLeaf() || c.IsLeafList():
 		fmt.Fprintf(w, "%s%s: %s\n", indent, c.Name, text(val))
 	case c.IsList():

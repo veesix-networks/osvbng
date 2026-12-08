@@ -127,7 +127,7 @@ module osvbng-routing {
     description "One protocol of an instance.";
     leaf identifier {
       type identityref { base ROUTING_PROTOCOL; }
-      osvbng:help "BGP, OSPF, LDP or STATIC";
+      osvbng:help "BGP, OSPF, OSPFV3, LDP or STATIC";
       description "The protocol.";
     }
     leaf name {
