@@ -304,9 +304,33 @@ func (c *govppClient) L2tpSessionDel(ctx context.Context, k l2tpSessionKey) erro
 	return nil
 }
 
-// L2tpSessionDump returns every session of either kind with its
-// counters: adoption reads the arguments, the stats report the
-// counters.
+// L2tpSessionCounters reads the counters of the terminated sessions at
+// the indexes given, in the one dump that names them (bng_l2tp 1.1,
+// ADR 0097), by index. A bridged session at an index has none of its
+// own (its access half is counted as its PppoeSession) and is absent
+// from the answer, as an index the plugin holds no session at.
+func (c *govppClient) L2tpSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]l2tpCounters, error) {
+	stream, err := c.l2tp.BngL2tpSessionDump(ctx, &bng_l2tp.BngL2tpSessionDump{ByIndex: true, SessionIndexes: indexes})
+	if err != nil {
+		return nil, fmt.Errorf("bng_l2tp_session_dump: %w", err)
+	}
+	out := make(map[uint32]l2tpCounters, len(indexes))
+	for {
+		d, err := stream.Recv()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("bng_l2tp_session_dump: %w", err)
+		}
+		if h := l2tpHeldOf(d); !h.Bridged {
+			out[h.Index] = h.Counters
+		}
+	}
+}
+
+// L2tpSessionDump returns every session of either kind for adoption
+// and the shows.
 func (c *govppClient) L2tpSessionDump(ctx context.Context) ([]l2tpHeldSession, error) {
 	stream, err := c.l2tp.BngL2tpSessionDump(ctx, &bng_l2tp.BngL2tpSessionDump{})
 	if err != nil {

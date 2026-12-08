@@ -1211,6 +1211,11 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	// dataplane cannot hold, UPS-12). Unchanged, nothing is called: a
 	// full sync's re-assert and an adoption cost no round trip.
 	prev, ok := d.circuits.sessionByID(id)
+	if ok {
+		// The plugin's index is not the entity's to say: it follows the
+		// session the entity names.
+		want.Index = prev.Index
+	}
 	if ok && *prev == *want {
 		return nil
 	}
@@ -1220,6 +1225,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 			// name are the mirror's to supply: the plugin holds none of
 			// them (the group's MAC it holds is compared).
 			orphan.ID, orphan.ACID, orphan.Srg, orphan.SchedulerProfile = id, want.ACID, want.Srg, want.SchedulerProfile
+			want.Index = orphan.Index
 			if *orphan == *want {
 				d.circuits.putSession(want)
 				return nil
@@ -1249,23 +1255,17 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		}
 	}
 
-	if err := api.IpoeSessionAdd(ctx, ipoeDetailOf(want)); err != nil {
+	// The add answers with the plugin's index: a new one for a new
+	// session, the same one for a change in place, so the counters a
+	// family change leaves running are still read by it (tests/29: a
+	// final report in the batch of the IPv4 family's release must find
+	// the session).
+	idx, err := api.IpoeSessionAdd(ctx, ipoeDetailOf(want))
+	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
+	want.Index = idx
 	d.circuits.putSession(want)
-	// The counters are keyed by the session's addresses, so a snapshot
-	// taken before a family left or changed lists the session under
-	// its old key: the entry moves to the new one. Found by tests/29:
-	// the agent's final report at a deletion that shared its batch
-	// with the IPv4 family's release looked the session up under its
-	// new key in the snapshot its report before the change had just
-	// taken, found nothing, and the Stop went out on the bound with
-	// the last push. Dropping the snapshot instead made a dual-stack
-	// release wave dump every session's counters per session and
-	// tests/19's drain missed its bound.
-	if prev != nil {
-		d.rekeyIpoeStats(prev.key(), want.key())
-	}
 	// The session is a listener of its circuit's RA (ADR 0041 point 2):
 	// the add sends the subscriber its unicast RA at once and keeps
 	// the circuit advertising. bng_srg counts listeners, so a change

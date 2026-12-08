@@ -161,8 +161,12 @@ type observedIf struct {
 // IPv6 or both), the client's MAC, the local MAC and the tags of the
 // downstream frame, the table.
 type ipoeSess struct {
-	ID        string
-	ACID      string
+	ID   string
+	ACID string
+	// Index is bng_ipoe's name for the session, given at its add and
+	// kept across a change in place: what its counters are read by
+	// (ADR 0097). This VPP's own, never leaving the driver (rule 5).
+	Index     uint32
 	SwIfIndex uint32 // the circuit's interface at program time
 	TableID   uint32
 	IPv4      string

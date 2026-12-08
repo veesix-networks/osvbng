@@ -88,14 +88,19 @@ type Dataplane interface {
 	// for long: an unreachable circuit is an error, not a wait.
 	Inject(frame *cpriv1.CpFrame) error
 
-	// SessionCounters is a session's cumulative counters since it was
-	// installed on this dataplane (TR-459 4.5.46, R-95 to R-101), the
-	// source of every SessionStatsReport; false when the dataplane
-	// keeps none for the entity (a kind it forwards without per-session
-	// counting, or an id it does not hold), in which case nothing is
-	// reported and the CP accounts from what it holds (ADR 0033 point
-	// 5). Never a guess, never zeros standing in for a missing count.
-	SessionCounters(typeName, id string) (*upv1.SessionCounters, bool)
+	// SessionCounters is the cumulative counters of the sessions named
+	// (entity type and id), each since it was installed on this
+	// dataplane (TR-459 4.5.46, R-95 to R-101), the source of every
+	// SessionStatsReport. The agent names every session of a push, a
+	// query or an apply batch in one read, so a dataplane can answer
+	// in as few calls as it has (ADR 0097): a read per session costs
+	// a round trip each. A session is absent from the answer when the
+	// dataplane keeps no counters for it (a kind it forwards without
+	// per-session counting, or an id it does not hold), in which case
+	// nothing is reported and the CP accounts from what it holds (ADR
+	// 0033 point 5). Never a guess, never zeros standing in for a
+	// missing count.
+	SessionCounters(keys [][2]string) map[[2]string]*upv1.SessionCounters
 
 	// Show answers one of the dataplane's on-demand reads (ADR 0044
 	// point 5: the srg, pppoe-sessions, pppoe-groups and errors
@@ -155,16 +160,18 @@ type mockKey struct {
 // Mock records applied entities and injected frames, and exposes a punt
 // channel tests drive by hand; safe for concurrent use.
 type Mock struct {
-	mu        sync.Mutex
-	entries   map[mockKey]*upv1.Entity
-	injected  []*cpriv1.CpFrame
-	punts     chan *cpriv1.UpFrame
-	srgs      []*upv1.SrgStatus
-	ports     []*upv1.PortStatus
-	natPools  []*upv1.NatPoolStatus
-	caps      *upv1.Capabilities
-	counters  map[mockKey]*upv1.SessionCounters
-	announced []string
+	mu       sync.Mutex
+	entries  map[mockKey]*upv1.Entity
+	injected []*cpriv1.CpFrame
+	punts    chan *cpriv1.UpFrame
+	srgs     []*upv1.SrgStatus
+	ports    []*upv1.PortStatus
+	natPools []*upv1.NatPoolStatus
+	caps     *upv1.Capabilities
+	counters map[mockKey]*upv1.SessionCounters
+	// counterReads counts SessionCounters calls.
+	counterReads int
+	announced    []string
 	// The remotes SetVxlanRemote gave, the calls made, and a staged
 	// refusal.
 	remotes    map[string]netip.Addr
@@ -233,17 +240,29 @@ func (m *Mock) Announced() []string {
 	return append([]string(nil), m.announced...)
 }
 
-// SessionCounters reports what a test staged for the entity, for as
-// long as the entity is applied; a mock that forwards nothing counts
-// nothing of its own.
-func (m *Mock) SessionCounters(typeName, id string) (*upv1.SessionCounters, bool) {
+// SessionCounters reports what a test staged for each entity named,
+// for as long as the entity is applied; a mock that forwards nothing
+// counts nothing of its own. CounterReads counts the reads.
+func (m *Mock) SessionCounters(keys [][2]string) map[[2]string]*upv1.SessionCounters {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	c, ok := m.counters[mockKey{typeName, id}]
-	if _, applied := m.entries[mockKey{typeName, id}]; !ok || !applied {
-		return nil, false
+	m.counterReads++
+	out := make(map[[2]string]*upv1.SessionCounters, len(keys))
+	for _, k := range keys {
+		c, ok := m.counters[mockKey{k[0], k[1]}]
+		if _, applied := m.entries[mockKey{k[0], k[1]}]; ok && applied {
+			out[k] = proto.Clone(c).(*upv1.SessionCounters)
+		}
 	}
-	return proto.Clone(c).(*upv1.SessionCounters), true
+	return out
+}
+
+// CounterReads is how many times the agent read the dataplane's
+// counters: one read serves every session of a push or a batch.
+func (m *Mock) CounterReads() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.counterReads
 }
 
 // SetCounters stages a session's counters for the next report.

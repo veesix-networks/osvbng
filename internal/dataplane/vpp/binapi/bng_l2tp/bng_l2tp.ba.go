@@ -24,8 +24,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_l2tp"
-	APIVersion = "1.0.0"
-	VersionCrc = 0x38f3d39d
+	APIVersion = "1.1.0"
+	VersionCrc = 0x427f2c4d
 )
 
 // Program one bridged session, or change one in place
@@ -1820,13 +1820,27 @@ func (m *BngL2tpSessionDetails) Unmarshal(b []byte) error {
 	return nil
 }
 
-// Dump sessions, terminated and bridged
+// Dump sessions, terminated and bridged, or the sessions
+//
+//	named, so their counters are read at the cost of those sessions
+//	and of one call
+//	- by_index - read the sessions session_indexes names (1.1);
+//	       false, every session, which is what a request of zeroes asks
+//	- n_session_indexes - how many are named
+//	- session_indexes - the indexes the adds returned, answered in
+//	       this order. One that names no session is answered with no
+//	       details.
+//
 // BngL2tpSessionDump defines message 'bng_l2tp_session_dump'.
-type BngL2tpSessionDump struct{}
+type BngL2tpSessionDump struct {
+	ByIndex         bool     `binapi:"bool,name=by_index" json:"by_index,omitempty"`
+	NSessionIndexes uint32   `binapi:"u32,name=n_session_indexes" json:"-"`
+	SessionIndexes  []uint32 `binapi:"u32[n_session_indexes],name=session_indexes" json:"session_indexes,omitempty"`
+}
 
 func (m *BngL2tpSessionDump) Reset()               { *m = BngL2tpSessionDump{} }
 func (*BngL2tpSessionDump) GetMessageName() string { return "bng_l2tp_session_dump" }
-func (*BngL2tpSessionDump) GetCrcString() string   { return "51077d14" }
+func (*BngL2tpSessionDump) GetCrcString() string   { return "53b906c7" }
 func (*BngL2tpSessionDump) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -1835,6 +1849,9 @@ func (m *BngL2tpSessionDump) Size() (size int) {
 	if m == nil {
 		return 0
 	}
+	size += 1                         // m.ByIndex
+	size += 4                         // m.NSessionIndexes
+	size += 4 * len(m.SessionIndexes) // m.SessionIndexes
 	return size
 }
 func (m *BngL2tpSessionDump) Marshal(b []byte) ([]byte, error) {
@@ -1842,9 +1859,25 @@ func (m *BngL2tpSessionDump) Marshal(b []byte) ([]byte, error) {
 		b = make([]byte, m.Size())
 	}
 	buf := codec.NewBuffer(b)
+	buf.EncodeBool(m.ByIndex)
+	buf.EncodeUint32(uint32(len(m.SessionIndexes)))
+	for i := 0; i < len(m.SessionIndexes); i++ {
+		var x uint32
+		if i < len(m.SessionIndexes) {
+			x = uint32(m.SessionIndexes[i])
+		}
+		buf.EncodeUint32(x)
+	}
 	return buf.Bytes(), nil
 }
 func (m *BngL2tpSessionDump) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.ByIndex = buf.DecodeBool()
+	m.NSessionIndexes = buf.DecodeUint32()
+	m.SessionIndexes = make([]uint32, m.NSessionIndexes)
+	for i := 0; i < len(m.SessionIndexes); i++ {
+		m.SessionIndexes[i] = buf.DecodeUint32()
+	}
 	return nil
 }
 
@@ -2398,7 +2431,7 @@ func file_bng_l2tp_binapi_init() {
 	api.RegisterMessage((*BngL2tpSessionDel)(nil), "bng_l2tp_session_del_da18cffe")
 	api.RegisterMessage((*BngL2tpSessionDelReply)(nil), "bng_l2tp_session_del_reply_e8d4e804")
 	api.RegisterMessage((*BngL2tpSessionDetails)(nil), "bng_l2tp_session_details_fa63c923")
-	api.RegisterMessage((*BngL2tpSessionDump)(nil), "bng_l2tp_session_dump_51077d14")
+	api.RegisterMessage((*BngL2tpSessionDump)(nil), "bng_l2tp_session_dump_53b906c7")
 	api.RegisterMessage((*BngL2tpTunnelAdd)(nil), "bng_l2tp_tunnel_add_fb0f7bfb")
 	api.RegisterMessage((*BngL2tpTunnelAddReply)(nil), "bng_l2tp_tunnel_add_reply_eea9bee6")
 	api.RegisterMessage((*BngL2tpTunnelDel)(nil), "bng_l2tp_tunnel_del_d9471131")

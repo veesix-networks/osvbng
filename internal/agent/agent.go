@@ -228,29 +228,74 @@ func (a *Agent) armStats(typeName, id string, e *upv1.Entity) {
 	a.stats[key] = &statsClock{interval: interval, nextAt: time.Now().Add(interval), hash: h}
 }
 
-// reportBeforeChange sends a session's counters before an apply that
-// changes it. A dataplane may realize a change by reinstalling the
-// session (bng_pppoe deletes and adds; bng_ipoe changes it in place
-// since 1.3, ADR 0047), which restarts its counters inside one
-// dataplane life; the CP folds a report below the previous one as a
-// reset (ADR 0046 point 4), so this report makes the previous one the
-// exact count at the reinstall. Without it the forwarding since the
-// last push was lost, up to a stats interval at each CoA (found by
-// tests/20). A re-assert of the same entity sends nothing. Called by
-// the stream loop, the only sender, so the report is ordered with the
-// pushes.
-func (a *Agent) reportBeforeChange(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.CpMessage], typeName, id string, e *upv1.Entity) {
+// batchCounters is what one read of the dataplane answered for the
+// sessions of a push, a query or an apply batch, and the dataplane
+// epoch it was read under.
+type batchCounters struct {
+	epoch    uint64
+	counters map[[2]string]*upv1.SessionCounters
+	// changed is the sessions an apply batch's upserts change, whose
+	// counters go out before the change.
+	changed map[[2]string]bool
+}
+
+// readCounters reads the sessions named in one read of the dataplane
+// (ADR 0097): a dataplane answers a read of many sessions in a call or
+// two, where a read per session costs a round trip each, and on a VPP
+// whose main thread forwards a round trip was measured at seconds.
+func (a *Agent) readCounters(keys [][2]string) batchCounters {
+	// The epoch is read before the counters (ADR 0046 point 4):
+	// OnDataplaneEpoch advances it before its restore re-creates any
+	// session, so counters from a new dataplane never go out under the
+	// old epoch. The other order could label the old life's counters
+	// with the new epoch, which the CP would count twice.
+	b := batchCounters{epoch: a.DataplaneEpoch()}
+	if len(keys) > 0 {
+		b.counters = a.dp.SessionCounters(keys)
+	}
+	return b
+}
+
+// countersBefore reads, before an apply batch touches the dataplane,
+// the counters its reports carry: of each session an upsert changes
+// and of each session a deletion ends. A dataplane may realize a
+// change by reinstalling the session (bng_pppoe deletes and adds;
+// bng_ipoe changes it in place since 1.3, ADR 0047), which restarts
+// its counters inside one dataplane life; the CP folds a report below
+// the previous one as a reset (ADR 0046 point 4), so the report before
+// the change makes the previous one the exact count at the reinstall.
+// Without it the forwarding since the last push was lost, up to a
+// stats interval at each CoA (found by tests/20). A re-assert of the
+// same entity is no change and reads nothing. The counters of a
+// session ended are its final report (reports.proto), read here with
+// the rest: what a session forwards between this read and its
+// deletion later in the batch is not counted, as it was not when each
+// read came from a dump up to a second old.
+func (a *Agent) countersBefore(apply *upv1.Apply) batchCounters {
+	var keys [][2]string
+	changed := map[[2]string]bool{}
 	a.mu.Lock()
-	c, ok := a.stats[[2]string{typeName, id}]
-	changed := ok && c.hash != entityHash(e)
+	for _, e := range apply.GetUpserts() {
+		typeName, id, err := contract.EntityKey(e)
+		if err != nil || !contract.IsSessionClass(typeName) {
+			continue
+		}
+		key := [2]string{typeName, id}
+		if c, ok := a.stats[key]; ok && c.hash != entityHash(e) && !changed[key] {
+			changed[key] = true
+			keys = append(keys, key)
+		}
+	}
 	a.mu.Unlock()
-	if !changed {
-		return
+	for _, d := range apply.GetDeletions() {
+		key := [2]string{d.GetEntityType(), d.GetEntityId()}
+		if contract.IsSessionClass(key[0]) && !changed[key] {
+			keys = append(keys, key)
+		}
 	}
-	if err := a.report(stream, typeName, id, false); err != nil {
-		// The stream is ending; the loop learns it from its Recv.
-		a.log.Debug("stats before a session change not sent", "session", id, "err", err)
-	}
+	b := a.readCounters(keys)
+	b.changed = changed
+	return b
 }
 
 // entityHash identifies an entity's content: FNV-1a over its
@@ -262,23 +307,30 @@ func entityHash(e *upv1.Entity) uint64 {
 	return h.Sum64()
 }
 
-// report sends one SessionStatsReport for a session the dataplane
-// counts; a dataplane without counters for it sends nothing (never
-// zeros for a missing count). Caller is the stream loop.
-func (a *Agent) report(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.CpMessage], typeName, id string, final bool) error {
-	// The epoch is read before the counters (ADR 0046 point 4):
-	// OnDataplaneEpoch advances it before its restore re-creates any
-	// session, so counters from a new dataplane never go out under the
-	// old epoch. The other order could label the old life's counters
-	// with the new epoch, which the CP would count twice.
-	epoch := a.DataplaneEpoch()
-	c, ok := a.dp.SessionCounters(typeName, id)
+// report sends one SessionStatsReport for a session the read answered
+// for; a dataplane without counters for it sends nothing (never zeros
+// for a missing count). Caller is the stream loop, the only sender,
+// so a report is ordered with the pushes.
+func (a *Agent) report(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.CpMessage], b batchCounters, key [2]string, final bool) error {
+	c, ok := b.counters[key]
 	if !ok {
 		return nil
 	}
 	return stream.Send(&upv1.UpMessage{Kind: &upv1.UpMessage_SessionStats{SessionStats: &upv1.SessionStatsReport{
-		SessionId: id, Counters: c, UpLocalTimeNs: uint64(time.Now().UnixNano()), Final: final, DataplaneEpoch: epoch,
+		SessionId: key[1], Counters: c, UpLocalTimeNs: uint64(time.Now().UnixNano()), Final: final, DataplaneEpoch: b.epoch,
 	}}})
+}
+
+// reportSessions reads the sessions named in one read and sends each
+// one's report.
+func (a *Agent) reportSessions(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.CpMessage], keys [][2]string) error {
+	b := a.readCounters(keys)
+	for _, key := range keys {
+		if err := a.report(stream, b, key, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // pushStats sends the report of every session whose period elapsed
@@ -293,12 +345,7 @@ func (a *Agent) pushStats(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.C
 		}
 	}
 	a.mu.Unlock()
-	for _, key := range due {
-		if err := a.report(stream, key[0], key[1], false); err != nil {
-			return err
-		}
-	}
-	return nil
+	return a.reportSessions(stream, due)
 }
 
 // answerQuery reports the sessions a StatsQuery names, every session
@@ -317,12 +364,7 @@ func (a *Agent) answerQuery(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1
 		}
 	}
 	a.mu.Unlock()
-	for _, key := range keys {
-		if err := a.report(stream, key[0], key[1], false); err != nil {
-			return err
-		}
-	}
-	return nil
+	return a.reportSessions(stream, keys)
 }
 
 func (a *Agent) AppliedGeneration() uint64 {
@@ -1322,6 +1364,9 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 	// Statuses leave after the mirror flush that covers the batch
 	// (UPS-5: durable before acknowledged).
 	var statuses []*upv1.EntityStatus
+	// Every counter the batch's reports carry, in one read before the
+	// batch touches the dataplane.
+	before := a.countersBefore(apply)
 	for _, e := range applyOrdered(apply.GetUpserts()) {
 		typeName, id, err := contract.EntityKey(e)
 		status := &upv1.EntityStatus{
@@ -1338,8 +1383,11 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 			a.mu.Lock()
 			delete(a.unwanted, key) // asserted again
 			a.mu.Unlock()
-			if contract.IsSessionClass(typeName) {
-				a.reportBeforeChange(stream, typeName, id, e)
+			if before.changed[key] {
+				if err := a.report(stream, before, key, false); err != nil {
+					// The stream is ending; the loop learns it from its Recv.
+					a.log.Debug("stats before a session change not sent", "session", id, "err", err)
+				}
 			}
 			applyErr := a.applyEntity(typeName, id, e)
 			routingTouched = routingTouched || touchesRouting(typeName)
@@ -1399,7 +1447,7 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 		// accounting Stop carries them (reports.proto: final=true
 		// before the deletion's status; TR-459 R-100, R-101).
 		if contract.IsSessionClass(key[0]) {
-			_ = a.report(stream, key[0], key[1], true)
+			_ = a.report(stream, before, key, true)
 		}
 		routingTouched = routingTouched || touchesRouting(key[0])
 		if err := a.deleteEntity(d.GetEntityType(), d.GetEntityId()); err != nil {

@@ -52,6 +52,13 @@ type ipoeKey struct {
 	DelegatedPrefix string
 }
 
+// ipoeHeld is a session as the plugin holds it, with the index that
+// names it there: this VPP's own, never leaving the driver (rule 5).
+type ipoeHeld struct {
+	ipoeDetail
+	Index uint32
+}
+
 // ipoeCounters is one session's cumulative counters as the plugin
 // holds them (rx what the subscriber sent through the filter, tx what
 // was encapsulated toward it, IP bytes both ways), by its key.
@@ -99,30 +106,33 @@ func ip6Text(addr ip_types.IP6Address, pd ip_types.IP6Prefix) (string, string) {
 	return ipv6, prefix
 }
 
-func (c *govppClient) IpoeSessionAdd(ctx context.Context, s *ipoeDetail) error {
+// IpoeSessionAdd programs a session, or gives the one its addresses
+// name its new shape, and returns the plugin's index for it: the same
+// index across a change in place, the name its counters are read by.
+func (c *govppClient) IpoeSessionAdd(ctx context.Context, s *ipoeDetail) (uint32, error) {
 	client, err := ethernet_types.ParseMacAddress(s.ClientMAC)
 	if err != nil {
-		return fmt.Errorf("ipoe session: client mac %q: %w", s.ClientMAC, err)
+		return 0, fmt.Errorf("ipoe session: client mac %q: %w", s.ClientMAC, err)
 	}
 	local, err := ethernet_types.ParseMacAddress(s.LocalMAC)
 	if err != nil {
-		return fmt.Errorf("ipoe session: local mac %q: %w", s.LocalMAC, err)
+		return 0, fmt.Errorf("ipoe session: local mac %q: %w", s.LocalMAC, err)
 	}
 	var ip ip_types.IP4Address
 	if s.IPv4 != "" {
 		if ip, err = ip_types.ParseIP4Address(s.IPv4); err != nil {
-			return fmt.Errorf("ipoe session: address %q: %w", s.IPv4, err)
+			return 0, fmt.Errorf("ipoe session: address %q: %w", s.IPv4, err)
 		}
 	}
 	addr, ll, pd, err := ip6Fields(s)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	framed, err := framedRoutesArg(s.FramedRoutes)
 	if err != nil {
-		return fmt.Errorf("ipoe session: %w", err)
+		return 0, fmt.Errorf("ipoe session: %w", err)
 	}
-	if _, err := c.ipoe.BngIpoeSessionAdd(ctx, &bng_ipoe.BngIpoeSessionAdd{
+	reply, err := c.ipoe.BngIpoeSessionAdd(ctx, &bng_ipoe.BngIpoeSessionAdd{
 		ClientMac: client, LocalMac: local,
 		EncapSwIfIndex: interface_types.InterfaceIndex(s.EncapSwIfIndex),
 		OuterVlan:      s.Outer, InnerVlan: s.Inner, OuterTpid: s.TPID,
@@ -130,10 +140,11 @@ func (c *govppClient) IpoeSessionAdd(ctx context.Context, s *ipoeDetail) error {
 		VrfID: s.TableID, Mss4: s.MSS4, Mss6: s.MSS6, FramedRoutes: framed,
 		UpPolicer: policerAPI(s.UpPolicer), DownPolicer: policerAPI(s.DownPolicer),
 		DownScheduler: schedulerAPI(s.DownScheduler),
-	}); err != nil {
-		return fmt.Errorf("bng_ipoe_session_add: %w", err)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("bng_ipoe_session_add: %w", err)
 	}
-	return nil
+	return reply.SessionIndex, nil
 }
 
 // IpoeSessionDel deletes by the plugin's identity: the IPv4 address
@@ -189,12 +200,12 @@ func (c *govppClient) IpoeInterfaceDump(ctx context.Context) ([]uint32, error) {
 	}
 }
 
-func (c *govppClient) IpoeSessionDump(ctx context.Context) ([]ipoeDetail, error) {
+func (c *govppClient) IpoeSessionDump(ctx context.Context) ([]ipoeHeld, error) {
 	stream, err := c.ipoe.BngIpoeSessionDump(ctx, &bng_ipoe.BngIpoeSessionDump{})
 	if err != nil {
 		return nil, fmt.Errorf("bng_ipoe_session_dump: %w", err)
 	}
-	var out []ipoeDetail
+	var out []ipoeHeld
 	for {
 		d, err := stream.Recv()
 		if err == io.EOF {
@@ -218,19 +229,21 @@ func (c *govppClient) IpoeSessionDump(ctx context.Context) ([]ipoeDetail, error)
 		if d.ClientLl != (ip_types.IP6Address{}) {
 			det.LinkLocal = d.ClientLl.String()
 		}
-		out = append(out, det)
+		out = append(out, ipoeHeld{ipoeDetail: det, Index: d.SessionIndex})
 	}
 }
 
-// IpoeSessionCounters reads every session's counters from the same
-// dump as IpoeSessionDump; the plugin's per-thread counters are summed
-// by the plugin before they reach the API.
-func (c *govppClient) IpoeSessionCounters(ctx context.Context) ([]ipoeCounters, error) {
-	stream, err := c.ipoe.BngIpoeSessionDump(ctx, &bng_ipoe.BngIpoeSessionDump{})
+// IpoeSessionCounters reads the counters of the sessions at the
+// indexes given, in the one dump that names them (bng_ipoe 1.9, ADR
+// 0097), by index; an index the plugin holds no session at is absent
+// from the answer. The plugin's per-thread counters are summed by the
+// plugin before they reach the API.
+func (c *govppClient) IpoeSessionCounters(ctx context.Context, indexes []uint32) (map[uint32]ipoeCounters, error) {
+	stream, err := c.ipoe.BngIpoeSessionDump(ctx, &bng_ipoe.BngIpoeSessionDump{ByIndex: true, SessionIndexes: indexes})
 	if err != nil {
 		return nil, fmt.Errorf("bng_ipoe_session_dump: %w", err)
 	}
-	var out []ipoeCounters
+	out := make(map[uint32]ipoeCounters, len(indexes))
 	for {
 		d, err := stream.Recv()
 		if err == io.EOF {
@@ -244,10 +257,10 @@ func (c *govppClient) IpoeSessionCounters(ctx context.Context) ([]ipoeCounters, 
 		if d.ClientIP4 != (ip_types.IP4Address{}) {
 			k.IPv4 = d.ClientIP4.String()
 		}
-		out = append(out, ipoeCounters{ipoeKey: k,
+		out[d.SessionIndex] = ipoeCounters{ipoeKey: k,
 			RxPackets: d.RxPackets, RxBytes: d.RxBytes, TxPackets: d.TxPackets, TxBytes: d.TxBytes,
 			Rx6Packets: d.Rx6Packets, Rx6Bytes: d.Rx6Bytes, Tx6Packets: d.Tx6Packets, Tx6Bytes: d.Tx6Bytes,
 			Up: policerCountersOf(d.UpCounters), Down: policerCountersOf(d.DownCounters),
-			Sched: schedulerCountersOf(d.DownSchedCounters)})
+			Sched: schedulerCountersOf(d.DownSchedCounters)}
 	}
 }

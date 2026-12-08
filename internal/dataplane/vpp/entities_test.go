@@ -26,6 +26,8 @@ type fakeAPI struct {
 	hostMAC  net.HardwareAddr
 	failNext string // substring; the matching call fails once
 	failDump string // the dump that fails, see dump
+	// failDumpSkip is how many times failDump still answers first.
+	failDumpSkip int
 
 	// The live dataplane as adoption will read it.
 	ifs        []ifDetail
@@ -39,6 +41,14 @@ type fakeAPI struct {
 	ipoeSessions []ipoeDetail
 	ipoeIfs      []uint32
 	ipoeCounters []ipoeCounters
+	// bng_ipoe's index of a session, one per circuit and client MAC
+	// (what a change in place keeps), and the addresses each index is
+	// held under now, which is how a test stages its counters.
+	ipoeIdx   map[string]uint32
+	ipoeKeyAt map[uint32]ipoeKey
+	// counterReads counts the reads of one session's counters, of
+	// either session plugin.
+	counterReads int
 	// The port trees bng_qos holds, for adoption.
 	portTrees []portTreeDetail
 	// The circuits bng_srg's ND node runs on, for adoption.
@@ -280,14 +290,34 @@ func (f *fakeAPI) WatchInterfaceEvents(context.Context) (<-chan ifEvent, error) 
 	return f.ifEvents, nil
 }
 
-func (f *fakeAPI) IpoeSessionAdd(_ context.Context, s *ipoeDetail) error {
+func (f *fakeAPI) IpoeSessionAdd(_ context.Context, s *ipoeDetail) (uint32, error) {
 	v6 := ""
 	if s.IPv6 != "" || s.DelegatedPrefix != "" || s.LinkLocal != "" {
 		v6 = fmt.Sprintf(" ip6=%s pd=%s ll=%s", s.IPv6, s.DelegatedPrefix, s.LinkLocal)
 	}
-	return f.record("ipoe add client=%s local=%s if=%d tags=%d/%d/%x ip=%s table=%d%s%s%s%s%s",
+	if err := f.record("ipoe add client=%s local=%s if=%d tags=%d/%d/%x ip=%s table=%d%s%s%s%s%s",
 		s.ClientMAC, s.LocalMAC, s.EncapSwIfIndex, s.Outer, s.Inner, s.TPID, s.IPv4, s.TableID, v6, mssText(s.MSS4, s.MSS6), framedText(s.FramedRoutes),
-		policerText(s.UpPolicer, s.DownPolicer), schedulerText(s.DownScheduler))
+		policerText(s.UpPolicer, s.DownPolicer), schedulerText(s.DownScheduler)); err != nil {
+		return 0, err
+	}
+	return f.ipoeIndex(s), nil
+}
+
+// ipoeIndex is bng_ipoe's index of a session: one per circuit and
+// client, kept across a change of its addresses as the plugin keeps
+// it, starting at 700, and held under the addresses it has now.
+func (f *fakeAPI) ipoeIndex(s *ipoeDetail) uint32 {
+	if f.ipoeIdx == nil {
+		f.ipoeIdx, f.ipoeKeyAt = map[string]uint32{}, map[uint32]ipoeKey{}
+	}
+	k := fmt.Sprintf("%d %s", s.EncapSwIfIndex, strings.ToLower(s.ClientMAC))
+	idx, ok := f.ipoeIdx[k]
+	if !ok {
+		idx = uint32(700 + len(f.ipoeIdx))
+		f.ipoeIdx[k] = idx
+	}
+	f.ipoeKeyAt[idx] = ipoeKey{SwIfIndex: s.EncapSwIfIndex, IPv4: s.IPv4, IPv6: s.IPv6, DelegatedPrefix: s.DelegatedPrefix}
+	return idx
 }
 
 // schedulerText is the scheduler as the recorded calls print it:
@@ -416,12 +446,31 @@ func portTreeText(t portTreeArgs) string {
 	return s + "]"
 }
 
-func (f *fakeAPI) IpoeSessionDump(context.Context) ([]ipoeDetail, error) {
-	return f.ipoeSessions, f.dump("ipoe_sessions")
+func (f *fakeAPI) IpoeSessionDump(context.Context) ([]ipoeHeld, error) {
+	out := make([]ipoeHeld, 0, len(f.ipoeSessions))
+	for i := range f.ipoeSessions {
+		out = append(out, ipoeHeld{ipoeDetail: f.ipoeSessions[i], Index: f.ipoeIndex(&f.ipoeSessions[i])})
+	}
+	return out, f.dump("ipoe_sessions")
 }
 
-func (f *fakeAPI) IpoeSessionCounters(context.Context) ([]ipoeCounters, error) {
-	return f.ipoeCounters, f.dump("ipoe_counters")
+// IpoeSessionCounters answers for the sessions held at the indexes
+// with the counters a test staged under their addresses.
+func (f *fakeAPI) IpoeSessionCounters(_ context.Context, indexes []uint32) (map[uint32]ipoeCounters, error) {
+	f.counterReads++
+	if err := f.dump("ipoe_counters"); err != nil {
+		return nil, err
+	}
+	out := map[uint32]ipoeCounters{}
+	for _, index := range indexes {
+		k, held := f.ipoeKeyAt[index]
+		for _, c := range f.ipoeCounters {
+			if held && c.ipoeKey == k {
+				out[index] = c
+			}
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeAPI) InterfaceMAC(_ context.Context, swIfIndex uint32) (net.HardwareAddr, error) {
@@ -518,8 +567,20 @@ func (f *fakeAPI) PppoeSessionDump(context.Context) ([]pppoeHeld, error) {
 	return out, f.dump("pppoe_sessions")
 }
 
-func (f *fakeAPI) PppoeSessionCounters(context.Context) ([]pppoeCounters, error) {
-	return f.pppoeCounters, f.dump("pppoe_counters")
+// PppoeSessionCounters answers for the sessions held at the indexes
+// with the counters a test staged under their wire identities.
+func (f *fakeAPI) PppoeSessionCounters(_ context.Context, indexes []uint32) (map[uint32]pppoeCounters, error) {
+	f.counterReads++
+	if err := f.dump("pppoe_counters"); err != nil {
+		return nil, err
+	}
+	out := map[uint32]pppoeCounters{}
+	for _, c := range f.pppoeCounters {
+		if idx, held := f.pppoeIdx[pppoeKey{c.SessionID, c.ClientMAC}]; held && slices.Contains(indexes, idx) {
+			out[idx] = c
+		}
+	}
+	return out, nil
 }
 
 // PppoeSessionsShow joins the staged sessions with the staged counters
@@ -578,10 +639,17 @@ func (f *fakeAPI) SrgGateways(_ context.Context, name string) ([]string, error) 
 // names the one dump that fails, the VPP that dies mid-adoption.
 func (f *fakeAPI) dump(name string) error {
 	if f.failDump == name {
+		if f.failDumpSkip > 0 {
+			f.failDumpSkip--
+			return nil
+		}
 		return fmt.Errorf("injected failure at %s", name)
 	}
 	return nil
 }
+
+// failDumpAfter fails the dump named once it has answered n times.
+func (f *fakeAPI) failDumpAfter(name string, n int) { f.failDump, f.failDumpSkip = name, n }
 
 func (f *fakeAPI) DumpInterfaces(context.Context) ([]ifDetail, error) {
 	return f.ifs, f.dump("interfaces")

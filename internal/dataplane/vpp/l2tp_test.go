@@ -931,26 +931,20 @@ func TestL2tpSessionCounters(t *testing.T) {
 		{Index: 20, Counters: l2tpCounters{RxPackets: 3, RxBytes: 300, TxPackets: 4, TxBytes: 400, Rx6Packets: 5, Tx6Bytes: 600}},
 		{Index: 21, Bridged: true},
 	}
-	c, ok := d.SessionCounters("l2tp_session", "s-1")
+	c, ok := sessionCounters(d, "l2tp_session", "s-1")
 	if !ok || c.GetIpv4RxPackets() != 3 || c.GetIpv4TxBytes() != 400 || c.GetIpv6RxPackets() != 5 || c.GetIpv6TxBytes() != 600 {
 		t.Fatalf("counters %v %v", c, ok)
 	}
-	if _, ok := d.SessionCounters("l2tp_session", "s-9"); ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-9"); ok {
 		t.Fatal("counters for a session not held")
 	}
-	d.statsMu.Lock()
-	d.l2tpStatsSnap = nil
-	d.statsMu.Unlock()
 	api.l2tpSessions = nil
-	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-1"); ok {
 		t.Fatal("counters for a session the plugin no longer counts")
 	}
-	d.statsMu.Lock()
-	d.l2tpStatsSnap = nil
-	d.statsMu.Unlock()
-	api.failDump = "l2tp_sessions"
-	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
-		t.Fatal("counters from a failed dump")
+	api.failDump = "l2tp_counters"
+	if _, ok := sessionCounters(d, "l2tp_session", "s-1"); ok {
+		t.Fatal("counters from a failed read")
 	}
 }
 
@@ -987,7 +981,7 @@ func TestL2tpKeepaliveBecomesASessionEvent(t *testing.T) {
 // table; every apply and every held delete needs the API and says so
 // without it, while a delete of what is not held succeeds; a failed
 // delete on the way to another key is the entity's error; the
-// counters are cached per statsCache and need the API too.
+// counters need the API too.
 func TestL2tpPathsBetween(t *testing.T) {
 	d, api := withL2tp(t)
 	mustApply(t, d, "attachment_circuit", "ac-1", qinqAC(upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_SESSION))
@@ -1016,19 +1010,12 @@ func TestL2tpPathsBetween(t *testing.T) {
 	api.failNext = ""
 
 	api.l2tpSessions = []l2tpHeldSession{{Index: 20, Counters: l2tpCounters{RxPackets: 1}}}
-	if _, ok := d.SessionCounters("l2tp_session", "s-1"); !ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-1"); !ok {
 		t.Fatal("no counters")
-	}
-	api.l2tpSessions = nil
-	if c, ok := d.SessionCounters("l2tp_session", "s-1"); !ok || c.GetIpv4RxPackets() != 1 {
-		t.Fatalf("the cached dump was not used: %v %v", c, ok)
 	}
 
 	disconnect(d)
-	d.statsMu.Lock()
-	d.l2tpStatsSnap = nil
-	d.statsMu.Unlock()
-	if _, ok := d.SessionCounters("l2tp_session", "s-1"); ok {
+	if _, ok := sessionCounters(d, "l2tp_session", "s-1"); ok {
 		t.Fatal("counters with no api")
 	}
 	for _, tc := range []struct {

@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -342,63 +341,10 @@ func (d *Driver) l2gwGroupState(ctx context.Context, api apiClient, name string,
 	return api.L2gwGroupSet(ctx, name, active)
 }
 
-// l2gwLineCounters is one line's counters from bng_l2gw's dump: up is
-// what crossed from the access side (rx from the subscriber), down what
-// crossed to it.
-func (d *Driver) l2gwLineCounters(id string) (*upv1.SessionCounters, bool) {
-	d.circuits.mu.RLock()
-	l, ok := d.circuits.l2gwLines[id]
-	d.circuits.mu.RUnlock()
-	if !ok {
-		return nil, false
-	}
-	snap, err := d.l2gwStatsMap()
-	if err != nil {
-		d.log.Warn("l2gw counters unavailable", "err", err)
-		return nil, false
-	}
-	c, ok := snap[l2gwKey{l.SwIfIndex, l.Outer, l.Inner, l.Transparent}]
-	if !ok {
-		return nil, false
-	}
-	return &upv1.SessionCounters{L2RxPackets: c.UpPackets, L2RxBytes: c.UpBytes,
-		L2TxPackets: c.DownPackets, L2TxBytes: c.DownBytes}, true
-}
-
+// l2gwKey is a line's access tuple, how bng_l2gw names it and how its
+// counters are read (stats.go).
 type l2gwKey struct {
 	SwIfIndex    uint32
 	Outer, Inner uint16
 	Transparent  bool
-}
-
-type l2gwStatsSnapshot struct {
-	at       time.Time
-	counters map[l2gwKey]l2gwCounters
-}
-
-// l2gwStatsMap is bng_l2gw's counters for every line, dumped at most
-// once per statsCache (stats.go), so a report over many lines costs one
-// dump a second.
-func (d *Driver) l2gwStatsMap() (map[l2gwKey]l2gwCounters, error) {
-	d.statsMu.Lock()
-	defer d.statsMu.Unlock()
-	if d.l2gwStats != nil && time.Since(d.l2gwStats.at) < statsCache {
-		return d.l2gwStats.counters, nil
-	}
-	api, err := d.api()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
-	defer cancel()
-	all, err := api.L2gwLineCounters(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snap := &l2gwStatsSnapshot{at: time.Now(), counters: make(map[l2gwKey]l2gwCounters, len(all))}
-	for _, c := range all {
-		snap.counters[l2gwKey{c.SwIfIndex, c.Outer, c.Inner, c.Transparent}] = c
-	}
-	d.l2gwStats = snap
-	return snap.counters, nil
 }

@@ -7,6 +7,7 @@ package vpp
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // pppoeIndex is bng_pppoe's index of a session: one per identity,
@@ -85,6 +86,22 @@ func (f *fakeAPI) L2tpSessionDel(_ context.Context, k l2tpSessionKey) error {
 
 func (f *fakeAPI) L2tpSessionDump(context.Context) ([]l2tpHeldSession, error) {
 	return f.l2tpSessions, f.dump("l2tp_sessions")
+}
+
+// L2tpSessionCounters answers for the terminated sessions a test
+// staged at the indexes.
+func (f *fakeAPI) L2tpSessionCounters(_ context.Context, indexes []uint32) (map[uint32]l2tpCounters, error) {
+	f.counterReads++
+	if err := f.dump("l2tp_counters"); err != nil {
+		return nil, err
+	}
+	out := map[uint32]l2tpCounters{}
+	for _, s := range f.l2tpSessions {
+		if slices.Contains(indexes, s.Index) && !s.Bridged {
+			out[s.Index] = s.Counters
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeAPI) L2tpCircuitAdd(_ context.Context, a *l2tpCircuitArgs) (uint32, error) {
