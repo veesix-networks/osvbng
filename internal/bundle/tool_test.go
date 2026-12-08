@@ -132,6 +132,20 @@ func TestTheToolRefusesAndLeavesNoBundle(t *testing.T) {
 	}
 }
 
+func TestTheBuiltInKeysParse(t *testing.T) {
+	if len(releaseKeys) == 0 {
+		t.Fatal("no release key is built in")
+	}
+	for _, line := range releaseKeys {
+		if _, err := ParsePublicKey(line); err != nil {
+			t.Errorf("%q: %v", line, err)
+		}
+	}
+	if len(ReleaseKeys()) != len(releaseKeys) {
+		t.Error("a built-in key was dropped")
+	}
+}
+
 func TestDebFieldReadsARealDebOrSaysWhy(t *testing.T) {
 	if _, err := debField(filepath.Join(t.TempDir(), "absent.deb"), "Package"); err == nil {
 		t.Error("a missing deb had a Package field")

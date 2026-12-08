@@ -51,6 +51,9 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
   commit [-m text] [-acknowledge class]...
                                     make the candidate running; a disruptive class must be acknowledged
   discard                           drop the candidate
+  update plan|apply|rollback|status
+                                    update this host from a release bundle, as root on a host
+                                    installed from the packages ("osvbng update" lists them)
   help                              this text
 
 With no -ca, an address on loopback is the CP's plaintext dev listener,

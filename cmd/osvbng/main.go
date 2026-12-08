@@ -16,6 +16,7 @@ import (
 
 	"github.com/veesix-networks/osvbng/internal/cli"
 	"github.com/veesix-networks/osvbng/internal/cp/builtin"
+	"github.com/veesix-networks/osvbng/internal/hostupdate"
 )
 
 func main() {
@@ -25,7 +26,14 @@ func main() {
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := cli.Run(ctx, s, os.Args[1:], os.Stdout, os.Stderr)
+	// update is the one command that is not a client of the CP: it
+	// acts on this host's packages (ADR 0098 point 5).
+	var code int
+	if len(os.Args) > 1 && os.Args[1] == "update" {
+		code = hostupdate.Main(ctx, hostupdate.Host(), os.Args[2:], os.Stdout, os.Stderr)
+	} else {
+		code = cli.Run(ctx, s, os.Args[1:], os.Stdout, os.Stderr)
+	}
 	stop()
 	os.Exit(code)
 }

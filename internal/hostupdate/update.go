@@ -208,9 +208,9 @@ func (u *Updater) stage(ctx context.Context, path string) (*bundle.Contents, *Pl
 		return nil, nil, err
 	}
 	staging := filepath.Join(u.StateDir, "staging")
-	if err := os.RemoveAll(staging); err != nil {
-		return nil, nil, err
-	}
+	// What an interrupted run left is removed; if it cannot be, Extract
+	// refuses the directory it finds in use.
+	os.RemoveAll(staging)
 	if err := os.MkdirAll(staging, 0o700); err != nil {
 		return nil, nil, err
 	}
