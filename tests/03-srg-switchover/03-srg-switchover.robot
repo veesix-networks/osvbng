@@ -1076,11 +1076,15 @@ Activate Member And Time The Move
     Wait Until Keyword Succeeds    10s    0.1s
     ...    IPoE Sessions TX Packets Exceed    ${up}    ${tx0}
     ${downstream} =    Evaluate    round(time.time() - $t0, 2)    modules=time
+    # The counters are read after the second the capture waits, as the
+    # capture is: the closing announce (ADR 0083) can leave after the
+    # downstream is first counted (the nightly of 2026-12-08 read 3 of
+    # 6 at 0.62 s with the sixth on the bridge at 0.72 s).
+    Sleep    1s
     ${announced} =    SRG Announced In VPP    ${up}
     ${sent} =    Evaluate    ${announced} - ${announced0}
     ${na} =    SRG NA Sent In VPP    ${up}
     ${na-sent} =    Evaluate    ${na} - ${na0}
-    Sleep    1s
     ${frames} =    Stop Bridge Capture    ${capture}    ${bridge}    ${capture-file}
     Terminate Process    ${flow}    kill=true
     ${times} =    ARP Announcement Times In Capture    ${frames}    ${virtual-mac}    ${gateway}
