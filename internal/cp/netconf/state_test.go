@@ -150,7 +150,9 @@ func TestActions(t *testing.T) {
 	r.handler.mu.Lock()
 	r.handler.err = status.Error(codes.FailedPrecondition, "nothing to bounce")
 	r.handler.mu.Unlock()
-	if e := a.fail(act(`<bounce/>`)); e.Tag != "operation-failed" || !strings.Contains(e.Message, "nothing to bounce") {
+	// The handler's gRPC status is the mi service's form; NETCONF
+	// carries its message alone.
+	if e := a.fail(act(`<bounce/>`)); e.Tag != "operation-failed" || e.Message != "nothing to bounce" {
 		t.Fatalf("handler error: %+v", e)
 	}
 	r.handler.mu.Lock()
