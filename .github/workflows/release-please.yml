@@ -40,6 +40,9 @@ jobs:
         run: |
           PR_NUM=$(echo "$PR_JSON" | jq -r '.number')
           PR_TITLE=$(echo "$PR_JSON" | jq -r '.title')
+          # The subject only: the rest of a squash commit is its body and
+          # the Signed-off-by trailer, which does not belong on Discord.
+          COMMIT_MSG=$(printf '%s\n' "$COMMIT_MSG" | head -n 1)
 
           if [ "$PRS_CREATED" = "true" ]; then
             ACTION="created"
