@@ -78,7 +78,12 @@ jobs:
       # root-owned files in the workspace, which checkout cannot clean.
       - name: Reclaim workspace
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      # The whole history: tests/56-host-packages builds the host
+      # packages, and the dataplane package's version is the date of
+      # the last change to its inputs (deploy/deb/build.sh).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       # context/ and vpp/ are public submodules, fetched over https.
       - name: Submodules
         run: git submodule update --init
