@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -86,7 +87,7 @@ func install(ctx context.Context, env Env, bundlePath, answersPath string, stdin
 		if err := json.Unmarshal(data, &state.Answers); err != nil {
 			return fmt.Errorf("%s: %w", answersPath, err)
 		}
-	} else if err := Ask(&Prompter{In: bufio.NewReader(stdin), Out: stdout}, &state.Answers, ReadHost(ctx, env.Root, env.Update.Sys)); err != nil {
+	} else if err := askOrStop(ctx, &Prompter{In: bufio.NewReader(stdin), Out: stdout}, &state.Answers, ReadHost(ctx, env.Root, env.Update.Sys)); err != nil {
 		return err
 	}
 	if err := state.Answers.Validate(); err != nil {
@@ -132,6 +133,27 @@ func install(ctx context.Context, env Env, bundlePath, answersPath string, stdin
 		fmt.Fprintln(stdout, "Then start the user plane: systemctl start osvbng-up")
 	}
 	return nil
+}
+
+// askOrStop asks the questions and gives up when the context ends. A
+// read of the terminal cannot be cancelled, and Ctrl-C reaches this
+// command as a cancelled context, so without this an install waiting
+// at a question could not be interrupted: the read is left behind in
+// its goroutine and the process exits under it.
+func askOrStop(ctx context.Context, p *Prompter, a *Answers, h Host) error {
+	// The questions fill a copy, so an abandoned read never writes
+	// the answers the caller goes on to save.
+	asked := *a
+	done := make(chan error, 1)
+	go func() { done <- Ask(p, &asked, h) }()
+	select {
+	case err := <-done:
+		*a = asked
+		return err
+	case <-ctx.Done():
+		fmt.Fprintln(p.Out)
+		return errors.New("interrupted at a question; nothing was changed by it, run `osvbng install` again to continue")
+	}
 }
 
 // logged writes every command and its output to the install's log
