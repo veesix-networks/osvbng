@@ -97,6 +97,12 @@ jobs:
         run: make vpp-build
       - name: Build images
         run: tests/build-images.sh
+      # A run that was cancelled hard skips its teardown, and the lab it
+      # left holds the address every lab's Redis takes: each deploy of
+      # the next run then waits out its 900 s (the nightly of
+      # 2026-12-09 lost suites 01 to 04 to a lab left at 06:17).
+      - name: Remove what an earlier run left
+        run: scripts/lab-clean.sh
       - name: Suites
         env:
           SUITES: ${{ inputs.suites }}
@@ -147,15 +153,4 @@ jobs:
       # are destroyed: the box runs other projects' containers too.
       - name: Teardown
         if: always()
-        run: |
-          # A deploy a suite started in the background and never waited
-          # for outlives the job and holds the deploy lock (tests/29 on
-          # the first nightly, 2026-11-25: the next run's every suite
-          # waited out the lock); this run's deploys die with it.
-          sudo pkill -f "containerlab deploy -t $GITHUB_WORKSPACE/tests/" || true
-          for topology in tests/[0-9][0-9]-*/*.clab.yml; do
-            sudo containerlab destroy -t "$topology" --cleanup >/dev/null 2>&1 || true
-          done
-          for bridge in $(ip -o link show type bridge | awk -F': ' '{print $2}' | grep '^osvbng-acc'); do
-            sudo ip link del "$bridge" || true
-          done
+        run: scripts/lab-clean.sh

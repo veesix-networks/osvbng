@@ -266,7 +266,8 @@ Deploy Box
     Should Be Equal As Integers    ${result.rc}    0    the releases did not build: ${result.stdout}
     Create Host Bridge    ${acc-bridge}
     Create Host Bridge    ${core-bridge}
-    Deploy Topology    ${lab-file}
+    # No CP container here: the host's CP data directory is not ours.
+    Deploy Topology    ${lab-file}    cp_data=${False}
     ${result} =    Run Process    ${HOST_VM}    up    ${GUEST_DIR}    ${acc-bridge}    ${core-bridge}    stderr=STDOUT    timeout=20min
     Should Be Equal As Integers    ${result.rc}    0    the guest did not start: ${result.stdout}
     Wait For The Guest    300

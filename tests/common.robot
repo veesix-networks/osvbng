@@ -67,14 +67,21 @@ Deploy Topology
     ...    host-wide lock (concurrent deploys race each other's
     ...    network setup). On a standing lab (KEEP_LAB and the
     ...    containers running) neither: the CP keeps its journal.
-    [Arguments]    ${topology}
+    ...    A topology with no CP node says cp_data=${False}: the
+    ...    directory is one path for the whole host, and removing it
+    ...    takes the journal and the configuration from under whatever
+    ...    lab is running beside this one (tests/56 did that to a
+    ...    nightly's suites 35 and 46 on 2026-12-09).
+    [Arguments]    ${topology}    ${cp_data}=${True}
     ${standing} =    Lab Is Standing    ${topology}
     IF    ${standing}
         Log    lab standing, deploy skipped (KEEP_LAB)    console=yes
         RETURN
     END
-    Run And Return Rc And Output    sudo rm -rf ${CP_DATA}
-    Run And Return Rc And Output    sudo mkdir -p ${CP_DATA}
+    IF    ${cp_data}
+        Run And Return Rc And Output    sudo rm -rf ${CP_DATA}
+        Run And Return Rc And Output    sudo mkdir -p ${CP_DATA}
+    END
     # containerlab lists every container on the host and inspects each;
     # another project's container removed in between fails the deploy
     # with "Could not list containers: container ... cannot be found"

@@ -114,7 +114,7 @@ IPoE And PPPoE Subscribers Held Together
     Should Be True    ${result}[held]    ${mixed} IPoE and PPPoE subscribers together did not hold
 
 Releases End Their Sessions While Starts Are Offered Above The Rate
-    [Documentation]    ADR 0099 (OVL-10): two populations of ${churn}
+    [Documentation]    ADR 0100 (OVL-10): two populations of ${churn}
     ...    IPoE subscribers on one circuit, each its own bngblaster
     ...    (a second instance tells its MACs apart with mac-modifier).
     ...    With the first established, it is stopped at half ${rate} a

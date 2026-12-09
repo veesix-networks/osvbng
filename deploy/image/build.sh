@@ -13,11 +13,15 @@
 #   deploy/image/build.sh <bundle> <osvbng command> <out.qcow2> [<key.pub>]
 #
 # The image holds every package of the bundle and no node settings,
-# and nothing of osvbng starts in it. It is Debian's cloud image in
-# every other way: it takes its hostname, users and SSH keys from
-# cloud-init on first boot and has no password of its own. Whoever
-# boots it runs `osvbng install` there, which asks the node's settings
-# and finishes from the bundle the image keeps.
+# and nothing of osvbng starts in it. Its login is the user `osvbng`
+# with the password `osvbng` (ADR 0100): sudo, on the console only,
+# since the image's SSH takes keys alone, and with the password
+# expired so the first login must change it. A published password
+# that nobody has to change, or that works over the network, is how
+# appliances get owned. cloud-init still runs on first boot, so a
+# seed's hostname, users and keys are taken as with Debian's image.
+# Whoever boots it runs `sudo osvbng install` there, which asks the
+# node's settings and finishes from the bundle the image keeps.
 #
 # <key.pub> is for a bundle signed with another key than the
 # project's: a self-builder's, installed in the image under
@@ -50,6 +54,7 @@ fi
 # boot made (the build's own login, the host keys, the machine id,
 # cloud-init's record of having run), so the first boot of a copy is
 # a first boot. Root's password is locked again, as Debian ships it.
+# (The script below is in single quotes: no apostrophe in it.)
 "$vm" ssh "$dir" '
 set -e
 find /root -maxdepth 1 -type f ! -name ".*" -delete
@@ -57,6 +62,12 @@ apt-get clean
 rm -rf /var/lib/apt/lists/*
 cloud-init clean --logs --seed >/dev/null
 usermod -p "*" root
+# The login of the image, as the header says: chage -d 0 is the
+# forced change, and the drop-in sorts before any cloud-init writes.
+useradd -m -s /bin/bash -G sudo osvbng
+echo "osvbng:osvbng" | chpasswd
+chage -d 0 osvbng
+printf "PasswordAuthentication no\n" > /etc/ssh/sshd_config.d/40-osvbng-image.conf
 rm -f /root/.ssh/authorized_keys /etc/ssh/ssh_host_*
 truncate -s 0 /etc/machine-id
 rm -f /var/lib/dbus/machine-id
