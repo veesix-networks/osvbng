@@ -1367,8 +1367,36 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 	// Every counter the batch's reports carry, in one read before the
 	// batch touches the dataplane.
 	before := a.countersBefore(apply)
-	for _, e := range applyOrdered(apply.GetUpserts()) {
+	upserts := applyOrdered(apply.GetUpserts())
+	// The sessions are the order's tail (applyRank): what they name is
+	// in the dataplane by the time the first of them is reached, and
+	// from there they are applied several at a time (applyWidth).
+	firstSession := len(upserts)
+	for firstSession > 0 && isSession(upserts[firstSession-1]) {
+		firstSession--
+	}
+	var sessionErrs []error
+	for i, e := range upserts {
 		typeName, id, err := contract.EntityKey(e)
+		if i == firstSession {
+			// A changing session's counters leave before any of the
+			// group is touched: they were read before the batch.
+			keys := make([][2]string, 0, len(upserts)-firstSession)
+			for _, s := range upserts[firstSession:] {
+				t, sid, _ := contract.EntityKey(s)
+				key := [2]string{t, sid}
+				keys = append(keys, key)
+				if before.changed[key] {
+					if err := a.report(stream, before, key, false); err != nil {
+						// The stream is ending; the loop learns it from its Recv.
+						a.log.Debug("stats before a session change not sent", "session", sid, "err", err)
+					}
+				}
+			}
+			sessionErrs = severally(keys, func(n int) error {
+				return a.applyEntity(keys[n][0], keys[n][1], upserts[firstSession+n])
+			})
+		}
 		status := &upv1.EntityStatus{
 			Result:            upv1.ApplyResult_APPLY_RESULT_OK,
 			AppliedGeneration: gen,
@@ -1383,13 +1411,12 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 			a.mu.Lock()
 			delete(a.unwanted, key) // asserted again
 			a.mu.Unlock()
-			if before.changed[key] {
-				if err := a.report(stream, before, key, false); err != nil {
-					// The stream is ending; the loop learns it from its Recv.
-					a.log.Debug("stats before a session change not sent", "session", id, "err", err)
-				}
+			var applyErr error
+			if i >= firstSession {
+				applyErr = sessionErrs[i-firstSession]
+			} else {
+				applyErr = a.applyEntity(typeName, id, e)
 			}
-			applyErr := a.applyEntity(typeName, id, e)
 			routingTouched = routingTouched || touchesRouting(typeName)
 			if applyErr == nil && contract.IsRoutingClass(typeName) {
 				held = append(held, routed{key, e})
@@ -1437,8 +1464,17 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 		}
 		statuses = append(statuses, status)
 	}
-	for _, d := range deleteOrdered(apply.GetDeletions(), a.deletionRank) {
+	deletions := deleteOrdered(apply.GetDeletions(), a.deletionRank)
+	// The sessions are the reversed order's head, deleted several at a
+	// time before anything they name.
+	sessions := 0
+	for sessions < len(deletions) && contract.IsSessionClass(deletions[sessions].GetEntityType()) {
+		sessions++
+	}
+	ended := make([][2]string, 0, sessions)
+	for _, d := range deletions[:sessions] {
 		key := [2]string{d.GetEntityType(), d.GetEntityId()}
+		ended = append(ended, key)
 		a.mu.Lock()
 		delete(a.pending, key)
 		delete(a.stats, key)
@@ -1446,11 +1482,25 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 		// The final counters leave before the deletion so the CP's
 		// accounting Stop carries them (reports.proto: final=true
 		// before the deletion's status; TR-459 R-100, R-101).
-		if contract.IsSessionClass(key[0]) {
-			_ = a.report(stream, before, key, true)
+		_ = a.report(stream, before, key, true)
+	}
+	deleteErrs := severally(ended, func(n int) error {
+		return a.deleteEntity(ended[n][0], ended[n][1])
+	})
+	for i, d := range deletions {
+		key := [2]string{d.GetEntityType(), d.GetEntityId()}
+		var err error
+		if i < sessions {
+			err = deleteErrs[i]
+		} else {
+			a.mu.Lock()
+			delete(a.pending, key)
+			delete(a.stats, key)
+			a.mu.Unlock()
+			routingTouched = routingTouched || touchesRouting(key[0])
+			err = a.deleteEntity(d.GetEntityType(), d.GetEntityId())
 		}
-		routingTouched = routingTouched || touchesRouting(key[0])
-		if err := a.deleteEntity(d.GetEntityType(), d.GetEntityId()); err != nil {
+		if err != nil {
 			a.sample.Error("delete failed", "type", d.GetEntityType(), "id", d.GetEntityId(), "err", err)
 			failed++
 			continue
@@ -1481,6 +1531,61 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 		}
 	}
 	return batchResult{statuses: statuses, applied: applied, failed: failed}
+}
+
+// applyWidth is how many session entities of one batch are in the
+// dataplane's hands at once. One call at a time left a VPP that
+// answers a queued session call in 12 to 40 microseconds waiting for
+// the next: a call was 230 microseconds, most of it the two threads
+// waking each other (research/up-apply-rate.md).
+const applyWidth = 32
+
+func isSession(e *upv1.Entity) bool {
+	typeName, _, err := contract.EntityKey(e)
+	return err == nil && contract.IsSessionClass(typeName)
+}
+
+// severally runs fn for each index of keys, applyWidth at a time, and
+// returns each one's error at its index. Indexes whose keys are equal
+// run in order, one after the other: a merged batch can carry one
+// session twice (its install, then a family joining), and the later
+// shape must be the one the dataplane is left with.
+func severally(keys [][2]string, fn func(i int) error) []error {
+	errs := make([]error, len(keys))
+	if len(keys) == 1 {
+		errs[0] = fn(0)
+		return errs
+	}
+	var chains [][]int
+	chainOf := make(map[[2]string]int, len(keys))
+	for i, k := range keys {
+		c, ok := chainOf[k]
+		if !ok {
+			c = len(chains)
+			chainOf[k] = c
+			chains = append(chains, nil)
+		}
+		chains[c] = append(chains[c], i)
+	}
+	var wg sync.WaitGroup
+	next := make(chan []int)
+	for range min(len(chains), applyWidth) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for chain := range next {
+				for _, i := range chain {
+					errs[i] = fn(i)
+				}
+			}
+		}()
+	}
+	for _, chain := range chains {
+		next <- chain
+	}
+	close(next)
+	wg.Wait()
+	return errs
 }
 
 // forget drops an entity from the ledger and the mirror once the
