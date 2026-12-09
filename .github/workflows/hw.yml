@@ -109,9 +109,12 @@ jobs:
       # context/ and vpp/ are public submodules, fetched over https.
       - name: Submodules
         run: git submodule update --init
+      # No cache, as in ci.yml: the runner keeps its own, and restoring
+      # the action's stalls the box's disk for minutes.
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Build VPP
         run: make vpp-build
       - name: Build images
@@ -178,9 +181,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Submodules
         run: git submodule update --init
+      # No cache, as in ci.yml: the runner keeps its own, and restoring
+      # the action's stalls the box's disk for minutes.
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Build VPP
         run: make vpp-build
       - name: Perf rig on the release build
