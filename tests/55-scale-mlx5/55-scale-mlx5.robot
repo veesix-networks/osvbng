@@ -114,7 +114,7 @@ IPoE And PPPoE Subscribers Held Together
     Should Be True    ${result}[held]    ${mixed} IPoE and PPPoE subscribers together did not hold
 
 Releases End Their Sessions While Starts Are Offered Above The Rate
-    [Documentation]    ADR 0100 (OVL-10): two populations of ${churn}
+    [Documentation]    ADR 0099 (OVL-10): two populations of ${churn}
     ...    IPoE subscribers on one circuit, each its own bngblaster
     ...    (a second instance tells its MACs apart with mac-modifier).
     ...    With the first established, it is stopped at half ${rate} a
@@ -126,7 +126,13 @@ Releases End Their Sessions While Starts Are Offered Above The Rate
     ...    population is up the dataplane and the control plane hold
     ...    exactly it. One instance cannot do this: its session-stop for
     ...    a group releases the whole group in one burst, at no rate.
+    ...    The DHCPv4 policer is set to ${rate} packets a second for the
+    ...    case, half of what the starts send, so the starts are above
+    ...    the rate whatever the default is (20000 since ADR 0101, which
+    ...    a start rate of 5000 a second does not reach).
     [Tags]    slow
+    ${burst} =    Evaluate    max(int(${rate} / 5), 1)
+    Execute VPP Command    ${up}    bng_punt policer protocol dhcpv4 rate ${rate} burst ${burst}
     ${half} =    Evaluate    int(${rate} / 2)
     Write Churn Config    leaving    0    true    ${half}
     Write Churn Config    arriving    1    false    ${rate}
@@ -157,6 +163,7 @@ Releases End Their Sessions While Starts Are Offered Above The Rate
     Should Contain    ${errors}    policed (new): DHCPv4    no start was policed, so the releases had no starts to be served ahead of:\n${errors}
     Stop BNG Blaster    ${subscribers}    ${window}s
     Wait Until Keyword Succeeds    ${window}s    2s    No IPoE Sessions In VPP
+    [Teardown]    Execute VPP Command    ${up}    bng_punt policer protocol dhcpv4 rate 20000 burst 2000
 
 *** Keywords ***
 Write Churn Config
