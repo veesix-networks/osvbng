@@ -454,3 +454,34 @@ func TestPoolStateFollowsTheStatus(t *testing.T) {
 		t.Fatalf("after up1's stream ended: %v", got)
 	}
 }
+
+// An address a search found full is not searched again until a block
+// of it can be free (addrState.noneBefore). What can change that is a
+// release: with no rest the released block is found by the very next
+// allocation, with a rest it is not, and a search that found a pool
+// exhausted does not hide a block released afterwards.
+func TestAllocatorFindsABlockReleasedAfterASearchFoundNone(t *testing.T) {
+	a := newRig(t).allocator()
+	for _, pool := range []string{"small", "quick"} {
+		for _, s := range []string{"1", "2"} {
+			if _, err := a.Allocate(pool, "", "100.64.0."+s, pool+s, "ac-1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := a.Allocate(pool, "", "100.64.0.3", pool+"3", "ac-1"); !errors.Is(err, nat.ErrPoolExhausted) {
+			t.Fatalf("pool %s with both blocks held: %v", pool, err)
+		}
+		a.Release(pool + "2")
+	}
+	if _, err := a.Allocate("small", "", "100.64.0.3", "small3", "ac-1"); !errors.Is(err, nat.ErrPoolExhausted) {
+		t.Fatalf("a resting block was reused: %v", err)
+	}
+	m, err := a.Allocate("quick", "", "100.64.0.3", "quick3", "ac-1")
+	if err != nil {
+		t.Fatalf("the block released after the search found none was not found: %v", err)
+	}
+	wantBlock(t, m, 0, "192.0.2.1", 33280, 65535)
+	if _, err := a.Allocate("quick", "", "100.64.0.4", "quick4", "ac-1"); !errors.Is(err, nat.ErrPoolExhausted) {
+		t.Fatalf("pool quick with both blocks held again: %v", err)
+	}
+}
