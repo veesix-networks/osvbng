@@ -30,10 +30,11 @@ Not proven yet, and so not described here: a DPDK port on a host
 installed this way, an update under load, an update that changes the
 dataplane packages with subscribers online, and a second box.
 
-The VM image was built with the release workflow's script and started
-with its default route removed: `osvbng install` there asked the
-node's settings, did its steps without the package step and without
-apt, and left the control plane running.
+The VM image has been built with the release workflow's script and
+started by hand, once, with its default route removed: `osvbng
+install` there asked the node's settings, did its steps without the
+package step and without apt, and left the control plane running. No
+suite boots the image yet.
 
 ## What a release publishes
 

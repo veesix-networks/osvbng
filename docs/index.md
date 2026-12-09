@@ -129,7 +129,8 @@ What is proven and what is not:
 - The distribution packages are for Debian 13 on x86-64 only, and are
   proven on a virtual machine with kernel interfaces as ports: a DPDK
   port on a host installed from them is not proven, the installer does
-  not bind a port to vfio-pci, and there is no VM image yet
+  not bind a port to vfio-pci, and the VM image is not booted by any
+  suite
   ([Packages on Debian 13](deploy/packages.md)).
 - Under Docker Compose, a port on vfio-pci (the Intel families) is not
   proven on hardware; a ConnectX port and a kernel interface are. Under
