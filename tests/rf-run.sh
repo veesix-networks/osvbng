@@ -48,10 +48,27 @@ elif ! "$script_dir/.venv/bin/python" -c 'import ncclient' 2>/dev/null; then
 fi
 
 name=$(basename "$suite")
-exec "$script_dir/.venv/bin/robot" \
+# One holder of the host at a time (scripts/host-claim.sh): a suite run
+# holds it while it runs, a kept lab until `make lab-down`. A host held
+# by another checkout ends the run here, naming the holder, before
+# anything of that lab is touched.
+kind=running
+[ -n "${KEEP_LAB:-}" ] && kind=standing
+claimed=0
+"$script_dir/../scripts/host-claim.sh" take "lab $name" "$kind" || claimed=$?
+case "$claimed" in
+  0 | 3) ;;
+  *) exit 1 ;;
+esac
+rc=0
+"$script_dir/.venv/bin/robot" \
   --consolecolors on \
   -r none \
   -l "$out_dir/$name-log" \
   --output "$out_dir/$name-out.xml" \
   "$@" \
-  "$suite"
+  "$suite" || rc=$?
+# Released only by the run that took it: a suite run inside a job or
+# beside a checkout's standing lab leaves that claim where it was.
+[ "$claimed" = 0 ] && "$script_dir/../scripts/host-claim.sh" release
+exit "$rc"

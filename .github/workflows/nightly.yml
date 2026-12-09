@@ -73,6 +73,12 @@ jobs:
       # context/ and vpp/ are public submodules, fetched over https.
       - name: Submodules
         run: git submodule update --init
+      # One holder of the host at a time (scripts/host-claim.sh): the
+      # job waits up to thirty minutes for a session's lab or build to
+      # end, then fails naming it, and takes nothing from under it. The
+      # claim is the job's and ends with it, however it ends.
+      - name: Take the host
+        run: scripts/host-claim.sh take "nightly run $GITHUB_RUN_ID" || [ $? = 3 ]
       # No cache, as in ci.yml: the runner keeps its own, and restoring
       # the action's stalls the box's disk for minutes.
       - uses: actions/setup-go@v5

@@ -6,10 +6,16 @@
 # Removes every osvbng lab from this host: the nightly runs it before
 # its suites and as its teardown (.github/workflows/nightly.yml). Only
 # the osvbng labs go: the box runs other projects' containers too.
-# Never run it by hand while a nightly or another session's lab is up.
+#
+# It takes the host first (scripts/host-claim.sh) and removes nothing
+# of a host another checkout holds: a job waits for the host and then
+# fails naming the holder, it does not take a lab from under a session.
+# What it removes is then what a cancelled run of this checkout left.
 
 set -uo pipefail
 cd "$(dirname "$0")/.."
+
+scripts/host-claim.sh take "lab-clean" || [ $? = 3 ] || exit 1
 
 # A deploy a suite started in the background and never waited for
 # outlives the job and holds the deploy lock (tests/29 on the first

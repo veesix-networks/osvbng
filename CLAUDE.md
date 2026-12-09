@@ -539,10 +539,25 @@ and the images on the host from its commit and destroys every lab
 afterwards, whatever the outcome. A suite that proves something only
 real NICs can joins the lists of the hosts whose NICs it needs:
 tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is the
-X520's alone and the nightly skips it. The VPP build volumes are named
-and shared by every checkout on a box, so nothing builds VPP on the
-dev box while its nightly runs. A new host is tests/hw/host-setup.sh,
+X520's alone and the nightly skips it. A new host is tests/hw/host-setup.sh,
 tests/hw/runner-setup.sh with its label and a row in test-hosts.md.
+
+**One holder of a test host at a time** (Brandon, 2026-12-09, after a
+day in which a build retagged the image under a running suite, a suite
+removed the CP data of the lab beside it and a nightly lost four suites
+waiting on another lab's address). A host has one of each thing a lab
+or a build takes: the VPP build volumes, the image tags, the address
+every lab's Redis binds, `/tmp/vbng-lab`, the NIC. `scripts/host-claim.sh`
+is the lock: `make lab`, `lab-up`, `lab-case`, `lab-down`,
+`vpp-build`, `vpp-dev`, `vpp-perf` and `tests/build-images.sh` take it
+and are refused, with the holder's name, on a host another checkout
+holds. A suite run holds the host while it runs; a lab left standing
+holds it until `make lab-down`, so take a standing lab down when the
+measurement is done. A workflow's job takes the host once for all its
+steps and waits up to thirty minutes for it, then fails naming the
+holder: nothing is destroyed to make room, and a job that failed that
+way says why. `scripts/host-claim.sh show` says who holds a host. Never
+remove the claim file by hand to get past it.
 
 ## The plan
 
