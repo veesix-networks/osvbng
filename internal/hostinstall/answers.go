@@ -26,8 +26,10 @@ type Answers struct {
 	Role      string `json:"role"`
 	NodeID    string `json:"node_id,omitempty"`
 	LogicalUP string `json:"logical_up,omitempty"`
-	// CP is the control plane's address for a user plane alone
-	// (host, the SCi and CPRi ports are the defaults).
+	// CP is the control plane's address when it is not on this host's
+	// loopback: for a user plane alone, where it reaches its control
+	// plane; for a control plane alone, the address it listens on for
+	// its user planes. The SCi and CPRi ports are the defaults.
 	CP string `json:"cp,omitempty"`
 	// Ports are the user plane's, each a role the configuration names.
 	Ports []Port `json:"ports,omitempty"`
@@ -118,6 +120,9 @@ func (a *Answers) Validate() error {
 	if err := checkRole(a.Role); err != nil {
 		return fmt.Errorf("role: %w", err)
 	}
+	if a.Role != RoleBox && a.CP == "" {
+		return fmt.Errorf("cp: the control plane's address is needed: where it listens for its user planes, or where this user plane reaches it")
+	}
 	if !a.hasUP() {
 		return nil
 	}
@@ -126,9 +131,6 @@ func (a *Answers) Validate() error {
 	}
 	if err := checkName(a.LogicalUP); err != nil {
 		return fmt.Errorf("logical_up: %w", err)
-	}
-	if a.Role == RoleUP && a.CP == "" {
-		return fmt.Errorf("cp: a user plane alone needs its control plane's address")
 	}
 	if err := checkCPUs(a.CPUs); err != nil {
 		return fmt.Errorf("cpus: %w", err)

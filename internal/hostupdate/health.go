@@ -107,6 +107,13 @@ func (u *Updater) restartAndCheck(ctx context.Context, r Restart) error {
 	return nil
 }
 
+// WaitControlPlane waits for a control plane just started to be
+// healthy, for the installer's last step: the same check an update
+// makes.
+func (u *Updater) WaitControlPlane(ctx context.Context) error {
+	return u.wait(ctx, "the control plane", u.cpHealthy)
+}
+
 // stop marks a health error that waiting cannot cure.
 type stop struct{ error }
 
