@@ -25,6 +25,10 @@ EnvironmentFile=/etc/osvbng/up.env
 # every start so the daemons run in the dataplane namespace under our
 # restart command (ADR 0038 point 2).
 ExecStartPre=/usr/bin/install -m 0640 -o frr -g frr /usr/share/osvbng/frr-daemons /etc/frr/daemons
+# The DPDK ports of up.env that need vfio-pci are bound to it here, at
+# every start; a port the host uses, or no IOMMU, fails the start with
+# the reason (deploy/deb/bind-dpdk-ports.sh).
+ExecStartPre=/usr/lib/osvbng/bind-dpdk-ports
 ExecStart=/usr/lib/osvbng/up-supervisor
 StateDirectory=osvbng-up
 Restart=always

@@ -45,7 +45,7 @@ on:
 # it names: 23-hw-x520 is the X520's alone, 44-hw-mlx5 the ConnectX-5's,
 # and 49-box-compose (the box under compose) runs on the ConnectX-5.
 env:
-  HW_SUITES_X520: 22-dpdk-vdev 23-hw-x520
+  HW_SUITES_X520: 22-dpdk-vdev 23-hw-x520 57-host-packages-x520
   HW_SUITES_MLX5: 22-dpdk-vdev 44-hw-mlx5 49-box-compose
 
 concurrency:
@@ -100,10 +100,18 @@ jobs:
       # root-owned files in the workspace, which checkout cannot clean.
       - name: Reclaim workspace
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      # The whole history and a Go toolchain: tests/57-host-packages-x520
+      # builds the host packages, and the dataplane package's version is
+      # the date of the last change to its inputs (deploy/deb/build.sh).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       # context/ and vpp/ are public submodules, fetched over https.
       - name: Submodules
         run: git submodule update --init
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Build VPP
         run: make vpp-build
       - name: Build images

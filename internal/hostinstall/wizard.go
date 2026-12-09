@@ -131,9 +131,9 @@ func Ask(p *Prompter, a *Answers, h Host) error {
 			}
 			port := Port{Role: role, Device: n.Name, Kind: KindKernel}
 			// A ConnectX port runs under DPDK beside its kernel
-			// driver; the other families need vfio-pci, which the
-			// operator binds, and are named by address once bound.
-			if n.Driver == "mlx5_core" && n.PCI != "" {
+			// driver; the Intel families run on vfio-pci, which the
+			// user plane's unit binds at its start.
+			if dpdkDrivers[n.Driver] && n.PCI != "" {
 				kind, aerr := p.Ask("    as a DPDK port or a kernel interface (dpdk, kernel)", KindDPDK, func(s string) error {
 					if s != KindDPDK && s != KindKernel {
 						return fmt.Errorf("%q is not dpdk or kernel", s)

@@ -300,8 +300,9 @@ func TestEachCommandThatFailsStopsTheInstall(t *testing.T) {
 }
 
 func TestTheCheckRefusesBeforeAnythingChanges(t *testing.T) {
-	intel := boxAnswers
-	intel.Ports = []Port{{Role: "access0", Device: "0000:03:00.0", Kind: KindDPDK}}
+	// eno1's device, on igb: not a driver osvbng runs under DPDK.
+	other := boxAnswers
+	other.Ports = []Port{{Role: "access0", Device: "0000:02:00.0", Kind: KindDPDK}}
 	absentPCI := boxAnswers
 	absentPCI.Ports = []Port{{Role: "access0", Device: "0000:09:00.0", Kind: KindDPDK}}
 	absentIf := boxAnswers
@@ -316,7 +317,7 @@ func TestTheCheckRefusesBeforeAnythingChanges(t *testing.T) {
 		"another base": {boxAnswers, func(w *world) {
 			os.WriteFile(w.env.Update.OSRelease, []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), 0o644)
 		}, "this host is ubuntu24.04"},
-		"an Intel port":       {intel, func(*world) {}, "bind it to vfio-pci first"},
+		"an unsupported port": {other, func(*world) {}, "is on the igb driver, which osvbng does not run under DPDK"},
 		"a PCI device absent": {absentPCI, func(*world) {}, "no PCI device 0000:09:00.0"},
 		"an interface absent": {absentIf, func(*world) {}, "no interface eth9"},
 		"a signed non-bundle": {boxAnswers, func(w *world) {
@@ -375,8 +376,45 @@ func TestAPortOnVfioIsTakenAsBound(t *testing.T) {
 	if code, _, stderr := w.install("", "--answers", w.answers(a)); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if w.b.called("modprobe") {
-		t.Fatal("verbs modules loaded for a vfio port")
+	if !w.b.called("modprobe -a vfio-pci") || w.read("/etc/modules-load.d/osvbng.conf") != "vfio-pci\n" {
+		t.Fatalf("modules %q, calls %v", w.read("/etc/modules-load.d/osvbng.conf"), w.b.calls)
+	}
+}
+
+// An Intel port on its kernel driver is taken as a DPDK port: the
+// host is prepared for vfio-pci (the module at boot, the IOMMU on the
+// kernel command line, so a reboot is asked), and the binding is left
+// to the user plane's unit. Beside a ConnectX port both sets of
+// modules are loaded.
+func TestAnIntelPortIsPreparedForVfio(t *testing.T) {
+	w := newWorld(t)
+	a := boxAnswers
+	a.Ports = []Port{{Role: "access0", Device: "0000:03:00.0", Kind: KindDPDK}, {Role: "core0", Device: "0000:01:00.0", Kind: KindDPDK}}
+	code, out, stderr := w.install("", "--answers", w.answers(a))
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, "hugepages=1024 intel_iommu=on iommu=pt\"") {
+		t.Fatalf("grub drop-in %q", got)
+	}
+	if got := w.read("/etc/modules-load.d/osvbng.conf"); got != "mlx5_ib\nib_uverbs\nvfio-pci\n" || !w.b.called("modprobe -a mlx5_ib ib_uverbs vfio-pci") {
+		t.Fatalf("modules %q, calls %v", got, w.b.calls)
+	}
+	if !strings.Contains(w.read("/etc/osvbng/up.env"), "OSVBNG_DPDK_PORTS=access0:0000:03:00.0;core0:0000:01:00.0") ||
+		!strings.Contains(out, "Reboot this host") {
+		t.Fatalf("up.env %q, output %s", w.read("/etc/osvbng/up.env"), out)
+	}
+
+	// The question offers it as a DPDK port, as it does a ConnectX one.
+	h := Host{Hostname: "h", CPUs: 4, NICs: []NIC{{Name: "enp3s0", Driver: "ixgbe", PCI: "0000:03:00.0", State: "down"}}}
+	asked := &Answers{}
+	var qs bytes.Buffer
+	in := "\n\n\naccess0\n\n\n\n\n"
+	if err := Ask(&Prompter{In: bufio.NewReader(strings.NewReader(in)), Out: &qs}, asked, h); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked.Ports) != 1 || asked.Ports[0] != (Port{Role: "access0", Device: "0000:03:00.0", Kind: KindDPDK}) {
+		t.Fatalf("answers %+v\n%s", asked, qs.String())
 	}
 }
 

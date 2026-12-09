@@ -111,12 +111,13 @@ func (in *Installer) check(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("port %s: this host has no PCI device %s bound to a driver", p.Role, p.Device)
 		}
-		// A ConnectX port stays on its kernel driver. Every other
-		// family must be bound to vfio-pci with the IOMMU on, which
-		// this installer does not do yet: refused here, not half done.
-		if filepath.Base(driver) != "mlx5_core" && filepath.Base(driver) != "vfio-pci" {
-			return fmt.Errorf("port %s: %s is on the %s driver; bind it to vfio-pci first, or name it as a kernel interface (binding is not automated yet)",
-				p.Role, p.Device, filepath.Base(driver))
+		// A ConnectX port stays on its kernel driver, and the unit
+		// binds an Intel one to vfio-pci at its start (one bound
+		// already is taken as it is). Any other device is not one
+		// osvbng runs under DPDK.
+		if d := filepath.Base(driver); d != "vfio-pci" && !dpdkDrivers[d] {
+			return fmt.Errorf("port %s: %s is on the %s driver, which osvbng does not run under DPDK; name it as a kernel interface",
+				p.Role, p.Device, d)
 		}
 	}
 	return nil
@@ -272,11 +273,41 @@ func (in *Installer) write(path, content string) error {
 	return os.WriteFile(full, []byte(content), 0o644)
 }
 
+// modules are the kernel modules the DPDK ports need loaded, now and
+// at boot: the verbs modules for a ConnectX port, vfio-pci for every
+// other, in that order and each once.
+func (in *Installer) modules() []string {
+	var verbs, vfio bool
+	for _, p := range in.Answers.Ports {
+		if p.Kind != KindDPDK {
+			continue
+		}
+		driver, _ := os.Readlink(in.path("/sys/bus/pci/devices/" + p.Device + "/driver"))
+		if filepath.Base(driver) == mlx5 {
+			verbs = true
+		} else {
+			vfio = true
+		}
+	}
+	var out []string
+	if verbs {
+		out = append(out, "mlx5_ib", "ib_uverbs")
+	}
+	if vfio {
+		out = append(out, "vfio-pci")
+	}
+	return out
+}
+
 // prepare does what a user plane needs of the host (deploy/box
 // README): its CPUs kept from the host and hugepages reserved, on the
-// kernel command line through a GRUB drop-in, and the verbs modules a
-// ConnectX port needs. A command line that is not the booted one
-// needs a reboot, which the summary says.
+// kernel command line through a GRUB drop-in, and the modules its
+// DPDK ports need. A port on vfio-pci also needs the IOMMU on, in
+// passthrough mode so the host's own drivers keep their speed
+// (tests/hw/host-setup.sh; intel_iommu is ignored where the IOMMU is
+// AMD's, which is on by default). The binding itself is the unit's,
+// at every start (deploy/deb/bind-dpdk-ports.sh). A command line that
+// is not the booted one needs a reboot, which the summary says.
 func (in *Installer) prepare(ctx context.Context) error {
 	a := in.Answers
 	if !a.hasUP() {
@@ -285,6 +316,10 @@ func (in *Installer) prepare(ctx context.Context) error {
 	want := []string{"isolcpus=" + a.CPUs}
 	if a.Hugepages > 0 {
 		want = append(want, "default_hugepagesz="+a.HugepageSize, "hugepagesz="+a.HugepageSize, fmt.Sprintf("hugepages=%d", a.Hugepages))
+	}
+	modules := in.modules()
+	if len(modules) > 0 && modules[len(modules)-1] == "vfio-pci" {
+		want = append(want, "intel_iommu=on", "iommu=pt")
 	}
 	drop := "# Written by `osvbng install`: the user plane's CPUs and hugepages.\n" +
 		"GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT " + strings.Join(want, " ") + "\"\n"
@@ -304,20 +339,13 @@ func (in *Installer) prepare(ctx context.Context) error {
 			in.RebootNeeded = true
 		}
 	}
-	for _, p := range a.Ports {
-		if p.Kind != KindDPDK {
-			continue
-		}
-		driver, _ := os.Readlink(in.path("/sys/bus/pci/devices/" + p.Device + "/driver"))
-		if filepath.Base(driver) != "mlx5_core" {
-			continue
-		}
-		if err := in.write("/etc/modules-load.d/osvbng.conf", "mlx5_ib\nib_uverbs\n"); err != nil {
-			return err
-		}
-		return in.run(ctx, cmdLimit, "modprobe", "-a", "mlx5_ib", "ib_uverbs")
+	if len(modules) == 0 {
+		return nil
 	}
-	return nil
+	if err := in.write("/etc/modules-load.d/osvbng.conf", strings.Join(modules, "\n")+"\n"); err != nil {
+		return err
+	}
+	return in.run(ctx, cmdLimit, "modprobe", append([]string{"-a"}, modules...)...)
 }
 
 // services starts the control plane and waits for it to be healthy.

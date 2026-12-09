@@ -56,6 +56,21 @@ const (
 	KindKernel = "kernel"
 )
 
+// mlx5 is the one kernel driver a DPDK port stays on (the ConnectX
+// family, through its verbs modules).
+const mlx5 = "mlx5_core"
+
+// dpdkDrivers are the kernel drivers of the NICs osvbng runs under
+// DPDK: the ConnectX family, and the Intel families the Helm charts
+// support with their VFs (docs/deploy/kubernetes.md), which are bound
+// to vfio-pci.
+var dpdkDrivers = map[string]bool{
+	mlx5:    true,
+	"ixgbe": true, "ixgbevf": true,
+	"i40e": true, "iavf": true,
+	"ice": true,
+}
+
 func (a *Answers) hasCP() bool { return a.Role == RoleBox || a.Role == RoleCP }
 func (a *Answers) hasUP() bool { return a.Role == RoleBox || a.Role == RoleUP }
 

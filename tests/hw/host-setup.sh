@@ -30,6 +30,10 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl git make jq python3-venv \
   tcpdump lldpd ethtool pciutils numactl >/dev/null
+# The Debian 13 guest of tests/56 and tests/57 (tests/lib/host-vm.sh):
+# the packages are Debian's, so the box they are installed on is a
+# guest under KVM whatever the host runs.
+apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils xorriso >/dev/null
 # DPDK's mlx5 driver works through the kernel's mlx5_ib and ib_uverbs,
 # which Ubuntu's cloud image leaves in this package: without them VPP
 # and testpmd say "Verbs device not found" (found on the mlx5 host, osvbng
