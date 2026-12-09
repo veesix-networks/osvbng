@@ -267,6 +267,19 @@ func TestAFailedStepIsContinuedByTheSameCommand(t *testing.T) {
 	}
 }
 
+// A bundle damaged between two runs: the check is recorded done, so
+// the package step is where the rerun finds out.
+func TestABundleDamagedBetweenRunsFailsThePackageStep(t *testing.T) {
+	w := newWorld(t)
+	w.b.fail["apt-get install"] = true
+	w.install("", "--answers", w.answers(boxAnswers))
+	w.b.fail = map[string]bool{}
+	os.WriteFile(w.bundle, []byte("damaged"), 0o644)
+	if code, out, _ := w.install(""); code != 1 || !strings.Contains(out, "[2/5] install the packages FAILED") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+}
+
 func TestEachCommandThatFailsStopsTheInstall(t *testing.T) {
 	for _, fail := range []string{"systemctl mask", "apt-get update", "systemctl daemon-reload", "update-grub", "modprobe",
 		"systemctl enable --now", "systemctl is-active", "systemctl enable osvbng-up"} {
@@ -315,6 +328,47 @@ func TestTheCheckRefusesBeforeAnythingChanges(t *testing.T) {
 		if w.b.called("apt-get") || w.b.called("systemctl") {
 			t.Errorf("%s: the host was changed: %v", name, w.b.calls)
 		}
+	}
+}
+
+// Each file the steps write, made unwritable in turn by a file where
+// its directory goes: the step fails and says which.
+func TestAFileThatCannotBeWrittenFailsItsStep(t *testing.T) {
+	for name, c := range map[string]struct {
+		a     Answers
+		block string
+		want  string
+	}{
+		"up.env":              {boxAnswers, "etc/osvbng", "write the node's settings"},
+		"cp.env":              {Answers{Role: RoleCP, CP: "192.0.2.1"}, "etc/osvbng", "write the node's settings"},
+		"the grub drop-in":    {boxAnswers, "etc/default", "prepare the host"},
+		"the modules file":    {boxAnswers, "etc/modules-load.d", "prepare the host"},
+		"the affinity dropin": {boxAnswers, "etc/systemd", "write the node's settings"},
+	} {
+		w := newWorld(t)
+		os.MkdirAll(filepath.Join(w.root, filepath.Dir(c.block)), 0o755)
+		os.WriteFile(filepath.Join(w.root, c.block), nil, 0o644)
+		if code, _, stderr := w.install("", "--answers", w.answers(c.a)); code != 1 || !strings.Contains(stderr, c.want) {
+			t.Errorf("%s: exit %d: %s", name, code, stderr)
+		}
+	}
+}
+
+// A port already bound to vfio-pci is accepted as it is, and gets no
+// verbs modules.
+func TestAPortOnVfioIsTakenAsBound(t *testing.T) {
+	w := newWorld(t)
+	dev := filepath.Join(w.root, "sys/devices/0000:04:00.0")
+	os.MkdirAll(dev, 0o755)
+	os.Symlink(filepath.Join(w.root, "sys/bus/drivers/vfio-pci"), filepath.Join(dev, "driver"))
+	os.Symlink(dev, filepath.Join(w.root, "sys/bus/pci/devices/0000:04:00.0"))
+	a := boxAnswers
+	a.Ports = []Port{{Role: "access0", Device: "0000:04:00.0", Kind: KindDPDK}}
+	if code, _, stderr := w.install("", "--answers", w.answers(a)); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if w.b.called("modprobe") {
+		t.Fatal("verbs modules loaded for a vfio port")
 	}
 }
 

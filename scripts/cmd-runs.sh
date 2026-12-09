@@ -135,6 +135,7 @@ run 0 "$cli" -addr 127.0.0.1:19339 show components
 # osvbng update is the host tool, not a client of the CP: its usage
 # refusal reaches main's other branch. bundle: a usage refusal.
 run 2 "$cli" update
+run 2 "$cli" install
 run 2 "$bin/bundle"
 kill -TERM "$cp_pid" 2>/dev/null
 wait "$cp_pid" 2>/dev/null || { echo "cmd-runs: pair cp exited $? after SIGTERM" >&2; tail -n 5 "$work/pair-cp.log" >&2; }

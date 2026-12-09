@@ -52,6 +52,7 @@ internal/cpri 100.00 100.00
 internal/dataplane 100.00 100.00
 internal/dataplane/mock 100.00 100.00
 internal/dataplane/vpp 100.00 100.00
+internal/hostinstall 100.00 100.00
 internal/hostupdate 100.00 100.00
 internal/journal 100.00 100.00
 internal/kernelnet 79.29 88.89

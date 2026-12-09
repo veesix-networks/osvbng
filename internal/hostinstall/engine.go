@@ -143,20 +143,23 @@ func (r *Runner) runOne(ctx context.Context, st Step) error {
 	go func() { result <- st.Run(ctx) }()
 	beat := time.NewTicker(r.Beat)
 	defer beat.Stop()
+	// A step that ends in an error at its deadline and one abandoned
+	// at it say the same thing: which of the two the select sees
+	// first is chance.
+	verdict := func(err error) error {
+		if err != nil && ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("it did not finish in %s", st.Timeout)
+		}
+		return err
+	}
 	for {
 		select {
 		case err := <-result:
-			if err != nil && ctx.Err() == context.DeadlineExceeded {
-				return fmt.Errorf("it did not finish in %s", st.Timeout)
-			}
-			return err
+			return verdict(err)
 		case <-beat.C:
 			fmt.Fprint(r.Out, ".")
 		case <-ctx.Done():
-			if ctx.Err() == context.DeadlineExceeded {
-				return fmt.Errorf("it did not finish in %s", st.Timeout)
-			}
-			return ctx.Err()
+			return verdict(ctx.Err())
 		}
 	}
 }
