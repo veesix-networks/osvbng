@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -521,6 +522,35 @@ func TestAnswersAreRefusedByField(t *testing.T) {
 	}
 	if err := (&Answers{Role: RoleCP}).Validate(); err == nil {
 		t.Error("a control plane alone without its address was accepted")
+	}
+}
+
+// Ctrl-C at a question ends the install: the terminal's read never
+// returns by itself, and the command must not wait on it.
+func TestAnInterruptAtAQuestionEndsTheInstall(t *testing.T) {
+	w := newWorld(t)
+	terminal, typing := io.Pipe()
+	defer typing.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	var out, errb bytes.Buffer
+	code := make(chan int, 1)
+	go func() {
+		code <- Main(ctx, w.env, []string{"--bundle", w.bundle}, terminal, &out, &errb)
+	}()
+	// An empty write returns once the question's read has it: the
+	// install is then waiting at its first question.
+	typing.Write(nil)
+	cancel()
+	select {
+	case got := <-code:
+		if got != 1 || !strings.Contains(errb.String(), "interrupted at a question") {
+			t.Fatalf("exit %d: %s", got, errb.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the install still waits at its question after the interrupt")
+	}
+	if w.b.called("apt-get") {
+		t.Fatalf("an interrupted install went on: %v", w.b.calls)
 	}
 }
 
