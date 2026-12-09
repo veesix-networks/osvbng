@@ -1,0 +1,11 @@
+{
+  "role": "box",
+  "node_id": "bng1",
+  "logical_up": "up-vm-1",
+  "ports": [
+    {"role": "access0", "device": "0000:00:03.0", "kind": "dpdk"}
+  ],
+  "cpus": "1-3",
+  "hugepage_size": "2M",
+  "hugepages": 1024
+}

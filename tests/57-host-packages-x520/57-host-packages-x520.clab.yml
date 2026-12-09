@@ -1,0 +1,24 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# What stands around the box of tests/57-host-packages-x520: bngblaster
+# alone. The box is a Debian 13 guest under KVM holding a VF of ens2f0;
+# ens2f1, the far end of the X520's loop, is moved into blaster's
+# namespace by the suite after the deploy (tests/lib/hw-x520.sh
+# access-in), as in tests/23-hw-x520.
+
+name: osvbng-host-packages-x520
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
