@@ -2,7 +2,9 @@
 
 How to move a running install to a new release, and what each restart
 it takes costs the subscribers. A release is two images and two
-charts; there is no package and no in-place upgrade command.
+charts, upgraded by changing a tag as below. A host installed from
+the Debian packages is updated in place by `osvbng update`, which has
+its own page: [Packages on Debian 13](packages.md).
 
 ## What a release publishes
 

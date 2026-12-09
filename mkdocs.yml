@@ -43,6 +43,7 @@ nav:
     - One box: deploy/one-box.md
     - A pair: deploy/pair.md
     - Kubernetes: deploy/kubernetes.md
+    - Packages on Debian 13: deploy/packages.md
     - Upgrades: deploy/upgrades.md
   - Management:
     - Configuration model: manage/configuration.md

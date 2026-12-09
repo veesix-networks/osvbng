@@ -1,0 +1,37 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The user plane on a host (ADR 0098 point 3). The unit's main process
+# is the supervisor the UP image runs as its entrypoint, not the agent:
+# it starts FRR, then runs the agent in a respawn loop, and the agent
+# launches VPP in a session of its own. An agent that exits or is
+# replaced is started again while VPP keeps forwarding (ADR 0022);
+# stopping or restarting this unit stops the whole user plane, VPP and
+# FRR with it, because they are in its control group.
+#
+# The CPUs VPP runs on are the unit's CPUAffinity, which `osvbng
+# install` writes as a drop-in: the supervisor reads its own affinity
+# and gives the first CPU to VPP's main thread, the agent and FRR.
+[Unit]
+Description=osvbng user plane
+Documentation=https://docs.osvbng.v6n.io
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/osvbng/up.env
+# FRR's daemons file is the frr package's conffile; ours replaces it at
+# every start so the daemons run in the dataplane namespace under our
+# restart command (ADR 0038 point 2).
+ExecStartPre=/usr/bin/install -m 0640 -o frr -g frr /usr/share/osvbng/frr-daemons /etc/frr/daemons
+ExecStart=/usr/lib/osvbng/up-supervisor
+StateDirectory=osvbng-up
+Restart=always
+RestartSec=2
+TimeoutStopSec=30
+LimitMEMLOCK=infinity
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

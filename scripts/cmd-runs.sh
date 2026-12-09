@@ -10,7 +10,7 @@
 # SIGTERM the way the kubelet ends it. The verdicts are not checked,
 # the counters are the point; a binary that hangs is the failure.
 #
-#   scripts/cmd-runs.sh <bin dir with instrumented osvbng-cp, osvbng-up, yangtree and osvbng>
+#   scripts/cmd-runs.sh <bin dir with instrumented osvbng-cp, osvbng-up, yangtree, osvbng and bundle>
 
 set -uo pipefail
 bin=$1
@@ -70,6 +70,14 @@ life() { # readiness pattern, then the command
 
 run 0 "$cp" -version
 run 1 "$cp" -data "$work/file"
+# A data directory stamped by a later release (ADR 0098 point 7).
+mkdir -p "$work/later" && echo 9 > "$work/later/FORMAT"
+run 1 "$cp" -data "$work/later"
+# A stamped directory the journal cannot write in: the stamp is read
+# and the journal's open is the refusal.
+mkdir -p "$work/stamped" && echo 1 > "$work/stamped/FORMAT" && chmod 0500 "$work/stamped"
+run 1 "$cp" -data "$work/stamped"
+chmod 0700 "$work/stamped"
 run 1 "$cp" -data "$work/cp1" -gnmi-listen 0.0.0.0:0
 run 1 "$cp" -data "$work/cp4" -gnmi-listen 127.0.0.1:0 -gnmi-insecure-loopback -cpri-listen bad:addr:x
 run 1 "$cp" -data "$work/cp5" -gnmi-listen 127.0.0.1:0 -gnmi-insecure-loopback -cpri-listen 127.0.0.1:0 -listen bad:addr:x
@@ -124,6 +132,10 @@ await "$work/pair-cp.log" '"msg":"session event"'
 # osvbng: a usage refusal, then a view read from the running CP.
 run 2 "$cli"
 run 0 "$cli" -addr 127.0.0.1:19339 show components
+# osvbng update is the host tool, not a client of the CP: its usage
+# refusal reaches main's other branch. bundle: a usage refusal.
+run 2 "$cli" update
+run 2 "$bin/bundle"
 kill -TERM "$cp_pid" 2>/dev/null
 wait "$cp_pid" 2>/dev/null || { echo "cmd-runs: pair cp exited $? after SIGTERM" >&2; tail -n 5 "$work/pair-cp.log" >&2; }
 await "$work/pair-up.log" "stream ended, retrying"

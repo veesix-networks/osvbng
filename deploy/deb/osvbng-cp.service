@@ -1,0 +1,23 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The control plane on a host (ADR 0098 point 2). Its flags are
+# /etc/osvbng/cp.env's; its configuration is the datastore under
+# /var/lib/osvbng-cp, committed with `osvbng`.
+[Unit]
+Description=osvbng control plane
+Documentation=https://docs.osvbng.v6n.io
+After=network-online.target redis-server.service
+Wants=network-online.target redis-server.service
+
+[Service]
+EnvironmentFile=/etc/osvbng/cp.env
+ExecStart=/usr/bin/osvbng-cp $OSVBNG_CP_ARGS
+StateDirectory=osvbng-cp
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

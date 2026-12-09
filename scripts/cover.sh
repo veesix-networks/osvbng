@@ -42,7 +42,7 @@ done
 # runs in scripts/cmd-runs.sh. Their counters merge into the unit
 # column like a second unit profile.
 rm -rf "$dir/self" "$dir/bin" && mkdir -p "$dir/self" "$dir/bin"
-go build -cover -o "$dir/bin/" ./cmd/covercheck ./cmd/osvbng-cp ./cmd/osvbng-up ./cmd/yangtree ./cmd/osvbng
+go build -cover -o "$dir/bin/" ./cmd/covercheck ./cmd/osvbng-cp ./cmd/osvbng-up ./cmd/yangtree ./cmd/osvbng ./cmd/bundle
 GOCOVERDIR="$dir/self" "$dir/bin/covercheck" -unit "$dir/unit.out" "${labs[@]}" >/dev/null 2>&1 || true
 GOCOVERDIR="$dir/self" ./scripts/cmd-runs.sh "$dir/bin"
 go tool covdata textfmt -i="$dir/self" -o "$dir/self.out"

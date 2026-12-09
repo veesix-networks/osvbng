@@ -1,0 +1,17 @@
+#!/bin/sh
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The agent launches VPP and the supervisor starts FRR (ADR 0015, ADR
+# 0038), so the units their own packages ship must never run on an
+# osvbng host: a stock vpp.service would start a second dataplane on
+# /etc/vpp/startup.conf. `osvbng install` and `osvbng update` mask both
+# before any deb is unpacked; this covers a set installed by hand,
+# where dpkg may still configure vpp first, so they are stopped too.
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl mask vpp.service frr.service >/dev/null 2>&1 || true
+    systemctl stop vpp.service frr.service >/dev/null 2>&1 || true
+fi
+exit 0
