@@ -11,7 +11,9 @@ downloads it starts it, with a cloud-init seed of their own
 (tests/lib/host-vm.sh with the image as its base).
 
 The image holds both roles' packages, no node settings and nothing
-running, and nothing of the guest it was built in. The node step is
+running, and nothing of the guest it was built in. Its login is the
+user osvbng on the console, with a password that must be changed at
+once (ADR 0099). The node step is
 then run on its serial console with the guest's route to Debian's
 archive removed: `osvbng install` with no bundle named asks the
 settings and finishes from the bundle the image keeps, with apt
@@ -69,6 +71,26 @@ The Image Carries Nothing Of The Guest It Was Built In
     ${id} =    In The Guest Should Succeed    cat /etc/machine-id
     Should Match Regexp    ${id}    ^[0-9a-f]{32}$
     In The Guest Should Succeed    test -s /etc/ssh/ssh_host_ed25519_key.pub
+
+The Image's Login Is osvbng On The Console, To Be Changed At Once, And Not Over SSH
+    [Documentation]    ADR 0099: the published password is the user's,
+    ...    it is expired so the first login must change it, the user
+    ...    has sudo, and SSH takes no password at all, so the login
+    ...    works where the operator's hands are and nowhere else.
+    ${hash} =    In The Guest Should Succeed    getent shadow osvbng | cut -d: -f2
+    ${same} =    In The Guest Should Succeed    perl -e "print crypt(q(osvbng), q(${hash})) eq q(${hash}) ? q(yes) : q(no)"
+    Should Be Equal    ${same}    yes    the image's password is not the documented one
+    ${age} =    In The Guest Should Succeed    chage -l osvbng
+    Should Match Regexp    ${age}    Last password change\s*: password must be changed
+    ${groups} =    In The Guest Should Succeed    id -nG osvbng
+    Should Contain    ${groups.split()}    sudo
+    In The Guest Should Succeed    command -v sudo
+    ${sshd} =    In The Guest Should Succeed    sshd -T
+    Should Match Regexp    ${sshd}    (?m)^passwordauthentication no$
+    ${rc}    ${out} =    Run And Return Rc And Output
+    ...    ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o BatchMode=yes -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -p 2456 osvbng@127.0.0.1 true 2>&1
+    Should Not Be Equal As Integers    ${rc}    0    a password login over SSH was let in
+    Should Contain    ${out}    Permission denied (publickey)
 
 With No Route To Debian The Node Step Asks Its Settings And Finishes From The Kept Bundle
     [Documentation]    No bundle is named. The package step is the

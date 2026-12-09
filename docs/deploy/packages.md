@@ -29,7 +29,7 @@ ports:
 [tests/58-host-image](https://github.com/veesix-networks/osvbng/tree/main/tests/58-host-image)
 builds the VM image with the release workflow's script and starts it:
 the packages in it and nothing running, nothing left of the guest it
-was built in, and `osvbng install` on its console, with no route to
+was built in, its login as described below, and `osvbng install` on its console, with no route to
 Debian's archive, asking the node's settings and finishing from the
 bundle the image keeps, as a control plane alone.
 
@@ -176,16 +176,20 @@ To install without questions, give the answers as a file:
 The release's qcow2 is Debian 13's own cloud image with every package
 of the bundle installed in it by the same installer
 (`osvbng install --packages-only`), and nothing else done: no node
-settings, nothing of osvbng started. It is a Debian cloud image in
-every other way. It has no password and no user of its own: it takes
-its hostname, users and SSH keys from cloud-init on its first boot, as
-Debian's image does, so give it a cloud-init drive or your platform's
-equivalent.
+settings, nothing of osvbng started.
 
-On the virtual machine started from it, as root:
+Log in on its console, serial or screen, as `osvbng` with the password
+`osvbng`. The first login makes you change it. That login does not
+work over SSH: the image's SSH takes keys only
+(`/etc/ssh/sshd_config.d/40-osvbng-image.conf`), so add your key to
+the user once you are in, or give the virtual machine a cloud-init
+drive, which the image reads on its first boot as Debian's does
+(hostname, users, SSH keys).
+
+Then, on the virtual machine:
 
 ```
-osvbng install
+sudo osvbng install
 ```
 
 No bundle is named: the image keeps the one it was made from. The
