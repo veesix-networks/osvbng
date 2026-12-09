@@ -193,7 +193,7 @@ func deleteEvpnMirror(h mirrorLink, vni uint32) error {
 // namespace, so a restarted agent removes the mirrors of VNIs it no
 // longer holds.
 func (k *Handle) EvpnMirrorVNIs() ([]uint32, error) {
-	links, err := k.h.LinkList()
+	links, err := dump(k.h.LinkList)
 	if err != nil {
 		return nil, fmt.Errorf("evpn mirrors: %w", err)
 	}
@@ -281,7 +281,7 @@ func (k *Handle) watchFloodOnce(ctx context.Context, reset func(), fn func(Flood
 		names[index] = l.Attrs().Name
 		return names[index]
 	}
-	entries, err := k.h.NeighList(0, unix.AF_BRIDGE)
+	entries, err := dump(func() ([]netlink.Neigh, error) { return k.h.NeighList(0, unix.AF_BRIDGE) })
 	if err != nil {
 		return
 	}
