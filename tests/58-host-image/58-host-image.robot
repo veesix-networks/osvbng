@@ -80,9 +80,12 @@ With No Route To Debian The Node Step Asks Its Settings And Finishes From The Ke
     ...    What does this host run.*:${SPACE}    cp
     ...    Address this control plane listens on.*:${SPACE}    ${guest-address}
     Should Be Equal As Integers    ${rc}    0    the node step failed: ${out}
-    Should Contain    ${out}    [1/5] check the host and the bundle ok
     Should Contain    ${out}    [2/5] install the packages: done earlier
-    Should Contain    ${out}    [5/5] start the services ok
+    # The kernel writes to the same console, so a step's "ok" is not
+    # always beside its name; the last line is the install's own.
+    Should Contain    ${out}    [1/5] check the host and the bundle
+    Should Contain    ${out}    [5/5] start the services
+    Should Contain    ${out}    osvbng is installed.
     Should Not Contain    ${out}    FAILED
     ${log} =    In The Guest Should Succeed    cat /var/log/osvbng/install.log
     ${installs} =    Get Count    ${log}    + apt-get [install
