@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The Debian 13 guest tests/56-host-packages installs osvbng on (ADR
+# 0098 point 11): Debian's own cloud image under KVM, a fresh overlay
+# disk per run, three virtio NICs. The first is QEMU's user network,
+# the guest's default route (apt reaches Debian through it) with SSH
+# forwarded from the host's loopback; the other two are taps on the
+# host bridges named, the access and the core ports of the box. The
+# serial console is a UNIX socket (console.sock) for host-console.py
+# and is logged to serial.log.
+#
+#   host-vm.sh up <dir> [<access bridge> <core bridge>]
+#   host-vm.sh running <dir>            exit 0 when the guest's QEMU runs
+#   host-vm.sh halt <dir>               power the guest off, keep its disk
+#   host-vm.sh wait <dir> [seconds]     until SSH answers and cloud-init is done
+#   host-vm.sh ssh <dir> <command>      as root in the guest
+#   host-vm.sh put <dir> <file>... <guest dir>
+#   host-vm.sh password <dir>           root's password on the console
+#   host-vm.sh down <dir>
+#
+# Without the bridges the guest has the first NIC alone, which is all
+# deploy/image/build.sh needs of it; OSVBNG_VM_BASE names another
+# image than Debian's to start from (a built osvbng image).
+#
+# QEMU and the taps are root's (sudo): the runner's account is not in
+# the kvm group. Everything else in <dir> is the caller's.
+
+set -euo pipefail
+
+# Debian's image by its dated build, so a run does not change under a
+# suite when Debian publishes the next one; the digest is Debian's
+# SHA512SUMS line for it.
+IMAGE_BUILD=20261208-2686
+IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/$IMAGE_BUILD/debian-13-genericcloud-amd64-$IMAGE_BUILD.qcow2
+IMAGE_SHA512=8414e44f0a07f15e304020fdeae453fd4bccd68c4956172c77692fc4fb6431245414283335fab49c2d8ab4fd1ccec62324910a0bb743496b7eb3d5277e35e8dd
+# The download is kept between runs, per account.
+CACHE=${OSVBNG_VM_CACHE:-$HOME/.cache/osvbng-vm}
+SSH_PORT=2456
+TAP_ACCESS=osvbng-vm-acc
+TAP_CORE=osvbng-vm-core
+
+cmd=${1:?usage: host-vm.sh up|running|wait|ssh|put|password|down <dir> ...}
+dir=${2:?usage: host-vm.sh $cmd <dir> ...}
+shift 2
+
+ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
+  -o ConnectTimeout=5 -o BatchMode=yes -i "$dir/key")
+
+running() {
+  [ -f "$dir/qemu.pid" ] && sudo kill -0 "$(sudo cat "$dir/qemu.pid")" 2>/dev/null
+}
+
+image() {
+  local file=$CACHE/debian-13-genericcloud-amd64-$IMAGE_BUILD.qcow2
+  if [ ! -f "$file" ]; then
+    mkdir -p "$CACHE"
+    curl -fsSL -m 900 -o "$file.part" "$IMAGE_URL"
+    echo "$IMAGE_SHA512  $file.part" | sha512sum -c --status || {
+      echo "the Debian image does not match its digest: $IMAGE_URL" >&2
+      rm -f "$file.part"
+      exit 1
+    }
+    mv "$file.part" "$file"
+  fi
+  echo "$file"
+}
+
+down() {
+  if running; then
+    sudo kill "$(sudo cat "$dir/qemu.pid")" 2>/dev/null || true
+    for _ in $(seq 1 20); do running || break; sleep 0.5; done
+    running && sudo kill -9 "$(sudo cat "$dir/qemu.pid")" 2>/dev/null || true
+  fi
+  sudo ip link del "$TAP_ACCESS" 2>/dev/null || true
+  sudo ip link del "$TAP_CORE" 2>/dev/null || true
+  sudo rm -rf "$dir"
+}
+
+case "$cmd" in
+up)
+  access_bridge=${1:-}
+  core_bridge=${2:-}
+  base=${OSVBNG_VM_BASE:-$(image)}
+  down
+  mkdir -p "$dir"
+  ssh-keygen -q -t ed25519 -N '' -f "$dir/key"
+  # The console's login. Made for the run and gone with <dir>; the
+  # guest is reachable from this host's loopback only.
+  head -c 12 /dev/urandom | base64 | tr -d '/+=' > "$dir/password"
+  mkdir "$dir/seed"
+  printf 'instance-id: osvbng-host-%s\nlocal-hostname: bng1\n' "$(date +%s)" > "$dir/seed/meta-data"
+  cat > "$dir/seed/user-data" <<EOF
+#cloud-config
+hostname: bng1
+disable_root: false
+ssh_pwauth: false
+users:
+  - name: root
+    lock_passwd: false
+    ssh_authorized_keys:
+      - $(cat "$dir/key.pub")
+chpasswd:
+  expire: false
+  users:
+    - {name: root, password: $(cat "$dir/password"), type: text}
+growpart: {mode: auto, devices: ['/']}
+EOF
+  xorriso -as mkisofs -quiet -o "$dir/seed.iso" -V cidata -J -r "$dir/seed/user-data" "$dir/seed/meta-data" 2>"$dir/xorriso.log"
+  qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$dir/disk.qcow2" 12G
+  ports=()
+  if [ -n "$access_bridge" ]; then
+    for pair in "$TAP_ACCESS:$access_bridge" "$TAP_CORE:${core_bridge:?core bridge}"; do
+      sudo ip tuntap add dev "${pair%%:*}" mode tap
+      sudo ip link set "${pair%%:*}" master "${pair##*:}" up
+    done
+    ports=(-netdev "tap,id=acc,ifname=$TAP_ACCESS,script=no,downscript=no"
+      -device virtio-net-pci,netdev=acc,mac=52:54:00:56:00:01
+      -netdev "tap,id=core,ifname=$TAP_CORE,script=no,downscript=no"
+      -device virtio-net-pci,netdev=core,mac=52:54:00:56:00:02)
+  fi
+  sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6144 -display none -daemonize \
+    -pidfile "$dir/qemu.pid" \
+    -chardev "socket,id=con,path=$dir/console.sock,server=on,wait=off,logfile=$dir/serial.log" \
+    -serial chardev:con \
+    -drive "file=$dir/disk.qcow2,if=virtio" -drive "file=$dir/seed.iso,media=cdrom" \
+    -netdev "user,id=mgmt,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" -device virtio-net-pci,netdev=mgmt \
+    "${ports[@]}"
+  sudo chown "$(id -u)" "$dir/console.sock" "$dir/serial.log"
+  ;;
+halt)
+  # A clean power off from inside, so the disk is whole; <dir> stays.
+  ssh "${ssh_opts[@]}" -p "$SSH_PORT" root@127.0.0.1 'systemctl poweroff' || true
+  for _ in $(seq 1 120); do running || exit 0; sleep 1; done
+  echo "the guest did not power off" >&2
+  exit 1
+  ;;
+running)
+  running
+  ;;
+wait)
+  for _ in $(seq 1 "${1:-180}"); do
+    if ssh "${ssh_opts[@]}" -p "$SSH_PORT" root@127.0.0.1 'cloud-init status --wait >/dev/null 2>&1; true' 2>/dev/null; then
+      exit 0
+    fi
+    sleep 1
+  done
+  echo "the guest did not answer SSH" >&2
+  exit 1
+  ;;
+ssh)
+  ssh "${ssh_opts[@]}" -p "$SSH_PORT" root@127.0.0.1 "$@"
+  ;;
+put)
+  scp -q "${ssh_opts[@]}" -P "$SSH_PORT" "${@:1:$#-1}" "root@127.0.0.1:${*: -1}"
+  ;;
+password)
+  cat "$dir/password"
+  ;;
+down)
+  down
+  ;;
+*)
+  echo "host-vm.sh: unknown command $cmd" >&2
+  exit 2
+  ;;
+esac
