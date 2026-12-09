@@ -232,6 +232,9 @@ type Driver struct {
 	launchMu sync.Mutex
 	desired  *upv1.DataplaneLaunch
 	launched *launchSettings
+	// niced is the scheduling priority the agent runs at for this
+	// dataplane (yield.go), 0 for the default.
+	niced int
 
 	// The link of each port with a source (links.go), by port name.
 	linkMu sync.RWMutex
