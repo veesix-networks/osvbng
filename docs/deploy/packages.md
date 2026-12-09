@@ -30,14 +30,22 @@ Not proven yet, and so not described here: a DPDK port on a host
 installed this way, an update under load, an update that changes the
 dataplane packages with subscribers online, and a second box.
 
+[tests/58-host-image](https://github.com/veesix-networks/osvbng/tree/main/tests/58-host-image)
+builds the VM image with the release workflow's script and starts it:
+the packages in it and nothing running, nothing left of the guest it
+was built in, and `osvbng install` on its console, with no route to
+Debian's archive, asking the node's settings and finishing from the
+bundle the image keeps, as a control plane alone.
+
 ## What a release publishes
 
-A release that has packages lists two more assets:
+A release that has packages lists three more assets:
 
 | Asset | What it is |
 | --- | --- |
 | `osvbng-<version>-debian13-amd64.bundle` | One archive of every package a host installs: osvbng's own, VPP with the osvbng plugins built in, and FRR at the version the release was tested with |
 | `osvbng-<version>-debian13-amd64.bundle.sig` | Its signature, made with the project's release key |
+| `osvbng-<version>-debian13-amd64.qcow2` | A VM image: Debian 13 with the bundle's packages installed, see [The VM image](#the-vm-image) |
 
 The packages inside:
 
@@ -147,6 +155,35 @@ To install without questions, give the answers as a file:
 ```
 
 `cp` is the control plane's address for the roles `cp` and `up`.
+
+### The VM image
+
+The release's qcow2 is Debian 13's own cloud image with every package
+of the bundle installed in it by the same installer
+(`osvbng install --packages-only`), and nothing else done: no node
+settings, nothing of osvbng started. It is a Debian cloud image in
+every other way. It has no password and no user of its own: it takes
+its hostname, users and SSH keys from cloud-init on its first boot, as
+Debian's image does, so give it a cloud-init drive or your platform's
+equivalent.
+
+On the virtual machine started from it, as root:
+
+```
+osvbng install
+```
+
+No bundle is named: the image keeps the one it was made from. The
+command asks the same questions and runs the same steps, with the
+package step already done, and needs no route to Debian's archive. A
+host that takes the role `cp` or `up` has the other role's program
+removed, so `osvbng update` restarts only what the host runs.
+
+To build the image of your own bundle, on a host with KVM:
+
+```
+deploy/image/build.sh <bundle> <osvbng command> <out.qcow2> [<your key.pub>]
+```
 
 ### By hand
 

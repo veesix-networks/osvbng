@@ -4,8 +4,9 @@
 
 # The release (ADR 0093): on a v* tag, the two images to Docker Hub
 # (veesixnetworks/osvbng-cp, osvbng-up) and ghcr.io, the two charts to
-# ghcr.io as OCI artifacts, and the osvbng CLI as a binary on the
-# GitHub release. veesixnetworks/osvbng is v0's and gets nothing here.
+# ghcr.io as OCI artifacts, and the osvbng CLI as a binary, the signed
+# bundle of host packages and the VM image made from it (ADR 0098) on
+# the GitHub release. veesixnetworks/osvbng is v0's and gets nothing here.
 # On the dev box's vbng-lab runner and in the nightly's concurrency
 # group: VPP builds in the box's shared volumes, so a release waits for
 # a nightly (the tag starts both) and never builds beside one. A
@@ -108,6 +109,17 @@ jobs:
             -out "dist/release/osvbng-$SEMVER-debian13-amd64.bundle" \
             dist/debs/*.deb vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
             vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb dist/frr/*.deb
+      # The VM image (ADR 0098 point 10): Debian's cloud image with the
+      # bundle installed by `osvbng install --packages-only` under KVM
+      # on this runner. It is made from the signed bundle, so a run
+      # without the key builds none.
+      - name: Build the VM image
+        run: |
+          bundle="dist/release/osvbng-$SEMVER-debian13-amd64.bundle"
+          [ -f "$bundle" ] || { echo "no bundle was built: no image"; exit 0; }
+          image="osvbng-$SEMVER-debian13-amd64.qcow2"
+          ./deploy/image/build.sh "$bundle" "dist/release/osvbng-$SEMVER-linux-amd64" "dist/release/$image"
+          (cd dist/release && sha256sum "$image" > "$image.sha256")
       - name: Log in to the registries
         if: env.PUBLISH == 'true'
         # The names osvbng's v0 publishing already set in the repository.
