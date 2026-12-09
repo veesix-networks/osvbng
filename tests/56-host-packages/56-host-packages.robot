@@ -147,8 +147,12 @@ After The Reboot The Installer Asked For The Box Is Up By Itself
     Unit Should Be    osvbng-up    active
     Unit Should Be    vpp    inactive
     Unit Should Be    frr    inactive
+    # The unit's CPUAffinity is the set; VPP pins its main thread to
+    # the first of it.
+    ${affinity} =    In The Guest Should Succeed    systemctl show -p CPUAffinity --value osvbng-up
+    Should Be Equal    ${affinity}    ${vpp-cpus}
     ${allowed} =    In The Guest Should Succeed    awk "/^Cpus_allowed_list/ {print \\$2}" /proc/$(pgrep -x vpp_main)/status
-    Should Be Equal    ${allowed}    ${vpp-cpus}
+    Should Be Equal    ${allowed}    1
 
 An IPoE And A PPPoE Subscriber Come Online Through The Box With Every Flow Verified
     Start BNG Blaster In Background    ${subscribers}

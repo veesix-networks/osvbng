@@ -12,13 +12,18 @@
 # serial console is a UNIX socket (console.sock) for host-console.py
 # and is logged to serial.log.
 #
-#   host-vm.sh up <dir> <access bridge> <core bridge>
+#   host-vm.sh up <dir> [<access bridge> <core bridge>]
 #   host-vm.sh running <dir>            exit 0 when the guest's QEMU runs
+#   host-vm.sh halt <dir>               power the guest off, keep its disk
 #   host-vm.sh wait <dir> [seconds]     until SSH answers and cloud-init is done
 #   host-vm.sh ssh <dir> <command>      as root in the guest
 #   host-vm.sh put <dir> <file>... <guest dir>
 #   host-vm.sh password <dir>           root's password on the console
 #   host-vm.sh down <dir>
+#
+# Without the bridges the guest has the first NIC alone, which is all
+# deploy/image/build.sh needs of it; OSVBNG_VM_BASE names another
+# image than Debian's to start from (a built osvbng image).
 #
 # QEMU and the taps are root's (sudo): the runner's account is not in
 # the kvm group. Everything else in <dir> is the caller's.
@@ -76,9 +81,9 @@ down() {
 
 case "$cmd" in
 up)
-  access_bridge=${1:?bridge}
-  core_bridge=${2:?bridge}
-  base=$(image)
+  access_bridge=${1:-}
+  core_bridge=${2:-}
+  base=${OSVBNG_VM_BASE:-$(image)}
   down
   mkdir -p "$dir"
   ssh-keygen -q -t ed25519 -N '' -f "$dir/key"
@@ -105,21 +110,32 @@ growpart: {mode: auto, devices: ['/']}
 EOF
   xorriso -as mkisofs -quiet -o "$dir/seed.iso" -V cidata -J -r "$dir/seed/user-data" "$dir/seed/meta-data" 2>"$dir/xorriso.log"
   qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$dir/disk.qcow2" 12G
-  for pair in "$TAP_ACCESS:$access_bridge" "$TAP_CORE:$core_bridge"; do
-    sudo ip tuntap add dev "${pair%%:*}" mode tap
-    sudo ip link set "${pair%%:*}" master "${pair##*:}" up
-  done
+  ports=()
+  if [ -n "$access_bridge" ]; then
+    for pair in "$TAP_ACCESS:$access_bridge" "$TAP_CORE:${core_bridge:?core bridge}"; do
+      sudo ip tuntap add dev "${pair%%:*}" mode tap
+      sudo ip link set "${pair%%:*}" master "${pair##*:}" up
+    done
+    ports=(-netdev "tap,id=acc,ifname=$TAP_ACCESS,script=no,downscript=no"
+      -device virtio-net-pci,netdev=acc,mac=52:54:00:56:00:01
+      -netdev "tap,id=core,ifname=$TAP_CORE,script=no,downscript=no"
+      -device virtio-net-pci,netdev=core,mac=52:54:00:56:00:02)
+  fi
   sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6144 -display none -daemonize \
     -pidfile "$dir/qemu.pid" \
     -chardev "socket,id=con,path=$dir/console.sock,server=on,wait=off,logfile=$dir/serial.log" \
     -serial chardev:con \
     -drive "file=$dir/disk.qcow2,if=virtio" -drive "file=$dir/seed.iso,media=cdrom" \
     -netdev "user,id=mgmt,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" -device virtio-net-pci,netdev=mgmt \
-    -netdev "tap,id=acc,ifname=$TAP_ACCESS,script=no,downscript=no" \
-    -device virtio-net-pci,netdev=acc,mac=52:54:00:56:00:01 \
-    -netdev "tap,id=core,ifname=$TAP_CORE,script=no,downscript=no" \
-    -device virtio-net-pci,netdev=core,mac=52:54:00:56:00:02
+    "${ports[@]}"
   sudo chown "$(id -u)" "$dir/console.sock" "$dir/serial.log"
+  ;;
+halt)
+  # A clean power off from inside, so the disk is whole; <dir> stays.
+  ssh "${ssh_opts[@]}" -p "$SSH_PORT" root@127.0.0.1 'systemctl poweroff' || true
+  for _ in $(seq 1 120); do running || exit 0; sleep 1; done
+  echo "the guest did not power off" >&2
+  exit 1
   ;;
 running)
   running
