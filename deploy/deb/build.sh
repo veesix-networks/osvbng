@@ -46,7 +46,8 @@ vpp_version=$(dpkg-deb -f "$vpp_deb" Version)
 # is refused.
 own_revision=$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M --format=%cd.%h -- \
   docker/up-entrypoint.sh docker/frr-daemons docker/frr-restart.sh \
-  deploy/deb/osvbng-up.service deploy/deb/up.env deploy/deb/dataplane.preinst deploy/deb/frr-version)
+  deploy/deb/osvbng-up.service deploy/deb/up.env deploy/deb/dataplane.preinst deploy/deb/frr-version \
+  deploy/deb/bind-dpdk-ports.sh)
 # Shallow is a property of this commit's history, not of the clone: a
 # clone that fetched some other branch shallow still has all of ours.
 shallow=$(git rev-parse --git-common-dir)/shallow
@@ -124,6 +125,7 @@ control osvbng-dataplane "$dataplane_version" "osvbng user plane: VPP, FRR and t
   "Depends: vpp (= $vpp_version), vpp-plugin-core (= $vpp_version), vpp-plugin-dpdk (= $vpp_version), frr (= $frr_version), frr-pythontools (= $frr_version), iproute2, util-linux"
 install -D -m 0755 docker/up-entrypoint.sh "$work/osvbng-dataplane/usr/lib/osvbng/up-supervisor"
 install -D -m 0755 docker/frr-restart.sh "$work/osvbng-dataplane/usr/bin/frr-restart"
+install -D -m 0755 deploy/deb/bind-dpdk-ports.sh "$work/osvbng-dataplane/usr/lib/osvbng/bind-dpdk-ports"
 install -D -m 0644 docker/frr-daemons "$work/osvbng-dataplane/usr/share/osvbng/frr-daemons"
 install -D -m 0644 deploy/deb/osvbng-up.service "$work/osvbng-dataplane/usr/lib/systemd/system/osvbng-up.service"
 install -D -m 0644 deploy/deb/up.env "$work/osvbng-dataplane/etc/osvbng/up.env"
