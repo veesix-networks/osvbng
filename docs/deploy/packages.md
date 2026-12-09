@@ -7,17 +7,28 @@ nothing else.
 
 ## What is proven
 
-On a Debian 13 virtual machine: the packages installed from a bundle,
-the control plane and a user plane running under systemd with two
-kernel interfaces as ports, an update applied with VPP's process kept,
-a release whose control plane does not start rolled back by the tool,
-and a bundle that was altered refused. Not proven yet, and so not
-described here: a DPDK port on a host installed this way, and an
-update with subscribers online under load, and a port the installer
-would have to bind to vfio-pci. The installer was run on the same
-virtual machine, on a terminal: the questions, the five steps, the
-same command again doing nothing, and the box up by itself after the
-reboot it asked for.
+[tests/56-host-packages](https://github.com/veesix-networks/osvbng/tree/main/tests/56-host-packages)
+runs every night on a Debian 13 virtual machine under KVM, started
+from Debian's own cloud image, with two kernel interfaces as the
+ports:
+
+- `osvbng install` typed on the serial console, its questions answered
+  there, the five steps, and the same command again doing nothing.
+- The control plane running and no dataplane started by the install;
+  after a configuration commit and the reboot the installer asked for,
+  the box up by itself.
+- An IPoE and a PPPoE subscriber, both dual stack, online through the
+  box with every flow verified.
+- A bundle that was altered refused; a dry run that changes nothing.
+- An update to the next release, and a rollback, with those
+  subscribers online: no session renegotiated, every flow moving, and
+  VPP the same process throughout.
+- A release whose control plane does not start rolled back by the tool
+  itself, VPP untouched.
+
+Not proven yet, and so not described here: a DPDK port on a host
+installed this way, an update under load, an update that changes the
+dataplane packages with subscribers online, and a second box.
 
 The VM image was built with the release workflow's script and started
 with its default route removed: `osvbng install` there asked the

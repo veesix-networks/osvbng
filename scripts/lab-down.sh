@@ -34,7 +34,7 @@ fi
 
 # The box of tests/56-host-packages is a guest under KVM with taps on
 # the topology's bridges (tests/lib/host-vm.sh).
-if grep -q 'host-vm\.sh' "$suite"/*.robot 2>/dev/null; then
+if grep -q 'host\.robot' "$suite"/*.robot 2>/dev/null; then
   tests/lib/host-vm.sh down /tmp/vbng-lab/host-packages/vm || true
 fi
 
