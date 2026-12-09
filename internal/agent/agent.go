@@ -526,7 +526,8 @@ func (a *Agent) restore() (applied, failed int) {
 		return applyRank(x.Type, x.Entity) - applyRank(y.Type, y.Entity)
 	})
 	for len(remaining) > 0 {
-		var refused []Record
+		var todo []Record
+		var owed []bool
 		for _, r := range remaining {
 			key := [2]string{r.Type, r.ID}
 			a.mu.Lock()
@@ -539,18 +540,41 @@ func (a *Agent) restore() (applied, failed int) {
 			// pending once programmed: the retry loop or the resync
 			// writes it to the mirror and sends the CP its status,
 			// which need the stream this path does not have.
-			owed := p != nil && !proto.Equal(p.entity, r.Entity)
-			if owed {
+			o := p != nil && !proto.Equal(p.entity, r.Entity)
+			if o {
 				r.Entity = p.entity
 			}
-			if err := a.applyEntity(r.Type, r.ID, r.Entity); err != nil {
+			todo, owed = append(todo, r), append(owed, o)
+		}
+		// The sessions are the order's tail and go several at a time,
+		// as a batch's do: after a dataplane restart this is how long
+		// the subscribers wait for forwarding.
+		first := len(todo)
+		for first > 0 && contract.IsSessionClass(todo[first-1].Type) {
+			first--
+		}
+		errs := make([]error, 0, len(todo))
+		for _, r := range todo[:first] {
+			errs = append(errs, a.applyEntity(r.Type, r.ID, r.Entity))
+		}
+		keys := make([][2]string, 0, len(todo)-first)
+		for _, r := range todo[first:] {
+			keys = append(keys, [2]string{r.Type, r.ID})
+		}
+		errs = append(errs, severally(keys, func(n int) error {
+			r := todo[first+n]
+			return a.applyEntity(r.Type, r.ID, r.Entity)
+		})...)
+		var refused []Record
+		for i, r := range todo {
+			if errs[i] != nil {
 				refused = append(refused, r)
 				continue
 			}
 			a.mu.Lock()
-			a.known[key] = true
-			if !owed {
-				delete(a.pending, key)
+			a.known[[2]string{r.Type, r.ID}] = true
+			if !owed[i] {
+				delete(a.pending, [2]string{r.Type, r.ID})
 			}
 			a.mu.Unlock()
 			applied++
@@ -1744,8 +1768,23 @@ func (a *Agent) sweep(seen map[[2]string]bool) {
 		rank[key] = a.deletionRank(key[0], key[1])
 	}
 	slices.SortStableFunc(stale, func(x, y [2]string) int { return rank[y] - rank[x] })
-	for _, key := range stale {
-		if err := a.deleteEntity(key[0], key[1]); err != nil {
+	// The sessions are the order's head and go several at a time, as a
+	// batch's do: the sync that follows a mass release sweeps every
+	// session the release ended (the CP's queue passed its bound), and
+	// one at a time that was the whole of the release, 23 s for 50,000.
+	sessions := 0
+	for sessions < len(stale) && contract.IsSessionClass(stale[sessions][0]) {
+		sessions++
+	}
+	errs := severally(stale[:sessions], func(n int) error { return a.deleteEntity(stale[n][0], stale[n][1]) })
+	for i, key := range stale {
+		var err error
+		if i < sessions {
+			err = errs[i]
+		} else {
+			err = a.deleteEntity(key[0], key[1])
+		}
+		if err != nil {
 			a.sample.Error("sweep delete failed", "type", key[0], "id", key[1], "err", err)
 			// Its record stays in the mirror; a restore before the
 			// next sync must not bring it back (restore).
