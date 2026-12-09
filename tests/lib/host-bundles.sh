@@ -28,7 +28,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 out=${1:?usage: host-bundles.sh <out-dir>}
-rm -rf "$out"
+# What another account's run left there is removed as root.
+rm -rf "$out" 2>/dev/null || sudo rm -rf "$out"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
