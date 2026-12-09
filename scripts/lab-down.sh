@@ -32,6 +32,12 @@ if [ -f "$suite/box.env" ]; then
   sudo docker compose --env-file "$suite/box.env" -f deploy/box/docker-compose.yml down -v || true
 fi
 
+# The box of tests/56-host-packages is a guest under KVM with taps on
+# the topology's bridges (tests/lib/host-vm.sh).
+if grep -q 'host\.robot' "$suite"/*.robot 2>/dev/null; then
+  tests/lib/host-vm.sh down /tmp/vbng-lab/host-packages/vm || true
+fi
+
 sudo containerlab destroy -t "$topology" --cleanup || true
 python3 - "$topology" <<'PY' | while read -r bridge; do sudo ip link del "$bridge" 2>/dev/null || true; echo "bridge $bridge deleted"; done
 import sys, yaml
