@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
@@ -271,7 +272,7 @@ func TestStartOverWidensTheChildAndRestores(t *testing.T) {
 	cmd := exec.Command("grep", "Cpus_allowed_list", "/proc/self/status")
 	var out strings.Builder
 	cmd.Stdout = &out
-	if err := startOver(cmd, cpus[:1]); err != nil {
+	if err := startOver(cmd, cpus[:1], 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := cmd.Wait(); err != nil {
@@ -283,8 +284,73 @@ func TestStartOverWidensTheChildAndRestores(t *testing.T) {
 	if after, _ := agentAffinity(); !slices.Equal(after, cpus) {
 		t.Fatalf("affinity after %v, before %v", after, cpus)
 	}
-	if err := startOver(exec.Command("true"), []int{1000}); err == nil || !strings.Contains(err.Error(), "cpus 1000") {
+	if err := startOver(exec.Command("true"), []int{1000}, 0); err == nil || !strings.Contains(err.Error(), "cpus 1000") {
 		t.Fatalf("cpu 1000: %v", err)
+	}
+}
+
+// The agent yields the main core to a dataplane with workers and takes
+// its share back for one without (yield.go): every thread it has is
+// set, once per change; a launch by an agent that yields forks at the
+// default priority and goes back; and an agent that may not raise its
+// priority never lowers it.
+func TestAgentYieldsTheMainCoreToADataplaneWithWorkers(t *testing.T) {
+	realSet, realThreads := setPriority, ownThreads
+	defer func() { setPriority, ownThreads = realSet, realThreads }()
+	var mu sync.Mutex
+	var calls []string
+	mayRaise := true
+	setPriority = func(tid, nice int) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if !mayRaise && nice == 0 {
+			return errors.New("permission denied")
+		}
+		calls = append(calls, fmt.Sprintf("%d=%d", tid, nice))
+		return nil
+	}
+	ownThreads = func() []int { return []int{11, 12, 13} }
+	took := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := calls
+		calls = nil
+		return out
+	}
+
+	d := &Driver{log: slog.Default()}
+	d.yield(2)
+	if got := took(); !slices.Equal(got, []string{"0=1", "0=0", "11=19", "12=19", "13=19"}) || d.niced != yieldNice {
+		t.Fatalf("with workers: %v, niced %d", got, d.niced)
+	}
+	d.yield(4)
+	if got := took(); len(got) != 0 {
+		t.Fatalf("workers again: %v, want nothing", got)
+	}
+	cpus, err := agentAffinity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("true")
+	if err := startOver(cmd, cpus[:1], d.niced); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if got := took(); !slices.Equal(got, []string{"0=0", "0=19"}) {
+		t.Fatalf("a launch while yielding: %v, want the forking thread at 0 and back", got)
+	}
+	d.yield(0)
+	if got := took(); !slices.Equal(got, []string{"11=0", "12=0", "13=0"}) || d.niced != 0 {
+		t.Fatalf("without workers: %v, niced %d", got, d.niced)
+	}
+
+	mayRaise = false
+	d.yield(2)
+	if got := took(); !slices.Equal(got, []string{"0=1"}) || d.niced != 0 {
+		t.Fatalf("an agent that may not raise its priority: %v, niced %d, want it left alone", got, d.niced)
+	}
+	if err := startOver(exec.Command("true"), cpus[:1], yieldNice); err == nil {
+		t.Fatal("a launch from a thread that cannot be raised started a process")
 	}
 }
 

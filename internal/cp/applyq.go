@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 )
 
 // ADR 0010's Apply flow control: a batch carries at most applyBatchMax
@@ -58,6 +59,9 @@ type applyQueue struct {
 	pending  []*upv1.Apply
 	queued   int // entities in pending
 	inflight int
+	// narrowing holds the pending Applies whose upserts only take
+	// addresses from sessions the UP holds (pushNarrowing).
+	narrowing map[*upv1.Apply]bool
 	// resync is a full sync owed in place of the queue (see above).
 	resync bool
 	// kick wakes the stream loop when a batch may be sendable.
@@ -74,14 +78,21 @@ func size(a *upv1.Apply) int { return len(a.GetUpserts()) + len(a.GetDeletions()
 // Apply is dropped: the caller has put it in the server's state, which
 // the sync sends. False when the queue would pass its bound: the queue
 // is dropped and the resync owed in its place.
-func (q *applyQueue) push(a *upv1.Apply) bool {
+func (q *applyQueue) push(a *upv1.Apply) bool { return q.put(a, false) }
+
+// pushNarrowing is push for an Apply whose every upsert is a session
+// the UP holds giving up addresses and changing nothing else
+// (contract.Narrows): next may merge it behind session deletions.
+func (q *applyQueue) pushNarrowing(a *upv1.Apply) bool { return q.put(a, true) }
+
+func (q *applyQueue) put(a *upv1.Apply, narrowing bool) bool {
 	q.mu.Lock()
 	if q.resync {
 		q.mu.Unlock()
 		return true
 	}
 	if q.queued+size(a) > applyQueueMax {
-		q.pending, q.queued, q.resync = nil, 0, true
+		q.pending, q.queued, q.resync, q.narrowing = nil, 0, true, nil
 		q.mu.Unlock()
 		q.wake()
 		return false
@@ -89,6 +100,12 @@ func (q *applyQueue) push(a *upv1.Apply) bool {
 	q.queued += size(a)
 	if size(a) <= applyBatchMax {
 		q.pending = append(q.pending, a)
+		if narrowing {
+			if q.narrowing == nil {
+				q.narrowing = make(map[*upv1.Apply]bool)
+			}
+			q.narrowing[a] = true
+		}
 	} else {
 		ups, dels := a.GetUpserts(), a.GetDeletions()
 		for len(ups) > 0 {
@@ -112,7 +129,16 @@ func (q *applyQueue) push(a *upv1.Apply) bool {
 // what applying them one by one would leave. The agent applies an
 // Apply's upserts before its deletions, so an Apply with upserts is
 // never merged behind a batch that already deletes (a circuit deleted,
-// then a session on it upserted, must stay in that order). The batch
+// then a session on it upserted, must stay in that order; a session
+// deleted, then another installed at the address it freed, too: the
+// dataplane names a session by its addresses, so the install first
+// would reshape the old session and the deletion then remove the new
+// one). The one upsert that is safe ahead of a session's deletion is
+// a narrowing one (pushNarrowing): it claims nothing the deletion
+// frees. Without it a mass release never merged, a session's narrow
+// and its deletion arriving interleaved with every other session's,
+// and the agent applied 50,000 releases two entities at a time while
+// the queue passed its bound (research/up-apply-rate.md). The batch
 // carries the last merged Apply's generation.
 func (q *applyQueue) next() *upv1.Apply {
 	q.mu.Lock()
@@ -124,14 +150,21 @@ func (q *applyQueue) next() *upv1.Apply {
 	batch := &upv1.Apply{Generation: first.GetGeneration(),
 		Upserts:   append([]*upv1.Entity(nil), first.GetUpserts()...),
 		Deletions: append([]*upv1.Deletion(nil), first.GetDeletions()...)}
+	sessionsOnly := deletesOnlySessions(first)
+	delete(q.narrowing, first)
 	taken := 1
 	for _, a := range q.pending[1:] {
-		if size(batch)+size(a) > applyBatchMax || (len(batch.Deletions) > 0 && len(a.GetUpserts()) > 0) {
+		if size(batch)+size(a) > applyBatchMax {
+			break
+		}
+		if len(batch.Deletions) > 0 && len(a.GetUpserts()) > 0 && !(sessionsOnly && q.narrowing[a]) {
 			break
 		}
 		batch.Upserts = append(batch.Upserts, a.GetUpserts()...)
 		batch.Deletions = append(batch.Deletions, a.GetDeletions()...)
 		batch.Generation = a.GetGeneration()
+		sessionsOnly = sessionsOnly && deletesOnlySessions(a)
+		delete(q.narrowing, a)
 		taken++
 	}
 	q.pending = q.pending[taken:]
@@ -140,11 +173,20 @@ func (q *applyQueue) next() *upv1.Apply {
 	return batch
 }
 
+func deletesOnlySessions(a *upv1.Apply) bool {
+	for _, d := range a.GetDeletions() {
+		if !contract.IsSessionClass(d.GetEntityType()) {
+			return false
+		}
+	}
+	return true
+}
+
 // owe drops the queue and owes the UP a full sync (an audit that
 // disagreed).
 func (q *applyQueue) owe() {
 	q.mu.Lock()
-	q.pending, q.queued, q.resync = nil, 0, true
+	q.pending, q.queued, q.resync, q.narrowing = nil, 0, true, nil
 	q.mu.Unlock()
 	q.wake()
 }

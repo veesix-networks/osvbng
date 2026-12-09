@@ -815,6 +815,7 @@ func (s *Server) ApplyTo(logicalUP string, upserts []*upv1.Entity, deletions []*
 	// The journal allocates the generation across every record kind;
 	// the Apply carries it on the wire, the record in its envelope.
 	apply := &upv1.Apply{Upserts: upserts, Deletions: deletions, LogicalUp: logicalUP}
+	narrowing := s.narrowing(logicalUP, upserts)
 	next, err := s.journal.Append(&journalv1.Record{Kind: journalv1.Kind_KIND_APPLY, Body: &journalv1.Record_Apply{Apply: apply}})
 	if err != nil { // covskip: the record is well formed by construction and a WAL failure is fatal in pebble
 		return 0, err
@@ -850,7 +851,13 @@ func (s *Server) ApplyTo(logicalUP string, upserts []*upv1.Entity, deletions []*
 		if len(wire.Upserts) == 0 && len(wire.Deletions) == 0 {
 			continue
 		}
-		if !a.q.push(wire) {
+		queued := false
+		if narrowing {
+			queued = a.q.pushNarrowing(wire)
+		} else {
+			queued = a.q.push(wire)
+		}
+		if !queued {
 			// A UP this far behind the window is resynced on its
 			// stream rather than fed a longer queue (applyq.go): the
 			// full sync carries everything the queue held.
@@ -858,6 +865,37 @@ func (s *Server) ApplyTo(logicalUP string, upserts []*upv1.Entity, deletions []*
 		}
 	}
 	return next, nil
+}
+
+// narrowing reports whether a batch only takes addresses from sessions
+// the state holds (contract.Narrows of each upsert against what the
+// state holds for it, the shard's or the one UP's as the batch is
+// placed): a family's release, which the queue may merge behind session
+// deletions (applyQueue.next). Called under applyMu, before the state
+// takes the upserts, so the entities read are the ones a UP was sent;
+// a narrowed session names the circuit it did, so it reaches the UPs
+// it reached.
+func (s *Server) narrowing(logicalUP string, upserts []*upv1.Entity) bool {
+	if len(upserts) == 0 {
+		return false
+	}
+	prev := make([]*upv1.Entity, len(upserts))
+	s.mu.Lock()
+	held := s.state
+	if logicalUP != "" {
+		held = s.perUP[logicalUP]
+	}
+	for i, e := range upserts {
+		typeName, id, _ := contract.EntityKey(e)
+		prev[i] = held[entityKey{typeName, id}]
+	}
+	s.mu.Unlock()
+	for i, e := range upserts {
+		if prev[i] == nil || !contract.Narrows(prev[i], e) {
+			return false
+		}
+	}
+	return true
 }
 
 // sendSync sends a full sync of entities at gen: SyncBegin, the

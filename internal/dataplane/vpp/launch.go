@@ -583,9 +583,20 @@ func (d *Driver) ensureVPP() error {
 	if apiAlive(apiSock) {
 		d.log.Info("vpp already running, attaching", "api", apiSock)
 		d.readLaunchRecord()
-		return nil
+	} else if err := d.launchVPP(); err != nil {
+		return err
 	}
-	return d.launchVPP()
+	// The agent's priority follows the dataplane it drives (yield.go):
+	// set once the VPP of this life exists, so a launch is never at the
+	// lowered priority.
+	d.launchMu.Lock()
+	workers := uint32(0)
+	if d.launched != nil {
+		workers = d.launched.Workers
+	}
+	d.launchMu.Unlock()
+	d.yield(workers)
+	return nil
 }
 
 // apiAlive reports whether something accepts connections on VPP's API
@@ -616,9 +627,21 @@ func apiAlive(apiSock string) bool {
 // widening within the container's cpuset is allowed
 // (sched_setaffinity(2)), and a CPU outside it is refused here, before
 // VPP exists, rather than by VPP's own pin.
-func startOver(cmd *exec.Cmd, cpus []int) error {
+//
+// The priority is inherited the same way: niced is the agent's own
+// (yield.go), and the forking thread is back at the default for the
+// call, so a VPP relaunched by an agent that yields does not start at
+// the agent's priority. A thread that cannot be raised launches
+// nothing.
+func startOver(cmd *exec.Cmd, cpus []int, niced int) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	if niced != 0 {
+		if err := setPriority(0, 0); err != nil {
+			return fmt.Errorf("scheduling priority for the launch: %w", err)
+		}
+		defer func() { _ = setPriority(0, niced) }()
+	}
 	var saved, set unix.CPUSet
 	if err := unix.SchedGetaffinity(0, &saved); err != nil { // covskip: the call on the calling thread cannot fail
 		return err
@@ -695,7 +718,10 @@ func (d *Driver) launchVPP() error {
 	// Own session: a signal to the agent's process group, and the
 	// agent's own death, leave VPP running.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := startOver(cmd, cpus); err != nil {
+	d.launchMu.Lock()
+	niced := d.niced
+	d.launchMu.Unlock()
+	if err := startOver(cmd, cpus, niced); err != nil {
 		return fmt.Errorf("launch %s: %w", lc.Binary, err)
 	}
 	d.log.Info("vpp launched", "pid", cmd.Process.Pid, "conf", confPath)

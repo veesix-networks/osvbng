@@ -30,6 +30,11 @@ import (
 // exists for the skeleton, tests, and forever after as the contract's
 // conformance double.
 type Dataplane interface {
+	// ApplyEntity and DeleteEntity of two different session entities
+	// may be called at once (ADR 0101 point 5: the agent has a batch's
+	// sessions in the dataplane's hands several at a time); of one
+	// entity they never are, and of anything that is not a session
+	// never beside anything else.
 	ApplyEntity(typeName, id string, e *upv1.Entity) error
 	DeleteEntity(typeName, id string) error
 

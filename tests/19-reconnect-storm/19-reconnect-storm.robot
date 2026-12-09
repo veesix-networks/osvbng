@@ -14,7 +14,7 @@ session must establish in both waves and each wave's release must
 leave the dataplane within 5 s of the stop; the setup rates and the
 profiles' top tables land in the suite's output for the PR that moves
 them. The wave is 1000 setups a second on the product's defaults,
-under the UP's DHCP punt policers (bng_punt, 5000 packets a second,
+under the UP's DHCP punt policers (bng_punt, 20000 packets a second,
 two DHCPv4 messages a session) and well inside what one CP carries on
 this box (24 cores shared with other work): 8000 sessions at 3000 a
 second came up at 1259 a second on average with the policers raised
