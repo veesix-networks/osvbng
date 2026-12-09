@@ -16,6 +16,7 @@ import (
 
 	"github.com/veesix-networks/osvbng/internal/cli"
 	"github.com/veesix-networks/osvbng/internal/cp/builtin"
+	"github.com/veesix-networks/osvbng/internal/hostinstall"
 	"github.com/veesix-networks/osvbng/internal/hostupdate"
 )
 
@@ -31,6 +32,8 @@ func main() {
 	var code int
 	if len(os.Args) > 1 && os.Args[1] == "update" {
 		code = hostupdate.Main(ctx, hostupdate.Host(), os.Args[2:], os.Stdout, os.Stderr)
+	} else if len(os.Args) > 1 && os.Args[1] == "install" {
+		code = hostinstall.Main(ctx, hostinstall.HostEnv(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
 	} else {
 		code = cli.Run(ctx, s, os.Args[1:], os.Stdout, os.Stderr)
 	}

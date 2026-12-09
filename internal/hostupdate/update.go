@@ -423,6 +423,16 @@ func (u *Updater) keep(path string) error {
 	return nil
 }
 
+// KeepInstalled records the bundle a host was installed from as its
+// current one, so the first update has a release to roll back to
+// (a host installed by hand has none; context/design/packaging.md).
+func (u *Updater) KeepInstalled(path string) error {
+	if err := os.MkdirAll(u.StateDir, 0o700); err != nil {
+		return err
+	}
+	return u.keep(path)
+}
+
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {

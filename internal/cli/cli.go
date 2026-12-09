@@ -51,6 +51,9 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
   commit [-m text] [-acknowledge class]...
                                     make the candidate running; a disruptive class must be acknowledged
   discard                           drop the candidate
+  install --bundle <bundle> [--answers <file>]
+                                    install a release on this Debian host, as root ("osvbng install"
+                                    says more)
   update plan|apply|rollback|status
                                     update this host from a release bundle, as root on a host
                                     installed from the packages ("osvbng update" lists them)

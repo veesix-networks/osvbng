@@ -13,8 +13,11 @@ kernel interfaces as ports, an update applied with VPP's process kept,
 a release whose control plane does not start rolled back by the tool,
 and a bundle that was altered refused. Not proven yet, and so not
 described here: a DPDK port on a host installed this way, and an
-update with subscribers online under load. There is no installer yet:
-the steps below are by hand.
+update with subscribers online under load, and a port the installer
+would have to bind to vfio-pci. The installer was run on the same
+virtual machine, on a terminal: the questions, the five steps, the
+same command again doing nothing, and the box up by itself after the
+reboot it asked for.
 
 ## What a release publishes
 
@@ -46,9 +49,100 @@ restarted; `apt upgrade` would do neither.
 
 ## Install
 
-As root on a Debian 13 host, with the bundle and its signature in the
-current directory. VPP's and FRR's own units must never start (the
-agent launches VPP and the supervisor starts FRR), so they are masked
+Download the release's bundle, its signature and the `osvbng` command
+to a Debian 13 host, then as root:
+
+```
+./osvbng install --bundle osvbng-<version>-debian13-amd64.bundle
+```
+
+It asks for the node's settings a line at a time, each with a default
+where there is one, and works on a serial console:
+
+```
+What does this host run: box (control plane and user plane), cp, or up [box]:
+Name of this node [bng1]:
+Name of the user plane, as the configuration names it under /user-planes [up-1]:
+The ports. Give each interface the user plane takes a role the configuration names
+(access0, core0), or press Enter to leave it to the host.
+  eno1 (igb, up): the host's default route uses it, not offered
+  enp1s0 (mlx5_core, up) role: access0
+    as a DPDK port or a kernel interface (dpdk, kernel) [dpdk]:
+  eno2 (igb, down) role: core0
+CPUs for VPP of this host's 8, the first for its main thread (a list like 2-5) [1-7]: 2-5
+Hugepage size for the DPDK ports (2M, 1G) [2M]:
+How many hugepages to reserve at boot [1024]:
+```
+
+`cp` is a control plane with its user planes on other hosts, and asks
+the address it listens on for them; `up` is a user plane alone, and
+asks its control plane's address. The interface the host's default
+route uses is never offered as a port: a port is the user plane's
+alone. A ConnectX port can run under DPDK as it is. An Intel port
+under DPDK must be bound to vfio-pci before the install and is then
+named in an answers file; the installer does not bind it.
+
+Then five steps, each with a time limit and a dot every few seconds
+while it runs:
+
+```
+[1/5] check the host and the bundle ok
+[2/5] install the packages ..........ok
+[3/5] write the node's settings ok
+[4/5] prepare the host ok
+[5/5] start the services ok
+osvbng is installed.
+The control plane is running. Commit a configuration: osvbng configure, osvbng set, osvbng commit.
+Reboot this host: the user plane's CPUs and hugepages are on the kernel command line, and it starts at boot.
+```
+
+| Step | What it does |
+| --- | --- |
+| check the host and the bundle | Root, Debian 13, the bundle's signature and contents, every port named present |
+| install the packages | Masks VPP's and FRR's own units, installs this role's packages with apt (their dependencies come from Debian), keeps the bundle for a later rollback |
+| write the node's settings | `/etc/osvbng/up.env`, the user plane's `CPUAffinity`, and `cp.env` for a control plane alone |
+| prepare the host | The user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the verbs modules for a ConnectX port |
+| start the services | Starts the control plane and waits for it to be healthy; enables the user plane |
+
+The user plane is enabled and not started: VPP is launched with the
+workers and buffers of the configuration, so commit one first, then
+reboot when the installer asked for it, or `systemctl start osvbng-up`.
+
+A step that fails says which, why, and where the log is
+(`/var/log/osvbng/install.log` holds every command and its output).
+Running the same command again continues from that step: finished
+steps are not repeated and answers are not asked twice. Input that is
+not a terminal and ends is an error at once, never a wait.
+
+To install without questions, give the answers as a file:
+
+```
+./osvbng install --bundle osvbng-<version>-debian13-amd64.bundle --answers answers.json
+```
+
+```json
+{
+  "role": "box",
+  "node_id": "bng1",
+  "logical_up": "up-1",
+  "ports": [
+    {"role": "access0", "device": "0000:01:00.0", "kind": "dpdk"},
+    {"role": "core0", "device": "eno2", "kind": "kernel"}
+  ],
+  "cpus": "2-5",
+  "hugepage_size": "2M",
+  "hugepages": 1024
+}
+```
+
+`cp` is the control plane's address for the roles `cp` and `up`.
+
+### By hand
+
+What the installer does, for a host where you would rather do it
+yourself. As root, with the bundle and its signature in the current
+directory. VPP's and FRR's own units must never start (the agent
+launches VPP and the supervisor starts FRR), so they are masked
 before anything is installed:
 
 ```
@@ -165,9 +259,10 @@ osvbng update rollback
 which release a rollback would install. `rollback` reinstalls the
 release before the last update from the bundle the host kept, with the
 same restarts and the same health check, and needs
-`--restart-dataplane` when going back changes the dataplane. The first
-update of a host installed by hand has nothing to go back to: only
-bundles that `osvbng update` applied are kept.
+`--restart-dataplane` when going back changes the dataplane. A host
+installed with `osvbng install` keeps the bundle it was installed
+from, so its first update can be rolled back; a host installed by
+hand has nothing to go back to until its second update.
 
 An update that stopped half way (the host lost power, the rollback
 itself failed) is shown by `status`, and the next `apply` is refused
