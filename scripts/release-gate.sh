@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Sets the status `release-gate` on a commit from the three statuses of
+# the release cycle: every suite on the dev box (`release-cycle`,
+# nightly.yml) and each hardware host's own (`release-cycle/hw-x520`,
+# `release-cycle/hw-mlx5`, hw.yml). It is success when all three are,
+# failure when one failed, pending otherwise. Each run of the cycle
+# calls it as its last step, so the gate follows whichever ends last.
+#
+# `release-gate` is the one status main requires of every pull request.
+# An ordinary pull request is given it at once (release-gate.yml: it is
+# not a release). The Release PR is opened by the Actions token, which
+# starts no workflow, so it has no `release-gate` until the cycle has
+# passed on its last commit, and cannot merge before (Brandon,
+# 2026-12-09: no scheduled full run; the full cycle before a release).
+#
+#   scripts/release-gate.sh <sha>
+#
+# Needs GH_TOKEN with statuses: write and GITHUB_REPOSITORY.
+
+set -euo pipefail
+
+sha=${1:?usage: release-gate.sh <sha>}
+repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
+
+statuses=$(gh api "repos/$repo/commits/$sha/status" -q '.statuses[] | "\(.context) \(.state)"')
+state=success
+summary=
+for context in release-cycle release-cycle/hw-x520 release-cycle/hw-mlx5; do
+  s=$(awk -v c="$context" '$1 == c {print $2; exit}' <<<"$statuses")
+  s=${s:-not run}
+  summary="$summary${summary:+, }${context#release-cycle/} $s"
+  case "$s" in
+    success) ;;
+    failure | error) state=failure ;;
+    *) [ "$state" = success ] && state=pending ;;
+  esac
+done
+gh api "repos/$repo/statuses/$sha" -f state="$state" -f context=release-gate \
+  -f description="${summary:0:140}" > /dev/null
+echo "release-gate on ${sha::8}: $state ($summary)"

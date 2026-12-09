@@ -245,11 +245,22 @@ the compose rig and the lab suites on your own Linux host.
      path (the pipeline core, the driver, the agent, the shared
      keyword files) also runs and names the suite most likely to
      break. No suite rerun for coverage, no hardware perf per PR.
-   - Release, nightly on main and on a `v*` tag, never per PR: every
-     suite, the full coverage column and its bump PR, the hardware
-     perf and the debug build (nightly.yml on the dev box runner,
-     hw.yml's perf job). A red nightly on main is the first work of
-     the next session; a flake is fixed where it is found.
+   - Release, before a release and never per PR or on a schedule
+     (Brandon, 2026-12-09, after a nightly that was red for days for
+     three unrelated reasons and told nobody anything): every suite,
+     the full coverage column, and each hardware host's own suites.
+     `make release-cycle` starts it on the Release PR's branch
+     (nightly.yml on the dev box runner, hw.yml on the two hardware
+     hosts). Each run puts its result on the Release PR's last commit
+     and the status `release-gate` is green when all three passed
+     (scripts/release-gate.sh). main requires `release-gate` of every
+     pull request: an ordinary one gets it at once, the Release PR
+     only from the cycle, so a release cannot merge without it, and
+     release.yml checks again before it publishes. A commit that
+     reaches main moves the Release PR and the cycle is run again on
+     what will be released. A failure in the cycle is fixed where it
+     is found, in its own PR, before the release; never merge the
+     Release PR with `--admin` past a gate that is not green.
 
 ## Design memory - context/ is the workflow, READ IT FIRST
 
@@ -514,16 +525,15 @@ repositories.
 gotchas; their addresses and logins are the maintainers', in
 osvbng-internal). Three self-hosted runners on this repo only:
 `vbng-lab` (the dev box, every suite and the ratchet in
-`.github/workflows/nightly.yml` at 01:00 UTC on main when main has
-moved since the last successful nightly, on a `v*` tag and by dispatch
-with a suite list, and `release.yml` on a `v*` tag; hw.yml's schedule
-skips an unchanged main the same way),
+`.github/workflows/nightly.yml`, which keeps its name and runs only by
+dispatch: the release cycle on the Release PR's branch, or named
+suites; and `release.yml` on a `v*` tag),
 `hw-x520` (the X520 host, an X520 loop with SR-IOV VFs) and `hw-mlx5`
 (the mlx5 host, a ConnectX-5 and two NUMA nodes).
 `.github/workflows/hw.yml` runs each hardware host's suites
 (`HW_SUITES_X520`, `HW_SUITES_MLX5`) on a PR labelled `hw` (only a
-writer can add it), nightly on main, and by workflow_dispatch with a
-host and suites, and its perf job (`make vpp-perf` and the debug build
+writer can add it) and by workflow_dispatch with a host and suites
+(`both` and `all` are the release cycle's), and its perf job (`make vpp-perf` and the debug build
 with four workers) on a `v*` tag and by dispatch; each run builds VPP
 and the images on the host from its commit and destroys every lab
 afterwards, whatever the outcome. A suite that proves something only

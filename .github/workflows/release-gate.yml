@@ -1,0 +1,30 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# `release-gate` is the status main requires of every pull request
+# (scripts/release-gate.sh has the whole of it). A pull request that is
+# not the Release PR gets it here, at once. The Release PR is opened by
+# the Actions token and starts no workflow, this one included: its
+# `release-gate` comes from the release cycle passing on its commit and
+# from nowhere else.
+
+name: release-gate
+
+on:
+  pull_request:
+
+jobs:
+  not-a-release:
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+    runs-on: [self-hosted, vbng-ci]
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Not a release
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/${{ github.event.pull_request.head.sha }}" -f state=success \
+            -f context=release-gate -f description="not a release: the release cycle is the Release PR's" > /dev/null

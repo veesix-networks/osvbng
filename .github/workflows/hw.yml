@@ -7,8 +7,13 @@
 # Actions minutes are spent and no other repository reaches the hosts.
 # A PR runs only when labelled hw: the label is the approval, since
 # only a writer can add it and the Free plan offers no required
-# reviewers on a private repo; the nightly runs main; workflow_dispatch
-# runs named suites on a named host. Each host builds VPP and the lab
+# reviewers on a private repo; workflow_dispatch runs named suites on a
+# named host. Nothing runs on a schedule (Brandon, 2026-12-09): the
+# hosts' own suites are part of the cycle a release must pass, started
+# on the Release PR's branch with `make release-cycle` (host `both`,
+# suites `all`), and each host puts its result on that commit as the
+# status `release-cycle/<host>`, which release.yml's gate reads. Each
+# host builds VPP and the lab
 # images itself from the checked-out tree (build volumes persist on
 # the host), so every run tests exactly the commit it names. The perf
 # job (ADR 0063 point 6) measures the release binary on both hosts on
@@ -21,18 +26,16 @@ name: hw
 on:
   pull_request:
     types: [labeled, synchronize]
-  schedule:
-    - cron: "0 2 * * *"
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       host:
-        description: Host label
+        description: Host label, or both
         type: choice
-        options: [hw-x520, hw-mlx5]
+        options: [hw-x520, hw-mlx5, both]
       suites:
-        description: Suites, space separated (empty runs none)
+        description: Suites, space separated; all is the host's own list and sets the release status; empty runs none
         type: string
         default: 22-dpdk-vdev
       perf:
@@ -53,49 +56,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The schedule goes ahead only when main has moved since the last
-  # successful scheduled hw run; a night with no new commit would repeat
-  # it. A PR, a tag or a dispatch always runs.
-  changed:
-    runs-on: [self-hosted, vbng-ci]
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          run=true
-          if [ "$EVENT" = schedule ]; then
-            last=$(gh run list -R "$GITHUB_REPOSITORY" --workflow hw.yml --branch main --event schedule --status success -L 1 --json headSha -q '.[0].headSha')
-            if [ "$last" = "$GITHUB_SHA" ]; then
-              run=false
-              echo "::notice::main is still ${GITHUB_SHA::8}, which the last successful hw run tested; nothing to run"
-            fi
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-
   suites:
-    needs: changed
     # A PR runs when hw is added and on each push while it carries hw;
-    # adding any other label does not rerun the hosts.
+    # adding any other label does not rerun the hosts. A tag runs the
+    # perf job alone: the suites passed on the release's commit before
+    # it was tagged (release.yml's gate).
     if: >-
-      needs.changed.outputs.run == 'true' &&
-      (github.event_name != 'pull_request' ||
-       (contains(github.event.pull_request.labels.*.name, 'hw') &&
-        (github.event.action == 'synchronize' || github.event.label.name == 'hw'))) &&
-      (github.event_name != 'workflow_dispatch' || inputs.suites != '')
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.labels.*.name, 'hw') &&
+       (github.event.action == 'synchronize' || github.event.label.name == 'hw')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.suites != '')
     strategy:
       fail-fast: false
       matrix:
-        host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
+        host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.host != 'both' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
     runs-on: [self-hosted, vbng-hw, "${{ matrix.host }}"]
     timeout-minutes: 240
+    permissions:
+      contents: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # The host's own list by dispatch is the release's hardware run
+      # and sets the status release.yml's gate reads.
+      WHOLE: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'all' }}
     steps:
+      - name: Status pending
+        if: env.WHOLE == 'true'
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context="release-cycle/${{ matrix.host }}" \
+            -f description="the host's suites, running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
       # The suites run containerlab and tcpdump under sudo and leave
       # root-owned files in the workspace, which checkout cannot clean.
       - name: Reclaim workspace
@@ -127,6 +117,7 @@ jobs:
             hw-x520) default=$HW_SUITES_X520 ;;
             hw-mlx5) default=$HW_SUITES_MLX5 ;;
           esac
+          [ "$SUITES" = all ] && SUITES=
           rc=0
           for suite in ${SUITES:-$default}; do
             make lab suite="$suite" || rc=1
@@ -159,6 +150,16 @@ jobs:
             sudo tests/lib/hw-mlx5.sh reset || true
             sudo ip link del osvbng-acc 2>/dev/null || true
           fi
+      - name: Status
+        if: always() && env.WHOLE == 'true'
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          state=failure
+          [ "$RESULT" = success ] && state=success
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context="release-cycle/${{ matrix.host }}" \
+            -f description="the host's suites: $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          scripts/release-gate.sh "$GITHUB_SHA"
 
   # The release's numbers (ADR 0063 point 6): the perf rig on the
   # release build and the debug build's assertions under four workers,
@@ -172,7 +173,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
+        host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.host != 'both' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
     runs-on: [self-hosted, vbng-hw, "${{ matrix.host }}"]
     timeout-minutes: 240
     steps:
