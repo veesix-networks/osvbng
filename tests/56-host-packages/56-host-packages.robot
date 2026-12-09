@@ -38,6 +38,7 @@ Library             Process
 Library             Collections
 Resource            ../common.robot
 Resource            ../bngblaster.robot
+Resource            ../host.robot
 
 Suite Setup         Deploy Box
 Suite Teardown      Destroy Box
@@ -48,14 +49,7 @@ ${lab-file}         ${CURDIR}/56-host-packages.clab.yml
 ${subscribers}      clab-${lab-name}-subscribers
 ${acc-bridge}       osvbng-acc-vm
 ${core-bridge}      osvbng-core-vm
-# Under the labs' directory, which is root's: the suite makes this one
-# its account's.
-${work}             /tmp/vbng-lab/host-packages
-${bundles}          ${work}/bundles
-${vm-dir}           ${work}/vm
-${vm}               ${CURDIR}/../lib/host-vm.sh
-${console}          ${CURDIR}/../lib/host-console.py
-${make-bundles}     ${CURDIR}/../lib/host-bundles.sh
+${bundles}          ${HOST_WORK}/bundles
 ${logical-up}       up-vm-1
 # The guest has four CPUs; the installer's default gives VPP all but
 # the first.
@@ -239,46 +233,6 @@ A Release Whose Control Plane Does Not Start Is Rolled Back By The Tool
     Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
 
 *** Keywords ***
-In The Guest
-    [Documentation]    A shell command as root in the guest, over SSH;
-    ...    rc and output.
-    [Arguments]    ${command}
-    ${result} =    Run Process    ${vm}    ssh    ${vm-dir}    ${command}    stderr=STDOUT
-    RETURN    ${result.rc}    ${result.stdout}
-
-In The Guest Should Succeed
-    [Arguments]    ${command}
-    ${rc}    ${out} =    In The Guest    ${command}
-    Should Be Equal As Integers    ${rc}    0    ${command}: ${out}
-    RETURN    ${out.strip()}
-
-On The Console
-    [Documentation]    A command typed at a root login on the guest's
-    ...    serial console, each prompt named answered there in order
-    ...    (tests/lib/host-console.py); rc and everything the console
-    ...    showed.
-    [Arguments]    ${timeout}    ${command}    @{prompts}
-    ${password} =    Run Process    ${vm}    password    ${vm-dir}
-    ${result} =    Run Process    ${console}    ${vm-dir}/console.sock    ${password.stdout}    ${timeout}
-    ...    ${command}    @{prompts}    stderr=STDOUT
-    Log    ${result.stdout}
-    RETURN    ${result.rc}    ${result.stdout}
-
-Wait For The Guest
-    [Arguments]    ${seconds}
-    ${result} =    Run Process    ${vm}    wait    ${vm-dir}    ${seconds}    stderr=STDOUT
-    Should Be Equal As Integers    ${result.rc}    0    ${result.stdout}
-
-Unit Should Be
-    [Arguments]    ${unit}    ${state}
-    ${rc}    ${out} =    In The Guest    systemctl is-active ${unit}
-    Should Be Equal    ${out.strip()}    ${state}    ${unit} is ${out}
-
-Installed Version Should Be
-    [Arguments]    ${package}    ${version}
-    ${rc}    ${out} =    In The Guest    dpkg-query -W -f "\\\${Version}" ${package}
-    Should Be Equal    ${out.strip()}    ${version}    ${package} is at ${out}
-
 The Release Running Should Be
     [Documentation]    dpkg holds the release's own three packages at
     ...    the version, and the two programs that run are its files:
@@ -294,45 +248,6 @@ The Release Running Should Be
         Should Be Equal    ${exe}    /usr/bin/${program}    ${program} runs a replaced file
     END
 
-Process Of
-    [Documentation]    The PID of the one process with the name.
-    [Arguments]    ${name}
-    ${pid} =    In The Guest Should Succeed    pgrep -x ${name}
-    Should Match Regexp    ${pid}    ^\\d+$    not one ${name} process: ${pid}
-    RETURN    ${pid}
-
-Process Should Be
-    [Arguments]    ${name}    ${pid}
-    ${now} =    Process Of    ${name}
-    Should Be Equal    ${now}    ${pid}    ${name} was restarted
-
-Process Should Not Be
-    [Arguments]    ${name}    ${pid}
-    ${now} =    Process Of    ${name}
-    Should Not Be Equal    ${now}    ${pid}    ${name} was not restarted
-
-State Leaf In The Guest
-    [Arguments]    ${path}
-    ${out} =    In The Guest Should Succeed    osvbng show "${path}"
-    RETURN    ${out}
-
-The User Plane Is Converged
-    [Documentation]    Associated, and what it applied is what its
-    ...    mirror holds (UPS-15), as the box's own command reads it.
-    ${associated} =    State Leaf In The Guest    /user-planes/user-plane[name=${logical-up}]/state/associated
-    Should Be Equal    ${associated}    true
-    ${applied} =    State Leaf In The Guest    /user-planes/user-plane[name=${logical-up}]/state/applied-generation
-    ${mirror} =    State Leaf In The Guest    /user-planes/user-plane[name=${logical-up}]/state/mirror-generation
-    Should Be Equal    ${applied}    ${mirror}    applied ${applied}, mirror holds ${mirror}
-
-Subscribers On The Control Plane Should Be
-    [Documentation]    The rows of `osvbng show subscribers` under its
-    ...    header.
-    [Arguments]    ${expected}
-    ${out} =    In The Guest Should Succeed    osvbng show subscribers
-    ${rows} =    Get Line Count    ${out}
-    Should Be Equal As Integers    ${rows - 1}    ${expected}    ${out}
-
 The Sessions Held
     Wait Until Keyword Succeeds    90s    2s    The User Plane Is Converged
     Wait Until Keyword Succeeds    60s    2s
@@ -341,29 +256,23 @@ The Sessions Held
     Sessions Established Should Be    ${subscribers}    ${sessions}
     Subscribers On The Control Plane Should Be    ${sessions}
 
-Guest Is Running
-    ${result} =    Run Process    ${vm}    running    ${vm-dir}
-    RETURN    ${{ $result.rc == 0 }}
-
 Deploy Box
     ${standing} =    Lab Is Standing    ${lab-file}
     ${running} =    Guest Is Running
     IF    ${standing} and ${running}    RETURN
-    Run And Return Rc And Output    ${vm} down ${vm-dir}
-    ${rc}    ${out} =    Run And Return Rc And Output
-    ...    sudo mkdir -p ${work} && sudo chown $(id -u):$(id -g) ${work}
-    Should Be Equal As Integers    ${rc}    0    ${out}
-    ${result} =    Run Process    ${make-bundles}    ${bundles}    stderr=STDOUT    timeout=20min
+    Run And Return Rc And Output    ${HOST_VM} down ${GUEST_DIR}
+    Make Host Work Directory
+    ${result} =    Run Process    ${HOST_BUNDLES}    ${bundles}    stderr=STDOUT    timeout=20min
     Should Be Equal As Integers    ${result.rc}    0    the releases did not build: ${result.stdout}
     Create Host Bridge    ${acc-bridge}
     Create Host Bridge    ${core-bridge}
     Deploy Topology    ${lab-file}
-    ${result} =    Run Process    ${vm}    up    ${vm-dir}    ${acc-bridge}    ${core-bridge}    stderr=STDOUT    timeout=20min
+    ${result} =    Run Process    ${HOST_VM}    up    ${GUEST_DIR}    ${acc-bridge}    ${core-bridge}    stderr=STDOUT    timeout=20min
     Should Be Equal As Integers    ${result.rc}    0    the guest did not start: ${result.stdout}
     Wait For The Guest    300
     # What an operator downloads, and the lab's configuration; the
     # run's key as a self-builder installs one (ADR 0098 point 8).
-    ${result} =    Run Process    ${vm}    put    ${vm-dir}
+    ${result} =    Run Process    ${HOST_VM}    put    ${GUEST_DIR}
     ...    ${bundles}/osvbng    ${bundles}/first.bundle    ${bundles}/first.bundle.sig
     ...    ${bundles}/second.bundle    ${bundles}/second.bundle.sig
     ...    ${bundles}/broken.bundle    ${bundles}/broken.bundle.sig
@@ -374,16 +283,9 @@ Deploy Box
 
 Destroy Box
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
-    Create Directory    ${TEST_LOG_DIR}
-    FOR    ${unit}    IN    osvbng-cp    osvbng-up
-        ${rc}    ${out} =    In The Guest    journalctl -u ${unit} -o cat --no-pager
-        Create File    ${TEST_LOG_DIR}/${lab-name}-${unit}.log    ${out}
-    END
-    ${rc}    ${out} =    In The Guest    cat /var/log/osvbng/install.log
-    Create File    ${TEST_LOG_DIR}/${lab-name}-install.log    ${out}
-    Run And Return Rc And Output    cp ${vm-dir}/serial.log ${TEST_LOG_DIR}/${lab-name}-serial.log
+    Capture Guest Logs    ${lab-name}    ${TEST_LOG_DIR}
     ${keep} =    Lab Is Kept
-    IF    not ${keep}    Run And Return Rc And Output    ${vm} down ${vm-dir}
+    IF    not ${keep}    Run And Return Rc And Output    ${HOST_VM} down ${GUEST_DIR}
     Destroy Topology    ${lab-file}
     Delete Host Bridge    ${acc-bridge}
     Delete Host Bridge    ${core-bridge}

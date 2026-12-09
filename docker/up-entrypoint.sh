@@ -94,7 +94,14 @@ for spec in ${OSVBNG_HOST_PORTS//;/ } ${OSVBNG_DPDK_VDEVS//;/ }; do
     echo "interface $ifname never appeared" >&2
     exit 1
   }
-  ip link set "$ifname" up
+  # Promiscuous: the interface is the user plane's whole, and VPP
+  # reads it through a packet socket, which sees only what the NIC and
+  # its driver let through. A real NIC (and virtio) filters by MAC and
+  # by VLAN, so without this the frames to a resilience group's
+  # virtual MAC and every subscriber's tagged frames never arrive; a
+  # veth filters nothing, which is why no container lab showed it
+  # (tests/56-host-packages does).
+  ip link set "$ifname" up promisc on
 done
 
 # The routing stack, started once per container and never by the
