@@ -84,12 +84,29 @@ func (k *Handle) Close() {
 	}
 }
 
+// dump is a netlink listing read again when the kernel says the table
+// changed under it (NLM_F_DUMP_INTR, netlink.ErrDumpInterrupted: "results
+// may be incomplete or inconsistent"). A listing is read while FRR
+// installs routes and interfaces come and go, and one interrupted read
+// was an error to every caller: a VRF table not adopted at attach, a
+// mirror not swept. Five reads, then the error as it came.
+func dump[T any](list func() ([]T, error)) ([]T, error) {
+	var out []T
+	var err error
+	for range 5 {
+		if out, err = list(); !errors.Is(err, netlink.ErrDumpInterrupted) {
+			break
+		}
+	}
+	return out, err
+}
+
 // Vrfs lists the VRF devices in the namespace by name with their
 // kernel table id, what the VPP driver adopts its table numbering from
 // at attach (a VRF device outlives a VPP life, so the table it was
 // made with is the one to keep).
 func (k *Handle) Vrfs() (map[string]uint32, error) {
-	links, err := k.h.LinkList()
+	links, err := dump(k.h.LinkList)
 	if err != nil {
 		return nil, fmt.Errorf("link list: %w", err)
 	}
@@ -246,7 +263,7 @@ func takeFromStack(h stackLink, ifname string) error {
 	if err := h.LinkSetIP6AddrGenMode(link, addrGenModeNone); err != nil {
 		return fmt.Errorf("interface %s: ipv6 address generation off: %w", ifname, err)
 	}
-	addrs, err := h.AddrList(link, netlink.FAMILY_V6)
+	addrs, err := dump(func() ([]netlink.Addr, error) { return h.AddrList(link, netlink.FAMILY_V6) })
 	if err != nil {
 		return fmt.Errorf("interface %s: addresses: %w", ifname, err)
 	}
@@ -294,7 +311,7 @@ func (k *Handle) Addresses(ifname string) (map[string]bool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("interface %s: %w", ifname, err)
 	}
-	addrs, err := k.h.AddrList(link, netlink.FAMILY_ALL)
+	addrs, err := dump(func() ([]netlink.Addr, error) { return k.h.AddrList(link, netlink.FAMILY_ALL) })
 	if err != nil {
 		return nil, fmt.Errorf("interface %s: addresses: %w", ifname, err)
 	}
@@ -559,8 +576,10 @@ func (k *Handle) watchOnce(ctx context.Context, reset func(), fn func(RouteEvent
 		return
 	}
 	reset()
-	routes, err := k.h.RouteListFiltered(netlink.FAMILY_ALL,
-		&netlink.Route{Table: unix.RT_TABLE_UNSPEC}, netlink.RT_FILTER_TABLE)
+	routes, err := dump(func() ([]netlink.Route, error) {
+		return k.h.RouteListFiltered(netlink.FAMILY_ALL,
+			&netlink.Route{Table: unix.RT_TABLE_UNSPEC}, netlink.RT_FILTER_TABLE)
+	})
 	if err != nil {
 		return
 	}
@@ -637,7 +656,7 @@ func (k *Handle) watchLinksOnce(ctx context.Context, fn func(LinkEvent)) {
 	if err != nil {
 		return
 	}
-	links, err := k.h.LinkList()
+	links, err := dump(k.h.LinkList)
 	if err != nil {
 		return
 	}
