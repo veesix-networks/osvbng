@@ -867,21 +867,27 @@ func (s *Server) ApplyTo(logicalUP string, upserts []*upv1.Entity, deletions []*
 	return next, nil
 }
 
-// narrowing reports whether a placement on one UP only takes addresses
-// from sessions that UP holds (contract.Narrows of each upsert against
-// what the state holds for it): a family's release, which the queue
-// may merge behind session deletions (applyQueue.next). Called under
-// applyMu, before the state takes the upserts, so the entities read
-// are the ones the UP was sent.
+// narrowing reports whether a batch only takes addresses from sessions
+// the state holds (contract.Narrows of each upsert against what the
+// state holds for it, the shard's or the one UP's as the batch is
+// placed): a family's release, which the queue may merge behind session
+// deletions (applyQueue.next). Called under applyMu, before the state
+// takes the upserts, so the entities read are the ones a UP was sent;
+// a narrowed session names the circuit it did, so it reaches the UPs
+// it reached.
 func (s *Server) narrowing(logicalUP string, upserts []*upv1.Entity) bool {
-	if logicalUP == "" || len(upserts) == 0 {
+	if len(upserts) == 0 {
 		return false
 	}
 	prev := make([]*upv1.Entity, len(upserts))
 	s.mu.Lock()
+	held := s.state
+	if logicalUP != "" {
+		held = s.perUP[logicalUP]
+	}
 	for i, e := range upserts {
 		typeName, id, _ := contract.EntityKey(e)
-		prev[i] = s.perUP[logicalUP][entityKey{typeName, id}]
+		prev[i] = held[entityKey{typeName, id}]
 	}
 	s.mu.Unlock()
 	for i, e := range upserts {

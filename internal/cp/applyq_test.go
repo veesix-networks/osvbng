@@ -158,8 +158,15 @@ func TestApplyQueueMergesANarrowBehindSessionDeletions(t *testing.T) {
 // The server marks a placement that only narrows sessions the UP
 // holds: a release storm placed session by session (a family
 // released, then the session ended) leaves the queue as one batch,
-// where an install after a deletion still starts the next.
+// where an install after a deletion still starts the next. Placed on
+// the shard, as the pipeline places a session (the circuit it names is
+// what reaches a UP), and on the one UP.
 func TestReleaseStormLeavesTheQueueInOneBatch(t *testing.T) {
+	t.Run("shard", func(t *testing.T) { releaseStorm(t, "") })
+	t.Run("one up", func(t *testing.T) { releaseStorm(t, "up-1") })
+}
+
+func releaseStorm(t *testing.T, up string) {
 	s, err := NewServer(slog.Default(), "shard-test", newJournal(t))
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +185,7 @@ func TestReleaseStormLeavesTheQueueInOneBatch(t *testing.T) {
 	const n = 20
 	for i := range n {
 		id := fmt.Sprintf("s%d", i)
-		if _, err := s.ApplyTo("up-1", []*upv1.Entity{dual(id, fmt.Sprintf("100.64.0.%d", i), fmt.Sprintf("2001:db8::%d", i))}, nil); err != nil {
+		if _, err := s.ApplyTo(up, []*upv1.Entity{dual(id, fmt.Sprintf("100.64.0.%d", i), fmt.Sprintf("2001:db8::%d", i))}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,17 +195,17 @@ func TestReleaseStormLeavesTheQueueInOneBatch(t *testing.T) {
 	a.q.acked()
 	for i := range n {
 		id := fmt.Sprintf("s%d", i)
-		if _, err := s.ApplyTo("up-1", []*upv1.Entity{dual(id, "", fmt.Sprintf("2001:db8::%d", i))}, nil); err != nil {
+		if _, err := s.ApplyTo(up, []*upv1.Entity{dual(id, "", fmt.Sprintf("2001:db8::%d", i))}, nil); err != nil {
 			t.Fatal(err)
 		}
 		if i > 0 {
-			if _, err := s.ApplyTo("up-1", nil, []*upv1.Deletion{{EntityType: "ipoe_session", EntityId: fmt.Sprintf("s%d", i-1)}}); err != nil {
+			if _, err := s.ApplyTo(up, nil, []*upv1.Deletion{{EntityType: "ipoe_session", EntityId: fmt.Sprintf("s%d", i-1)}}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	// A session installed at an address a deletion freed stays behind it.
-	if _, err := s.ApplyTo("up-1", []*upv1.Entity{dual("new", "100.64.0.0", "")}, nil); err != nil {
+	if _, err := s.ApplyTo(up, []*upv1.Entity{dual("new", "100.64.0.0", "")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	b := a.q.next()
