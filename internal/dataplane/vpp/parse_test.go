@@ -124,7 +124,8 @@ func TestCapabilitiesSupportsAndApiStrings(t *testing.T) {
 
 // A punt descriptor of shm version 3 carries what an arrival inside a
 // tunnel belongs to: a kind and bng_l2tp's handle of the object, in
-// the two fields version 2 reserved (bng_punt_shared.h).
+// the two fields version 2 reserved (bng_punt_shared.h), and of version
+// 5 the message's class in the octet after the timestamp (ADR 0099).
 func TestPuntDescriptorCarriesTheKindAndTheHandle(t *testing.T) {
 	b := make([]byte, puntDescSize)
 	le := binary.LittleEndian
@@ -135,9 +136,10 @@ func TestPuntDescriptorCarriesTheKindAndTheHandle(t *testing.T) {
 	b[11] = puntKindL2tpTunnel
 	le.PutUint32(b[12:], 42)
 	le.PutUint64(b[16:], 9)
+	b[24] = puntClassEnding
 	d := parsePuntDesc(b)
 	want := puntDesc{DataOffset: 4096, SwIfIndex: 7, DataLength: 60, Protocol: protoL2TP,
-		Kind: puntKindL2tpTunnel, Handle: 42, Timestamp: 9}
+		Kind: puntKindL2tpTunnel, Handle: 42, Timestamp: 9, Class: puntClassEnding}
 	if d != want {
 		t.Fatalf("descriptor = %+v, want %+v", d, want)
 	}

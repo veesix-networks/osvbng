@@ -463,6 +463,11 @@ func (sp statisticsProvider) Provide(_ context.Context, prefix config.Path, v *c
 		return nil
 	}
 	counts, discards := sp.p.snapshot()
+	if sp.p.puntDrops != nil {
+		for reason, n := range sp.p.puntDrops() {
+			discards[reason] = n
+		}
+	}
 	errs := []error{
 		v.Merge(StatisticsPath(smRoot), map[string]any{"counters": Counters(counts)}),
 		MergeDrops(v, smRoot, discards),

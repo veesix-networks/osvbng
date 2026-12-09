@@ -407,9 +407,12 @@ func main() {
 	natAlloc.SetEvents(natEvents)
 	natStatic.Bind(natAlloc, srv)
 	pipe.SetNatAllocator(natAlloc)
-	// Punts across 32 workers of 256 frames each (pipeline.PuntWorkers):
-	// concurrency across subscriber keys, one key's frames in order.
-	punts = pipeline.NewPuntWorkers(log, pipe.HandlePunt, 32, 256)
+	// Punts across 32 workers of 2,048 frames each (pipeline.PuntWorkers):
+	// concurrency across subscriber keys, one key's frames in order. A
+	// new frame is taken into the first 256 of a queue, as before ADR
+	// 0099; the depth beyond is for what continues or ends a session.
+	punts = pipeline.NewPuntWorkers(log, pipe.HandlePunt, 32, 2048)
+	pipe.CountPuntDrops(punts)
 	// The RADIUS and HTTP providers are the aaa service's third and
 	// fourth identities and its two accounting senders (ADR 0033 point
 	// 3; ADR 0054 point 4: the service is the pipeline's one accounting
@@ -530,7 +533,11 @@ func main() {
 	cg := grpc.NewServer()
 	cpriSrv.Register(cg)
 	go func() {
-		if err := cg.Serve(cpriLis); err != nil { // covskip: Serve fails only if the listener breaks under it; Stop returns nil
+		// A server stopped before its goroutine reached Serve answers
+		// ErrServerStopped, where one stopped while serving answers
+		// nil: a CP told to stop as it starts must not exit 1 for it
+		// (the ship server's did, in a test that ends at once).
+		if err := cg.Serve(cpriLis); err != nil && !errors.Is(err, grpc.ErrServerStopped) { // covskip: Serve fails only if the listener breaks under it
 			fatal("cpri serve", err)
 		}
 	}()
@@ -547,7 +554,7 @@ func main() {
 		sg = grpc.NewServer(replica.ShipServerKeepalive())
 		shipper.Register(sg)
 		go func() {
-			if err := sg.Serve(shipLis); err != nil { // covskip: as above
+			if err := sg.Serve(shipLis); err != nil && !errors.Is(err, grpc.ErrServerStopped) { // covskip: as above
 				fatal("ship serve", err)
 			}
 		}()
@@ -564,7 +571,7 @@ func main() {
 	g := grpc.NewServer(grpc.WaitForHandlers(true))
 	srv.Register(g)
 	go func() {
-		if err := g.Serve(lis); err != nil { // covskip: as above
+		if err := g.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) { // covskip: as above
 			fatal("serve", err)
 		}
 	}()

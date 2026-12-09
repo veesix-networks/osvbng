@@ -106,6 +106,77 @@ func (Protocol) EnumDescriptor() ([]byte, []int) {
 	return file_osvbng_cpri_v1_cpri_proto_rawDescGZIP(), []int{0}
 }
 
+// PuntClass: what a punted message is to the exchange it belongs to
+// (contract v0.20, ADR 0099). The UP reads it from the message type,
+// once, and every stage that drops control packets under pressure, the
+// UP's own rate limit and the CP's queues, drops NEW before CONTINUING
+// before ENDING: a message that ends a session is often sent once
+// (rfc2131 4.4.6, rfc2516 5.5), one that continues an exchange has
+// work behind it, and one that starts an exchange is sent again. This
+// is how TR-459 R-53's priority of control messages is met: it is a
+// property of the message type, the same on every UP, so the CP
+// signals nothing.
+type PuntClass int32
+
+const (
+	// The UP named no class. Never dropped ahead of a frame that has
+	// one: a UP that does not classify is served as before v0.20.
+	PuntClass_PUNT_CLASS_UNSPECIFIED PuntClass = 0
+	// Starts an exchange: DHCPDISCOVER, a DHCPv6 Solicit, PADI, a first
+	// SCCRQ, a data trigger.
+	PuntClass_PUNT_CLASS_NEW PuntClass = 1
+	// From a subscriber the BNG has answered: DHCPREQUEST, a DHCPv6
+	// Request, Renew or Rebind, PADR, a session's PPP, the control of a
+	// held tunnel, and any message the UP could not read.
+	PuntClass_PUNT_CLASS_CONTINUING PuntClass = 2
+	// Ends a session or a lease: DHCPRELEASE, DHCPDECLINE, a DHCPv6
+	// Release or Decline, PADT.
+	PuntClass_PUNT_CLASS_ENDING PuntClass = 3
+)
+
+// Enum value maps for PuntClass.
+var (
+	PuntClass_name = map[int32]string{
+		0: "PUNT_CLASS_UNSPECIFIED",
+		1: "PUNT_CLASS_NEW",
+		2: "PUNT_CLASS_CONTINUING",
+		3: "PUNT_CLASS_ENDING",
+	}
+	PuntClass_value = map[string]int32{
+		"PUNT_CLASS_UNSPECIFIED": 0,
+		"PUNT_CLASS_NEW":         1,
+		"PUNT_CLASS_CONTINUING":  2,
+		"PUNT_CLASS_ENDING":      3,
+	}
+)
+
+func (x PuntClass) Enum() *PuntClass {
+	p := new(PuntClass)
+	*p = x
+	return p
+}
+
+func (x PuntClass) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PuntClass) Descriptor() protoreflect.EnumDescriptor {
+	return file_osvbng_cpri_v1_cpri_proto_enumTypes[1].Descriptor()
+}
+
+func (PuntClass) Type() protoreflect.EnumType {
+	return &file_osvbng_cpri_v1_cpri_proto_enumTypes[1]
+}
+
+func (x PuntClass) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PuntClass.Descriptor instead.
+func (PuntClass) EnumDescriptor() ([]byte, []int) {
+	return file_osvbng_cpri_v1_cpri_proto_rawDescGZIP(), []int{1}
+}
+
 // Circuit identity travels as metadata so the CP never re-derives it by
 // parsing VLANs: the UP already knows where the frame arrived.
 //
@@ -743,7 +814,10 @@ type UpFrame struct {
 	Payload  []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
 	// Monotonic UP-local receive timestamp (nanoseconds); for ordering and
 	// latency measurement, never for reconciliation.
-	RxNs          uint64 `protobuf:"varint,4,opt,name=rx_ns,json=rxNs,proto3" json:"rx_ns,omitempty"`
+	RxNs uint64 `protobuf:"varint,4,opt,name=rx_ns,json=rxNs,proto3" json:"rx_ns,omitempty"`
+	// Contract v0.20 (ADR 0099): the message's class, which decides what
+	// the CP drops first when its punt queues fill.
+	PuntClass     PuntClass `protobuf:"varint,5,opt,name=punt_class,json=puntClass,proto3,enum=osvbng.cpri.v1.PuntClass" json:"punt_class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -804,6 +878,13 @@ func (x *UpFrame) GetRxNs() uint64 {
 		return x.RxNs
 	}
 	return 0
+}
+
+func (x *UpFrame) GetPuntClass() PuntClass {
+	if x != nil {
+		return x.PuntClass
+	}
+	return PuntClass_PUNT_CLASS_UNSPECIFIED
 }
 
 // CpFrame: injected toward the subscriber. The payload starts at the
@@ -1046,12 +1127,14 @@ const file_osvbng_cpri_v1_cpri_proto_rawDesc = "" +
 	"\n" +
 	"outer_vlan\x18\x03 \x01(\rR\touterVlan\x12\x1d\n" +
 	"\n" +
-	"inner_vlan\x18\x04 \x01(\rR\tinnerVlan\"\xa4\x01\n" +
+	"inner_vlan\x18\x04 \x01(\rR\tinnerVlan\"\xde\x01\n" +
 	"\aUpFrame\x124\n" +
 	"\acircuit\x18\x01 \x01(\v2\x1a.osvbng.cpri.v1.CircuitRefR\acircuit\x124\n" +
 	"\bprotocol\x18\x02 \x01(\x0e2\x18.osvbng.cpri.v1.ProtocolR\bprotocol\x12\x18\n" +
 	"\apayload\x18\x03 \x01(\fR\apayload\x12\x13\n" +
-	"\x05rx_ns\x18\x04 \x01(\x04R\x04rxNs\"\xce\x02\n" +
+	"\x05rx_ns\x18\x04 \x01(\x04R\x04rxNs\x128\n" +
+	"\n" +
+	"punt_class\x18\x05 \x01(\x0e2\x19.osvbng.cpri.v1.PuntClassR\tpuntClass\"\xce\x02\n" +
 	"\aCpFrame\x126\n" +
 	"\acircuit\x18\x01 \x01(\v2\x1a.osvbng.cpri.v1.CircuitRefH\x00R\acircuit\x12+\n" +
 	"\x10network_instance\x18\x05 \x01(\tH\x00R\x0fnetworkInstance\x12%\n" +
@@ -1071,7 +1154,12 @@ const file_osvbng_cpri_v1_cpri_proto_rawDesc = "" +
 	"\x16PROTOCOL_PPPOE_SESSION\x10\x04\x12\x11\n" +
 	"\rPROTOCOL_L2TP\x10\x05\x12\x14\n" +
 	"\x10PROTOCOL_TRIGGER\x10\x06\x12\x10\n" +
-	"\fPROTOCOL_PPP\x10\a2^\n" +
+	"\fPROTOCOL_PPP\x10\a*m\n" +
+	"\tPuntClass\x12\x1a\n" +
+	"\x16PUNT_CLASS_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0ePUNT_CLASS_NEW\x10\x01\x12\x19\n" +
+	"\x15PUNT_CLASS_CONTINUING\x10\x02\x12\x15\n" +
+	"\x11PUNT_CLASS_ENDING\x10\x032^\n" +
 	"\x1cControlPacketRedirectService\x12>\n" +
 	"\x06Stream\x12\x17.osvbng.cpri.v1.UpFrame\x1a\x17.osvbng.cpri.v1.CpFrame(\x010\x01B6Z4github.com/veesix-networks/osvbng/gen/cpri/v1;cpriv1b\x06proto3"
 
@@ -1087,38 +1175,40 @@ func file_osvbng_cpri_v1_cpri_proto_rawDescGZIP() []byte {
 	return file_osvbng_cpri_v1_cpri_proto_rawDescData
 }
 
-var file_osvbng_cpri_v1_cpri_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_osvbng_cpri_v1_cpri_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_osvbng_cpri_v1_cpri_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_osvbng_cpri_v1_cpri_proto_goTypes = []any{
 	(Protocol)(0),             // 0: osvbng.cpri.v1.Protocol
-	(*CircuitRef)(nil),        // 1: osvbng.cpri.v1.CircuitRef
-	(*L2TpArrival)(nil),       // 2: osvbng.cpri.v1.L2tpArrival
-	(*HandoverArrival)(nil),   // 3: osvbng.cpri.v1.HandoverArrival
-	(*ArrivalTag)(nil),        // 4: osvbng.cpri.v1.ArrivalTag
-	(*VlanArrival)(nil),       // 5: osvbng.cpri.v1.VlanArrival
-	(*VxlanArrival)(nil),      // 6: osvbng.cpri.v1.VxlanArrival
-	(*PseudowireArrival)(nil), // 7: osvbng.cpri.v1.PseudowireArrival
-	(*UpFrame)(nil),           // 8: osvbng.cpri.v1.UpFrame
-	(*CpFrame)(nil),           // 9: osvbng.cpri.v1.CpFrame
+	(PuntClass)(0),            // 1: osvbng.cpri.v1.PuntClass
+	(*CircuitRef)(nil),        // 2: osvbng.cpri.v1.CircuitRef
+	(*L2TpArrival)(nil),       // 3: osvbng.cpri.v1.L2tpArrival
+	(*HandoverArrival)(nil),   // 4: osvbng.cpri.v1.HandoverArrival
+	(*ArrivalTag)(nil),        // 5: osvbng.cpri.v1.ArrivalTag
+	(*VlanArrival)(nil),       // 6: osvbng.cpri.v1.VlanArrival
+	(*VxlanArrival)(nil),      // 7: osvbng.cpri.v1.VxlanArrival
+	(*PseudowireArrival)(nil), // 8: osvbng.cpri.v1.PseudowireArrival
+	(*UpFrame)(nil),           // 9: osvbng.cpri.v1.UpFrame
+	(*CpFrame)(nil),           // 10: osvbng.cpri.v1.CpFrame
 }
 var file_osvbng_cpri_v1_cpri_proto_depIdxs = []int32{
-	5,  // 0: osvbng.cpri.v1.CircuitRef.vlan:type_name -> osvbng.cpri.v1.VlanArrival
-	6,  // 1: osvbng.cpri.v1.CircuitRef.vxlan:type_name -> osvbng.cpri.v1.VxlanArrival
-	7,  // 2: osvbng.cpri.v1.CircuitRef.pseudowire:type_name -> osvbng.cpri.v1.PseudowireArrival
-	3,  // 3: osvbng.cpri.v1.CircuitRef.handover:type_name -> osvbng.cpri.v1.HandoverArrival
-	2,  // 4: osvbng.cpri.v1.CircuitRef.l2tp:type_name -> osvbng.cpri.v1.L2tpArrival
-	4,  // 5: osvbng.cpri.v1.HandoverArrival.tags:type_name -> osvbng.cpri.v1.ArrivalTag
-	1,  // 6: osvbng.cpri.v1.UpFrame.circuit:type_name -> osvbng.cpri.v1.CircuitRef
+	6,  // 0: osvbng.cpri.v1.CircuitRef.vlan:type_name -> osvbng.cpri.v1.VlanArrival
+	7,  // 1: osvbng.cpri.v1.CircuitRef.vxlan:type_name -> osvbng.cpri.v1.VxlanArrival
+	8,  // 2: osvbng.cpri.v1.CircuitRef.pseudowire:type_name -> osvbng.cpri.v1.PseudowireArrival
+	4,  // 3: osvbng.cpri.v1.CircuitRef.handover:type_name -> osvbng.cpri.v1.HandoverArrival
+	3,  // 4: osvbng.cpri.v1.CircuitRef.l2tp:type_name -> osvbng.cpri.v1.L2tpArrival
+	5,  // 5: osvbng.cpri.v1.HandoverArrival.tags:type_name -> osvbng.cpri.v1.ArrivalTag
+	2,  // 6: osvbng.cpri.v1.UpFrame.circuit:type_name -> osvbng.cpri.v1.CircuitRef
 	0,  // 7: osvbng.cpri.v1.UpFrame.protocol:type_name -> osvbng.cpri.v1.Protocol
-	1,  // 8: osvbng.cpri.v1.CpFrame.circuit:type_name -> osvbng.cpri.v1.CircuitRef
-	0,  // 9: osvbng.cpri.v1.CpFrame.protocol:type_name -> osvbng.cpri.v1.Protocol
-	8,  // 10: osvbng.cpri.v1.ControlPacketRedirectService.Stream:input_type -> osvbng.cpri.v1.UpFrame
-	9,  // 11: osvbng.cpri.v1.ControlPacketRedirectService.Stream:output_type -> osvbng.cpri.v1.CpFrame
-	11, // [11:12] is the sub-list for method output_type
-	10, // [10:11] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	1,  // 8: osvbng.cpri.v1.UpFrame.punt_class:type_name -> osvbng.cpri.v1.PuntClass
+	2,  // 9: osvbng.cpri.v1.CpFrame.circuit:type_name -> osvbng.cpri.v1.CircuitRef
+	0,  // 10: osvbng.cpri.v1.CpFrame.protocol:type_name -> osvbng.cpri.v1.Protocol
+	9,  // 11: osvbng.cpri.v1.ControlPacketRedirectService.Stream:input_type -> osvbng.cpri.v1.UpFrame
+	10, // 12: osvbng.cpri.v1.ControlPacketRedirectService.Stream:output_type -> osvbng.cpri.v1.CpFrame
+	12, // [12:13] is the sub-list for method output_type
+	11, // [11:12] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_cpri_v1_cpri_proto_init() }
@@ -1150,7 +1240,7 @@ func file_osvbng_cpri_v1_cpri_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_cpri_v1_cpri_proto_rawDesc), len(file_osvbng_cpri_v1_cpri_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,

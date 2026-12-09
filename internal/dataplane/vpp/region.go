@@ -31,7 +31,9 @@ const (
 	// (bng_punt_l2tp_peer_t), which is how the peer's port is learned
 	// (L2TP-184); a version 3 plugin sends none, and reading its
 	// message as if it did would take the header for an address.
-	shmVersion uint32 = 4
+	// Version 5 (ADR 0099): a descriptor is 32 octets and carries the
+	// message's class in the octet after the timestamp.
+	shmVersion uint32 = 5
 
 	// egressFlagRoute (BNG_PUNT_EGRESS_F_ROUTE, shm version 2): the
 	// slot holds an IPv4 packet and the descriptor's sw_if_index is an
@@ -42,7 +44,7 @@ const (
 
 	headerSize     = 64
 	ringHeaderSize = 64
-	puntDescSize   = 24
+	puntDescSize   = 32
 	egressDescSize = 12
 
 	ringHeadOffset      = 0
@@ -76,6 +78,17 @@ const (
 	puntKindL2tpTunnel
 	puntKindL2tpSession
 	puntKindL2tpCircuit
+)
+
+// What a punted message is to its exchange (bng_punt_class_t, shm
+// version 5): the plugin's node reads it from the message type and its
+// policer drops by it; frame.go maps it to the contract's PuntClass for
+// the CP's queues (ADR 0099). Continuing is the plugin's zero, what it
+// names a message it cannot read.
+const (
+	puntClassContinuing uint8 = iota
+	puntClassNew
+	puntClassEnding
 )
 
 // header is the decoded region header. Every other offset comes from
@@ -156,6 +169,7 @@ type puntDesc struct {
 	Kind       uint8
 	Handle     uint32
 	Timestamp  uint64
+	Class      uint8
 }
 
 func parsePuntDesc(b []byte) puntDesc {
@@ -168,6 +182,7 @@ func parsePuntDesc(b []byte) puntDesc {
 		Kind:       b[11],
 		Handle:     le.Uint32(b[12:]),
 		Timestamp:  le.Uint64(b[16:]),
+		Class:      b[24],
 	}
 }
 

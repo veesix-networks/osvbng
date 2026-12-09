@@ -43,9 +43,16 @@ jobs:
       - name: DCO sign-off
         if: github.event_name == 'pull_request'
         run: scripts/dco-check.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+      # No cache: the runner is ours and keeps its module and build
+      # caches on disk between jobs. Restoring the action's copy wrote
+      # 9 GB to the box's disk at the start of every job, and until it
+      # was written back (about eight minutes) an fsync took 3 to 14 s,
+      # which timed out the tests that open a journal whenever a change
+      # made them run.
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false
       - name: Install buf binary
         run: |
           mkdir -p "$HOME/.local/bin"

@@ -29,13 +29,48 @@ import (
 // frames are handled in the order they arrived (the payload starts at
 // the Ethernet header, cpri.proto), and a frame that arrived inside a
 // session to the worker that session's arrival hashes to (worker). Each
-// worker's queue is bounded and a full one drops the frame and counts
-// it (ADR 0010's CPRi discipline: every punted protocol retransmits).
+// worker's queue is bounded and never blocks the CPRi stream (ADR
+// 0010): what it cannot take is dropped and counted.
+//
+// What is dropped first is decided by the frame's class (ADR 0099
+// point 5; cpri.proto PuntClass). Not every punted message is sent
+// again: a DHCPRELEASE and a PADT are sent once (rfc2131 4.4.6, rfc2516
+// 5.5), and when a full queue dropped whatever arrived, a mass release
+// left a fifth of its sessions on record with their subscribers gone
+// (research/control-overload.md, M5). So a queue takes a new frame only
+// while it is under an eighth of its depth and a continuing one under a
+// quarter, and keeps the rest for the frames that end a session. It is
+// one queue all the same, so one client's frames stay in order, which a
+// queue per class would not keep (a release overtaking the REQUEST
+// before it). A frame with no class, from a UP that names none, is
+// taken until the queue is full, as every frame was.
 type PuntWorkers struct {
-	handle  func(logicalUP string, frame *cpriv1.UpFrame)
-	sample  *logging.Sampler
-	shards  []chan punt
-	dropped atomic.Uint64
+	handle func(logicalUP string, frame *cpriv1.UpFrame)
+	sample *logging.Sampler
+	shards []chan punt
+	// room is how deep a queue may be and still take a frame of each
+	// class; dropped counts what was refused, by class.
+	room    [puntClasses]int
+	dropped [puntClasses]atomic.Uint64
+}
+
+// puntClasses is the number of PuntClass values, the unspecified one
+// included: the arrays above are indexed by the enum.
+const puntClasses = 4
+
+// The share of a queue's depth each class may fill (ADR 0099 point 5).
+const (
+	newShare        = 8
+	continuingShare = 4
+)
+
+// puntDropReasons are the reasons the drops are counted under in
+// subscriber-management/drops, by class.
+var puntDropReasons = [puntClasses]string{
+	cpriv1.PuntClass_PUNT_CLASS_UNSPECIFIED: "punt queue full: frame without a class",
+	cpriv1.PuntClass_PUNT_CLASS_NEW:         "punt queue full: new",
+	cpriv1.PuntClass_PUNT_CLASS_CONTINUING:  "punt queue full: continuing",
+	cpriv1.PuntClass_PUNT_CLASS_ENDING:      "punt queue full: ending",
 }
 
 type punt struct {
@@ -50,7 +85,30 @@ func NewPuntWorkers(log *slog.Logger, handle func(logicalUP string, frame *cpriv
 	for i := range w.shards {
 		w.shards[i] = make(chan punt, depth)
 	}
+	w.room = [puntClasses]int{
+		cpriv1.PuntClass_PUNT_CLASS_UNSPECIFIED: depth,
+		cpriv1.PuntClass_PUNT_CLASS_NEW:         max(depth/newShare, 1),
+		cpriv1.PuntClass_PUNT_CLASS_CONTINUING:  max(depth/continuingShare, 1),
+		cpriv1.PuntClass_PUNT_CLASS_ENDING:      depth,
+	}
 	return w
+}
+
+// CountPuntDrops puts what the punt workers refuse into the core's
+// subscriber-management/drops, a reason per class. Called once at
+// wiring, before the first punt.
+func (p *Pipeline) CountPuntDrops(w *PuntWorkers) { p.puntDrops = w.Drops }
+
+// Drops is what the workers refused, by reason. Only reasons that
+// happened are returned.
+func (w *PuntWorkers) Drops() map[string]uint64 {
+	out := map[string]uint64{}
+	for class := range w.dropped {
+		if n := w.dropped[class].Load(); n > 0 {
+			out[puntDropReasons[class]] = n
+		}
+	}
+	return out
 }
 
 // Run handles queued punts until ctx ends.
@@ -86,11 +144,23 @@ func (w *PuntWorkers) worker(frame *cpriv1.UpFrame) uint32 {
 	return h.Sum32() % uint32(len(w.shards))
 }
 
-// Handle queues one punt on its client's worker without blocking.
+// Handle queues one punt on its client's worker without blocking, or
+// drops it when the queue is past what its class may fill. The depth
+// read is not exact with several streams queueing at once, and need
+// not be: the shares are far apart. A class this build does not know
+// is served as continuing.
 func (w *PuntWorkers) Handle(logicalUP string, frame *cpriv1.UpFrame) {
-	select {
-	case w.shards[w.worker(frame)] <- punt{logicalUP, frame}:
-	default:
-		w.sample.Warn("punt queue full, frame dropped", "logical_up", logicalUP, "dropped", w.dropped.Add(1))
+	class := frame.GetPuntClass()
+	if class < 0 || int(class) >= puntClasses {
+		class = cpriv1.PuntClass_PUNT_CLASS_CONTINUING
 	}
+	ch := w.shards[w.worker(frame)]
+	if len(ch) < w.room[class] {
+		select {
+		case ch <- punt{logicalUP, frame}:
+			return
+		default:
+		}
+	}
+	w.sample.Warn(puntDropReasons[class], "logical_up", logicalUP, "dropped", w.dropped[class].Add(1))
 }

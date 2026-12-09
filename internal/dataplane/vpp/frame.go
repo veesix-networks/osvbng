@@ -26,6 +26,20 @@ var puntProtocolToCPRi = map[uint8]cpriv1.Protocol{
 	protoPPP:            cpriv1.Protocol_PROTOCOL_PPP,
 }
 
+// puntClassToCPRi maps the plugin's class to the contract's (v0.20, ADR
+// 0099). A value this driver does not know is continuing, the class of
+// a message nobody could read: neither first nor last to be dropped.
+func puntClassToCPRi(class uint8) cpriv1.PuntClass {
+	switch class {
+	case puntClassNew:
+		return cpriv1.PuntClass_PUNT_CLASS_NEW
+	case puntClassEnding:
+		return cpriv1.PuntClass_PUNT_CLASS_ENDING
+	default:
+		return cpriv1.PuntClass_PUNT_CLASS_CONTINUING
+	}
+}
+
 const (
 	etherTypeVLAN  = 0x8100
 	etherTypeQinQ  = 0x88a8
