@@ -30,6 +30,8 @@ type box struct {
 	fail  map[string]bool
 	uid   string
 	route string
+	// held are the packages dpkg-query answers as installed.
+	held map[string]bool
 }
 
 func (b *box) Run(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, error) {
@@ -47,6 +49,11 @@ func (b *box) Run(_ context.Context, _ time.Duration, name string, args ...strin
 		return []byte(b.route), nil
 	case "osvbng":
 		return []byte("converged true\n"), nil
+	case "dpkg-query":
+		if b.held[args[len(args)-1]] {
+			return []byte("installed"), nil
+		}
+		return []byte("dpkg-query: no packages found"), errors.New("exit status 1")
 	case "systemctl":
 		if args[0] == "is-active" {
 			return []byte("active\n"), nil
@@ -449,6 +456,104 @@ func TestAControlPlaneAloneAndAUserPlaneAlone(t *testing.T) {
 	}
 }
 
+// IMG-1: a machine image is the package step of the same install,
+// with both roles' packages, no settings and nothing started; the
+// host started from it names no bundle, is asked its settings, and
+// finishes from the bundle the image kept without apt.
+func TestAMachineImageIsThePackagesAndTheNodeFinishesTheInstall(t *testing.T) {
+	w := newWorld(t)
+	code, out, stderr := w.install("", "--packages-only")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if !strings.Contains(out, "[2/2] install the packages ok") || !strings.Contains(out, "give it its settings: osvbng install") ||
+		strings.Contains(out, "[box]") {
+		t.Fatalf("output %s", out)
+	}
+	if !w.b.called("systemctl mask vpp.service frr.service") || w.b.called("update-grub") || w.b.called("systemctl enable") {
+		t.Fatalf("calls %v", w.b.calls)
+	}
+	for _, c := range w.b.calls {
+		if !strings.HasPrefix(c, "apt-get install") {
+			continue
+		}
+		for _, deb := range []string{"osvbng_1.2.0", "osvbng-cp_1.2.0", "osvbng-up_1.2.0", "vpp_1.2.0"} {
+			if !strings.Contains(c, deb) {
+				t.Fatalf("apt was not given %s: %s", deb, c)
+			}
+		}
+	}
+	if w.read("/etc/osvbng/up.env") != "" {
+		t.Fatal("an image was given a node's settings")
+	}
+	kept := filepath.Join(w.env.Update.StateDir, "current.bundle")
+	state, _ := LoadState(w.env.StatePath)
+	if state.Bundle != kept || len(state.Done) != 1 || state.Done[0] != stepPackages {
+		t.Fatalf("state %+v", state)
+	}
+
+	// The host started from the image: the file the image was made
+	// from is gone, and it holds every package.
+	os.Remove(w.bundle)
+	w.b.calls = nil
+	w.b.held = map[string]bool{"osvbng-cp": true, "osvbng-up": true, "osvbng-dataplane": true}
+	node := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := Main(context.Background(), w.env, args, strings.NewReader(""), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	code, out, stderr = node("--answers", w.answers(boxAnswers))
+	if code != 0 {
+		t.Fatalf("the node step: exit %d: %s", code, stderr)
+	}
+	if !strings.Contains(out, "[1/5] check the host and the bundle ok") || !strings.Contains(out, "[2/5] install the packages: done earlier") ||
+		!strings.Contains(out, "[5/5] start the services ok") {
+		t.Fatalf("the node step: %s", out)
+	}
+	if w.b.called("apt-get") {
+		t.Fatalf("a box from the image ran apt: %v", w.b.calls)
+	}
+	if !strings.Contains(w.read("/etc/osvbng/up.env"), "OSVBNG_NODE_ID=box-1") {
+		t.Fatal("no settings written")
+	}
+
+	// A control plane alone sheds the agent and its dataplane package,
+	// a user plane alone the control plane, so `osvbng update` reads
+	// the role the host has.
+	for role, want := range map[string]string{
+		RoleCP: "apt-get remove -y osvbng-up osvbng-dataplane",
+		RoleUP: "apt-get remove -y osvbng-cp",
+	} {
+		os.Remove(w.env.StatePath)
+		state := &State{Bundle: kept, Done: []string{stepPackages}}
+		state.Save(w.env.StatePath)
+		w.b.calls = nil
+		a := Answers{Role: role, CP: "192.0.2.10"}
+		if role == RoleUP {
+			a = Answers{Role: role, CP: "192.0.2.10", NodeID: "site-1", LogicalUP: "up-2", CPUs: "2,3",
+				Ports: []Port{{Role: "access0", Device: "ens4", Kind: KindKernel}}}
+		}
+		if code, _, stderr := node("--answers", w.answers(a)); code != 0 || !w.b.called(want) {
+			t.Fatalf("%s from the image: exit %d: %s %v", role, code, stderr, w.b.calls)
+		}
+	}
+	// A removal that fails stops the install at that step.
+	os.Remove(w.env.StatePath)
+	(&State{Bundle: kept, Done: []string{stepPackages}}).Save(w.env.StatePath)
+	w.b.fail["apt-get remove"] = true
+	if code, _, stderr := node("--answers", w.answers(Answers{Role: RoleCP, CP: "192.0.2.10"})); code != 1 ||
+		!strings.Contains(stderr, `step "write the node's settings" failed`) {
+		t.Fatalf("a failed removal: exit %d: %s", code, stderr)
+	}
+
+	// A packages-only run that fails says so and keeps nothing done.
+	w = newWorld(t)
+	w.b.fail["apt-get update"] = true
+	if code, _, stderr := w.install("", "--packages-only"); code != 1 || !strings.Contains(stderr, `step "install the packages" failed`) {
+		t.Fatalf("a failed packages-only run: exit %d: %s", code, stderr)
+	}
+}
+
 // The questions, answered on standard input: a ConnectX port offered
 // as DPDK, the management interface never offered, hugepages asked
 // because a DPDK port was chosen.
@@ -598,10 +703,14 @@ func TestTheCommandRefusesBadInvocationsAndFiles(t *testing.T) {
 		var out, errb bytes.Buffer
 		return Main(context.Background(), w.env, args, strings.NewReader(""), &out, &errb), errb.String()
 	}
-	for _, args := range [][]string{nil, {"--nope"}, {"--bundle", w.bundle, "extra"}} {
+	for _, args := range [][]string{{"--nope"}, {"--bundle", w.bundle, "extra"}, {"--packages-only"},
+		{"--bundle", w.bundle, "--packages-only", "--answers", "a.json"}} {
 		if code, stderr := run(args...); code != 2 || !strings.Contains(stderr, "usage: osvbng install") {
 			t.Errorf("%v: exit %d: %s", args, code, stderr)
 		}
+	}
+	if code, stderr := run(); code != 1 || !strings.Contains(stderr, "no bundle was named") {
+		t.Errorf("no bundle on a host that keeps none: exit %d: %s", code, stderr)
 	}
 	bad := filepath.Join(t.TempDir(), "bad.json")
 	os.WriteFile(bad, []byte("{"), 0o600)

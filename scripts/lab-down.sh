@@ -24,6 +24,14 @@ if [ -z "$topology" ]; then
   borrowed=$(sed -n 's|^\${lab-file}  *\${CURDIR}/||p' "$suite"/*.robot 2>/dev/null | head -1 || true)
   [ -n "$borrowed" ] && [ -f "$suite/$borrowed" ] && topology="$suite/$borrowed"
 fi
+# The box of the host suites (tests/host.robot) is a guest under KVM,
+# with taps on the topology's bridges where it has ports
+# (tests/lib/host-vm.sh). tests/58-host-image has a guest and no
+# topology.
+if grep -q 'host\.robot' "$suite"/*.robot 2>/dev/null; then
+  tests/lib/host-vm.sh down /tmp/vbng-lab/host-packages/vm || true
+  [ -n "$topology" ] || { echo "lab $(basename "$suite") down"; exit 0; }
+fi
 [ -n "$topology" ] || { echo "no topology under $suite" >&2; exit 1; }
 
 # A suite whose product is deploy/box's compose project (tests/49)
