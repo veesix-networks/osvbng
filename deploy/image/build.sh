@@ -14,7 +14,7 @@
 #
 # The image holds every package of the bundle and no node settings,
 # and nothing of osvbng starts in it. Its login is the user `osvbng`
-# with the password `osvbng` (ADR 0099): sudo, on the console only,
+# with the password `osvbng` (ADR 0100): sudo, on the console only,
 # since the image's SSH takes keys alone, and with the password
 # expired so the first login must change it. A published password
 # that nobody has to change, or that works over the network, is how

@@ -13,7 +13,7 @@ downloads it starts it, with a cloud-init seed of their own
 The image holds both roles' packages, no node settings and nothing
 running, and nothing of the guest it was built in. Its login is the
 user osvbng on the console, with a password that must be changed at
-once (ADR 0099). The node step is
+once (ADR 0100). The node step is
 then run on its serial console with the guest's route to Debian's
 archive removed: `osvbng install` with no bundle named asks the
 settings and finishes from the bundle the image keeps, with apt
@@ -73,7 +73,7 @@ The Image Carries Nothing Of The Guest It Was Built In
     In The Guest Should Succeed    test -s /etc/ssh/ssh_host_ed25519_key.pub
 
 The Image's Login Is osvbng On The Console, To Be Changed At Once, And Not Over SSH
-    [Documentation]    ADR 0099: the published password is the user's,
+    [Documentation]    ADR 0100: the published password is the user's,
     ...    it is expired so the first login must change it, the user
     ...    has sudo, and SSH takes no password at all, so the login
     ...    works where the operator's hands are and nowhere else.
