@@ -64,6 +64,8 @@ ${rate}             1000
 # IPoE and PPPoE together: bngblaster shares the sessions between its
 # two access interfaces, so 100000 is 50,000 of each held at once.
 ${mixed}            100000
+# The two populations of the churn case, each this many subscribers.
+${churn}            20000
 # local: the base configuration's ACCEPT_ALL and LOCAL policies;
 # radius: FreeRADIUS for both (config/cp/radius.json).
 ${aaa}              local
@@ -111,7 +113,88 @@ IPoE And PPPoE Subscribers Held Together
     Record Result    ${result}
     Should Be True    ${result}[held]    ${mixed} IPoE and PPPoE subscribers together did not hold
 
+Releases End Their Sessions While Starts Are Offered Above The Rate
+    [Documentation]    ADR 0099 (OVL-10): two populations of ${churn}
+    ...    IPoE subscribers on one circuit, each its own bngblaster
+    ...    (a second instance tells its MACs apart with mac-modifier).
+    ...    With the first established, it is stopped at half ${rate} a
+    ...    second in the instant the second starts at ${rate}, so
+    ...    DHCPRELEASEs within the DHCPv4 punt rate share it, and the
+    ...    control plane's queues, with DHCPDISCOVERs above it. A
+    ...    DHCPRELEASE is sent once: every one must end its session
+    ...    while the starts wait their turn, so when the second
+    ...    population is up the dataplane and the control plane hold
+    ...    exactly it. One instance cannot do this: its session-stop for
+    ...    a group releases the whole group in one burst, at no rate.
+    [Tags]    slow
+    ${half} =    Evaluate    int(${rate} / 2)
+    Write Churn Config    leaving    0    true    ${half}
+    Write Churn Config    arriving    1    false    ${rate}
+    ${window} =    Evaluate    int(${churn} / ${rate} * 6) + 120
+    # The leaving population on its own socket and report, so the
+    # shared keywords, which know one of each, drive the arriving one.
+    Docker Exec    ${subscribers}    rm -f /tmp/leaving.json /tmp/leaving.sock
+    ${rc}    ${out} =    Run And Return Rc And Output
+    ...    docker exec -d ${subscribers} bngblaster -C /waves/churn-leaving.json -J /tmp/leaving.json -L /tmp/leaving.log -S /tmp/leaving.sock -b -f
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    Wait Until Keyword Succeeds    ${window}s    2s    Leaving Population Should Be Established
+    Wait Until Keyword Succeeds    ${window}s    2s    IPoE Sessions In VPP Should Number    ${churn}
+    ${leaving} =    Docker Exec Should Succeed    ${subscribers}    pidof bngblaster
+    Start BNG Blaster In Background    ${subscribers}    /waves/churn-arriving.json
+    # One shell, so the stop and the start are the same instant.
+    Docker Exec Should Succeed    ${subscribers}
+    ...    kill -INT ${leaving.strip()} && bngblaster-cli ${BLASTER_SOCKET} session-start session-group-id 1
+    Wait Until Keyword Succeeds    ${window}s    1s
+    ...    Docker Exec Should Succeed    ${subscribers}    test -f /tmp/leaving.json
+    Wait For Sessions Established    ${subscribers}    ${churn}    timeout=${window}s
+    # The second population is up and the first one's releases are all
+    # sent. What the box holds now is the second, to the session.
+    Wait Until Keyword Succeeds    ${window}s    2s    IPoE Sessions In VPP Should Number    ${churn}
+    ${on_cp} =    Subscriber Session Count    ${cp}
+    Should Be Equal As Integers    ${on_cp}    ${churn}    the control plane holds ${on_cp} sessions for ${churn} subscribers
+    ${errors} =    Execute VPP Command    ${up}    show errors
+    Should Not Contain    ${errors}    policed (ending): DHCPv4    releases were policed:\n${errors}
+    Should Contain    ${errors}    policed (new): DHCPv4    no start was policed, so the releases had no starts to be served ahead of:\n${errors}
+    Stop BNG Blaster    ${subscribers}    ${window}s
+    Wait Until Keyword Succeeds    ${window}s    2s    No IPoE Sessions In VPP
+
 *** Keywords ***
+Write Churn Config
+    [Documentation]    One population of the churn case: ${churn}
+    ...    subscribers whose MACs carry ${macmod}, started at ${rate} a
+    ...    second and stopped at ${stoprate}.
+    [Arguments]    ${name}    ${macmod}    ${autostart}    ${stoprate}
+    ${config} =    Get File    ${CURDIR}/config/subscribers/churn.json
+    ${config} =    Replace String    ${config}    @COUNT@    ${churn}
+    ${config} =    Replace String    ${config}    @RATE@    ${rate}
+    ${config} =    Replace String    ${config}    @STOPRATE@    ${stoprate}
+    ${config} =    Replace String    ${config}    @OUTSTANDING@    ${outstanding}
+    ${config} =    Replace String    ${config}    @MACMOD@    ${macmod}
+    ${config} =    Replace String    ${config}    @AUTOSTART@    ${autostart}
+    Create File    ${CURDIR}/waves/churn-${name}.json    ${config}
+
+Leaving Population Should Be Established
+    ${out} =    Docker Exec Should Succeed    ${subscribers}    bngblaster-cli /tmp/leaving.sock session-counters
+    ${established} =    Evaluate    json.loads($out)["session-counters"].get("sessions-established", 0)    modules=json
+    Should Be Equal As Integers    ${established}    ${churn}    ${established} of the leaving ${churn} established
+
+IPoE Sessions In VPP Should Number
+    [Arguments]    ${count}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions summary
+    ${n} =    Get Regexp Matches    ${out}    (\\d+) session\\(s\\)    1
+    Should Not Be Empty    ${n}    bng_ipoe did not answer: ${out}
+    Should Be Equal As Integers    ${n}[0]    ${count}    ${n}[0] IPoE sessions in VPP for ${count}
+
+Subscriber Session Count
+    [Documentation]    The established sessions on the control plane, from
+    ...    its own counts (subscriber-management/statistics/sessions).
+    [Arguments]    ${cp}
+    ${rc}    ${out} =    Run And Return Rc And Output
+    ...    docker exec ${cp} osvbng show /subscriber-management/statistics/sessions 2>/dev/null
+    ${counts} =    Get Regexp Matches    ${out}    count: (\\d+)    1
+    ${total} =    Evaluate    sum(int(c) for c in $counts)
+    RETURN    ${total}
+
 Ramp
     [Documentation]    Every wave of ${waves} in turn until one does not
     ...    hold; the results of each, held or not, in the results file.
@@ -222,9 +305,10 @@ Wait For Release
     END
 
 No IPoE Sessions In VPP
-    ${rc}    ${n} =    Run And Return Rc And Output
-    ...    docker exec ${up} sh -c "vppctl -s ${VPPCTL_SOCK} show bng_ipoe sessions | grep -c ' 100\\.64\\.' || true"
-    Should Be Equal As Integers    ${n.strip()}    0    ${n.strip()} IPoE sessions still in VPP
+    [Documentation]    The count alone (`summary`): the full listing
+    ...    walks every session with VPP's workers stopped, and polling
+    ...    it beside 50,000 sessions dropped frames at the access port.
+    IPoE Sessions In VPP Should Number    0
 
 Accounting Counts
     [Documentation]    The Starts and the Stops in FreeRADIUS's detail

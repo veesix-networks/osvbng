@@ -104,11 +104,36 @@ running. Core placement stays the node's.
 The punt policers bound the control packets a user plane's dataplane
 sends to the control plane, one node-wide rate per protocol. A protocol
 not listed keeps the dataplane's default: DHCPv4 and DHCPv6 5000
-packets a second, PPPoE discovery 5000, PPPoE session and PPP 20000,
+packets a second, PPPoE discovery 5000, PPPoE session and PPP 40000,
 L2TP and packet triggers 500. A dual-stack PPPoE setup is about 10
 session frames and 3 discovery frames, a DHCP setup about 2 frames a
 family, so the rate bounds the setups a second the user plane passes
 on.
+
+When more arrives than a protocol's rate, the user plane does not drop
+at random. It reads each message's type and drops in this order:
+
+1. messages that start an exchange (DHCPDISCOVER, DHCPv6 Solicit,
+   PADI, a first L2TP SCCRQ, a packet trigger);
+2. messages from a subscriber the BNG has already answered
+   (DHCPREQUEST, DHCPv6 Request, Renew and Rebind, PADR, PPP inside a
+   session);
+3. messages that end a session (DHCPRELEASE, DHCPDECLINE, DHCPv6
+   Release and Decline, PADT), which a client sends once.
+
+So in a mass reconnect the requests for offers already made get
+through and the rate left over goes to new subscribers, and in a mass
+disconnect the releases get through. The control plane's own queues
+drop in the same order. The limit is per protocol, not per subscriber:
+a flood of one kind of message from one source still takes the room
+of the kinds listed above it.
+
+What was dropped is counted. `osvbng show
+"osvbng-show:/errors[user-plane=<name>]"` lists the user plane's
+`policed (new)`, `policed (continuing)`, `policed (ending)` and `punt
+ring full` counters per protocol, and `osvbng show
+/subscriber-management/drops` lists the control plane's `punt queue
+full` reasons, one per kind of message.
 
 | Leaf | Type | Default | What it does |
 | --- | --- | --- | --- |

@@ -407,9 +407,12 @@ func main() {
 	natAlloc.SetEvents(natEvents)
 	natStatic.Bind(natAlloc, srv)
 	pipe.SetNatAllocator(natAlloc)
-	// Punts across 32 workers of 256 frames each (pipeline.PuntWorkers):
-	// concurrency across subscriber keys, one key's frames in order.
-	punts = pipeline.NewPuntWorkers(log, pipe.HandlePunt, 32, 256)
+	// Punts across 32 workers of 2,048 frames each (pipeline.PuntWorkers):
+	// concurrency across subscriber keys, one key's frames in order. A
+	// new frame is taken into the first 256 of a queue, as before ADR
+	// 0099; the depth beyond is for what continues or ends a session.
+	punts = pipeline.NewPuntWorkers(log, pipe.HandlePunt, 32, 2048)
+	pipe.CountPuntDrops(punts)
 	// The RADIUS and HTTP providers are the aaa service's third and
 	// fourth identities and its two accounting senders (ADR 0033 point
 	// 3; ADR 0054 point 4: the service is the pipeline's one accounting

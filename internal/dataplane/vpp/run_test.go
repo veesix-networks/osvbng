@@ -133,7 +133,7 @@ func TestRunResolvesPathsFromCapabilities(t *testing.T) {
 	// access technology (ADR 0032 point 5, ADR 0036 point 6).
 	adv := d.Capabilities()
 	if adv.GetDataplane() != "vpp" || adv.GetLcpEchoOffload() || len(adv.GetAccessTechnologies()) != 0 ||
-		adv.GetPluginVersions()["bng_punt"] != "shm-v4" || !adv.GetServerCpri() {
+		adv.GetPluginVersions()["bng_punt"] != "shm-v5" || !adv.GetServerCpri() {
 		t.Fatalf("advertised %v", adv)
 	}
 	// bng_punt 1.1 answers its api version (ADR 0047), advertised
@@ -141,7 +141,7 @@ func TestRunResolvesPathsFromCapabilities(t *testing.T) {
 	d.mu.Lock()
 	d.caps.APIVersion = 1<<16 | 1
 	d.mu.Unlock()
-	if v := d.Capabilities().GetPluginVersions()["bng_punt"]; v != "1.1 shm-v4" {
+	if v := d.Capabilities().GetPluginVersions()["bng_punt"]; v != "1.1 shm-v5" {
 		t.Fatalf("bng_punt advertised as %q", v)
 	}
 	cancel()

@@ -367,9 +367,11 @@ No Sessions In VPP
 
 PPPoE Sessions In VPP
     [Documentation]    Sessions bng_pppoe holds, from its own CLI
-    ...    ("N session(s), ..." heads the listing).
+    ...    ("N session(s), ..." heads the listing; `summary` is that
+    ...    line alone, so a poll never walks the sessions with the
+    ...    workers stopped).
     [Arguments]    ${up}
-    ${out} =    Execute VPP Command    ${up}    show bng_pppoe sessions
+    ${out} =    Execute VPP Command    ${up}    show bng_pppoe sessions summary
     ${n} =    Get Regexp Matches    ${out}    (\\d+) session\\(s\\)    1
     Should Not Be Empty    ${n}    bng_pppoe did not answer: ${out}
     RETURN    ${n}[0]

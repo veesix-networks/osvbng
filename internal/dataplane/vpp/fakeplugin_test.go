@@ -34,6 +34,9 @@ type fakePlugin struct {
 
 	listener net.Listener
 	heads    []uint64 // producer-side head per punt ring
+	// class is the bng_punt_class_t the next punts carry (shm version
+	// 5); zero is continuing, what the plugin names an unread message.
+	class uint8
 }
 
 func newFakePlugin(t *testing.T, nRings, ringSize, egressRingSize, slotSize uint32) *fakePlugin {
@@ -179,6 +182,8 @@ func (f *fakePlugin) puntAs(ringIdx uint32, swIfIndex uint32, protocol, kind uin
 	desc[11] = kind
 	le.PutUint32(desc[12:], handle)
 	le.PutUint64(desc[16:], timestamp)
+	desc[24] = f.class
+	clear(desc[25:puntDescSize])
 
 	head++
 	f.heads[ringIdx] = head
@@ -249,7 +254,7 @@ func TestLayoutConstantsMatchTheHeader(t *testing.T) {
 	if headerSize != 64 || ringHeaderSize != 64 {
 		t.Fatal("header and ring header are one cache line each")
 	}
-	if puntDescSize != 24 || egressDescSize != 12 {
+	if puntDescSize != 32 || egressDescSize != 12 {
 		t.Fatal("descriptor sizes changed without a protocol version bump")
 	}
 	var u64 uint64

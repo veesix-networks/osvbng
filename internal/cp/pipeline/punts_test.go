@@ -156,8 +156,71 @@ func TestPuntWorkersDropWhenFull(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("handle blocked on a full worker")
 	}
-	if n := w.dropped.Load(); n != 4 {
+	if n := w.Drops()["punt queue full: frame without a class"]; n != 4 {
 		t.Fatalf("dropped %d of 5 with a queue of one and no worker running", n)
+	}
+}
+
+// ADR 0099 point 5 (OVL-3, OVL-4, OVL-10): a queue takes a new frame
+// while it is under an eighth of its depth, a continuing one under a
+// quarter and an ending one until it is full, so with more offered
+// than a worker handles the frames that start an exchange are dropped
+// first and the ones that end a session last; a frame with no class
+// (a UP before contract v0.20) is taken until the queue is full; every
+// drop is counted under its class's reason; and the frames taken are
+// handled in the order they arrived.
+func TestPuntWorkersDropNewBeforeContinuingBeforeEnding(t *testing.T) {
+	classed := func(class cpriv1.PuntClass, seq byte) *cpriv1.UpFrame {
+		f := frameFrom(1, seq)
+		f.PuntClass = class
+		return f
+	}
+	var mu sync.Mutex
+	var got []byte
+	w := NewPuntWorkers(slog.Default(), func(_ string, f *cpriv1.UpFrame) {
+		mu.Lock()
+		got = append(got, f.GetPayload()[13])
+		mu.Unlock()
+	}, 1, 16)
+	// No worker runs yet, so the queue only fills. Sixteen deep: new
+	// below 2, continuing below 4, ending and unclassed below 16.
+	seq := byte(0)
+	offer := func(class cpriv1.PuntClass, n int) {
+		for i := 0; i < n; i++ {
+			w.Handle("up-1", classed(class, seq))
+			seq++
+		}
+	}
+	offer(cpriv1.PuntClass_PUNT_CLASS_NEW, 5)         // 0, 1 taken; 2, 3, 4 dropped
+	offer(cpriv1.PuntClass_PUNT_CLASS_CONTINUING, 5)  // 5, 6 taken; 7, 8, 9 dropped
+	offer(cpriv1.PuntClass_PUNT_CLASS_ENDING, 5)      // 10 to 14 taken
+	offer(cpriv1.PuntClass_PUNT_CLASS_NEW, 1)         // 15 dropped
+	offer(cpriv1.PuntClass_PUNT_CLASS_UNSPECIFIED, 8) // 16 to 22 taken, 23 dropped
+	offer(cpriv1.PuntClass_PUNT_CLASS_ENDING, 1)      // 24 dropped: the queue is full
+	offer(cpriv1.PuntClass(99), 1)                    // 25 dropped as continuing
+	want := map[string]uint64{
+		"punt queue full: new":                   4,
+		"punt queue full: continuing":            4,
+		"punt queue full: ending":                1,
+		"punt queue full: frame without a class": 1,
+	}
+	drops := w.Drops()
+	if len(drops) != len(want) {
+		t.Fatalf("drops %v, want %v", drops, want)
+	}
+	for reason, n := range want {
+		if drops[reason] != n {
+			t.Fatalf("drops %v, want %v", drops, want)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go w.Run(ctx)
+	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(got) == 16 })
+	mu.Lock()
+	defer mu.Unlock()
+	if string(got) != "\x00\x01\x05\x06\x0a\x0b\x0c\x0d\x0e\x10\x11\x12\x13\x14\x15\x16" {
+		t.Fatalf("taken, in order: %v", got)
 	}
 }
 

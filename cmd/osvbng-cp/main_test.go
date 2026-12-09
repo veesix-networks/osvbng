@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"sync"
@@ -176,7 +177,9 @@ func (l *life) wait(t *testing.T) int {
 	case code := <-l.done:
 		return code
 	case <-time.After(30 * time.Second):
-		t.Fatalf("main did not end:\n%s", l.log())
+		var stacks strings.Builder
+		_ = pprof.Lookup("goroutine").WriteTo(&stacks, 1)
+		t.Fatalf("main did not end:\n%s\ngoroutines:\n%s", l.log(), stacks.String())
 		return -1
 	}
 }
