@@ -9,8 +9,14 @@
 # the GitHub release. veesixnetworks/osvbng is v0's and gets nothing here.
 # On the dev box's vbng-lab runner and in the nightly's concurrency
 # group: VPP builds in the box's shared volumes, so a release waits for
-# a nightly (the tag starts both) and never builds beside one. A
-# dispatch with publish false builds everything and pushes nothing.
+# a run of the release cycle and never builds beside one. A dispatch
+# with publish false builds everything and pushes nothing.
+#
+# Nothing is published from a commit the release cycle did not pass
+# (Brandon, 2026-12-09; the job `gate`): every suite on the dev box and
+# each hardware host's own, as the statuses `release-cycle`,
+# `release-cycle/hw-x520` and `release-cycle/hw-mlx5` on the Release
+# PR's last commit, which `make release-cycle` starts.
 
 name: release
 
@@ -33,7 +39,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The release's commit on main is the Release PR's squash; the cycle
+  # ran on that PR's last commit, the same tree, so the statuses are
+  # read there. A commit pushed to the PR after the cycle ran has none,
+  # which is the point: the cycle is of the commit that is released.
+  gate:
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: [self-hosted, vbng-ci]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: The release cycle passed on this release
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" -q '.[0].head.sha')
+          if [ -z "$head" ]; then
+            echo "::error::no pull request is behind $GITHUB_SHA, so no commit carries its release cycle"
+            exit 1
+          fi
+          rc=0
+          for context in release-cycle release-cycle/hw-x520 release-cycle/hw-mlx5; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/status" -q ".statuses[] | select(.context == \"$context\") | .state" | head -1)
+            echo "$context on ${head::8}: ${state:-not run}"
+            if [ "$state" != success ]; then
+              echo "::error::$context is ${state:-not run} on ${head::8}: nothing is published. Run \`make release-cycle\` on the Release PR before merging it."
+              rc=1
+            fi
+          done
+          exit $rc
+
   release:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
     runs-on: [self-hosted, vbng-lab]
     timeout-minutes: 240
     permissions:

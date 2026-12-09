@@ -7,7 +7,7 @@ export PATH := $(PATH):$(GOBIN)
 
 # up/ is a real directory in this tree (the VPP plugin sources), so the
 # compose targets must be phony or make calls them up to date.
-.PHONY: build test dead-check cover-check cover-update up down rig-check proto proto-lint proto-breaking proto-drift adr-check arch-check runner-check pin-check fmt-check helm-check helm-package helm-push ci tools binapi vpp-build vpp-dev vpp-perf lab lab-up lab-sync lab-case lab-down lab-all
+.PHONY: build test dead-check cover-check cover-update up down rig-check proto proto-lint proto-breaking proto-drift adr-check arch-check runner-check pin-check fmt-check helm-check helm-package helm-push ci tools binapi vpp-build vpp-dev vpp-perf lab lab-up lab-sync lab-case lab-down lab-all release-cycle
 
 build:
 	go build ./...
@@ -164,7 +164,13 @@ lab-down:
 
 # The release cycle's suites (ADR 0063 point 5): every suite under
 # tests/ but the ones the hardware hosts own, in order, every one run
-# whatever the others did; the nightly calls this after the images.
+# whatever the others did; nightly.yml calls this after the images.
 # SKIP names suites to leave out (space separated).
 lab-all:
 	./scripts/lab-all.sh $(SKIP)
+
+# Starts the release cycle on the Release PR's branch, or on ref=<ref>:
+# every suite on the dev box and each hardware host's own, whose
+# results gate the release (scripts/release-cycle.sh).
+release-cycle:
+	./scripts/release-cycle.sh $(ref)

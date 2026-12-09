@@ -7,16 +7,21 @@
 # and the images built on the host from the checked-out commit, every
 # suite under tests/ but the hardware hosts' own, the coverage ratchet
 # over every suite's lab profile, and the baseline bump opened as a PR.
-# Nightly on main, on a release tag, and by dispatch with a suite list.
-# Nothing here runs per PR; no Actions minutes are spent.
+#
+# It runs when someone starts it, and a release cannot be published
+# without it (Brandon, 2026-12-09: no nightly; the full cycle before a
+# release). Until then it ran every night on main, was red for days for
+# reasons belonging to three pieces of work at once, and told nobody
+# anything. Now it is started on the Release PR's branch when a release
+# is wanted (`make release-cycle`), it puts its result on that commit
+# as the status `release-cycle`, and release.yml refuses to publish a
+# release whose commit does not carry it (the job `gate` there). By
+# dispatch with a suite list it is still a way to run named suites on
+# the box. The file keeps its name; the workflow is no longer nightly.
 
 name: nightly
 
 on:
-  schedule:
-    - cron: "0 1 * * *"
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       suites:
@@ -35,45 +40,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The schedule runs every night, but a night with no new commit on
-  # main would only repeat the last run: the scheduled run goes ahead
-  # only when main has moved since the last successful nightly. A tag or
-  # a dispatch always runs.
-  changed:
-    runs-on: [self-hosted, vbng-ci]
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    outputs:
-      run: ${{ steps.check.outputs.run }}
-    steps:
-      - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          run=true
-          if [ "$EVENT" = schedule ]; then
-            last=$(gh run list -R "$GITHUB_REPOSITORY" --workflow nightly.yml --branch main --status success -L 1 --json headSha -q '.[0].headSha')
-            if [ "$last" = "$GITHUB_SHA" ]; then
-              run=false
-              echo "::notice::main is still ${GITHUB_SHA::8}, which the last successful nightly tested; nothing to run"
-            fi
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-
   release-cycle:
-    needs: changed
-    if: needs.changed.outputs.run == 'true'
     runs-on: [self-hosted, vbng-lab]
     timeout-minutes: 720
     permissions:
       contents: write
       pull-requests: write
       actions: write
+      statuses: write
     env:
       GH_TOKEN: ${{ github.token }}
+      # A run of every suite is what a release is gated on; a run of
+      # named suites, or with some skipped, says nothing of a release
+      # and sets no status.
+      WHOLE: ${{ inputs.suites == '' && inputs.skip == '' }}
     steps:
+      - name: Status pending
+        if: env.WHOLE == 'true'
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=release-cycle \
+            -f description="every suite, running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
       # The suites run containerlab and tcpdump under sudo and leave
       # root-owned files in the workspace, which checkout cannot clean.
       - name: Reclaim workspace
@@ -125,8 +111,10 @@ jobs:
       # any other. A PR the Actions token opens starts no pull_request
       # workflow, so ci.yml is dispatched on the branch and its checks
       # land on the PR's head commit.
+      # Only from a run of every suite on main: a Release PR's branch
+      # carries the release's own commit, which a bump must not.
       - name: Baseline bump
-        if: inputs.suites == '' && github.event_name != 'workflow_dispatch'
+        if: env.WHOLE == 'true' && github.ref == 'refs/heads/main'
         run: |
           make cover-update
           git diff --quiet coverage-baseline.txt && { echo "baseline unchanged"; exit 0; }
@@ -154,3 +142,15 @@ jobs:
       - name: Teardown
         if: always()
         run: scripts/lab-clean.sh
+      # What release.yml's gate reads: this commit passed every suite,
+      # or it did not. A cancelled run is a failure here; run it again.
+      - name: Status
+        if: always() && env.WHOLE == 'true'
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          state=failure
+          [ "$RESULT" = success ] && state=success
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=release-cycle \
+            -f description="every suite: $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          scripts/release-gate.sh "$GITHUB_SHA"
