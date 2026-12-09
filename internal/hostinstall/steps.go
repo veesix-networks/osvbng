@@ -34,6 +34,11 @@ type Installer struct {
 	// RebootNeeded is set by the host preparation when the kernel
 	// command line it wrote is not the one the host booted with.
 	RebootNeeded bool
+	// PackagesOnly is the run a machine image is made with (ADR 0098
+	// point 10): there are no answers yet, and the package step
+	// installs both roles' packages, since the image does not know
+	// which the host started from it will take.
+	PackagesOnly bool
 }
 
 func (in *Installer) path(p string) string { return filepath.Join(in.Root, p) }
@@ -50,11 +55,15 @@ const (
 	aptLimit      = 15 * time.Minute
 )
 
-// Steps are the install, in order. Each is safe to run again.
+// stepPackages is the one step a packages-only run leaves done.
+const stepPackages = "install the packages"
+
+// Steps are the install, in order. Each is safe to run again. The
+// first two are the packages-only run.
 func (in *Installer) Steps() []Step {
 	return []Step{
 		{"check the host and the bundle", checkLimit, in.check},
-		{"install the packages", packagesLimit, in.packages},
+		{stepPackages, packagesLimit, in.packages},
 		{"write the node's settings", settingsLimit, in.settings},
 		{"prepare the host", hostLimit, in.prepare},
 		{"start the services", servicesLimit, in.services},
@@ -141,16 +150,18 @@ func (in *Installer) packages(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	a := in.Answers
-	if a.hasUP() {
+	hasCP, hasUP := in.Answers.hasCP(), in.Answers.hasUP()
+	if in.PackagesOnly {
+		hasCP, hasUP = true, true
+	}
+	if hasUP {
 		if err := in.run(ctx, cmdLimit, "systemctl", "mask", "vpp.service", "frr.service"); err != nil {
 			return err
 		}
 	}
 	args := []string{"install", "-y", "--no-install-recommends"}
 	for _, p := range c.Manifest.Packages {
-		mine := p.Name == "osvbng" || (p.Name == "osvbng-cp" && a.hasCP()) || (p.Name != "osvbng" && p.Name != "osvbng-cp" && a.hasUP())
-		if mine {
+		if mine(p.Name, hasCP, hasUP) {
 			args = append(args, c.Deb(p))
 		}
 	}
@@ -166,10 +177,51 @@ func (in *Installer) packages(ctx context.Context) error {
 	return in.Updater.KeepInstalled(in.Bundle)
 }
 
+// mine says whether a package of the bundle belongs on a host with
+// these roles: the command always, the control plane's own package,
+// and everything else for a user plane.
+func mine(name string, hasCP, hasUP bool) bool {
+	switch name {
+	case "osvbng":
+		return true
+	case "osvbng-cp":
+		return hasCP
+	}
+	return hasUP
+}
+
+// shed removes the program a host does not run. A host started from
+// a machine image holds both roles' packages, and `osvbng update`
+// reads a host's role from which of the two dpkg holds: a control
+// plane alone that kept osvbng-up would be told to restart an agent
+// it never ran, and the reverse. VPP's and FRR's packages stay, masked
+// and never started. On a host installed from the bundle there is
+// nothing to remove and no command runs.
+func (in *Installer) shed(ctx context.Context) error {
+	a := in.Answers
+	var gone []string
+	for _, name := range []string{"osvbng-cp", "osvbng-up", "osvbng-dataplane"} {
+		if mine(name, a.hasCP(), a.hasUP()) {
+			continue
+		}
+		out, _ := in.Sys.Run(ctx, cmdLimit, "dpkg-query", "-W", "-f", "${db:Status-Status}", name)
+		if strings.TrimSpace(string(out)) == "installed" {
+			gone = append(gone, name)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	return in.run(ctx, aptLimit, "apt-get", append([]string{"remove", "-y"}, gone...)...)
+}
+
 // settings writes the two environment files and the user plane's CPU
 // affinity from the answers. The files are written whole: they are
 // this command's, and a rerun writes the same thing.
-func (in *Installer) settings(context.Context) error {
+func (in *Installer) settings(ctx context.Context) error {
+	if err := in.shed(ctx); err != nil {
+		return err
+	}
 	a := in.Answers
 	if a.Role == RoleCP {
 		// A control plane with its user planes elsewhere listens where

@@ -145,6 +145,9 @@ type Journal struct {
 func (u *Updater) journalPath() string          { return filepath.Join(u.StateDir, "journal.json") }
 func (u *Updater) keptPath(which string) string { return filepath.Join(u.StateDir, which+".bundle") }
 
+// Kept is where the host keeps the bundle of the release it runs.
+func (u *Updater) Kept() string { return u.keptPath("current") }
+
 // ReadJournal returns the last update's record, nil when the host
 // was never updated.
 func (u *Updater) ReadJournal() (*Journal, error) {
