@@ -822,6 +822,7 @@ func (d *Driver) handleDescriptor(att *attachment, r *ring, seq uint64) {
 			d.backupDrops.Add(1)
 			return
 		}
+		up.PuntClass = puntClassToCPRi(desc.Class)
 		d.queuePunt(up)
 		return
 	}
@@ -852,6 +853,10 @@ func (d *Driver) handleDescriptor(att *attachment, r *ring, seq uint64) {
 		return
 	}
 
+	// The class the plugin read from the message type rides to the CP,
+	// whose queues drop by it (contract v0.20, ADR 0099). This queue
+	// does not: it has not dropped a frame in any measured storm.
+	up.PuntClass = puntClassToCPRi(desc.Class)
 	d.queuePunt(up)
 }
 

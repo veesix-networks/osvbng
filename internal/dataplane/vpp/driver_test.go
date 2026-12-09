@@ -106,6 +106,37 @@ func TestPuntedFrameBecomesCpriFrame(t *testing.T) {
 	if got.GetRxNs() != 1234567890 {
 		t.Errorf("rx_ns = %d", got.GetRxNs())
 	}
+	// The plugin named no class for it, which is its continuing.
+	if got.GetPuntClass() != cpriv1.PuntClass_PUNT_CLASS_CONTINUING {
+		t.Errorf("punt_class = %v", got.GetPuntClass())
+	}
+}
+
+// Contract v0.20 (ADR 0099 point 2, OVL-2): the class the plugin read
+// from the message type reaches the CP on the frame, each of the three
+// as the contract's, and a value this driver does not know as
+// continuing, never as a frame without a class, which the CP would
+// drop last.
+func TestThePluginsClassRidesTheCpriFrame(t *testing.T) {
+	f := newFakePlugin(t, 1, 8, 8, 512)
+	d := startDriver(t, f, map[uint32]string{1: "access0"})
+	for class, want := range map[uint8]cpriv1.PuntClass{
+		puntClassContinuing: cpriv1.PuntClass_PUNT_CLASS_CONTINUING,
+		puntClassNew:        cpriv1.PuntClass_PUNT_CLASS_NEW,
+		puntClassEnding:     cpriv1.PuntClass_PUNT_CLASS_ENDING,
+		9:                   cpriv1.PuntClass_PUNT_CLASS_CONTINUING,
+	} {
+		f.class = class
+		f.punt(0, 1, protoDHCPv4, untaggedFrame(), 1)
+		select {
+		case got := <-d.Punts():
+			if got.GetPuntClass() != want {
+				t.Errorf("class %d arrived as %v, want %v", class, got.GetPuntClass(), want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no frame arrived for class %d", class)
+		}
+	}
 }
 
 // Every VPP thread has its own ring; the driver must drain all of them,

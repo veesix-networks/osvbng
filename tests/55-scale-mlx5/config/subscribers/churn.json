@@ -1,0 +1,15 @@
+{
+  "interfaces": {
+    "mac-modifier": @MACMOD@,
+    "network": [
+      {"interface": "eth2", "address": "10.100.9.2/24", "gateway": "10.100.9.1", "address-ipv6": "2001:db8:fff9::2/64", "gateway-ipv6": "2001:db8:fff9::1"}
+    ],
+    "access": [
+      {"interface": "eth1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "N:1", "outer-vlan": 200, "session-group-id": 1}
+    ]
+  },
+  "sessions": {"count": @COUNT@, "start-rate": @RATE@, "stop-rate": @STOPRATE@, "max-outstanding": @OUTSTANDING@, "autostart": @AUTOSTART@},
+  "dhcp": {"enable": true, "retry": 30, "timeout": 5, "release-interval": 1, "release-retry": 1},
+  "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": true, "retry": 30, "timeout": 5},
+  "ipoe": {"ipv6": true}
+}

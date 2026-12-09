@@ -400,10 +400,12 @@ module osvbng-user-planes {
              the control packets its dataplane sends the CP. A protocol
              not listed keeps the dataplane's default (bng_punt: DHCPv4
              and DHCPv6 5000 packets a second, PPPoE discovery 5000,
-             PPPoE session and PPP 20000, L2TP and packet triggers 500).
+             PPPoE session and PPP 40000, L2TP and packet triggers 500).
              A dual-stack PPPoE setup is about 10 session frames and 3
              discovery frames, a DHCP setup about 2 frames a family, so
-             the rate bounds the setups a second the UP passes on.";
+             the rate bounds the setups a second the UP passes on. Over
+             a rate the UP drops by the message's kind: what starts an
+             exchange first, what ends a session last (ADR 0099).";
           list punt-policer {
             key "protocol";
             description "One protocol's punt rate.";

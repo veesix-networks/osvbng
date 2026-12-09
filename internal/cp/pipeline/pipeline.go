@@ -952,6 +952,11 @@ type Pipeline struct {
 	// mu; read by the provider in state.go.
 	counts   map[string]uint64
 	discards map[string]uint64
+	// puntDrops is what the punt workers refused before a frame reached
+	// the core, read into the drops list beside the discards (ADR 0099
+	// point 6). Their own atomics, never under mu: the CPRi stream
+	// counts a drop and must not wait on the core to do it.
+	puntDrops func() map[string]uint64
 }
 
 // admission is an attempt in flight: when it started and the
