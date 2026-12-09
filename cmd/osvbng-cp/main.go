@@ -530,7 +530,11 @@ func main() {
 	cg := grpc.NewServer()
 	cpriSrv.Register(cg)
 	go func() {
-		if err := cg.Serve(cpriLis); err != nil { // covskip: Serve fails only if the listener breaks under it; Stop returns nil
+		// A server stopped before its goroutine reached Serve answers
+		// ErrServerStopped, where one stopped while serving answers
+		// nil: a CP told to stop as it starts must not exit 1 for it
+		// (the ship server's did, in a test that ends at once).
+		if err := cg.Serve(cpriLis); err != nil && !errors.Is(err, grpc.ErrServerStopped) { // covskip: Serve fails only if the listener breaks under it
 			fatal("cpri serve", err)
 		}
 	}()
@@ -547,7 +551,7 @@ func main() {
 		sg = grpc.NewServer(replica.ShipServerKeepalive())
 		shipper.Register(sg)
 		go func() {
-			if err := sg.Serve(shipLis); err != nil { // covskip: as above
+			if err := sg.Serve(shipLis); err != nil && !errors.Is(err, grpc.ErrServerStopped) { // covskip: as above
 				fatal("ship serve", err)
 			}
 		}()
@@ -564,7 +568,7 @@ func main() {
 	g := grpc.NewServer(grpc.WaitForHandlers(true))
 	srv.Register(g)
 	go func() {
-		if err := g.Serve(lis); err != nil { // covskip: as above
+		if err := g.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) { // covskip: as above
 			fatal("serve", err)
 		}
 	}()
