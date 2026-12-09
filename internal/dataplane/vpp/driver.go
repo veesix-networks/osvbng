@@ -225,6 +225,11 @@ type Driver struct {
 	l2tpMu sync.Mutex
 	l2tp   *l2tpState
 
+	// natSyncMu orders syncNat: the agent applies a batch's mappings
+	// several at a time, and each asks whether its circuit or instance
+	// runs the feature yet (NatEnabled) and enables it if not.
+	natSyncMu sync.Mutex
+
 	// The launch settings (launch.go, ADR 0048): desired is the
 	// DataplaneLaunch held for the next launch, nil for the defaults;
 	// launched is what the running VPP life started with, nil when

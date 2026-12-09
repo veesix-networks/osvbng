@@ -90,7 +90,21 @@ type addrKey struct {
 type addrState struct {
 	bits     []uint64
 	released []time.Time
+	// noneBefore is the instant before which the address has no free
+	// block, as firstFree's last search of it found: the soonest end of
+	// a rest among its blocks, or never while all are held. Zero is not
+	// known. Without it every allocation walked every held and resting
+	// block ahead of the first free one, under the allocator's lock:
+	// 50,000 subscribers returning inside the rest of the blocks they
+	// had just released took 18.6 s of it where 50,000 on an untouched
+	// pool took 2.3 (research/cgnat-at-scale.md). A block freed at once
+	// (clear) forgets it; a release moves it to the end of that block's
+	// rest when that is sooner (Allocator.release).
+	noneBefore time.Time
 }
+
+// never is noneBefore of an address whose every block is held.
+var never = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
 func newAddrState(blocks int) *addrState {
 	return &addrState{bits: make([]uint64, (blocks+63)/64), released: make([]time.Time, blocks)}
@@ -98,7 +112,10 @@ func newAddrState(blocks int) *addrState {
 
 func (s *addrState) has(i int) bool { return s.bits[i/64]&(1<<(uint(i)%64)) != 0 }
 func (s *addrState) set(i int)      { s.bits[i/64] |= 1 << (uint(i) % 64) }
-func (s *addrState) clear(i int)    { s.bits[i/64] &^= 1 << (uint(i) % 64) }
+func (s *addrState) clear(i int) {
+	s.bits[i/64] &^= 1 << (uint(i) % 64)
+	s.noneBefore = time.Time{}
+}
 
 // free reports whether block i may be handed out now: not held, and
 // not released within the rest.
@@ -191,6 +208,8 @@ func (a *Allocator) refresh() {
 			for i := range st.bits {
 				st.bits[i] = 0
 			}
+			// The rest may be another length in the new tree.
+			st.noneBefore = time.Time{}
 		}
 	}
 	for _, m := range a.mappings {
@@ -249,11 +268,21 @@ func (a *Allocator) mark(m *mapping) {
 func (a *Allocator) firstFree(p *Pool, now time.Time) (netip.Addr, int, bool) {
 	for _, addr := range p.Addresses {
 		st := a.state(p, addr)
+		if now.Before(st.noneBefore) {
+			continue
+		}
+		soonest := never
 		for i := p.FirstDynamicBlock; i < p.BlocksPerAddress; i++ {
 			if st.free(i, now, p.PortReuseTimeout) {
 				return addr, i, true
 			}
+			if !st.has(i) {
+				if end := st.released[i].Add(p.PortReuseTimeout); end.Before(soonest) {
+					soonest = end
+				}
+			}
 		}
+		st.noneBefore = soonest
 	}
 	return netip.Addr{}, 0, false
 }
@@ -639,8 +668,15 @@ func (a *Allocator) release(m *mapping) {
 	for _, b := range m.blocks {
 		if i, ok := index(p, b); ok {
 			st := a.state(p, b.addr)
+			none := st.noneBefore
 			st.clear(i)
 			st.released[i] = now
+			if end := now.Add(p.PortReuseTimeout); !none.IsZero() {
+				st.noneBefore = none
+				if end.Before(none) {
+					st.noneBefore = end
+				}
+			}
 		}
 		a.logBlock("nat block released", m, b)
 	}

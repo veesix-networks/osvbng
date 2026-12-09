@@ -45,7 +45,8 @@
                 "type": "LOOPBACK",
                 "ipv4-address": [
                   "100.64.0.1/16",
-                  "100.65.0.1/16"
+                  "100.65.0.1/16",
+                  "100.66.0.1/16"
                 ],
                 "ipv6-address": [
                   "2001:db8:1::1/64"
@@ -99,12 +100,63 @@
       }
     ]
   },
+  "nat": {
+    "pools": {
+      "pool": [
+        {
+          "config": {
+            "name": "cgn-scale",
+            "id": 1,
+            "description": "every subscriber of the NAT waves: 129,024 blocks of 256 ports over a /23, one block each",
+            "mode": "PBA",
+            "outside-network-instance": "default",
+            "block-size": 256,
+            "max-blocks-per-subscriber": 1,
+            "max-sessions-per-subscriber": 2000,
+            "max-sessions": 100000,
+            "port-range-start": 1024,
+            "port-range-end": 65535,
+            "filtering": "ENDPOINT_INDEPENDENT"
+          },
+          "inside-prefixes": {
+            "inside-prefix": [
+              {
+                "config": {
+                  "prefix": "100.66.0.0/16",
+                  "network-instance": "default"
+                }
+              }
+            ]
+          },
+          "outside-prefixes": {
+            "outside-prefix": [
+              {
+                "config": {
+                  "prefix": "198.18.0.0/23"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
   "subscriber-management": {
     "service-profiles": {
       "service-profile": [
         {
           "config": {
             "name": "basic"
+          }
+        },
+        {
+          "config": {
+            "name": "nat"
+          },
+          "nat": {
+            "config": {
+              "pool": "cgn-scale"
+            }
           }
         }
       ]
@@ -128,6 +180,17 @@
             "prefix": "100.65.0.0/16",
             "range-start": "100.65.0.10",
             "range-end": "100.65.255.250",
+            "dns-server": [
+              "9.9.9.9"
+            ]
+          }
+        },
+        {
+          "config": {
+            "name": "homes-nat",
+            "prefix": "100.66.0.0/16",
+            "range-start": "100.66.0.10",
+            "range-end": "100.66.255.250",
             "dns-server": [
               "9.9.9.9"
             ]
@@ -234,6 +297,22 @@
               "ppp-pd"
             ]
           }
+        },
+        {
+          "config": {
+            "name": "homes-ipoe-nat",
+            "aaa-policy": "mac",
+            "service-profile": "nat",
+            "ipv4-pool": [
+              "homes-nat"
+            ],
+            "ipv6-pool": [
+              "homes6"
+            ],
+            "pd-pool": [
+              "homes-pd"
+            ]
+          }
         }
       ]
     },
@@ -311,6 +390,34 @@
                   "config": {
                     "position": 1,
                     "vid": 200
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-ipoe-nat",
+            "punt-protocol": [
+              "DHCPV4",
+              "DHCPV6"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-ipoe-nat",
+            "ipoe-profile": "dual"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 201
                   }
                 }
               ]

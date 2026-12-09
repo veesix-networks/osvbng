@@ -549,14 +549,22 @@ func (a *Agent) restore() (applied, failed int) {
 		// The sessions are the order's tail and go several at a time,
 		// as a batch's do: after a dataplane restart this is how long
 		// the subscribers wait for forwarding.
-		first := len(todo)
-		for first > 0 && contract.IsSessionClass(todo[first-1].Type) {
-			first--
-		}
+		rank := func(i int) int { return applyRank(todo[i].Type, todo[i].Entity) }
+		first := tail(len(todo), rank, rankSession)
+		// What they name goes the same way, and whole before them.
+		firstNamed := tail(first, rank, rankNamed)
 		errs := make([]error, 0, len(todo))
-		for _, r := range todo[:first] {
+		for _, r := range todo[:firstNamed] {
 			errs = append(errs, a.applyEntity(r.Type, r.ID, r.Entity))
 		}
+		named := make([]*upv1.Entity, 0, first-firstNamed)
+		for _, r := range todo[firstNamed:first] {
+			named = append(named, r.Entity)
+		}
+		errs = append(errs, severally(namedChains(named), func(n int) error {
+			r := todo[firstNamed+n]
+			return a.applyEntity(r.Type, r.ID, r.Entity)
+		})...)
 		keys := make([][2]string, 0, len(todo)-first)
 		for _, r := range todo[first:] {
 			keys = append(keys, [2]string{r.Type, r.ID})
@@ -617,6 +625,15 @@ func (a *Agent) restore() (applied, failed int) {
 // uplink before the untagged one whose pair its mirror sits under. e is
 // the entity, which only a core interface's rank reads; nil ranks one
 // as configuration.
+//
+// The last two ranks are a subscriber's own state and are applied
+// several at a time (severally), each rank whole before the next:
+// rankNamed is what a session names, its NatMapping and an L2TP
+// session's tunnel, and rankSession the sessions. The two were one
+// group for a day (the contract's session class holds all of them),
+// which put a session in the dataplane's hands beside its own mapping
+// and an L2TP session beside its tunnel: the first could forward
+// untranslated, the second was refused until the retry.
 func applyRank(typeName string, e *upv1.Entity) int {
 	switch {
 	case typeName == "core_interface" && e.GetCoreInterface().GetUplink().GetVlan() != 0:
@@ -625,12 +642,32 @@ func applyRank(typeName string, e *upv1.Entity) int {
 		return 2
 	case typeName == "srg", typeName == "attachment_circuit":
 		return 3
-	case typeName == "nat_mapping":
-		return 4
+	case typeName == natMapping, typeName == "l2tp_tunnel":
+		return rankNamed
 	case contract.IsSessionClass(typeName):
-		return 5
+		return rankSession
 	}
 	return 0
+}
+
+const (
+	rankNamed   = 4
+	rankSession = 5
+)
+
+// rankOf is applyRank of an entity as applyOrdered sorts it.
+func rankOf(e *upv1.Entity) int {
+	typeName, _, _ := contract.EntityKey(e)
+	return applyRank(typeName, e)
+}
+
+// tail is where the trailing run of n ordered items of one rank
+// begins, counted back from end.
+func tail(end int, rank func(i int) int, want int) int {
+	for end > 0 && rank(end-1) == want {
+		end--
+	}
+	return end
 }
 
 // applyOrdered is the batch's upserts in applyRank order, the sender's
@@ -1395,13 +1432,21 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 	// The sessions are the order's tail (applyRank): what they name is
 	// in the dataplane by the time the first of them is reached, and
 	// from there they are applied several at a time (applyWidth).
-	firstSession := len(upserts)
-	for firstSession > 0 && isSession(upserts[firstSession-1]) {
-		firstSession--
-	}
-	var sessionErrs []error
+	rank := func(i int) int { return rankOf(upserts[i]) }
+	firstSession := tail(len(upserts), rank, rankSession)
+	// What they name is next to last, several at a time as well and
+	// whole before the first session (applyRank).
+	firstNamed := tail(firstSession, rank, rankNamed)
+	var sessionErrs, namedErrs []error
 	for i, e := range upserts {
 		typeName, id, err := contract.EntityKey(e)
+		if i == firstNamed && firstNamed < firstSession {
+			named := upserts[firstNamed:firstSession]
+			namedErrs = severally(namedChains(named), func(n int) error {
+				t, nid, _ := contract.EntityKey(named[n])
+				return a.applyEntity(t, nid, named[n])
+			})
+		}
 		if i == firstSession {
 			// A changing session's counters leave before any of the
 			// group is touched: they were read before the batch.
@@ -1438,6 +1483,8 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 			var applyErr error
 			if i >= firstSession {
 				applyErr = sessionErrs[i-firstSession]
+			} else if i >= firstNamed {
+				applyErr = namedErrs[i-firstNamed]
 			} else {
 				applyErr = a.applyEntity(typeName, id, e)
 			}
@@ -1491,8 +1538,9 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 	deletions := deleteOrdered(apply.GetDeletions(), a.deletionRank)
 	// The sessions are the reversed order's head, deleted several at a
 	// time before anything they name.
+	delRank := func(i int) int { return a.deletionRank(deletions[i].GetEntityType(), deletions[i].GetEntityId()) }
 	sessions := 0
-	for sessions < len(deletions) && contract.IsSessionClass(deletions[sessions].GetEntityType()) {
+	for sessions < len(deletions) && delRank(sessions) == rankSession {
 		sessions++
 	}
 	ended := make([][2]string, 0, sessions)
@@ -1511,10 +1559,27 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 	deleteErrs := severally(ended, func(n int) error {
 		return a.deleteEntity(ended[n][0], ended[n][1])
 	})
+	// What the sessions named follows them, several at a time too.
+	namedEnd := sessions
+	for namedEnd < len(deletions) && delRank(namedEnd) == rankNamed {
+		namedEnd++
+	}
+	unnamed := make([][2]string, 0, namedEnd-sessions)
+	for _, d := range deletions[sessions:namedEnd] {
+		key := [2]string{d.GetEntityType(), d.GetEntityId()}
+		unnamed = append(unnamed, key)
+		a.mu.Lock()
+		delete(a.pending, key)
+		delete(a.stats, key)
+		a.mu.Unlock()
+	}
+	deleteErrs = append(deleteErrs, severally(unnamed, func(n int) error {
+		return a.deleteEntity(unnamed[n][0], unnamed[n][1])
+	})...)
 	for i, d := range deletions {
 		key := [2]string{d.GetEntityType(), d.GetEntityId()}
 		var err error
-		if i < sessions {
+		if i < namedEnd {
 			err = deleteErrs[i]
 		} else {
 			a.mu.Lock()
@@ -1564,9 +1629,34 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 // waking each other (research/up-apply-rate.md).
 const applyWidth = 32
 
-func isSession(e *upv1.Entity) bool {
-	typeName, _, err := contract.EntityKey(e)
-	return err == nil && contract.IsSessionClass(typeName)
+const natMapping = "nat_mapping"
+
+// namedChains is the keys severally orders a rankNamed group of
+// upserts by. A mapping's is its inside address in its instance, which
+// is what a dataplane holds one mapping for, so two entities that name
+// one address are applied in the sender's order and the second is
+// refused by name, as it is one at a time. A mapping that appears
+// twice with two addresses would then sit in two chains, so such a
+// group is one chain, in order. Anything else is ordered by its own
+// key, as a session is.
+func namedChains(named []*upv1.Entity) [][2]string {
+	keys := make([][2]string, len(named))
+	insideOf := make(map[string]string, len(named))
+	for i, e := range named {
+		typeName, id, _ := contract.EntityKey(e)
+		if typeName != natMapping {
+			keys[i] = [2]string{typeName, id}
+			continue
+		}
+		m := e.GetNatMapping()
+		inside := m.GetNetworkInstance() + "/" + m.GetInsideIp()
+		if prev, ok := insideOf[id]; ok && prev != inside {
+			return make([][2]string, len(named))
+		}
+		insideOf[id] = inside
+		keys[i] = [2]string{natMapping, inside}
+	}
+	return keys
 }
 
 // severally runs fn for each index of keys, applyWidth at a time, and
@@ -1773,13 +1863,20 @@ func (a *Agent) sweep(seen map[[2]string]bool) {
 	// session the release ended (the CP's queue passed its bound), and
 	// one at a time that was the whole of the release, 23 s for 50,000.
 	sessions := 0
-	for sessions < len(stale) && contract.IsSessionClass(stale[sessions][0]) {
+	for sessions < len(stale) && rank[stale[sessions]] == rankSession {
 		sessions++
 	}
 	errs := severally(stale[:sessions], func(n int) error { return a.deleteEntity(stale[n][0], stale[n][1]) })
+	// What they named follows, several at a time too.
+	namedEnd := sessions
+	for namedEnd < len(stale) && rank[stale[namedEnd]] == rankNamed {
+		namedEnd++
+	}
+	unnamed := stale[sessions:namedEnd]
+	errs = append(errs, severally(unnamed, func(n int) error { return a.deleteEntity(unnamed[n][0], unnamed[n][1]) })...)
 	for i, key := range stale {
 		var err error
-		if i < sessions {
+		if i < namedEnd {
 			err = errs[i]
 		} else {
 			err = a.deleteEntity(key[0], key[1])

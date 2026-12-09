@@ -776,3 +776,50 @@ func TestFirstNatPoolStatesTheReassemblyBound(t *testing.T) {
 	}
 	assertCalls(t, api2.calls, []string{poolUpsert, reass})
 }
+
+// The feature runs on a circuit while it has a mapping, and the driver
+// asks at every mapping's install and delete. The answer is a count the
+// registry keeps, not a walk of every mapping: the walk was 94 percent
+// of the agent's CPU in a release of 50,000 NAT subscribers
+// (research/cgnat-at-scale.md). The count follows a mapping through its
+// install, a reshape, a re-assert and its delete.
+func TestNatMappingsOnACircuitAreCounted(t *testing.T) {
+	d, api := withNat(t)
+	if err := d.ApplyEntity("nat_pool", "pool-1", poolEntity(cgnatPool())); err != nil {
+		t.Fatal(err)
+	}
+	ac := cgnatMapping().GetAcId()
+	second := cgnatMapping()
+	second.Id, second.SessionId, second.InsideIp = "map-2", "sess-2", "100.64.0.11"
+	second.Blocks = []*upv1.NatBlock{{OutsideIp: "203.0.113.5", PortStart: 1536, PortEnd: 2047}}
+	for i, m := range []*upv1.NatMapping{cgnatMapping(), second, cgnatMapping(), second} {
+		if err := d.ApplyEntity("nat_mapping", m.GetId(), mappingEntity(m)); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := d.circuits.natMappingsOnCircuit(ac), min(i+1, 2); got != want {
+			t.Fatalf("after apply %d the circuit counts %d mappings, want %d", i, got, want)
+		}
+	}
+	grown := cgnatMapping()
+	grown.Blocks = append(grown.Blocks, &upv1.NatBlock{OutsideIp: "203.0.113.9", PortStart: 2048, PortEnd: 2559})
+	if err := d.ApplyEntity("nat_mapping", "map-1", mappingEntity(grown)); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.circuits.natMappingsOnCircuit(ac); got != 2 {
+		t.Fatalf("a reshape left the circuit counting %d mappings, want 2", got)
+	}
+	api.calls = nil
+	if err := d.DeleteEntity("nat_mapping", "map-1"); err != nil {
+		t.Fatal(err)
+	}
+	// One mapping still rides the circuit: the feature stays.
+	assertCalls(t, api.calls, []string{"nat mapping del table=1 inside=100.64.0.10"})
+	if err := d.DeleteEntity("nat_mapping", "map-2"); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, api.calls, []string{"nat mapping del table=1 inside=100.64.0.10",
+		"nat mapping del table=1 inside=100.64.0.11", "cgnat if=101 enable=false"})
+	if got := len(d.circuits.natOnCircuit); got != 0 {
+		t.Fatalf("the registry still counts %d circuits with a mapping", got)
+	}
+}

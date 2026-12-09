@@ -13,16 +13,19 @@ product's defaults for every timer.
 
 IPoE (dual stack: DHCPv4, DHCPv6 IA_NA and IA_PD) and PPPoE (CHAP,
 IPCP, IP6CP, DHCPv6 IA_PD) each ramp through ${waves} subscribers at
-${rate} a second. A wave holds when every session establishes within
-its window and is gone from the dataplane within the stop window of
-the end of bngblaster's stop; the ramp stops at the first that does
-not, which is the ceiling it records. Each wave records the time to
-full, bngblaster's average setup rate, the time from the stop to the
-last session gone,
-and the memory of the CP, Redis, the UP's agent, VPP and FRR with the
-journal's bytes, before, at full and after the release (what does not
-come back is a leak). The figures land in scale-results.json beside
-the log and on the console.
+${rate} a second, and IPoE again with a CGNAT mapping a subscriber
+(the pool cgn-scale, port block allocation, one block each). A wave
+holds when every session establishes within its window, the dataplane
+holds every one within the window again, and all are gone from the
+dataplane within the stop window of the end of bngblaster's stop; the
+ramp stops at the first that does not, which is the ceiling it
+records. Each wave records the time to full, the time until the
+dataplane held them all, bngblaster's average setup rate, the time
+from the stop to the last session gone, and the memory of the CP,
+Redis, the UP's agent, VPP and FRR with the journal's bytes, before,
+at full and after the release (what does not come back is a leak).
+The figures land in scale-results.json beside the log and on the
+console.
 
 With -v aaa:radius every subscriber authenticates and is accounted
 through FreeRADIUS (config/cp/radius.json over the base): the wave
@@ -102,6 +105,17 @@ IPoE Subscribers Ramp Until A Wave Does Not Hold
 PPPoE Subscribers Ramp Until A Wave Does Not Hold
     [Tags]    slow
     Ramp    pppoe
+
+IPoE Subscribers With A NAT Mapping Ramp Until A Wave Does Not Hold
+    [Documentation]    The IPoE ramp again on the circuit whose profile
+    ...    names the pool cgn-scale, so every subscriber holds a mapping
+    ...    and one block of ports: what CGNAT adds to a session's setup,
+    ...    its release and its memory. A wave holds only when the pool
+    ...    counted one mapping a subscriber at full and none after the
+    ...    release. The waves carry no traffic, so no translation session
+    ...    is ever made.
+    [Tags]    slow
+    Ramp    ipoe-nat
 
 IPoE And PPPoE Subscribers Held Together
     [Documentation]    One wave of ${mixed} dual-stack subscribers, half
@@ -243,8 +257,18 @@ Wave
     ${complete} =    Run Keyword And Return Status
     ...    Wait For Sessions Established    ${subscribers}    ${count}    timeout=${window}s
     ${full_at} =    Get Time    epoch
+    # bngblaster's sessions are up when the control plane has answered
+    # them; the user plane forwards for one when it has installed it,
+    # which a ramp at this rate finishes later. The wave is held, and
+    # stopped, only once the dataplane holds every session and, for a
+    # NAT wave, every mapping.
+    ${installed} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${window}s    1s
+    ...    Wave Should Be In VPP    ${protocol}    ${count}
+    ${installed_at} =    Get Time    epoch
+    ${seconds_to_installed} =    Evaluate    ${installed_at} - ${start} if ${installed} else None
     ${established} =    BNG Blaster Counter    ${subscribers}    sessions-established
     ${full} =    Memory Sample
+    ${mappings} =    CGNAT Pool Field    ${up}    1    mappings
     ${heap} =    Execute VPP Command    ${up}    show memory main-heap
     Log    ${protocol} ${count}: VPP main heap at full:\n${heap}    console=yes
     IF    not ${complete}
@@ -287,18 +311,42 @@ Wave
     # Each figure in bytes: the KiB of a resident set times 1024.
     ${per} =    Evaluate    {k.rsplit("_", 1)[0]: round(($full[k] - $before[k]) * (1024 if k.endswith("_kib") else 1) / max(int($established), 1)) for k in $full}
     ${kept} =    Evaluate    {k.rsplit("_", 1)[0]: ($after[k] - $before[k]) * (1024 if k.endswith("_kib") else 1) for k in $after}
-    ${held} =    Evaluate    bool($complete and $released and $accounted)
+    # A NAT wave's subscribers each hold a mapping at full; every other
+    # wave's hold none.
+    ${mapped} =    Evaluate    int($mappings) == (int($count) if $protocol.endswith("-nat") else 0)
+    ${held} =    Evaluate    bool($complete and $installed and $released and $accounted and $mapped)
     ${starts} =    Evaluate    $acct[0] - $acct0[0]
     ${stops} =    Evaluate    $acct[1] - $acct0[1]
     ${result} =    Create Dictionary    protocol=${protocol}    count=${count}    rate=${rate}    aaa=${aaa}    outstanding=${outstanding}
     ...    accounting_starts=${starts}    accounting_stops=${stops}
-    ...    held=${held}    established=${established}    released=${released}
-    ...    seconds_to_full=${seconds}    setup_rate_cps_avg=${setup_rate}
+    ...    held=${held}    established=${established}    released=${released}    nat_mappings=${mappings}
+    ...    seconds_to_full=${seconds}    seconds_to_installed=${seconds_to_installed}    setup_rate_cps_avg=${setup_rate}
     ...    seconds_to_released=${seconds_to_released}
     ...    before=${before}    full=${full}    after=${after}
     ...    per_subscriber_bytes=${per}    not_returned_bytes=${kept}
     Log    ${protocol} ${count}: ${result}    console=yes
     RETURN    ${result}
+
+Wave Should Be In VPP
+    [Documentation]    The dataplane holds the wave: ${count} sessions
+    ...    of its protocols between them and, for a NAT wave, a mapping
+    ...    for each. Counts alone, never a walk of the sessions.
+    [Arguments]    ${protocol}    ${count}
+    ${ipoe} =    Set Variable    0
+    ${pppoe} =    Set Variable    0
+    IF    '${protocol}' != 'pppoe'
+        ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions summary
+        ${n} =    Get Regexp Matches    ${out}    (\\d+) session\\(s\\)    1
+        Should Not Be Empty    ${n}    bng_ipoe did not answer: ${out}
+        ${ipoe} =    Set Variable    ${n}[0]
+    END
+    IF    '${protocol}' in ('pppoe', 'mixed')
+        ${pppoe} =    PPPoE Sessions In VPP    ${up}
+    END
+    Should Be True    ${ipoe} + ${pppoe} == ${count}    ${ipoe} IPoE and ${pppoe} PPPoE sessions in VPP for ${count}
+    IF    '${protocol}'.endswith('-nat')
+        CGNAT Pool Field Should Be    ${up}    1    mappings    ${count}
+    END
 
 Wait For Release
     [Documentation]    Every session of the wave gone from the dataplane
@@ -307,8 +355,11 @@ Wait For Release
     IF    '${protocol}' in ('pppoe', 'mixed')
         Wait For PPPoE Sessions Gone From VPP    ${up}    ${window}
     END
-    IF    '${protocol}' in ('ipoe', 'mixed')
+    IF    '${protocol}' in ('ipoe', 'ipoe-nat', 'mixed')
         Wait Until Keyword Succeeds    ${window}    2s    No IPoE Sessions In VPP
+    END
+    IF    '${protocol}' == 'ipoe-nat'
+        Wait Until Keyword Succeeds    ${window}    2s    CGNAT Pool Field Should Be    ${up}    1    mappings    0
     END
 
 No IPoE Sessions In VPP
