@@ -26,16 +26,25 @@ ports:
 - A release whose control plane does not start rolled back by the tool
   itself, VPP untouched.
 
-Not proven yet, and so not described here: a DPDK port on a host
-installed this way, an update under load, an update that changes the
-dataplane packages with subscribers online, and a second box.
-
 [tests/58-host-image](https://github.com/veesix-networks/osvbng/tree/main/tests/58-host-image)
 builds the VM image with the release workflow's script and starts it:
 the packages in it and nothing running, nothing left of the guest it
 was built in, and `osvbng install` on its console, with no route to
 Debian's archive, asking the node's settings and finishing from the
 bundle the image keeps, as a control plane alone.
+
+[tests/57-host-packages-x520](https://github.com/veesix-networks/osvbng/tree/main/tests/57-host-packages-x520)
+runs on a host with an Intel X520: the same virtual machine holding a
+function of the card, given to the installer as a DPDK port. The
+installer turns the IOMMU on and binds nothing; after the reboot the
+user plane's unit binds the port to vfio-pci, VPP takes it with its
+link up, and an IPoE and a PPPoE subscriber come online over the wire.
+
+Not proven yet, and so not described here: a physical function bound
+on bare metal (the suite's port is a VF inside a virtual machine), a
+ConnectX port on a host installed this way, the i40e and ice families,
+an update under load, an update that changes the dataplane packages
+with subscribers online, and a second box.
 
 ## What a release publishes
 
