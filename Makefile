@@ -7,7 +7,7 @@ export PATH := $(PATH):$(GOBIN)
 
 # up/ is a real directory in this tree (the VPP plugin sources), so the
 # compose targets must be phony or make calls them up to date.
-.PHONY: build test dead-check cover-check cover-update up down rig-check proto proto-lint proto-breaking proto-drift adr-check arch-check runner-check fmt-check helm-check helm-package helm-push ci tools binapi vpp-build vpp-dev vpp-perf lab lab-up lab-sync lab-case lab-down lab-all
+.PHONY: build test dead-check cover-check cover-update up down rig-check proto proto-lint proto-breaking proto-drift adr-check arch-check runner-check pin-check fmt-check helm-check helm-package helm-push ci tools binapi vpp-build vpp-dev vpp-perf lab lab-up lab-sync lab-case lab-down lab-all
 
 build:
 	go build ./...
@@ -90,7 +90,7 @@ helm-push: helm-package
 	@test -n "$(registry)" || { echo "usage: make helm-push registry=oci://<host>/<path>" >&2; exit 1; }
 	for chart in dist/charts/*.tgz; do helm push $(HELM_PUSH_FLAGS) "$$chart" "$(registry)" || exit 1; done
 
-ci: runner-check fmt-check proto-lint proto-breaking proto-drift build test dead-check arch-check adr-check ledger-check helm-check
+ci: runner-check pin-check fmt-check proto-lint proto-breaking proto-drift build test dead-check arch-check adr-check ledger-check helm-check
 
 # Every tracked Go file is gofmt clean, the generated ones included
 # (vbng #526). The offending files are printed; `gofmt -w` on them is
@@ -103,6 +103,12 @@ fmt-check:
 # The offending lines are printed.
 runner-check:
 	@! grep -n 'runs-on:' .github/workflows/*.yml | grep -v 'self-hosted' || { echo "runner-check: a job is not on a self-hosted runner" >&2; exit 1; }
+
+# A submodule pin is origin/main's or a descendant of it: a pin moved
+# back takes merged work out of the build with nothing in the diff to
+# say so (scripts/check-pins.sh).
+pin-check:
+	./scripts/check-pins.sh
 
 # The dead-code pins are mirrored in .github/workflows/ci.yml (prebuilt
 # staticcheck, cached deadcode); bump both together.

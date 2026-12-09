@@ -422,6 +422,11 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
   binapi` regenerates the committed bindings from that build (ADR
   0013). Builds run on the build host, never in the PR gate.
 - `make ci`: everything CI runs (.github/workflows/ci.yml).
+- `make pin-check`: a submodule pin is origin/main's or a descendant of
+  it. A branch cut before a pin moved carries the old pin, and
+  committing it moves the pin back: run `git submodule update --init`
+  after every rebase, and never commit `context` or `vpp` in a change
+  that is not about them.
 - `make fmt-check`: every tracked Go file is gofmt clean, the
   generated ones included; `gofmt -w` on the files it prints.
 - `make dead-check`: dead code never merges (ADR 0027): deadcode and
