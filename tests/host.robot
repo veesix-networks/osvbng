@@ -26,8 +26,13 @@ ${GUEST_DIR}            ${HOST_WORK}/vm
 
 *** Keywords ***
 Make Host Work Directory
+    [Documentation]    The directory and everything in it, for the
+    ...    account running the suite: what another account's run left
+    ...    inside (a session's by hand, then the nightly's runner) was
+    ...    not this account's to remove, and suites 56 and 58 failed
+    ...    every nightly at `rm: cannot remove ... Permission denied`.
     ${rc}    ${out} =    Run And Return Rc And Output
-    ...    sudo mkdir -p ${HOST_WORK} && sudo chown $(id -u):$(id -g) ${HOST_WORK}
+    ...    sudo mkdir -p ${HOST_WORK} && sudo chown -R $(id -u):$(id -g) ${HOST_WORK}
     Should Be Equal As Integers    ${rc}    0    ${out}
 
 Capture Guest Logs
