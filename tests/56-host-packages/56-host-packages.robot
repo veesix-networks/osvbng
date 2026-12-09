@@ -267,7 +267,7 @@ Deploy Box
     Create Host Bridge    ${acc-bridge}
     Create Host Bridge    ${core-bridge}
     # No CP container here: the host's CP data directory is not ours.
-    Deploy Topology    ${lab-file}    cp_data=${False}
+    Deploy Topology    ${lab-file}    fresh_cp=${False}
     ${result} =    Run Process    ${HOST_VM}    up    ${GUEST_DIR}    ${acc-bridge}    ${core-bridge}    stderr=STDOUT    timeout=20min
     Should Be Equal As Integers    ${result.rc}    0    the guest did not start: ${result.stdout}
     Wait For The Guest    300

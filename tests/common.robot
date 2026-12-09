@@ -67,20 +67,29 @@ Deploy Topology
     ...    host-wide lock (concurrent deploys race each other's
     ...    network setup). On a standing lab (KEEP_LAB and the
     ...    containers running) neither: the CP keeps its journal.
-    ...    A topology with no CP node says cp_data=${False}: the
+    ...    A topology with no CP node says fresh_cp=${False}: the
     ...    directory is one path for the whole host, and removing it
     ...    takes the journal and the configuration from under whatever
     ...    lab is running beside this one (tests/56 did that to a
     ...    nightly's suites 35 and 46 on 2026-12-09).
-    [Arguments]    ${topology}    ${cp_data}=${True}
+    ...    The argument must not be named after the directory: Robot
+    ...    reads a variable's name without case or underscores, so an
+    ...    argument called cp_data was ${CP_DATA} inside this keyword,
+    ...    the wipe ran `rm -rf True`, and every suite after the first on
+    ...    a host started on the suite before's journal (#563; found on
+    ...    the mlx5 host, where tests/20, 22 and 32 failed at their
+    ...    first commit). The directory is checked empty so a wipe that
+    ...    did not happen fails here, by name.
+    [Arguments]    ${topology}    ${fresh_cp}=${True}
     ${standing} =    Lab Is Standing    ${topology}
     IF    ${standing}
         Log    lab standing, deploy skipped (KEEP_LAB)    console=yes
         RETURN
     END
-    IF    ${cp_data}
-        Run And Return Rc And Output    sudo rm -rf ${CP_DATA}
-        Run And Return Rc And Output    sudo mkdir -p ${CP_DATA}
+    IF    ${fresh_cp}
+        ${rc}    ${out} =    Run And Return Rc And Output    sudo rm -rf ${CP_DATA} && sudo mkdir -p ${CP_DATA} && sudo ls -A ${CP_DATA}
+        Should Be Equal As Integers    ${rc}    0    the CP data directory ${CP_DATA} was not made fresh: ${out}
+        Should Be Empty    ${out}    the CP data directory ${CP_DATA} is not empty after the wipe: ${out}
     END
     # containerlab lists every container on the host and inspects each;
     # another project's container removed in between fails the deploy

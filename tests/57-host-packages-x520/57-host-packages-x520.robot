@@ -131,7 +131,7 @@ Deploy Box
     Host Should Succeed    ${hw} node ${CURDIR}/config/node/dpdk-ports.conf
     ${vf} =    Host Should Succeed    basename $(readlink /sys/bus/pci/devices/${pf}/virtfn0)
     # No CP container here: the host's CP data directory is not ours.
-    Deploy Topology    ${lab-file}    cp_data=${False}
+    Deploy Topology    ${lab-file}    fresh_cp=${False}
     Host Should Succeed    ${hw} access-in ${subscribers}
     Set Environment Variable    OSVBNG_VM_PASSTHROUGH    ${vf}
     ${result} =    Run Process    ${HOST_VM}    up    ${GUEST_DIR}    stderr=STDOUT    timeout=20min
