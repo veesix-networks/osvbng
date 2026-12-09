@@ -577,6 +577,8 @@ func (d *Driver) deleteNatMapping(id string) error {
 // syncNat follows a mapping's change onto the interfaces it rides: a
 // session's circuit, or a static mapping's inside instance.
 func (d *Driver) syncNat(ctx context.Context, api apiClient, m *natMapping) error {
+	d.natSyncMu.Lock()
+	defer d.natSyncMu.Unlock()
 	if m.ACID != "" {
 		return d.syncNatCircuit(ctx, api, m.ACID)
 	}
@@ -918,13 +920,7 @@ func (r *circuitRegistry) natPoolEntity(poolID uint32) (string, bool) {
 func (r *circuitRegistry) natMappingsOnCircuit(acID string) int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	n := 0
-	for _, m := range r.natMappings {
-		if m.ACID == acID {
-			n++
-		}
-	}
-	return n
+	return r.natOnCircuit[acID]
 }
 
 // natStaticMappingsInTable counts the static mappings (no circuit) in a
@@ -933,13 +929,7 @@ func (r *circuitRegistry) natMappingsOnCircuit(acID string) int {
 func (r *circuitRegistry) natStaticMappingsInTable(table uint32) int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	n := 0
-	for _, m := range r.natMappings {
-		if m.ACID == "" && m.Table == table {
-			n++
-		}
-	}
-	return n
+	return r.natStaticInTable[table]
 }
 
 // routedIfsInTable is the routed (non-loopback) core interfaces of a
@@ -1017,6 +1007,11 @@ func (r *circuitRegistry) putNatMapping(m *natMapping) {
 	if m.SessionID != "" {
 		r.natBySession[m.SessionID] = m.ID
 	}
+	if m.ACID != "" {
+		r.natOnCircuit[m.ACID]++
+	} else {
+		r.natStaticInTable[m.Table]++
+	}
 	r.natEver[m.ID] = true
 }
 
@@ -1053,6 +1048,15 @@ func (r *circuitRegistry) unindexNatMapping(id string) {
 	}
 	if prev.SessionID != "" && r.natBySession[prev.SessionID] == id {
 		delete(r.natBySession, prev.SessionID)
+	}
+	// The counts keep no entry at zero: a circuit or a table that held
+	// a mapping once is not remembered.
+	if prev.ACID != "" {
+		if r.natOnCircuit[prev.ACID]--; r.natOnCircuit[prev.ACID] == 0 {
+			delete(r.natOnCircuit, prev.ACID)
+		}
+	} else if r.natStaticInTable[prev.Table]--; r.natStaticInTable[prev.Table] == 0 {
+		delete(r.natStaticInTable, prev.Table)
 	}
 }
 

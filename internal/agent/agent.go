@@ -553,10 +553,23 @@ func (a *Agent) restore() (applied, failed int) {
 		for first > 0 && contract.IsSessionClass(todo[first-1].Type) {
 			first--
 		}
+		// The mappings before them go the same way (natMapping).
+		firstMapping := first
+		for firstMapping > 0 && todo[firstMapping-1].Type == natMapping {
+			firstMapping--
+		}
 		errs := make([]error, 0, len(todo))
-		for _, r := range todo[:first] {
+		for _, r := range todo[:firstMapping] {
 			errs = append(errs, a.applyEntity(r.Type, r.ID, r.Entity))
 		}
+		mappings := make([]*upv1.Entity, 0, first-firstMapping)
+		for _, r := range todo[firstMapping:first] {
+			mappings = append(mappings, r.Entity)
+		}
+		errs = append(errs, severally(natMappingChains(mappings), func(n int) error {
+			r := todo[firstMapping+n]
+			return a.applyEntity(r.Type, r.ID, r.Entity)
+		})...)
 		keys := make([][2]string, 0, len(todo)-first)
 		for _, r := range todo[first:] {
 			keys = append(keys, [2]string{r.Type, r.ID})
@@ -1399,9 +1412,20 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 	for firstSession > 0 && isSession(upserts[firstSession-1]) {
 		firstSession--
 	}
-	var sessionErrs []error
+	// The mappings are next to last (natMapping).
+	firstMapping := firstSession
+	for firstMapping > 0 && isNatMapping(upserts[firstMapping-1]) {
+		firstMapping--
+	}
+	var sessionErrs, mappingErrs []error
 	for i, e := range upserts {
 		typeName, id, err := contract.EntityKey(e)
+		if i == firstMapping && firstMapping < firstSession {
+			mappings := upserts[firstMapping:firstSession]
+			mappingErrs = severally(natMappingChains(mappings), func(n int) error {
+				return a.applyEntity(natMapping, mappings[n].GetNatMapping().GetId(), mappings[n])
+			})
+		}
 		if i == firstSession {
 			// A changing session's counters leave before any of the
 			// group is touched: they were read before the batch.
@@ -1438,6 +1462,8 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 			var applyErr error
 			if i >= firstSession {
 				applyErr = sessionErrs[i-firstSession]
+			} else if i >= firstMapping {
+				applyErr = mappingErrs[i-firstMapping]
 			} else {
 				applyErr = a.applyEntity(typeName, id, e)
 			}
@@ -1511,10 +1537,27 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 	deleteErrs := severally(ended, func(n int) error {
 		return a.deleteEntity(ended[n][0], ended[n][1])
 	})
+	// The mappings follow their sessions, several at a time too.
+	mappingsEnd := sessions
+	for mappingsEnd < len(deletions) && deletions[mappingsEnd].GetEntityType() == natMapping {
+		mappingsEnd++
+	}
+	unmapped := make([][2]string, 0, mappingsEnd-sessions)
+	for _, d := range deletions[sessions:mappingsEnd] {
+		key := [2]string{d.GetEntityType(), d.GetEntityId()}
+		unmapped = append(unmapped, key)
+		a.mu.Lock()
+		delete(a.pending, key)
+		delete(a.stats, key)
+		a.mu.Unlock()
+	}
+	deleteErrs = append(deleteErrs, severally(unmapped, func(n int) error {
+		return a.deleteEntity(unmapped[n][0], unmapped[n][1])
+	})...)
 	for i, d := range deletions {
 		key := [2]string{d.GetEntityType(), d.GetEntityId()}
 		var err error
-		if i < sessions {
+		if i < mappingsEnd {
 			err = deleteErrs[i]
 		} else {
 			a.mu.Lock()
@@ -1567,6 +1610,41 @@ const applyWidth = 32
 func isSession(e *upv1.Entity) bool {
 	typeName, _, err := contract.EntityKey(e)
 	return err == nil && contract.IsSessionClass(typeName)
+}
+
+// natMapping is the type applyRank puts between a batch's supporting
+// entities and its sessions. Its mappings go several at a time as the
+// sessions do, each group whole before the next: one at a time, a
+// mapping's call waited about 1.5 ms for a VPP main thread busy with a
+// ramp's punted frames, and 50,000 NAT subscribers were installed at a
+// third of the rate of 50,000 without (research/cgnat-at-scale.md).
+const natMapping = "nat_mapping"
+
+func isNatMapping(e *upv1.Entity) bool {
+	typeName, _, err := contract.EntityKey(e)
+	return err == nil && typeName == natMapping
+}
+
+// natMappingChains is the keys severally orders a group of mapping
+// upserts by: a mapping's inside address in its instance, which is
+// what a dataplane holds one mapping for, so two entities that name
+// one address are applied in the sender's order and the second is
+// refused by name, as it is one at a time. An entity that appears
+// twice with two addresses would then sit in two chains, so such a
+// group is one chain, in order.
+func natMappingChains(mappings []*upv1.Entity) [][2]string {
+	keys := make([][2]string, len(mappings))
+	insideOf := make(map[string]string, len(mappings))
+	for i, e := range mappings {
+		m := e.GetNatMapping()
+		inside := m.GetNetworkInstance() + "/" + m.GetInsideIp()
+		if prev, ok := insideOf[m.GetId()]; ok && prev != inside {
+			return make([][2]string, len(mappings))
+		}
+		insideOf[m.GetId()] = inside
+		keys[i] = [2]string{natMapping, inside}
+	}
+	return keys
 }
 
 // severally runs fn for each index of keys, applyWidth at a time, and
@@ -1777,9 +1855,16 @@ func (a *Agent) sweep(seen map[[2]string]bool) {
 		sessions++
 	}
 	errs := severally(stale[:sessions], func(n int) error { return a.deleteEntity(stale[n][0], stale[n][1]) })
+	// Their mappings follow, several at a time too.
+	mappingsEnd := sessions
+	for mappingsEnd < len(stale) && stale[mappingsEnd][0] == natMapping {
+		mappingsEnd++
+	}
+	unmapped := stale[sessions:mappingsEnd]
+	errs = append(errs, severally(unmapped, func(n int) error { return a.deleteEntity(unmapped[n][0], unmapped[n][1]) })...)
 	for i, key := range stale {
 		var err error
-		if i < sessions {
+		if i < mappingsEnd {
 			err = errs[i]
 		} else {
 			err = a.deleteEntity(key[0], key[1])

@@ -124,6 +124,14 @@ type circuitRegistry struct {
 	natBySession   map[string]string
 	natOrphans     map[natKey]natMappingArgs
 	natBypasses    map[string]*upv1.NatBypass
+	// natOnCircuit and natStaticInTable count the mappings a circuit
+	// placed and the static mappings of a table, kept by putNatMapping
+	// and unindexNatMapping: every mapping's install and delete asks
+	// whether its circuit still has one, and counting them by a walk
+	// of natMappings was 94 percent of the agent's CPU in a release of
+	// 50,000 NAT subscribers (research/cgnat-at-scale.md).
+	natOnCircuit     map[string]int
+	natStaticInTable map[uint32]int
 	// natDestsSent is the destination set last sent per pool entity
 	// (cgnat.api 1.2), the compare of a bypass re-assert; the plugin
 	// drops the set with the pool, so it is forgotten with it.
@@ -359,6 +367,8 @@ func (r *circuitRegistry) resetNat() {
 	r.natMappings = make(map[string]*natMapping)
 	r.natByKey = make(map[natKey]string)
 	r.natBySession = make(map[string]string)
+	r.natOnCircuit = make(map[string]int)
+	r.natStaticInTable = make(map[uint32]int)
 	r.natOrphans = make(map[natKey]natMappingArgs)
 	r.natBypasses = make(map[string]*upv1.NatBypass)
 	r.natDestsSent = make(map[string][]natDestination)
