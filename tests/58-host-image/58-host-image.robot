@@ -77,8 +77,8 @@ The Image's Login Is osvbng On The Console, To Be Changed At Once, And Not Over 
     ...    it is expired so the first login must change it, the user
     ...    has sudo, and SSH takes no password at all, so the login
     ...    works where the operator's hands are and nowhere else.
-    ${hash} =    In The Guest Should Succeed    getent shadow osvbng | cut -d: -f2
-    ${same} =    In The Guest Should Succeed    perl -e "print crypt(q(osvbng), q(${hash})) eq q(${hash}) ? q(yes) : q(no)"
+    # The hash never leaves the guest: it is full of dollar signs.
+    ${same} =    In The Guest Should Succeed    perl -e 'my $h = (getpwnam("osvbng"))[1]; print crypt("osvbng", $h) eq $h ? "yes" : "no"'
     Should Be Equal    ${same}    yes    the image's password is not the documented one
     ${age} =    In The Guest Should Succeed    chage -l osvbng
     Should Match Regexp    ${age}    Last password change\s*: password must be changed
