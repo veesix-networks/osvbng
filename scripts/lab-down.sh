@@ -14,6 +14,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 suite=${1:?usage: $0 tests/<nn-name>}
+# A lab is named by its suite, not by who deployed it, so on a host
+# another checkout holds this would destroy that checkout's lab: it
+# stops here instead. The standing claim of this checkout's lab ends
+# with the lab (scripts/host-claim.sh).
+scripts/host-claim.sh take "lab-down $(basename "$suite")" || [ $? = 3 ] || exit 1
+trap 'scripts/host-claim.sh release standing' EXIT
 topology=$(ls "$suite"/*.clab.yml 2>/dev/null | head -1 || true)
 # A suite that runs on another suite's topology (tests/12 on tests/03's)
 # has none of its own: its ${lab-file} names it. Without this the script

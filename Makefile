@@ -128,15 +128,18 @@ binapi:
 # The dataplane is the vpp/ submodule (osvbng-vpp, ADR 0025): the build
 # pipeline, the patch queue and the perf rig live there and these
 # targets delegate. Artifacts land in vpp/dist.
+# Each holds the host while it runs (scripts/host-claim.sh): the build
+# volumes are named and shared by every checkout on a box, and the perf
+# rig takes the NIC and the cores a lab uses.
 vpp-build:
-	$(MAKE) -C vpp vpp-build
+	./scripts/host-claim.sh run vpp-build -- $(MAKE) -C vpp vpp-build
 
 vpp-dev:
-	$(MAKE) -C vpp vpp-dev
+	./scripts/host-claim.sh run vpp-dev -- $(MAKE) -C vpp vpp-dev
 
 # The perf rig drives this tree's agent as the ring drainer.
 vpp-perf:
-	OSVBNG_SRC=$(CURDIR) $(MAKE) -C vpp vpp-perf
+	./scripts/host-claim.sh run vpp-perf -- env OSVBNG_SRC=$(CURDIR) $(MAKE) -C vpp vpp-perf
 
 # Lab suites (Robot Framework, testing-strategy layer 3; local only,
 # never the PR gate): make lab suite=03-srg-switchover

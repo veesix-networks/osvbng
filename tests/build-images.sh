@@ -10,6 +10,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The image tags are the host's, shared by every checkout on it, so the
+# build holds the host while it runs (scripts/host-claim.sh): a build
+# beside another checkout's suite retagged the image that suite's next
+# container started from.
+if [ -z "${OSVBNG_HOST_CLAIMED:-}" ]; then
+  exec env OSVBNG_HOST_CLAIMED=1 scripts/host-claim.sh run "image build" -- tests/build-images.sh "$@"
+fi
+
 ls vpp/dist/vpp_*.deb >/dev/null 2>&1 || {
   echo "vpp/dist is empty: run make vpp-build first" >&2
   exit 1
