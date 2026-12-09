@@ -78,9 +78,15 @@ How many hugepages to reserve at boot [1024]:
 the address it listens on for them; `up` is a user plane alone, and
 asks its control plane's address. The interface the host's default
 route uses is never offered as a port: a port is the user plane's
-alone. A ConnectX port can run under DPDK as it is. An Intel port
-under DPDK must be bound to vfio-pci before the install and is then
-named in an answers file; the installer does not bind it.
+alone. A ConnectX port runs under DPDK as it is, on its kernel driver.
+An Intel port (the ixgbe, i40e and ice families and their VFs) runs
+under DPDK on vfio-pci: the installer turns the IOMMU on on the kernel
+command line and loads vfio-pci at boot, and the user plane's unit
+binds the port each time it starts, so nothing is bound by hand. It
+refuses to start, with the reason in its journal, when the IOMMU is
+off, when the port's kernel interface has an address or a route (the
+host uses it), or when the port shares its IOMMU group with a device
+that is not one of the ports.
 
 Then five steps, each with a time limit and a dot every few seconds
 while it runs:
@@ -101,7 +107,7 @@ Reboot this host: the user plane's CPUs and hugepages are on the kernel command 
 | check the host and the bundle | Root, Debian 13, the bundle's signature and contents, every port named present |
 | install the packages | Masks VPP's and FRR's own units, installs this role's packages with apt (their dependencies come from Debian), keeps the bundle for a later rollback |
 | write the node's settings | `/etc/osvbng/up.env`, the user plane's `CPUAffinity`, and `cp.env` for a control plane alone |
-| prepare the host | The user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the verbs modules for a ConnectX port |
+| prepare the host | The user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the IOMMU on for a port on vfio-pci, and the kernel modules the DPDK ports need (the verbs modules for a ConnectX port, vfio-pci for an Intel one) |
 | start the services | Starts the control plane and waits for it to be healthy; enables the user plane |
 
 The user plane is enabled and not started: VPP is launched with the

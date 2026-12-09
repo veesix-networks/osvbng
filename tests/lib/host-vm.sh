@@ -121,7 +121,22 @@ EOF
       -netdev "tap,id=core,ifname=$TAP_CORE,script=no,downscript=no"
       -device virtio-net-pci,netdev=core,mac=52:54:00:56:00:02)
   fi
+  # A device of this host given to the guest whole (it is on vfio-pci
+  # here), behind a virtual IOMMU so the guest can put it on vfio-pci
+  # itself: the q35 machine, the IOMMU with the interrupt remapping
+  # and caching mode a guest's vfio needs, and 48 address bits (VPP's
+  # DPDK does not run behind the default 39, context design/
+  # test-hosts.md).
+  machine=()
+  if [ -n "${OSVBNG_VM_PASSTHROUGH:-}" ]; then
+    machine=(-machine q35,kernel-irqchip=split
+      -device intel-iommu,intremap=on,caching-mode=on,aw-bits=48)
+    # After the first NIC: cloud-init gives the guest's default route
+    # to the first interface it finds.
+    ports+=(-device "vfio-pci,host=$OSVBNG_VM_PASSTHROUGH")
+  fi
   sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6144 -display none -daemonize \
+    "${machine[@]}" \
     -pidfile "$dir/qemu.pid" \
     -chardev "socket,id=con,path=$dir/console.sock,server=on,wait=off,logfile=$dir/serial.log" \
     -serial chardev:con \
