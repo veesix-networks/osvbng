@@ -198,6 +198,56 @@ func TestEveryServerDeadRefusesWithTheCounter(t *testing.T) {
 	}
 }
 
+// RAS-4 (research/radius-at-scale.md M6; Brandon, 2026-12-10): dead is
+// the server's state, judged over a request's whole schedule. A
+// request the server never answers, while it answers another sent
+// meanwhile, fails by itself with its counter: the server is not
+// marked dead and the next request reaches it. The same server gone
+// silent is marked dead by the first request that sees no reply to
+// anything from its first send to its last timeout, however recently
+// it answered before that.
+func TestAServerIsDeadOnlyWhenItAnswersNothing(t *testing.T) {
+	seen := make(chan struct{}, 8)
+	srv := newFakeServer(t, "testing123", func(req *radius.Packet, raw []byte) *radius.Packet {
+		if rfc2865.UserName_GetString(req) == "lost" {
+			seen <- struct{}{}
+			return nil
+		}
+		return accept()(req, raw)
+	})
+	pr, _, _ := newProvider(t, authJSON("", srv))
+	lost := make(chan error, 1)
+	go func() {
+		_, err := pr.Authenticate("p", "lost", ipoeRequest())
+		lost <- err
+	}()
+	// The lost request is on the wire; another is answered inside its
+	// schedule.
+	<-seen
+	if _, err := pr.Authenticate("p", "r-7", ipoeRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-lost; err == nil || !errors.Is(err, errTimeout) || errors.Is(err, errAllDead) {
+		t.Fatalf("the unanswered request: %v", err)
+	}
+	c := pr.counted()
+	if c["g1/127.0.0.1/dead-since"] != 0 || c["g1/127.0.0.1/timeouts-while-answering"] != 1 || c["g1/refused"] != 1 {
+		t.Fatalf("after a request lost by a server that answers: %v", c)
+	}
+	sent := len(srv.rawReceived())
+	if _, err := pr.Authenticate("p", "r-8", ipoeRequest()); err != nil || len(srv.rawReceived()) != sent+1 {
+		t.Fatalf("the next request did not reach the server: %v", err)
+	}
+	// Silent from here: the reply a moment ago does not keep it live.
+	srv.setHandler(func(*radius.Packet, []byte) *radius.Packet { return nil })
+	if _, err := pr.Authenticate("p", "r-9", ipoeRequest()); !errors.Is(err, errAllDead) {
+		t.Fatalf("a silent server: %v", err)
+	}
+	if c := pr.counted(); c["g1/127.0.0.1/dead-since"] == 0 || c["g1/127.0.0.1/timeouts-while-answering"] != 1 {
+		t.Fatalf("after silence: %v", c)
+	}
+}
+
 // rfc2865 2.5: the socket's 256 Identifiers are the outstanding space;
 // a request holds one until its reply or its final timeout, the 257th
 // waits the server's timeout and is refused with the queue counter.

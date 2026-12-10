@@ -229,7 +229,7 @@ the next is tried after the first runs out its retransmit schedule.
 | --- | --- | --- | --- |
 | `server-group/config/name` | name | - | The name a policy selects. |
 | `nas-identifier` | string, 1..253 | mandatory | NAS-Identifier of every Access-Request, Accounting-Request and Status-Server. It is the identity the server keys sessions by, since a CP's address is not stable across a failover. |
-| `dead-time` | uint32, seconds | 30 | A server that answered nothing through its whole schedule is skipped for this long. The next real request after it is the probe, or a Status-Server when the server has `status-server` set. |
+| `dead-time` | uint32, seconds | 30 | A server that answered nothing through a request's whole schedule, not that request nor any other, is skipped for this long. A request that goes unanswered while the server answers others fails by itself and is counted (`timeouts-while-answering`). The next real request after it is the probe, or a Status-Server when the server has `status-server` set. |
 | `require-message-authenticator` | boolean | true | Discard an Access-Accept, Reject or Challenge with no Message-Authenticator (rfc2869 5.14, the Blast-RADIUS fix). A server older than FreeRADIUS 3.2.5 needs this false. |
 
 Each server, under `servers/server`; a group has at least one:
