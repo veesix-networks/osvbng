@@ -1829,6 +1829,17 @@ L2TP Sessions In VPP
     Should Not Be Empty    ${n}    bng_l2tp did not answer: ${out}
     RETURN    ${n}[0]
 
+L2TP Sessions Of Tunnels In VPP
+    [Documentation]    The sessions bng_l2tp's tunnels carry, summed
+    ...    from `show bng_l2tp tunnels` ("... vrf N, N session(s)" a
+    ...    tunnel): a count that walks the tunnels and never the
+    ...    sessions, which `show bng_l2tp sessions` prints one by one
+    ...    with the workers stopped. Zero with no tunnel.
+    [Arguments]    ${up}
+    ${out} =    Execute VPP Command    ${up}    show bng_l2tp tunnels
+    ${total} =    Evaluate    sum(int(n) for n in re.findall(r', (\\d+) session\\(s\\)', $out))    modules=re
+    RETURN    ${total}
+
 L2TP Sessions In VPP Should Be
     [Arguments]    ${up}    ${expected}
     ${n} =    L2TP Sessions In VPP    ${up}

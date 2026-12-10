@@ -363,6 +363,55 @@
           }
         ]
       }
+    },
+    "l2tp": {
+      "tunnel-profiles": {
+        "tunnel-profile": [
+          {
+            "config": {
+              "name": "lac",
+              "host-name": "osvbng-lac"
+            }
+          }
+        ]
+      },
+      "tunnel-sets": {
+        "tunnel-set": [
+          {
+            "config": {
+              "name": "lns-scale"
+            },
+            "tunnels": {
+              "tunnel": [
+                {
+                  "config": {
+                    "name": "lns-1",
+                    "server-endpoint": "10.100.9.10"
+                  }
+                },
+                {
+                  "config": {
+                    "name": "lns-2",
+                    "server-endpoint": "10.100.9.11"
+                  }
+                },
+                {
+                  "config": {
+                    "name": "lns-3",
+                    "server-endpoint": "10.100.9.12"
+                  }
+                },
+                {
+                  "config": {
+                    "name": "lns-4",
+                    "server-endpoint": "10.100.9.13"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   },
   "access": {
@@ -456,6 +505,48 @@
                   }
                 }
               ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-pppoe-lac",
+            "punt-protocol": [
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-ppp",
+            "pppoe-profile": "ppp-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 100,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "vid": 8
+                  }
+                }
+              ]
+            }
+          },
+          "lac": {
+            "config": {
+              "tunnel-profile": "lac",
+              "network-instance": "default",
+              "tunnel-set": "lns-scale"
             }
           }
         }

@@ -131,6 +131,17 @@ IPoE Subscribers With A NAT Mapping Ramp Until A Wave Does Not Hold
     [Tags]    slow
     Ramp    ipoe-nat
 
+PPPoE Subscribers Tunnelled To An LNS Ramp Until A Wave Does Not Hold
+    [Documentation]    The box as an L2TP LAC: the PPPoE ramp on the
+    ...    circuit ac-pppoe-lac, whose every subscriber is placed as a
+    ...    call in one of four tunnels (the tunnel set lns-scale) to
+    ...    bngblaster's LNSs behind the core. What a tunnelled session
+    ...    costs in setup, release and memory beside one terminated
+    ...    here. The dataplane's count is the sessions its tunnels
+    ...    carry (`show bng_l2tp tunnels`), never the session listing.
+    [Tags]    slow
+    Ramp    l2tp
+
 IPoE And PPPoE Subscribers Held Together
     [Documentation]    One wave of ${mixed} dual-stack subscribers, half
     ...    IPoE and half PPPoE, up at once: the box as an ISP runs it,
@@ -354,6 +365,11 @@ Wave Should Be In VPP
     ...    of its protocols between them and, for a NAT wave, a mapping
     ...    for each. Counts alone, never a walk of the sessions.
     [Arguments]    ${protocol}    ${count}
+    IF    '${protocol}' == 'l2tp'
+        ${calls} =    L2TP Sessions Of Tunnels In VPP    ${up}
+        Should Be Equal As Integers    ${calls}    ${count}    ${calls} L2TP sessions in VPP's tunnels for ${count}
+        RETURN
+    END
     ${ipoe} =    Set Variable    0
     ${pppoe} =    Set Variable    0
     IF    '${protocol}' != 'pppoe'
@@ -374,6 +390,9 @@ Wait For Release
     [Documentation]    Every session of the wave gone from the dataplane
     ...    within ${window} of the end of bngblaster's stop.
     [Arguments]    ${protocol}    ${window}
+    IF    '${protocol}' == 'l2tp'
+        Wait Until Keyword Succeeds    ${window}    2s    No L2TP Sessions In VPP's Tunnels
+    END
     IF    '${protocol}' in ('pppoe', 'mixed')
         Wait For PPPoE Sessions Gone From VPP    ${up}    ${window}
     END
@@ -383,6 +402,10 @@ Wait For Release
     IF    '${protocol}' == 'ipoe-nat'
         Wait Until Keyword Succeeds    ${window}    2s    CGNAT Pool Field Should Be    ${up}    1    mappings    0
     END
+
+No L2TP Sessions In VPP's Tunnels
+    ${calls} =    L2TP Sessions Of Tunnels In VPP    ${up}
+    Should Be Equal As Integers    ${calls}    0    ${calls} L2TP sessions left in VPP's tunnels
 
 No IPoE Sessions In VPP
     [Documentation]    The count alone (`summary`): the full listing
