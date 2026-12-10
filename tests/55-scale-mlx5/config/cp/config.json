@@ -370,7 +370,9 @@
           {
             "config": {
               "name": "lac",
-              "host-name": "osvbng-lac"
+              "host-name": "osvbng-lac",
+              "tx-connect-speed": 100000000,
+              "rx-connect-speed": 20000000
             }
           }
         ]
