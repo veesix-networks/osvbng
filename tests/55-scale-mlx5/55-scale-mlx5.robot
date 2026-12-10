@@ -16,10 +16,13 @@ IPCP, IP6CP, DHCPv6 IA_PD) each ramp through ${waves} subscribers at
 ${rate} a second, and IPoE again with a CGNAT mapping a subscriber
 (the pool cgn-scale, port block allocation, one block each), and
 PPPoE again with every subscriber tunnelled to one of four L2TP LNSs
-(the box as a LAC, bngblaster the LNSs behind the core). A wave
+(the box as a LAC, bngblaster the LNSs behind the core), and IPoE
+and PPPoE together inside a VXLAN tunnel (the subscribers container
+the access leaf, its underlay a VLAN of the same port). A wave
 holds when every session establishes within its window, the dataplane
 holds every one within the window again, none of its packets was
-handed from one worker to another by cgnat-in2out, and all are gone
+handed from one worker to another by cgnat-in2out, the control plane
+shed no frame on its way to the user plane, and all are gone
 from the dataplane within the stop window of the end of bngblaster's
 stop; the
 ramp stops at the first that does not, which is the ceiling it
@@ -143,6 +146,18 @@ PPPoE Subscribers Tunnelled To An LNS Ramp Until A Wave Does Not Hold
     ...    carry (`show bng_l2tp tunnels`), never the session listing.
     [Tags]    slow
     Ramp    l2tp
+
+IPoE And PPPoE Subscribers Inside A VXLAN Tunnel Ramp Until A Wave Does Not Hold
+    [Documentation]    The access network handed over as a VXLAN
+    ...    service: every subscriber of the wave, half IPoE and half
+    ...    PPPoE, is on a circuit inside the terminator vx-scale (VNI
+    ...    10155, the VTEP the group's local address), whose underlay
+    ...    is the uplink ci-leaf0 on VLAN 10 of the ConnectX-5's port.
+    ...    The subscribers container is the leaf. What the tunnel adds
+    ...    to a session's setup, release and memory beside the same
+    ...    subscribers on the port.
+    [Tags]    slow
+    Ramp    vxlan
 
 IPoE And PPPoE Subscribers Held Together
     [Documentation]    One wave of ${mixed} dual-stack subscribers, half
@@ -274,6 +289,7 @@ Wave
     Create File    ${CURDIR}/waves/${protocol}-${count}.json    ${config}
     ${before} =    Memory Sample
     ${handoffs0} =    CGNAT Pool Field    ${up}    1    handoffs
+    ${shed0} =    Frames Shed Toward The UP
     ${acct0} =    Accounting Counts
     # The window: the wave at its rate six times over, and two minutes
     # for the last retries. Holding means every session establishes; the
@@ -331,6 +347,12 @@ Wave
     # DHCPRELEASE dropped there left its session to its lease.
     ${handoffs1} =    CGNAT Pool Field    ${up}    1    handoffs
     ${handed} =    Evaluate    ${handoffs1} - ${handoffs0}
+    # Every frame the control plane wrote for a subscriber left for the
+    # user plane (ADR 0010's amendment of 2026-12-10): one shed from
+    # the send queue is a reply its subscriber waits a retry for, a
+    # CHAP Success ten seconds.
+    ${shed1} =    Frames Shed Toward The UP
+    ${shed} =    Evaluate    ${shed1} - ${shed0}
     ${seconds_to_released} =    Evaluate    ${released_at} - ${stop_at} if ${released} else None
     # With RADIUS, every subscriber has one Start and one Stop at the
     # server (rfc2866 5.1) by the end of the release window.
@@ -349,12 +371,12 @@ Wave
     # A NAT wave's subscribers each hold a mapping at full; every other
     # wave's hold none.
     ${mapped} =    Evaluate    int($mappings) == (int($count) if $protocol.endswith("-nat") else 0)
-    ${held} =    Evaluate    bool($complete and $installed and $released and $accounted and $mapped and $handed == 0)
+    ${held} =    Evaluate    bool($complete and $installed and $released and $accounted and $mapped and $handed == 0 and $shed == 0)
     ${starts} =    Evaluate    $acct[0] - $acct0[0]
     ${stops} =    Evaluate    $acct[1] - $acct0[1]
     ${result} =    Create Dictionary    protocol=${protocol}    count=${count}    rate=${rate}    aaa=${aaa}    outstanding=${outstanding}
     ...    accounting_starts=${starts}    accounting_stops=${stops}
-    ...    held=${held}    established=${established}    released=${released}    nat_mappings=${mappings}    nat_handoffs=${handed}
+    ...    held=${held}    established=${established}    released=${released}    nat_mappings=${mappings}    nat_handoffs=${handed}    frames_shed=${shed}
     ...    seconds_to_full=${seconds}    seconds_to_installed=${seconds_to_installed}    setup_rate_cps_avg=${setup_rate}
     ...    seconds_to_released=${seconds_to_released}
     ...    before=${before}    full=${full}    after=${after}
@@ -380,7 +402,7 @@ Wave Should Be In VPP
         Should Not Be Empty    ${n}    bng_ipoe did not answer: ${out}
         ${ipoe} =    Set Variable    ${n}[0]
     END
-    IF    '${protocol}' in ('pppoe', 'mixed')
+    IF    '${protocol}' in ('pppoe', 'mixed', 'vxlan')
         ${pppoe} =    PPPoE Sessions In VPP    ${up}
     END
     Should Be True    ${ipoe} + ${pppoe} == ${count}    ${ipoe} IPoE and ${pppoe} PPPoE sessions in VPP for ${count}
@@ -395,15 +417,25 @@ Wait For Release
     IF    '${protocol}' == 'l2tp'
         Wait Until Keyword Succeeds    ${window}    2s    No L2TP Sessions In VPP's Tunnels
     END
-    IF    '${protocol}' in ('pppoe', 'mixed')
+    IF    '${protocol}' in ('pppoe', 'mixed', 'vxlan')
         Wait For PPPoE Sessions Gone From VPP    ${up}    ${window}
     END
-    IF    '${protocol}' in ('ipoe', 'ipoe-nat', 'mixed')
+    IF    '${protocol}' in ('ipoe', 'ipoe-nat', 'mixed', 'vxlan')
         Wait Until Keyword Succeeds    ${window}    2s    No IPoE Sessions In VPP
     END
     IF    '${protocol}' == 'ipoe-nat'
         Wait Until Keyword Succeeds    ${window}    2s    CGNAT Pool Field Should Be    ${up}    1    mappings    0
     END
+
+Frames Shed Toward The UP
+    [Documentation]    The frames the control plane's send queue toward
+    ...    the user plane shed since it started, from its drops list;
+    ...    zero while the reason is not there.
+    ${rc}    ${out} =    Run And Return Rc And Output
+    ...    docker exec ${cp} osvbng show /subscriber-management/drops 2>/dev/null
+    ${n} =    Get Regexp Matches    ${out}    reason: frame to the user plane dropped: send queue full\s+count: (\d+)    1
+    IF    not $n    RETURN    ${0}
+    RETURN    ${{ int($n[0]) }}
 
 No L2TP Sessions In VPP's Tunnels
     ${calls} =    L2TP Sessions Of Tunnels In VPP    ${up}

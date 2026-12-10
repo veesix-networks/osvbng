@@ -11,13 +11,16 @@ import "sync/atomic"
 // dropped. Old control frames are the safest to lose: every CPRi
 // protocol retransmits, and a newer frame usually supersedes the
 // stalled one anyway.
+//
+// The count is its owner's, not the queue's: a stream that ends takes
+// its queue with it, and what it shed is still what the operator reads.
 type dropQueue[T any] struct {
 	ch    chan T
-	drops atomic.Uint64
+	drops *atomic.Uint64
 }
 
-func newDropQueue[T any](capacity int) *dropQueue[T] {
-	return &dropQueue[T]{ch: make(chan T, capacity)}
+func newDropQueue[T any](capacity int, drops *atomic.Uint64) *dropQueue[T] {
+	return &dropQueue[T]{ch: make(chan T, capacity), drops: drops}
 }
 
 func (q *dropQueue[T]) push(v T) {

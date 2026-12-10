@@ -66,6 +66,18 @@
                   "2001:db8:ffff::1/64"
                 ]
               }
+            },
+            {
+              "config": {
+                "id": "ci-leaf0",
+                "user-plane": "up-box-1",
+                "type": "UPLINK",
+                "port": "access0",
+                "vlan": 10,
+                "ipv4-address": [
+                  "10.100.3.1/24"
+                ]
+              }
             }
           ]
         },
@@ -551,6 +563,69 @@
               "tunnel-set": "lns-scale"
             }
           }
+        },
+        {
+          "config": {
+            "id": "ac-ipoe-vxlan",
+            "punt-protocol": [
+              "DHCPV4",
+              "DHCPV6"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-ipoe",
+            "ipoe-profile": "dual"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "VXLAN_TERMINATOR",
+              "vxlan-terminator": "vx-scale"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 200
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-pppoe-vxlan",
+            "punt-protocol": [
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-ppp",
+            "pppoe-profile": "ppp-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "VXLAN_TERMINATOR",
+              "vxlan-terminator": "vx-scale"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 100,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "vid": 7
+                  }
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -584,11 +659,25 @@
                 "config": {
                   "user-plane": "up-box-1",
                   "logical-port": [
-                    "access0"
+                    "access0",
+                    "vx-scale"
                   ]
                 }
               }
             ]
+          }
+        }
+      ]
+    },
+    "vxlan-terminators": {
+      "vxlan-terminator": [
+        {
+          "config": {
+            "name": "vx-scale",
+            "vni": 10155,
+            "resilience-group": "srg-1",
+            "local-address": "192.0.2.1",
+            "remote-address": "10.100.3.2"
           }
         }
       ]

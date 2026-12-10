@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -22,6 +23,17 @@ import (
 )
 
 const logicalUpMetadataKey = "osvbng-logical-up"
+
+// sendQueue is how many frames toward one UP wait for its stream:
+// bng_punt's default egress ring, so the CP holds as many as the
+// dataplane takes in one go, as the UP's punt queue mirrors the punt
+// ring (the VPP driver's defaultPuntQueue). It was 256, and a ramp of
+// 5,000 subscribers a second inside a VXLAN terminator shed 466 to
+// 2,771 frames a wave of 50,000 there (tests/55-scale-mlx5): a CHAP
+// Success and the two NCP requests behind it lost together, and the
+// subscriber left to its 10 s retry. The 32 punt workers produce in
+// bursts one sender drains; the queue is what stands between them.
+const sendQueue = 4096
 
 // PuntHandler is the CP-side consumer: the admission pipeline's trigger
 // stage eventually, a logger today.
@@ -63,7 +75,16 @@ type Server struct {
 
 	mu    sync.Mutex
 	conns map[string]*serverConn
+
+	// dropped counts the frames every stream's send queue shed, over
+	// the server's life.
+	dropped atomic.Uint64
 }
+
+// Dropped is how many frames toward a UP were shed because its
+// stream's send queue was full (ADR 0010): each is a control frame a
+// subscriber never received and its protocol had to retransmit.
+func (s *Server) Dropped() uint64 { return s.dropped.Load() }
 
 func NewServer(log *slog.Logger, handler PuntHandler) *Server {
 	return &Server{log: log, handler: handler, conns: make(map[string]*serverConn)}
@@ -96,7 +117,7 @@ func (s *Server) Stream(stream grpc.BidiStreamingServer[cpriv1.UpFrame, cpriv1.C
 
 	ctx, cancel := context.WithCancel(stream.Context())
 	defer cancel()
-	conn := &serverConn{out: newDropQueue[*cpriv1.CpFrame](256), cancel: cancel}
+	conn := &serverConn{out: newDropQueue[*cpriv1.CpFrame](sendQueue, &s.dropped), cancel: cancel}
 
 	s.mu.Lock()
 	if prev, ok := s.conns[logicalUP]; ok {

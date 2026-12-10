@@ -468,6 +468,11 @@ func (sp statisticsProvider) Provide(_ context.Context, prefix config.Path, v *c
 			discards[reason] = n
 		}
 	}
+	if sp.p.injectDrops != nil {
+		if n := sp.p.injectDrops(); n > 0 {
+			discards[injectDropReason] = n
+		}
+	}
 	errs := []error{
 		v.Merge(StatisticsPath(smRoot), map[string]any{"counters": Counters(counts)}),
 		MergeDrops(v, smRoot, discards),
