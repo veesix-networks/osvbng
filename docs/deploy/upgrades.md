@@ -130,4 +130,26 @@ nobody deleted runs the old image.
 
 Going back is the same procedure with the previous version's tag. The
 project does not state that an older release reads a journal or a
-configuration that a newer release wrote.
+configuration that a newer release wrote, with one exception it does
+state: the format of the control plane's data.
+
+The control plane stamps its data directory with a format number
+(`FORMAT`). A release that changes what the journal keeps raises the
+number, reads the earlier formats as they are, and can write the data
+back in an earlier one. 1.1.0 raised it to 2 (an L2TP tunnel's queued
+messages are kept one a record). To go back to a release that reads
+an earlier format, stop the control plane and convert its data with
+the newer image before starting the older one:
+
+```
+docker compose stop cp
+docker compose run --rm --no-deps --entrypoint /usr/bin/osvbng-cp cp -data /data -convert-data-to 1
+```
+
+then change the tags and bring the older control plane up. The user
+plane forwards throughout. 1.0.0 does not check the stamp: started on
+format 2 data without the conversion, it loses the unacknowledged
+control messages of any L2TP tunnel that was in the middle of an
+exchange, and that tunnel ends. On a host installed from packages
+`osvbng update rollback` does the conversion itself
+([Packages](packages.md)).
