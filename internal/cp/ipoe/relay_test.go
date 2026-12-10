@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -974,6 +975,40 @@ func TestProxyPresentsTheGatewayAndRestoresTheUpstreamIdentifier(t *testing.T) {
 	l.puntOn(t, "ac-proxy", 400, clientFrame{msgType: dhcpv4.TypeRequest, mac: subMAC, requested: net.ParseIP("10.1.1.200"), serverID: gateway})
 	if len(l.forwards(t, mark)) != 0 || l.fe.counted()["relay dropped: request for an address no upstream offered"] != 1 {
 		t.Fatalf("unknown offer: %v", l.fe.counted())
+	}
+}
+
+// RLS-7 (ADR 0010's amendment of 2026-12-10, point 17; ADR 0039 point
+// 10): two servers answer one DISCOVER at once and their OFFERs are
+// handled on two punt workers, so each is recorded in the transaction
+// as the key's one holder: a REQUEST for either offered address finds
+// the upstream that offered it. Read before the lock, the later reply
+// wrote the record without the earlier one's offer, and under PROXY
+// the client's REQUEST for that address went nowhere.
+func TestOffersOfTwoServersHandledAtOnceAreBothRecorded(t *testing.T) {
+	for round := 0; round < 10; round++ {
+		l := relayRig(t)
+		l.puntOn(t, "ac-proxy", 400, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
+		var wg sync.WaitGroup
+		for _, offer := range []serverFrame{
+			{typ: dhcpv4.TypeOffer, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180, t1: 60},
+			{typ: dhcpv4.TypeOffer, src: kea2, mac: subMAC, yiaddr: net.ParseIP("10.1.1.150"), lease: 180, t1: 60},
+		} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				l.reply(t, offer)
+			}()
+		}
+		wg.Wait()
+		for address, upstream := range map[string]net.IP{"10.1.1.100": kea1, "10.1.1.150": kea2} {
+			mark := len(l.inj.frames)
+			l.puntOn(t, "ac-proxy", 400, clientFrame{msgType: dhcpv4.TypeRequest, mac: subMAC, requested: net.ParseIP(address), serverID: gateway})
+			fw := l.forwards(t, mark)
+			if len(fw) != 2 || !bytes.Equal(fw[0].opts[dhcpv4.OptServerID], upstream) {
+				t.Fatalf("round %d: the request for %s was forwarded as %+v, want it to name %s: %v", round, address, fw, upstream, l.fe.counted())
+			}
+		}
 	}
 }
 

@@ -142,11 +142,22 @@ func (w *PuntWorkers) Run(ctx context.Context) {
 // is queued by the arrival's key (ADR 0087 point 3): its payload has
 // no Ethernet header, and octets 6 to 12 of it are packet body that
 // would spread one session's frames over the workers and reorder them.
-// Every other frame is queued by its Ethernet source.
+// A frame redirected from the core side is a server's (ADR 0039 point
+// 2), and its Ethernet source is the next hop's, one address for every
+// reply of every server: by it they shared one worker, which answered
+// 44 relayed subscribers a second and shed the rest (ADR 0010's
+// amendment of 2026-12-10, point 17). It is queued by the hash of the
+// whole packet. Two replies for one client may then run on two
+// workers: the per-subscriber lock serializes them, and a server's
+// replies to one client follow each other by cause, an ACK only after
+// the REQUEST its OFFER drew. Every other frame is queued by its
+// Ethernet source.
 func (w *PuntWorkers) worker(frame *cpriv1.UpFrame) uint32 {
 	h := fnv.New32a()
 	if key, ok := contract.SessionArrivalKey(frame.GetCircuit()); ok {
 		h.Write([]byte(key))
+	} else if frame.GetCircuit().GetCoreInterface() != "" {
+		h.Write(frame.GetPayload())
 	} else if payload := frame.GetPayload(); len(payload) >= 12 {
 		h.Write(payload[6:12])
 	}

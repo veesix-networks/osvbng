@@ -113,7 +113,14 @@ def build(args, msg_type, ciaddr, options):
 
 def frame(args, payload, src_ip, dst_ip, dst_mac):
     udp_len = 8 + len(payload)
+    # No UDP checksum (rfc768: zero says the sender computed none).
+    # --bad-udp-checksum writes the datagram's own with one bit turned,
+    # never zero, which a receiver must drop.
     udp = struct.pack("!HHHH", 68, 67, udp_len, 0) + payload
+    if args.bad_udp_checksum:
+        pseudo = ip_bytes(src_ip) + ip_bytes(dst_ip) + struct.pack("!BBH", 0, 17, udp_len)
+        wrong = (checksum(pseudo + udp) ^ 0x0100) or 0x0100
+        udp = udp[:6] + struct.pack("!H", wrong) + udp[8:]
     ip_hdr = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + udp_len, 0, 0, 64, 17, 0,
                          ip_bytes(src_ip), ip_bytes(dst_ip))
     ip_hdr = ip_hdr[:10] + struct.pack("!H", checksum(ip_hdr)) + ip_hdr[12:]
@@ -207,6 +214,7 @@ def main():
     p.add_argument("--hostname", help="option 12")
     p.add_argument("--circuit-id", help="option 82 sub-option 1 (rfc3046 3.1)")
     p.add_argument("--remote-id", help="option 82 sub-option 2 (rfc3046 3.2)")
+    p.add_argument("--bad-udp-checksum", action="store_true", help="a UDP checksum that is not the datagram's (rfc768)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     d = sub.add_parser("discover")
@@ -228,6 +236,7 @@ def main():
     rl = sub.add_parser("release")
     rl.add_argument("--server", required=True)
     rl.add_argument("--ciaddr", required=True)
+    rl.add_argument("--unicast", help="the gateway's MAC and the server's IP as mac,ip: the unicast a client sends (4.4.6); else broadcast")
 
     args = p.parse_args()
     if args.cmd == "discover":
@@ -254,7 +263,11 @@ def main():
         reply = send_and_wait(args, build(args, TYPES["decline"], "0.0.0.0", opts), "0.0.0.0", "255.255.255.255")
     else:
         opts = option(54, ip_bytes(args.server))
-        reply = send_and_wait(args, build(args, TYPES["release"], args.ciaddr, opts), args.ciaddr, "255.255.255.255")
+        if args.unicast:
+            mac, ip = args.unicast.split(",")
+            reply = send_and_wait(args, build(args, TYPES["release"], args.ciaddr, opts), args.ciaddr, ip, mac_bytes(mac))
+        else:
+            reply = send_and_wait(args, build(args, TYPES["release"], args.ciaddr, opts), args.ciaddr, "255.255.255.255")
     json.dump(reply, sys.stdout)
     sys.stdout.write("\n")
 

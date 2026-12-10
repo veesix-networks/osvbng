@@ -588,27 +588,40 @@ func (f *Frontend) upstream6(fctx *pipeline.FrameContext) {
 		drop("relay-reply for a foreign link-address")
 		return
 	}
-	tx, err := f.tx6.get6(context.Background(), gateway, outer.PeerAddress, m.XID)
-	if err != nil {
-		if err == errNoTransaction {
-			f.drop("dhcpv6 reply for an unknown transaction")
-			if f.log.Enabled(context.Background(), slog.LevelDebug) {
-				f.log.Debug("dhcpv6 reply for an unknown transaction", "type", m.Type, "xid", m.XID, "peer", outer.PeerAddress, "server", src)
+	lookup := func() (*transaction, bool) {
+		tx, err := f.tx6.get6(context.Background(), gateway, outer.PeerAddress, m.XID)
+		if err != nil {
+			if err == errNoTransaction {
+				f.drop("dhcpv6 reply for an unknown transaction")
+				if f.log.Enabled(context.Background(), slog.LevelDebug) {
+					f.log.Debug("dhcpv6 reply for an unknown transaction", "type", m.Type, "xid", m.XID, "peer", outer.PeerAddress, "server", src)
+				}
+				return nil, false
 			}
-			return
+			f.drop("refused: transaction store")
+			f.sample.Warn("dhcpv6 reply refused, transaction store", "err", err)
+			return nil, false
 		}
-		f.drop("refused: transaction store")
-		f.sample.Warn("dhcpv6 reply refused, transaction store", "err", err)
-		return
+		if hex.EncodeToString(m.ClientID) != tx.DUID {
+			drop("client identifier is not the transaction's")
+			return nil, false
+		}
+		return tx, true
 	}
-	if hex.EncodeToString(m.ClientID) != tx.DUID {
-		drop("client identifier is not the transaction's")
+	tx, ok := lookup()
+	if !ok {
 		return
 	}
 	key := tx.Key
 	server := src.String()
 	now := f.now()
 	err = fctx.Serialize(key, func() {
+		// The record again, as the key's one holder: the read above was
+		// for the key alone, and another server's reply to the same
+		// request may have written the record since (relay.go, upstream).
+		if tx, ok = lookup(); !ok {
+			return
+		}
 		d, reason := f.delivery(tx.AC)
 		if reason != "" {
 			f.drop("refused: " + reason)
