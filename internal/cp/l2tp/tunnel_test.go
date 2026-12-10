@@ -82,8 +82,13 @@ type bed struct {
 	peerNs, peerNr uint16
 	port           uint16
 
-	sent    []wire
+	sent []wire
+	// Every tunnel record written, each made whole from the message
+	// and call records the journal held when it was (kept), and how
+	// many of those were written, by kind.
 	records []*journalv1.L2TpTunnelRecord
+	kept    replayed
+	writes  map[journalv1.Kind]int
 	deleted []string
 	facts   []tunnelFacts
 	removed []string
@@ -123,6 +128,7 @@ func newBed(t *testing.T) *bed {
 		counts: map[string]uint64{},
 		drops:  map[string]uint64{},
 		meta:   map[string][]byte{},
+		writes: map[journalv1.Kind]int{},
 	}
 	b.cfg = tunnelConfig{
 		log:             slog.New(slog.DiscardHandler),
@@ -284,15 +290,58 @@ func (b *bed) count(leaf string, n uint64) { b.counts[leaf] += n }
 
 func (b *bed) drop(reason string) { b.drops[reason]++ }
 
+// refusingJournal is the journal of an assembly that must write
+// nothing: the bed's records are all of one tunnel and in the shape
+// of ADR 0103.
+type refusingJournal struct{ t *testing.T }
+
+func (j refusingJournal) Append(rec *journalv1.Record) (uint64, error) {
+	j.t.Errorf("the assembly wrote a record of kind %s and key %q", rec.GetKind(), rec.GetKey())
+	return 0, nil
+}
+
+func (j refusingJournal) Delete(kind journalv1.Kind, key string) (uint64, error) {
+	j.t.Errorf("the assembly deleted kind %s, key %q", kind, key)
+	return 0, nil
+}
+
 func (b *bed) Append(rec *journalv1.Record) (uint64, error) {
 	if b.appendErr != nil {
 		return 0, b.appendErr
 	}
+	// ADR 0103: a message and a call are records of their own, written
+	// ahead of the tunnel's. The bed keeps what the journal would hold
+	// of each and lists every tunnel record made whole from them, as a
+	// restore would read it at that instant (assemble).
+	switch rec.GetKind() {
+	case journalv1.Kind_KIND_L2TP_MESSAGE:
+		if b.kept.messages == nil {
+			b.kept.messages = map[string]*journalv1.L2TpMessageRecord{}
+		}
+		b.kept.messages[rec.GetKey()] = proto.Clone(rec.GetL2TpMessage()).(*journalv1.L2TpMessageRecord)
+		b.writes[rec.GetKind()]++
+		return 0, nil
+	case journalv1.Kind_KIND_L2TP_CALL:
+		if b.kept.calls == nil {
+			b.kept.calls = map[string]*journalv1.L2TpCallRecord{}
+		}
+		b.kept.calls[rec.GetKey()] = proto.Clone(rec.GetL2TpCall()).(*journalv1.L2TpCallRecord)
+		b.writes[rec.GetKind()]++
+		return 0, nil
+	}
 	if rec.GetKind() != journalv1.Kind_KIND_L2TP_TUNNEL || rec.GetKey() != b.cfg.id {
 		b.t.Errorf("a record of kind %s and key %q", rec.GetKind(), rec.GetKey())
 	}
+	if len(rec.GetL2TpTunnel().GetQueue()) > 0 || len(rec.GetL2TpTunnel().GetCalls()) > 0 {
+		b.t.Errorf("a tunnel record that holds its queue or its calls inside it")
+	}
 	// The journal marshals inside Append; a clone is the same promise.
 	r := proto.Clone(rec.GetL2TpTunnel()).(*journalv1.L2TpTunnelRecord)
+	whole := replayed{tunnels: map[string]*journalv1.L2TpTunnelRecord{r.GetId(): r}, messages: b.kept.messages, calls: b.kept.calls}
+	if err := assemble(refusingJournal{b.t}, slog.New(slog.DiscardHandler), whole); err != nil {
+		b.t.Errorf("the record made whole: %v", err)
+	}
+	slices.SortFunc(r.Calls, func(x, y *journalv1.L2TpTunnelRecord_Call) int { return strings.Compare(x.GetKey(), y.GetKey()) })
 	b.records = append(b.records, r)
 	b.note("record state=%s ns=%d nr=%d queue=%d calls=%d", strings.TrimPrefix(r.GetState().String(), "STATE_"), r.GetNs(), r.GetNr(), len(r.GetQueue()), len(r.GetCalls()))
 	return 0, nil
@@ -301,6 +350,14 @@ func (b *bed) Append(rec *journalv1.Record) (uint64, error) {
 func (b *bed) Delete(kind journalv1.Kind, key string) (uint64, error) {
 	if b.deleteErr != nil {
 		return 0, b.deleteErr
+	}
+	switch kind {
+	case journalv1.Kind_KIND_L2TP_MESSAGE:
+		delete(b.kept.messages, key)
+		return 0, nil
+	case journalv1.Kind_KIND_L2TP_CALL:
+		delete(b.kept.calls, key)
+		return 0, nil
 	}
 	if kind != journalv1.Kind_KIND_L2TP_TUNNEL {
 		b.t.Errorf("a deletion of kind %s", kind)
@@ -1779,7 +1836,9 @@ func TestAFailedWriteClosesTheTunnelAndTellsEveryOwner(t *testing.T) {
 	})
 }
 
-// failAfter is a journal that takes left more records and then fails.
+// failAfter is a journal that takes left more writes of the tunnel,
+// each its record and the message and call records ahead of it (ADR
+// 0103), and then fails.
 type failAfter struct {
 	*bed
 	left int
@@ -1789,7 +1848,9 @@ func (f *failAfter) Append(rec *journalv1.Record) (uint64, error) {
 	if f.left == 0 {
 		return 0, errors.New("journal closed")
 	}
-	f.left--
+	if rec.GetKind() == journalv1.Kind_KIND_L2TP_TUNNEL {
+		f.left--
+	}
 	return f.bed.Append(rec)
 }
 
