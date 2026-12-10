@@ -480,12 +480,14 @@ osvbng show srg
 osvbng show subscribers
 osvbng show 'osvbng-show:/ospf-neighbors[user-plane=up-1]'
 osvbng show 'osvbng-show:/ospfv3-neighbors[user-plane=up-1]'
+osvbng show 'osvbng-show:/ldp-neighbors[user-plane=up-1]'
 osvbng show 'osvbng-show:/bgp-summary[user-plane=up-1]'
 osvbng show 'osvbng-show:/bgp-summary[user-plane=up-1][network-instance=customer-a]'
 ```
 
 The group is active on `up-1` and backup on `up-2`. The OSPF and
-OSPFv3 adjacencies to the P router are full, and the VPN sessions to
+OSPFv3 adjacencies to the P router are full, the LDP session to it is
+`OPERATIONAL`, and the VPN sessions to
 10.254.0.100 are established from both members. On the PE, the pool
 192.168.123.0/24, the IPv6 pool and the PD pool are VPN routes with RD
 65000:100, best via `up-1` with local preference 200. The pools are

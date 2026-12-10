@@ -461,6 +461,10 @@ message RoutingShowQuery {
     // Contract v0.14: the PPPoE plugin's groups with their backup gate
     // and session counts (bng_pppoe 2.0, ADR 0065 point 4).
     KIND_PPPOE_GROUPS = 10;
+    // Contract v0.21 (#579): the LDP process's neighbors and their
+    // session state (rfc5036 2.5.4). LDP runs in the default VRF
+    // only, so an instance other than the default is refused.
+    KIND_LDP_NEIGHBORS = 11;
   }
   Kind kind = 2;
   // RoutingInstance.id; empty is the default instance.

@@ -665,6 +665,10 @@ const (
 	// Contract v0.14: the PPPoE plugin's groups with their backup gate
 	// and session counts (bng_pppoe 2.0, ADR 0065 point 4).
 	RoutingShowQuery_KIND_PPPOE_GROUPS RoutingShowQuery_Kind = 10
+	// Contract v0.21 (#579): the LDP process's neighbors and their
+	// session state (rfc5036 2.5.4). LDP runs in the default VRF
+	// only, so an instance other than the default is refused.
+	RoutingShowQuery_KIND_LDP_NEIGHBORS RoutingShowQuery_Kind = 11
 )
 
 // Enum value maps for RoutingShowQuery_Kind.
@@ -681,6 +685,7 @@ var (
 		8:  "KIND_PUNT",
 		9:  "KIND_OSPFV3_NEIGHBORS",
 		10: "KIND_PPPOE_GROUPS",
+		11: "KIND_LDP_NEIGHBORS",
 	}
 	RoutingShowQuery_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED":      0,
@@ -694,6 +699,7 @@ var (
 		"KIND_PUNT":             8,
 		"KIND_OSPFV3_NEIGHBORS": 9,
 		"KIND_PPPOE_GROUPS":     10,
+		"KIND_LDP_NEIGHBORS":    11,
 	}
 )
 
@@ -3597,12 +3603,12 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\vLdpNeighbor\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x128\n" +
-	"\x18session_holdtime_seconds\x18\x03 \x01(\rR\x16sessionHoldtimeSeconds\"\xf6\x02\n" +
+	"\x18session_holdtime_seconds\x18\x03 \x01(\rR\x16sessionHoldtimeSeconds\"\x8e\x03\n" +
 	"\x10RoutingShowQuery\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x127\n" +
 	"\x04kind\x18\x02 \x01(\x0e2#.osvbng.up.v1.RoutingShowQuery.KindR\x04kind\x12\x1f\n" +
 	"\vinstance_id\x18\x03 \x01(\tR\n" +
-	"instanceId\"\xf7\x01\n" +
+	"instanceId\"\x8f\x02\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10KIND_BGP_SUMMARY\x10\x01\x12\x16\n" +
@@ -3615,7 +3621,8 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\tKIND_PUNT\x10\b\x12\x19\n" +
 	"\x15KIND_OSPFV3_NEIGHBORS\x10\t\x12\x15\n" +
 	"\x11KIND_PPPOE_GROUPS\x10\n" +
-	"\"L\n" +
+	"\x12\x16\n" +
+	"\x12KIND_LDP_NEIGHBORS\x10\v\"L\n" +
 	"\x10RoutingShowReply\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04json\x18\x02 \x01(\tR\x04json\x12\x14\n" +
