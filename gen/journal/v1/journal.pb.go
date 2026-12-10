@@ -75,21 +75,31 @@ const (
 	// its zero-padded number, so a pair's follower receives the
 	// generations with the journal and a takeover loads them.
 	Kind_KIND_CONFIG_GENERATION Kind = 9
+	// The l2tp component's records beside a tunnel's (ADR 0103): one per
+	// control message queued and not yet acknowledged, and one per call
+	// still in its exchange, each written once and deleted when the
+	// message is acknowledged or the call established or cleared. A
+	// tunnel's record held both inside it until ADR 0103, and was
+	// rewritten whole at every message.
+	Kind_KIND_L2TP_MESSAGE Kind = 10
+	Kind_KIND_L2TP_CALL    Kind = 11
 )
 
 // Enum value maps for Kind.
 var (
 	Kind_name = map[int32]string{
-		0: "KIND_UNSPECIFIED",
-		1: "KIND_APPLY",
-		2: "KIND_LEASE",
-		3: "KIND_SESSION_CONTEXT",
-		4: "KIND_ADMISSION",
-		5: "KIND_NAT_POOL",
-		6: "KIND_NAT_MAPPING",
-		7: "KIND_NAT_EVENT",
-		8: "KIND_L2TP_TUNNEL",
-		9: "KIND_CONFIG_GENERATION",
+		0:  "KIND_UNSPECIFIED",
+		1:  "KIND_APPLY",
+		2:  "KIND_LEASE",
+		3:  "KIND_SESSION_CONTEXT",
+		4:  "KIND_ADMISSION",
+		5:  "KIND_NAT_POOL",
+		6:  "KIND_NAT_MAPPING",
+		7:  "KIND_NAT_EVENT",
+		8:  "KIND_L2TP_TUNNEL",
+		9:  "KIND_CONFIG_GENERATION",
+		10: "KIND_L2TP_MESSAGE",
+		11: "KIND_L2TP_CALL",
 	}
 	Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED":       0,
@@ -102,6 +112,8 @@ var (
 		"KIND_NAT_EVENT":         7,
 		"KIND_L2TP_TUNNEL":       8,
 		"KIND_CONFIG_GENERATION": 9,
+		"KIND_L2TP_MESSAGE":      10,
+		"KIND_L2TP_CALL":         11,
 	}
 )
 
@@ -481,7 +493,7 @@ func (x L2TpTunnelRecord_Role) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use L2TpTunnelRecord_Role.Descriptor instead.
 func (L2TpTunnelRecord_Role) EnumDescriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{2, 0}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{4, 0}
 }
 
 // State is rfc2661 7.2.1's, without idle: a tunnel in idle has no
@@ -539,7 +551,7 @@ func (x L2TpTunnelRecord_State) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use L2TpTunnelRecord_State.Descriptor instead.
 func (L2TpTunnelRecord_State) EnumDescriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{2, 1}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{4, 1}
 }
 
 // What became of the proxy LCP and proxy authentication AVPs of
@@ -598,7 +610,7 @@ func (x L2TpEvidence_Proxy) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use L2TpEvidence_Proxy.Descriptor instead.
 func (L2TpEvidence_Proxy) EnumDescriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{3, 0}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{5, 0}
 }
 
 type NatEventRecord_Kind int32
@@ -668,7 +680,7 @@ func (x NatEventRecord_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NatEventRecord_Kind.Descriptor instead.
 func (NatEventRecord_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{4, 0}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{6, 0}
 }
 
 // Record is the envelope of every journal entry. The generation is
@@ -700,6 +712,8 @@ type Record struct {
 	//	*Record_NatEvent
 	//	*Record_L2TpTunnel
 	//	*Record_ConfigGeneration
+	//	*Record_L2TpMessage
+	//	*Record_L2TpCall
 	Body          isRecord_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -851,6 +865,24 @@ func (x *Record) GetConfigGeneration() *ConfigGeneration {
 	return nil
 }
 
+func (x *Record) GetL2TpMessage() *L2TpMessageRecord {
+	if x != nil {
+		if x, ok := x.Body.(*Record_L2TpMessage); ok {
+			return x.L2TpMessage
+		}
+	}
+	return nil
+}
+
+func (x *Record) GetL2TpCall() *L2TpCallRecord {
+	if x != nil {
+		if x, ok := x.Body.(*Record_L2TpCall); ok {
+			return x.L2TpCall
+		}
+	}
+	return nil
+}
+
 type isRecord_Body interface {
 	isRecord_Body()
 }
@@ -891,6 +923,14 @@ type Record_ConfigGeneration struct {
 	ConfigGeneration *ConfigGeneration `protobuf:"bytes,18,opt,name=config_generation,json=configGeneration,proto3,oneof"`
 }
 
+type Record_L2TpMessage struct {
+	L2TpMessage *L2TpMessageRecord `protobuf:"bytes,19,opt,name=l2tp_message,json=l2tpMessage,proto3,oneof"`
+}
+
+type Record_L2TpCall struct {
+	L2TpCall *L2TpCallRecord `protobuf:"bytes,20,opt,name=l2tp_call,json=l2tpCall,proto3,oneof"`
+}
+
 func (*Record_Apply) isRecord_Body() {}
 
 func (*Record_Lease) isRecord_Body() {}
@@ -909,6 +949,132 @@ func (*Record_L2TpTunnel) isRecord_Body() {}
 
 func (*Record_ConfigGeneration) isRecord_Body() {}
 
+func (*Record_L2TpMessage) isRecord_Body() {}
+
+func (*Record_L2TpCall) isRecord_Body() {}
+
+// L2tpMessageRecord is one control message a tunnel has queued and
+// its peer has not acknowledged (ADR 0103), as sent, from its L2TP
+// header. Keyed by the tunnel's entity id and the message's Ns; the
+// tunnel is named again here so a restore groups by it without
+// reading the key.
+type L2TpMessageRecord struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TunnelId string                 `protobuf:"bytes,1,opt,name=tunnel_id,json=tunnelId,proto3" json:"tunnel_id,omitempty"`
+	Message  []byte                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	// The Ns the message took (rfc2661 5.8), which orders a tunnel's
+	// messages at a restore.
+	Ns            uint32 `protobuf:"varint,3,opt,name=ns,proto3" json:"ns,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *L2TpMessageRecord) Reset() {
+	*x = L2TpMessageRecord{}
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *L2TpMessageRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*L2TpMessageRecord) ProtoMessage() {}
+
+func (x *L2TpMessageRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use L2TpMessageRecord.ProtoReflect.Descriptor instead.
+func (*L2TpMessageRecord) Descriptor() ([]byte, []int) {
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *L2TpMessageRecord) GetTunnelId() string {
+	if x != nil {
+		return x.TunnelId
+	}
+	return ""
+}
+
+func (x *L2TpMessageRecord) GetMessage() []byte {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *L2TpMessageRecord) GetNs() uint32 {
+	if x != nil {
+		return x.Ns
+	}
+	return 0
+}
+
+// L2tpCallRecord is one call still in its exchange (ADR 0103), what
+// L2tpTunnelRecord.calls held one entry of. Keyed by the tunnel's
+// entity id and the call's subscriber key.
+type L2TpCallRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TunnelId      string                 `protobuf:"bytes,1,opt,name=tunnel_id,json=tunnelId,proto3" json:"tunnel_id,omitempty"`
+	Call          *L2TpTunnelRecord_Call `protobuf:"bytes,2,opt,name=call,proto3" json:"call,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *L2TpCallRecord) Reset() {
+	*x = L2TpCallRecord{}
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *L2TpCallRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*L2TpCallRecord) ProtoMessage() {}
+
+func (x *L2TpCallRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use L2TpCallRecord.ProtoReflect.Descriptor instead.
+func (*L2TpCallRecord) Descriptor() ([]byte, []int) {
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *L2TpCallRecord) GetTunnelId() string {
+	if x != nil {
+		return x.TunnelId
+	}
+	return ""
+}
+
+func (x *L2TpCallRecord) GetCall() *L2TpTunnelRecord_Call {
+	if x != nil {
+		return x.Call
+	}
+	return nil
+}
+
 // ConfigGeneration is one configuration generation as the file store
 // writes it (internal/cp/config, Record as JSON), so both stores hold
 // the same bytes and the config package alone reads them.
@@ -921,7 +1087,7 @@ type ConfigGeneration struct {
 
 func (x *ConfigGeneration) Reset() {
 	*x = ConfigGeneration{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[1]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -933,7 +1099,7 @@ func (x *ConfigGeneration) String() string {
 func (*ConfigGeneration) ProtoMessage() {}
 
 func (x *ConfigGeneration) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[1]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -946,7 +1112,7 @@ func (x *ConfigGeneration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigGeneration.ProtoReflect.Descriptor instead.
 func (*ConfigGeneration) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{1}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ConfigGeneration) GetRecord() []byte {
@@ -995,11 +1161,14 @@ type L2TpTunnelRecord struct {
 	Ns uint32 `protobuf:"varint,18,opt,name=ns,proto3" json:"ns,omitempty"`
 	Nr uint32 `protobuf:"varint,19,opt,name=nr,proto3" json:"nr,omitempty"`
 	// The unacknowledged messages as sent, oldest first, each from its
-	// L2TP header.
+	// L2TP header. Written until ADR 0103 and read from a record of
+	// before it; since then each is an L2tpMessageRecord and a restore
+	// fills this from those.
 	Queue [][]byte `protobuf:"bytes,20,rep,name=queue,proto3" json:"queue,omitempty"`
 	// The one forward resynchronisation of ADR 0070 point 6 was used.
-	Resynchronised bool                     `protobuf:"varint,21,opt,name=resynchronised,proto3" json:"resynchronised,omitempty"`
-	Calls          []*L2TpTunnelRecord_Call `protobuf:"bytes,22,rep,name=calls,proto3" json:"calls,omitempty"`
+	Resynchronised bool `protobuf:"varint,21,opt,name=resynchronised,proto3" json:"resynchronised,omitempty"`
+	// As queue: each an L2tpCallRecord since ADR 0103.
+	Calls []*L2TpTunnelRecord_Call `protobuf:"bytes,22,rep,name=calls,proto3" json:"calls,omitempty"`
 	// When the tunnel reached STATE_ESTABLISHED.
 	EstablishedAt *timestamppb.Timestamp `protobuf:"bytes,23,opt,name=established_at,json=establishedAt,proto3" json:"established_at,omitempty"`
 	// The peer's Vendor Name AVP, shown in state.
@@ -1010,7 +1179,7 @@ type L2TpTunnelRecord struct {
 
 func (x *L2TpTunnelRecord) Reset() {
 	*x = L2TpTunnelRecord{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[2]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1022,7 +1191,7 @@ func (x *L2TpTunnelRecord) String() string {
 func (*L2TpTunnelRecord) ProtoMessage() {}
 
 func (x *L2TpTunnelRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[2]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1035,7 +1204,7 @@ func (x *L2TpTunnelRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use L2TpTunnelRecord.ProtoReflect.Descriptor instead.
 func (*L2TpTunnelRecord) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{2}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *L2TpTunnelRecord) GetId() string {
@@ -1242,7 +1411,7 @@ type L2TpEvidence struct {
 
 func (x *L2TpEvidence) Reset() {
 	*x = L2TpEvidence{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[3]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1254,7 +1423,7 @@ func (x *L2TpEvidence) String() string {
 func (*L2TpEvidence) ProtoMessage() {}
 
 func (x *L2TpEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[3]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1267,7 +1436,7 @@ func (x *L2TpEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use L2TpEvidence.ProtoReflect.Descriptor instead.
 func (*L2TpEvidence) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{3}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *L2TpEvidence) GetRole() L2TpTunnelRecord_Role {
@@ -1397,7 +1566,7 @@ type NatEventRecord struct {
 
 func (x *NatEventRecord) Reset() {
 	*x = NatEventRecord{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[4]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1409,7 +1578,7 @@ func (x *NatEventRecord) String() string {
 func (*NatEventRecord) ProtoMessage() {}
 
 func (x *NatEventRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[4]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1422,7 +1591,7 @@ func (x *NatEventRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NatEventRecord.ProtoReflect.Descriptor instead.
 func (*NatEventRecord) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{4}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *NatEventRecord) GetKind() NatEventRecord_Kind {
@@ -1526,7 +1695,7 @@ type NatPoolRecord struct {
 
 func (x *NatPoolRecord) Reset() {
 	*x = NatPoolRecord{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[5]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1538,7 +1707,7 @@ func (x *NatPoolRecord) String() string {
 func (*NatPoolRecord) ProtoMessage() {}
 
 func (x *NatPoolRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[5]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1551,7 +1720,7 @@ func (x *NatPoolRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NatPoolRecord.ProtoReflect.Descriptor instead.
 func (*NatPoolRecord) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{5}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *NatPoolRecord) GetName() string {
@@ -1595,7 +1764,7 @@ type NatMappingRecord struct {
 
 func (x *NatMappingRecord) Reset() {
 	*x = NatMappingRecord{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[6]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1607,7 +1776,7 @@ func (x *NatMappingRecord) String() string {
 func (*NatMappingRecord) ProtoMessage() {}
 
 func (x *NatMappingRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[6]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1620,7 +1789,7 @@ func (x *NatMappingRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NatMappingRecord.ProtoReflect.Descriptor instead.
 func (*NatMappingRecord) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{6}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *NatMappingRecord) GetPool() string {
@@ -1720,7 +1889,7 @@ type Lease struct {
 
 func (x *Lease) Reset() {
 	*x = Lease{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[7]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1732,7 +1901,7 @@ func (x *Lease) String() string {
 func (*Lease) ProtoMessage() {}
 
 func (x *Lease) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[7]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1745,7 +1914,7 @@ func (x *Lease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lease.ProtoReflect.Descriptor instead.
 func (*Lease) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{7}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Lease) GetAddress() string {
@@ -1919,7 +2088,7 @@ type Lease6 struct {
 
 func (x *Lease6) Reset() {
 	*x = Lease6{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[8]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1931,7 +2100,7 @@ func (x *Lease6) String() string {
 func (*Lease6) ProtoMessage() {}
 
 func (x *Lease6) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[8]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1944,7 +2113,7 @@ func (x *Lease6) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Lease6.ProtoReflect.Descriptor instead.
 func (*Lease6) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{8}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Lease6) GetAddress() string {
@@ -2223,7 +2392,7 @@ type SessionContext struct {
 
 func (x *SessionContext) Reset() {
 	*x = SessionContext{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[9]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2235,7 +2404,7 @@ func (x *SessionContext) String() string {
 func (*SessionContext) ProtoMessage() {}
 
 func (x *SessionContext) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[9]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2248,7 +2417,7 @@ func (x *SessionContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionContext.ProtoReflect.Descriptor instead.
 func (*SessionContext) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{9}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SessionContext) GetAccessProtocol() string {
@@ -2665,7 +2834,7 @@ type L2GwEvidence struct {
 
 func (x *L2GwEvidence) Reset() {
 	*x = L2GwEvidence{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[10]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2677,7 +2846,7 @@ func (x *L2GwEvidence) String() string {
 func (*L2GwEvidence) ProtoMessage() {}
 
 func (x *L2GwEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[10]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2690,7 +2859,7 @@ func (x *L2GwEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use L2GwEvidence.ProtoReflect.Descriptor instead.
 func (*L2GwEvidence) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{10}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *L2GwEvidence) GetTrigger() string {
@@ -2768,7 +2937,7 @@ type TunnelAttributes struct {
 
 func (x *TunnelAttributes) Reset() {
 	*x = TunnelAttributes{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[11]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2780,7 +2949,7 @@ func (x *TunnelAttributes) String() string {
 func (*TunnelAttributes) ProtoMessage() {}
 
 func (x *TunnelAttributes) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[11]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2793,7 +2962,7 @@ func (x *TunnelAttributes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TunnelAttributes.ProtoReflect.Descriptor instead.
 func (*TunnelAttributes) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{11}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TunnelAttributes) GetType() uint32 {
@@ -2879,7 +3048,7 @@ type AaaTimers struct {
 
 func (x *AaaTimers) Reset() {
 	*x = AaaTimers{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[12]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2891,7 +3060,7 @@ func (x *AaaTimers) String() string {
 func (*AaaTimers) ProtoMessage() {}
 
 func (x *AaaTimers) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[12]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2904,7 +3073,7 @@ func (x *AaaTimers) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AaaTimers.ProtoReflect.Descriptor instead.
 func (*AaaTimers) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{12}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AaaTimers) GetSessionTimeoutAt() *timestamppb.Timestamp {
@@ -2957,7 +3126,7 @@ type AaaRates struct {
 
 func (x *AaaRates) Reset() {
 	*x = AaaRates{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[13]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2969,7 +3138,7 @@ func (x *AaaRates) String() string {
 func (*AaaRates) ProtoMessage() {}
 
 func (x *AaaRates) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[13]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2982,7 +3151,7 @@ func (x *AaaRates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AaaRates.ProtoReflect.Descriptor instead.
 func (*AaaRates) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{13}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AaaRates) GetUpstreamBps() uint64 {
@@ -3027,7 +3196,7 @@ type AaaAddressing struct {
 
 func (x *AaaAddressing) Reset() {
 	*x = AaaAddressing{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[14]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3039,7 +3208,7 @@ func (x *AaaAddressing) String() string {
 func (*AaaAddressing) ProtoMessage() {}
 
 func (x *AaaAddressing) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[14]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3052,7 +3221,7 @@ func (x *AaaAddressing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AaaAddressing.ProtoReflect.Descriptor instead.
 func (*AaaAddressing) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{14}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AaaAddressing) GetIpv4Address() string {
@@ -3161,7 +3330,7 @@ type Dhcpv6Evidence struct {
 
 func (x *Dhcpv6Evidence) Reset() {
 	*x = Dhcpv6Evidence{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[15]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3173,7 +3342,7 @@ func (x *Dhcpv6Evidence) String() string {
 func (*Dhcpv6Evidence) ProtoMessage() {}
 
 func (x *Dhcpv6Evidence) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[15]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3186,7 +3355,7 @@ func (x *Dhcpv6Evidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Dhcpv6Evidence.ProtoReflect.Descriptor instead.
 func (*Dhcpv6Evidence) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{15}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Dhcpv6Evidence) GetProfile() string {
@@ -3255,7 +3424,7 @@ type AuthEvidence struct {
 
 func (x *AuthEvidence) Reset() {
 	*x = AuthEvidence{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[16]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3267,7 +3436,7 @@ func (x *AuthEvidence) String() string {
 func (*AuthEvidence) ProtoMessage() {}
 
 func (x *AuthEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[16]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3280,7 +3449,7 @@ func (x *AuthEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthEvidence.ProtoReflect.Descriptor instead.
 func (*AuthEvidence) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{16}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *AuthEvidence) GetCircuitId() string {
@@ -3353,7 +3522,7 @@ type PppoeEvidence struct {
 
 func (x *PppoeEvidence) Reset() {
 	*x = PppoeEvidence{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[17]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3365,7 +3534,7 @@ func (x *PppoeEvidence) String() string {
 func (*PppoeEvidence) ProtoMessage() {}
 
 func (x *PppoeEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[17]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3378,7 +3547,7 @@ func (x *PppoeEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PppoeEvidence.ProtoReflect.Descriptor instead.
 func (*PppoeEvidence) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{17}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PppoeEvidence) GetProfile() string {
@@ -3543,7 +3712,7 @@ type PppEvidence struct {
 
 func (x *PppEvidence) Reset() {
 	*x = PppEvidence{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[18]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3555,7 +3724,7 @@ func (x *PppEvidence) String() string {
 func (*PppEvidence) ProtoMessage() {}
 
 func (x *PppEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[18]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3568,7 +3737,7 @@ func (x *PppEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PppEvidence.ProtoReflect.Descriptor instead.
 func (*PppEvidence) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{18}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *PppEvidence) GetProfile() string {
@@ -3679,7 +3848,7 @@ type Dhcpv4Evidence struct {
 
 func (x *Dhcpv4Evidence) Reset() {
 	*x = Dhcpv4Evidence{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[19]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3691,7 +3860,7 @@ func (x *Dhcpv4Evidence) String() string {
 func (*Dhcpv4Evidence) ProtoMessage() {}
 
 func (x *Dhcpv4Evidence) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[19]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3704,7 +3873,7 @@ func (x *Dhcpv4Evidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Dhcpv4Evidence.ProtoReflect.Descriptor instead.
 func (*Dhcpv4Evidence) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{19}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Dhcpv4Evidence) GetProfile() string {
@@ -3774,7 +3943,7 @@ type Admission struct {
 
 func (x *Admission) Reset() {
 	*x = Admission{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[20]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3786,7 +3955,7 @@ func (x *Admission) String() string {
 func (*Admission) ProtoMessage() {}
 
 func (x *Admission) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[20]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3799,7 +3968,7 @@ func (x *Admission) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Admission.ProtoReflect.Descriptor instead.
 func (*Admission) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{20}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Admission) GetStage() AdmissionStage {
@@ -3857,7 +4026,7 @@ type L2TpTunnelRecord_Call struct {
 
 func (x *L2TpTunnelRecord_Call) Reset() {
 	*x = L2TpTunnelRecord_Call{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[21]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3869,7 +4038,7 @@ func (x *L2TpTunnelRecord_Call) String() string {
 func (*L2TpTunnelRecord_Call) ProtoMessage() {}
 
 func (x *L2TpTunnelRecord_Call) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[21]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3882,7 +4051,7 @@ func (x *L2TpTunnelRecord_Call) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use L2TpTunnelRecord_Call.ProtoReflect.Descriptor instead.
 func (*L2TpTunnelRecord_Call) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{2, 0}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{4, 0}
 }
 
 func (x *L2TpTunnelRecord_Call) GetKey() string {
@@ -3936,7 +4105,7 @@ type NatEventRecord_Configuration struct {
 
 func (x *NatEventRecord_Configuration) Reset() {
 	*x = NatEventRecord_Configuration{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[22]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3948,7 +4117,7 @@ func (x *NatEventRecord_Configuration) String() string {
 func (*NatEventRecord_Configuration) ProtoMessage() {}
 
 func (x *NatEventRecord_Configuration) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[22]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3961,7 +4130,7 @@ func (x *NatEventRecord_Configuration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NatEventRecord_Configuration.ProtoReflect.Descriptor instead.
 func (*NatEventRecord_Configuration) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{4, 0}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{6, 0}
 }
 
 func (x *NatEventRecord_Configuration) GetInsidePrefixes() string {
@@ -4018,7 +4187,7 @@ type NatMappingRecord_Block struct {
 
 func (x *NatMappingRecord_Block) Reset() {
 	*x = NatMappingRecord_Block{}
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[23]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4030,7 +4199,7 @@ func (x *NatMappingRecord_Block) String() string {
 func (*NatMappingRecord_Block) ProtoMessage() {}
 
 func (x *NatMappingRecord_Block) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[23]
+	mi := &file_osvbng_journal_v1_journal_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4043,7 +4212,7 @@ func (x *NatMappingRecord_Block) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NatMappingRecord_Block.ProtoReflect.Descriptor instead.
 func (*NatMappingRecord_Block) Descriptor() ([]byte, []int) {
-	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{6, 0}
+	return file_osvbng_journal_v1_journal_proto_rawDescGZIP(), []int{8, 0}
 }
 
 func (x *NatMappingRecord_Block) GetOutsideAddress() string {
@@ -4078,7 +4247,7 @@ var File_osvbng_journal_v1_journal_proto protoreflect.FileDescriptor
 
 const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\n" +
-	"\x1fosvbng/journal/v1/journal.proto\x12\x11osvbng.journal.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1aosvbng/up/v1/reports.proto\x1a\x16osvbng/up/v1/sci.proto\"\xd9\x05\n" +
+	"\x1fosvbng/journal/v1/journal.proto\x12\x11osvbng.journal.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1aosvbng/up/v1/reports.proto\x1a\x16osvbng/up/v1/sci.proto\"\xe6\x06\n" +
 	"\x06Record\x12+\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x17.osvbng.journal.v1.KindR\x04kind\x12\x1e\n" +
 	"\n" +
@@ -4097,8 +4266,17 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\tnat_event\x18\x10 \x01(\v2!.osvbng.journal.v1.NatEventRecordH\x00R\bnatEvent\x12F\n" +
 	"\vl2tp_tunnel\x18\x11 \x01(\v2#.osvbng.journal.v1.L2tpTunnelRecordH\x00R\n" +
 	"l2tpTunnel\x12R\n" +
-	"\x11config_generation\x18\x12 \x01(\v2#.osvbng.journal.v1.ConfigGenerationH\x00R\x10configGenerationB\x06\n" +
-	"\x04body\"*\n" +
+	"\x11config_generation\x18\x12 \x01(\v2#.osvbng.journal.v1.ConfigGenerationH\x00R\x10configGeneration\x12I\n" +
+	"\fl2tp_message\x18\x13 \x01(\v2$.osvbng.journal.v1.L2tpMessageRecordH\x00R\vl2tpMessage\x12@\n" +
+	"\tl2tp_call\x18\x14 \x01(\v2!.osvbng.journal.v1.L2tpCallRecordH\x00R\bl2tpCallB\x06\n" +
+	"\x04body\"Z\n" +
+	"\x11L2tpMessageRecord\x12\x1b\n" +
+	"\ttunnel_id\x18\x01 \x01(\tR\btunnelId\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\fR\amessage\x12\x0e\n" +
+	"\x02ns\x18\x03 \x01(\rR\x02ns\"k\n" +
+	"\x0eL2tpCallRecord\x12\x1b\n" +
+	"\ttunnel_id\x18\x01 \x01(\tR\btunnelId\x12<\n" +
+	"\x04call\x18\x02 \x01(\v2(.osvbng.journal.v1.L2tpTunnelRecord.CallR\x04call\"*\n" +
 	"\x10ConfigGeneration\x12\x16\n" +
 	"\x06record\x18\x01 \x01(\fR\x06record\"\xa7\n" +
 	"\n" +
@@ -4439,7 +4617,7 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\n" +
 	"started_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x122\n" +
 	"\x15accounting_session_id\x18\x03 \x01(\tR\x13accountingSessionId\x12)\n" +
-	"\x10resilience_group\x18\x04 \x01(\tR\x0fresilienceGroup*\xd9\x01\n" +
+	"\x10resilience_group\x18\x04 \x01(\tR\x0fresilienceGroup*\x84\x02\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -4452,7 +4630,10 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\x10KIND_NAT_MAPPING\x10\x06\x12\x12\n" +
 	"\x0eKIND_NAT_EVENT\x10\a\x12\x14\n" +
 	"\x10KIND_L2TP_TUNNEL\x10\b\x12\x1a\n" +
-	"\x16KIND_CONFIG_GENERATION\x10\t*]\n" +
+	"\x16KIND_CONFIG_GENERATION\x10\t\x12\x15\n" +
+	"\x11KIND_L2TP_MESSAGE\x10\n" +
+	"\x12\x12\n" +
+	"\x0eKIND_L2TP_CALL\x10\v*]\n" +
 	"\vLeaseStatus\x12\x1c\n" +
 	"\x18LEASE_STATUS_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14LEASE_STATUS_OFFERED\x10\x01\x12\x16\n" +
@@ -4499,7 +4680,7 @@ func file_osvbng_journal_v1_journal_proto_rawDescGZIP() []byte {
 }
 
 var file_osvbng_journal_v1_journal_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_osvbng_journal_v1_journal_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_osvbng_journal_v1_journal_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_osvbng_journal_v1_journal_proto_goTypes = []any{
 	(Kind)(0),                            // 0: osvbng.journal.v1.Kind
 	(LeaseStatus)(0),                     // 1: osvbng.journal.v1.LeaseStatus
@@ -4512,106 +4693,111 @@ var file_osvbng_journal_v1_journal_proto_goTypes = []any{
 	(L2TpEvidence_Proxy)(0),              // 8: osvbng.journal.v1.L2tpEvidence.Proxy
 	(NatEventRecord_Kind)(0),             // 9: osvbng.journal.v1.NatEventRecord.Kind
 	(*Record)(nil),                       // 10: osvbng.journal.v1.Record
-	(*ConfigGeneration)(nil),             // 11: osvbng.journal.v1.ConfigGeneration
-	(*L2TpTunnelRecord)(nil),             // 12: osvbng.journal.v1.L2tpTunnelRecord
-	(*L2TpEvidence)(nil),                 // 13: osvbng.journal.v1.L2tpEvidence
-	(*NatEventRecord)(nil),               // 14: osvbng.journal.v1.NatEventRecord
-	(*NatPoolRecord)(nil),                // 15: osvbng.journal.v1.NatPoolRecord
-	(*NatMappingRecord)(nil),             // 16: osvbng.journal.v1.NatMappingRecord
-	(*Lease)(nil),                        // 17: osvbng.journal.v1.Lease
-	(*Lease6)(nil),                       // 18: osvbng.journal.v1.Lease6
-	(*SessionContext)(nil),               // 19: osvbng.journal.v1.SessionContext
-	(*L2GwEvidence)(nil),                 // 20: osvbng.journal.v1.L2gwEvidence
-	(*TunnelAttributes)(nil),             // 21: osvbng.journal.v1.TunnelAttributes
-	(*AaaTimers)(nil),                    // 22: osvbng.journal.v1.AaaTimers
-	(*AaaRates)(nil),                     // 23: osvbng.journal.v1.AaaRates
-	(*AaaAddressing)(nil),                // 24: osvbng.journal.v1.AaaAddressing
-	(*Dhcpv6Evidence)(nil),               // 25: osvbng.journal.v1.Dhcpv6Evidence
-	(*AuthEvidence)(nil),                 // 26: osvbng.journal.v1.AuthEvidence
-	(*PppoeEvidence)(nil),                // 27: osvbng.journal.v1.PppoeEvidence
-	(*PppEvidence)(nil),                  // 28: osvbng.journal.v1.PppEvidence
-	(*Dhcpv4Evidence)(nil),               // 29: osvbng.journal.v1.Dhcpv4Evidence
-	(*Admission)(nil),                    // 30: osvbng.journal.v1.Admission
-	(*L2TpTunnelRecord_Call)(nil),        // 31: osvbng.journal.v1.L2tpTunnelRecord.Call
-	(*NatEventRecord_Configuration)(nil), // 32: osvbng.journal.v1.NatEventRecord.Configuration
-	(*NatMappingRecord_Block)(nil),       // 33: osvbng.journal.v1.NatMappingRecord.Block
-	(*v1.Apply)(nil),                     // 34: osvbng.up.v1.Apply
-	(*timestamppb.Timestamp)(nil),        // 35: google.protobuf.Timestamp
-	(*v1.SessionCounters)(nil),           // 36: osvbng.up.v1.SessionCounters
+	(*L2TpMessageRecord)(nil),            // 11: osvbng.journal.v1.L2tpMessageRecord
+	(*L2TpCallRecord)(nil),               // 12: osvbng.journal.v1.L2tpCallRecord
+	(*ConfigGeneration)(nil),             // 13: osvbng.journal.v1.ConfigGeneration
+	(*L2TpTunnelRecord)(nil),             // 14: osvbng.journal.v1.L2tpTunnelRecord
+	(*L2TpEvidence)(nil),                 // 15: osvbng.journal.v1.L2tpEvidence
+	(*NatEventRecord)(nil),               // 16: osvbng.journal.v1.NatEventRecord
+	(*NatPoolRecord)(nil),                // 17: osvbng.journal.v1.NatPoolRecord
+	(*NatMappingRecord)(nil),             // 18: osvbng.journal.v1.NatMappingRecord
+	(*Lease)(nil),                        // 19: osvbng.journal.v1.Lease
+	(*Lease6)(nil),                       // 20: osvbng.journal.v1.Lease6
+	(*SessionContext)(nil),               // 21: osvbng.journal.v1.SessionContext
+	(*L2GwEvidence)(nil),                 // 22: osvbng.journal.v1.L2gwEvidence
+	(*TunnelAttributes)(nil),             // 23: osvbng.journal.v1.TunnelAttributes
+	(*AaaTimers)(nil),                    // 24: osvbng.journal.v1.AaaTimers
+	(*AaaRates)(nil),                     // 25: osvbng.journal.v1.AaaRates
+	(*AaaAddressing)(nil),                // 26: osvbng.journal.v1.AaaAddressing
+	(*Dhcpv6Evidence)(nil),               // 27: osvbng.journal.v1.Dhcpv6Evidence
+	(*AuthEvidence)(nil),                 // 28: osvbng.journal.v1.AuthEvidence
+	(*PppoeEvidence)(nil),                // 29: osvbng.journal.v1.PppoeEvidence
+	(*PppEvidence)(nil),                  // 30: osvbng.journal.v1.PppEvidence
+	(*Dhcpv4Evidence)(nil),               // 31: osvbng.journal.v1.Dhcpv4Evidence
+	(*Admission)(nil),                    // 32: osvbng.journal.v1.Admission
+	(*L2TpTunnelRecord_Call)(nil),        // 33: osvbng.journal.v1.L2tpTunnelRecord.Call
+	(*NatEventRecord_Configuration)(nil), // 34: osvbng.journal.v1.NatEventRecord.Configuration
+	(*NatMappingRecord_Block)(nil),       // 35: osvbng.journal.v1.NatMappingRecord.Block
+	(*v1.Apply)(nil),                     // 36: osvbng.up.v1.Apply
+	(*timestamppb.Timestamp)(nil),        // 37: google.protobuf.Timestamp
+	(*v1.SessionCounters)(nil),           // 38: osvbng.up.v1.SessionCounters
 }
 var file_osvbng_journal_v1_journal_proto_depIdxs = []int32{
 	0,  // 0: osvbng.journal.v1.Record.kind:type_name -> osvbng.journal.v1.Kind
-	34, // 1: osvbng.journal.v1.Record.apply:type_name -> osvbng.up.v1.Apply
-	17, // 2: osvbng.journal.v1.Record.lease:type_name -> osvbng.journal.v1.Lease
-	19, // 3: osvbng.journal.v1.Record.session_context:type_name -> osvbng.journal.v1.SessionContext
-	30, // 4: osvbng.journal.v1.Record.admission:type_name -> osvbng.journal.v1.Admission
-	15, // 5: osvbng.journal.v1.Record.nat_pool:type_name -> osvbng.journal.v1.NatPoolRecord
-	16, // 6: osvbng.journal.v1.Record.nat_mapping:type_name -> osvbng.journal.v1.NatMappingRecord
-	14, // 7: osvbng.journal.v1.Record.nat_event:type_name -> osvbng.journal.v1.NatEventRecord
-	12, // 8: osvbng.journal.v1.Record.l2tp_tunnel:type_name -> osvbng.journal.v1.L2tpTunnelRecord
-	11, // 9: osvbng.journal.v1.Record.config_generation:type_name -> osvbng.journal.v1.ConfigGeneration
-	6,  // 10: osvbng.journal.v1.L2tpTunnelRecord.role:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Role
-	7,  // 11: osvbng.journal.v1.L2tpTunnelRecord.state:type_name -> osvbng.journal.v1.L2tpTunnelRecord.State
-	31, // 12: osvbng.journal.v1.L2tpTunnelRecord.calls:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Call
-	35, // 13: osvbng.journal.v1.L2tpTunnelRecord.established_at:type_name -> google.protobuf.Timestamp
-	6,  // 14: osvbng.journal.v1.L2tpEvidence.role:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Role
-	8,  // 15: osvbng.journal.v1.L2tpEvidence.proxy_lcp:type_name -> osvbng.journal.v1.L2tpEvidence.Proxy
-	8,  // 16: osvbng.journal.v1.L2tpEvidence.proxy_authentication:type_name -> osvbng.journal.v1.L2tpEvidence.Proxy
-	9,  // 17: osvbng.journal.v1.NatEventRecord.kind:type_name -> osvbng.journal.v1.NatEventRecord.Kind
-	35, // 18: osvbng.journal.v1.NatEventRecord.at:type_name -> google.protobuf.Timestamp
-	32, // 19: osvbng.journal.v1.NatEventRecord.configuration:type_name -> osvbng.journal.v1.NatEventRecord.Configuration
-	35, // 20: osvbng.journal.v1.NatPoolRecord.created_at:type_name -> google.protobuf.Timestamp
-	33, // 21: osvbng.journal.v1.NatMappingRecord.blocks:type_name -> osvbng.journal.v1.NatMappingRecord.Block
-	1,  // 22: osvbng.journal.v1.Lease.status:type_name -> osvbng.journal.v1.LeaseStatus
-	35, // 23: osvbng.journal.v1.Lease.expires_at:type_name -> google.protobuf.Timestamp
-	35, // 24: osvbng.journal.v1.Lease.renewal_at:type_name -> google.protobuf.Timestamp
-	35, // 25: osvbng.journal.v1.Lease.rebinding_at:type_name -> google.protobuf.Timestamp
-	35, // 26: osvbng.journal.v1.Lease.release_at:type_name -> google.protobuf.Timestamp
-	35, // 27: osvbng.journal.v1.Lease.upstream_expires_at:type_name -> google.protobuf.Timestamp
-	35, // 28: osvbng.journal.v1.Lease.upstream_renewal_at:type_name -> google.protobuf.Timestamp
-	18, // 29: osvbng.journal.v1.Lease.ia_na:type_name -> osvbng.journal.v1.Lease6
-	18, // 30: osvbng.journal.v1.Lease.ia_pd:type_name -> osvbng.journal.v1.Lease6
-	18, // 31: osvbng.journal.v1.Lease.slaac:type_name -> osvbng.journal.v1.Lease6
-	1,  // 32: osvbng.journal.v1.Lease6.status:type_name -> osvbng.journal.v1.LeaseStatus
-	35, // 33: osvbng.journal.v1.Lease6.preferred_until:type_name -> google.protobuf.Timestamp
-	35, // 34: osvbng.journal.v1.Lease6.expires_at:type_name -> google.protobuf.Timestamp
-	35, // 35: osvbng.journal.v1.Lease6.release_at:type_name -> google.protobuf.Timestamp
-	35, // 36: osvbng.journal.v1.Lease6.renewal_at:type_name -> google.protobuf.Timestamp
-	35, // 37: osvbng.journal.v1.Lease6.rebinding_at:type_name -> google.protobuf.Timestamp
-	35, // 38: osvbng.journal.v1.Lease6.upstream_expires_at:type_name -> google.protobuf.Timestamp
-	35, // 39: osvbng.journal.v1.Lease6.upstream_renewal_at:type_name -> google.protobuf.Timestamp
-	35, // 40: osvbng.journal.v1.Lease6.upstream_preferred_until:type_name -> google.protobuf.Timestamp
-	35, // 41: osvbng.journal.v1.SessionContext.established_at:type_name -> google.protobuf.Timestamp
-	36, // 42: osvbng.journal.v1.SessionContext.accounting_baseline:type_name -> osvbng.up.v1.SessionCounters
-	35, // 43: osvbng.journal.v1.SessionContext.session_timeout_at:type_name -> google.protobuf.Timestamp
-	26, // 44: osvbng.journal.v1.SessionContext.auth_evidence:type_name -> osvbng.journal.v1.AuthEvidence
-	2,  // 45: osvbng.journal.v1.SessionContext.accounting_state:type_name -> osvbng.journal.v1.AccountingState
-	4,  // 46: osvbng.journal.v1.SessionContext.terminate_cause:type_name -> osvbng.journal.v1.TerminateCause
-	35, // 47: osvbng.journal.v1.SessionContext.terminated_at:type_name -> google.protobuf.Timestamp
-	3,  // 48: osvbng.journal.v1.SessionContext.acct_authentic:type_name -> osvbng.journal.v1.AcctAuthentic
-	36, // 49: osvbng.journal.v1.SessionContext.accounting_member_base:type_name -> osvbng.up.v1.SessionCounters
-	36, // 50: osvbng.journal.v1.SessionContext.accounting_floor:type_name -> osvbng.up.v1.SessionCounters
-	36, // 51: osvbng.journal.v1.SessionContext.accounting_previous_mark:type_name -> osvbng.up.v1.SessionCounters
-	35, // 52: osvbng.journal.v1.SessionContext.last_interim_at:type_name -> google.protobuf.Timestamp
-	24, // 53: osvbng.journal.v1.SessionContext.aaa_addressing:type_name -> osvbng.journal.v1.AaaAddressing
-	22, // 54: osvbng.journal.v1.SessionContext.aaa_timers:type_name -> osvbng.journal.v1.AaaTimers
-	23, // 55: osvbng.journal.v1.SessionContext.aaa_rates:type_name -> osvbng.journal.v1.AaaRates
-	29, // 56: osvbng.journal.v1.SessionContext.dhcpv4:type_name -> osvbng.journal.v1.Dhcpv4Evidence
-	27, // 57: osvbng.journal.v1.SessionContext.pppoe:type_name -> osvbng.journal.v1.PppoeEvidence
-	28, // 58: osvbng.journal.v1.SessionContext.ppp:type_name -> osvbng.journal.v1.PppEvidence
-	25, // 59: osvbng.journal.v1.SessionContext.dhcpv6:type_name -> osvbng.journal.v1.Dhcpv6Evidence
-	13, // 60: osvbng.journal.v1.SessionContext.l2tp:type_name -> osvbng.journal.v1.L2tpEvidence
-	21, // 61: osvbng.journal.v1.SessionContext.tunnel:type_name -> osvbng.journal.v1.TunnelAttributes
-	20, // 62: osvbng.journal.v1.SessionContext.l2gw:type_name -> osvbng.journal.v1.L2gwEvidence
-	35, // 63: osvbng.journal.v1.AaaTimers.session_timeout_at:type_name -> google.protobuf.Timestamp
-	5,  // 64: osvbng.journal.v1.Admission.stage:type_name -> osvbng.journal.v1.AdmissionStage
-	35, // 65: osvbng.journal.v1.Admission.started_at:type_name -> google.protobuf.Timestamp
-	35, // 66: osvbng.journal.v1.NatMappingRecord.Block.allocated_at:type_name -> google.protobuf.Timestamp
-	67, // [67:67] is the sub-list for method output_type
-	67, // [67:67] is the sub-list for method input_type
-	67, // [67:67] is the sub-list for extension type_name
-	67, // [67:67] is the sub-list for extension extendee
-	0,  // [0:67] is the sub-list for field type_name
+	36, // 1: osvbng.journal.v1.Record.apply:type_name -> osvbng.up.v1.Apply
+	19, // 2: osvbng.journal.v1.Record.lease:type_name -> osvbng.journal.v1.Lease
+	21, // 3: osvbng.journal.v1.Record.session_context:type_name -> osvbng.journal.v1.SessionContext
+	32, // 4: osvbng.journal.v1.Record.admission:type_name -> osvbng.journal.v1.Admission
+	17, // 5: osvbng.journal.v1.Record.nat_pool:type_name -> osvbng.journal.v1.NatPoolRecord
+	18, // 6: osvbng.journal.v1.Record.nat_mapping:type_name -> osvbng.journal.v1.NatMappingRecord
+	16, // 7: osvbng.journal.v1.Record.nat_event:type_name -> osvbng.journal.v1.NatEventRecord
+	14, // 8: osvbng.journal.v1.Record.l2tp_tunnel:type_name -> osvbng.journal.v1.L2tpTunnelRecord
+	13, // 9: osvbng.journal.v1.Record.config_generation:type_name -> osvbng.journal.v1.ConfigGeneration
+	11, // 10: osvbng.journal.v1.Record.l2tp_message:type_name -> osvbng.journal.v1.L2tpMessageRecord
+	12, // 11: osvbng.journal.v1.Record.l2tp_call:type_name -> osvbng.journal.v1.L2tpCallRecord
+	33, // 12: osvbng.journal.v1.L2tpCallRecord.call:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Call
+	6,  // 13: osvbng.journal.v1.L2tpTunnelRecord.role:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Role
+	7,  // 14: osvbng.journal.v1.L2tpTunnelRecord.state:type_name -> osvbng.journal.v1.L2tpTunnelRecord.State
+	33, // 15: osvbng.journal.v1.L2tpTunnelRecord.calls:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Call
+	37, // 16: osvbng.journal.v1.L2tpTunnelRecord.established_at:type_name -> google.protobuf.Timestamp
+	6,  // 17: osvbng.journal.v1.L2tpEvidence.role:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Role
+	8,  // 18: osvbng.journal.v1.L2tpEvidence.proxy_lcp:type_name -> osvbng.journal.v1.L2tpEvidence.Proxy
+	8,  // 19: osvbng.journal.v1.L2tpEvidence.proxy_authentication:type_name -> osvbng.journal.v1.L2tpEvidence.Proxy
+	9,  // 20: osvbng.journal.v1.NatEventRecord.kind:type_name -> osvbng.journal.v1.NatEventRecord.Kind
+	37, // 21: osvbng.journal.v1.NatEventRecord.at:type_name -> google.protobuf.Timestamp
+	34, // 22: osvbng.journal.v1.NatEventRecord.configuration:type_name -> osvbng.journal.v1.NatEventRecord.Configuration
+	37, // 23: osvbng.journal.v1.NatPoolRecord.created_at:type_name -> google.protobuf.Timestamp
+	35, // 24: osvbng.journal.v1.NatMappingRecord.blocks:type_name -> osvbng.journal.v1.NatMappingRecord.Block
+	1,  // 25: osvbng.journal.v1.Lease.status:type_name -> osvbng.journal.v1.LeaseStatus
+	37, // 26: osvbng.journal.v1.Lease.expires_at:type_name -> google.protobuf.Timestamp
+	37, // 27: osvbng.journal.v1.Lease.renewal_at:type_name -> google.protobuf.Timestamp
+	37, // 28: osvbng.journal.v1.Lease.rebinding_at:type_name -> google.protobuf.Timestamp
+	37, // 29: osvbng.journal.v1.Lease.release_at:type_name -> google.protobuf.Timestamp
+	37, // 30: osvbng.journal.v1.Lease.upstream_expires_at:type_name -> google.protobuf.Timestamp
+	37, // 31: osvbng.journal.v1.Lease.upstream_renewal_at:type_name -> google.protobuf.Timestamp
+	20, // 32: osvbng.journal.v1.Lease.ia_na:type_name -> osvbng.journal.v1.Lease6
+	20, // 33: osvbng.journal.v1.Lease.ia_pd:type_name -> osvbng.journal.v1.Lease6
+	20, // 34: osvbng.journal.v1.Lease.slaac:type_name -> osvbng.journal.v1.Lease6
+	1,  // 35: osvbng.journal.v1.Lease6.status:type_name -> osvbng.journal.v1.LeaseStatus
+	37, // 36: osvbng.journal.v1.Lease6.preferred_until:type_name -> google.protobuf.Timestamp
+	37, // 37: osvbng.journal.v1.Lease6.expires_at:type_name -> google.protobuf.Timestamp
+	37, // 38: osvbng.journal.v1.Lease6.release_at:type_name -> google.protobuf.Timestamp
+	37, // 39: osvbng.journal.v1.Lease6.renewal_at:type_name -> google.protobuf.Timestamp
+	37, // 40: osvbng.journal.v1.Lease6.rebinding_at:type_name -> google.protobuf.Timestamp
+	37, // 41: osvbng.journal.v1.Lease6.upstream_expires_at:type_name -> google.protobuf.Timestamp
+	37, // 42: osvbng.journal.v1.Lease6.upstream_renewal_at:type_name -> google.protobuf.Timestamp
+	37, // 43: osvbng.journal.v1.Lease6.upstream_preferred_until:type_name -> google.protobuf.Timestamp
+	37, // 44: osvbng.journal.v1.SessionContext.established_at:type_name -> google.protobuf.Timestamp
+	38, // 45: osvbng.journal.v1.SessionContext.accounting_baseline:type_name -> osvbng.up.v1.SessionCounters
+	37, // 46: osvbng.journal.v1.SessionContext.session_timeout_at:type_name -> google.protobuf.Timestamp
+	28, // 47: osvbng.journal.v1.SessionContext.auth_evidence:type_name -> osvbng.journal.v1.AuthEvidence
+	2,  // 48: osvbng.journal.v1.SessionContext.accounting_state:type_name -> osvbng.journal.v1.AccountingState
+	4,  // 49: osvbng.journal.v1.SessionContext.terminate_cause:type_name -> osvbng.journal.v1.TerminateCause
+	37, // 50: osvbng.journal.v1.SessionContext.terminated_at:type_name -> google.protobuf.Timestamp
+	3,  // 51: osvbng.journal.v1.SessionContext.acct_authentic:type_name -> osvbng.journal.v1.AcctAuthentic
+	38, // 52: osvbng.journal.v1.SessionContext.accounting_member_base:type_name -> osvbng.up.v1.SessionCounters
+	38, // 53: osvbng.journal.v1.SessionContext.accounting_floor:type_name -> osvbng.up.v1.SessionCounters
+	38, // 54: osvbng.journal.v1.SessionContext.accounting_previous_mark:type_name -> osvbng.up.v1.SessionCounters
+	37, // 55: osvbng.journal.v1.SessionContext.last_interim_at:type_name -> google.protobuf.Timestamp
+	26, // 56: osvbng.journal.v1.SessionContext.aaa_addressing:type_name -> osvbng.journal.v1.AaaAddressing
+	24, // 57: osvbng.journal.v1.SessionContext.aaa_timers:type_name -> osvbng.journal.v1.AaaTimers
+	25, // 58: osvbng.journal.v1.SessionContext.aaa_rates:type_name -> osvbng.journal.v1.AaaRates
+	31, // 59: osvbng.journal.v1.SessionContext.dhcpv4:type_name -> osvbng.journal.v1.Dhcpv4Evidence
+	29, // 60: osvbng.journal.v1.SessionContext.pppoe:type_name -> osvbng.journal.v1.PppoeEvidence
+	30, // 61: osvbng.journal.v1.SessionContext.ppp:type_name -> osvbng.journal.v1.PppEvidence
+	27, // 62: osvbng.journal.v1.SessionContext.dhcpv6:type_name -> osvbng.journal.v1.Dhcpv6Evidence
+	15, // 63: osvbng.journal.v1.SessionContext.l2tp:type_name -> osvbng.journal.v1.L2tpEvidence
+	23, // 64: osvbng.journal.v1.SessionContext.tunnel:type_name -> osvbng.journal.v1.TunnelAttributes
+	22, // 65: osvbng.journal.v1.SessionContext.l2gw:type_name -> osvbng.journal.v1.L2gwEvidence
+	37, // 66: osvbng.journal.v1.AaaTimers.session_timeout_at:type_name -> google.protobuf.Timestamp
+	5,  // 67: osvbng.journal.v1.Admission.stage:type_name -> osvbng.journal.v1.AdmissionStage
+	37, // 68: osvbng.journal.v1.Admission.started_at:type_name -> google.protobuf.Timestamp
+	37, // 69: osvbng.journal.v1.NatMappingRecord.Block.allocated_at:type_name -> google.protobuf.Timestamp
+	70, // [70:70] is the sub-list for method output_type
+	70, // [70:70] is the sub-list for method input_type
+	70, // [70:70] is the sub-list for extension type_name
+	70, // [70:70] is the sub-list for extension extendee
+	0,  // [0:70] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_journal_v1_journal_proto_init() }
@@ -4629,8 +4815,10 @@ func file_osvbng_journal_v1_journal_proto_init() {
 		(*Record_NatEvent)(nil),
 		(*Record_L2TpTunnel)(nil),
 		(*Record_ConfigGeneration)(nil),
+		(*Record_L2TpMessage)(nil),
+		(*Record_L2TpCall)(nil),
 	}
-	file_osvbng_journal_v1_journal_proto_msgTypes[9].OneofWrappers = []any{
+	file_osvbng_journal_v1_journal_proto_msgTypes[11].OneofWrappers = []any{
 		(*SessionContext_Dhcpv4)(nil),
 		(*SessionContext_Pppoe)(nil),
 		(*SessionContext_Ppp)(nil),
@@ -4641,7 +4829,7 @@ func file_osvbng_journal_v1_journal_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_journal_v1_journal_proto_rawDesc), len(file_osvbng_journal_v1_journal_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   24,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

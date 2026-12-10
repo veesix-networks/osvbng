@@ -58,6 +58,14 @@ enum Kind {
   // its zero-padded number, so a pair's follower receives the
   // generations with the journal and a takeover loads them.
   KIND_CONFIG_GENERATION = 9;
+  // The l2tp component's records beside a tunnel's (ADR 0103): one per
+  // control message queued and not yet acknowledged, and one per call
+  // still in its exchange, each written once and deleted when the
+  // message is acknowledged or the call established or cleared. A
+  // tunnel's record held both inside it until ADR 0103, and was
+  // rewritten whole at every message.
+  KIND_L2TP_MESSAGE = 10;
+  KIND_L2TP_CALL = 11;
 }
 
 // Record is the envelope of every journal entry. The generation is
@@ -87,7 +95,30 @@ message Record {
     NatEventRecord nat_event = 16;
     L2tpTunnelRecord l2tp_tunnel = 17;
     ConfigGeneration config_generation = 18;
+    L2tpMessageRecord l2tp_message = 19;
+    L2tpCallRecord l2tp_call = 20;
   }
+}
+
+// L2tpMessageRecord is one control message a tunnel has queued and
+// its peer has not acknowledged (ADR 0103), as sent, from its L2TP
+// header. Keyed by the tunnel's entity id and the message's Ns; the
+// tunnel is named again here so a restore groups by it without
+// reading the key.
+message L2tpMessageRecord {
+  string tunnel_id = 1;
+  bytes message = 2;
+  // The Ns the message took (rfc2661 5.8), which orders a tunnel's
+  // messages at a restore.
+  uint32 ns = 3;
+}
+
+// L2tpCallRecord is one call still in its exchange (ADR 0103), what
+// L2tpTunnelRecord.calls held one entry of. Keyed by the tunnel's
+// entity id and the call's subscriber key.
+message L2tpCallRecord {
+  string tunnel_id = 1;
+  L2tpTunnelRecord.Call call = 2;
 }
 
 // ConfigGeneration is one configuration generation as the file store
@@ -173,10 +204,13 @@ message L2tpTunnelRecord {
   uint32 ns = 18;
   uint32 nr = 19;
   // The unacknowledged messages as sent, oldest first, each from its
-  // L2TP header.
+  // L2TP header. Written until ADR 0103 and read from a record of
+  // before it; since then each is an L2tpMessageRecord and a restore
+  // fills this from those.
   repeated bytes queue = 20;
   // The one forward resynchronisation of ADR 0070 point 6 was used.
   bool resynchronised = 21;
+  // As queue: each an L2tpCallRecord since ADR 0103.
   repeated Call calls = 22;
   // When the tunnel reached STATE_ESTABLISHED.
   google.protobuf.Timestamp established_at = 23;

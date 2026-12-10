@@ -771,6 +771,34 @@ func (c *Component) Restore() error {
 	}); err != nil {
 		return fmt.Errorf("l2tp: replay of the tunnel records: %w", err)
 	}
+	// ADR 0103: a tunnel's queue and its calls in their exchange are
+	// records of their own, and each tunnel record is made whole from
+	// them before anything reads it.
+	messages := map[string]*journalv1.L2TpMessageRecord{}
+	if err := c.journal.Replay(journalv1.Kind_KIND_L2TP_MESSAGE, func(rec *journalv1.Record) error {
+		if rec.GetDeleted() {
+			delete(messages, rec.GetKey())
+		} else {
+			messages[rec.GetKey()] = rec.GetL2TpMessage()
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("l2tp: replay of the message records: %w", err)
+	}
+	inExchange := map[string]*journalv1.L2TpCallRecord{}
+	if err := c.journal.Replay(journalv1.Kind_KIND_L2TP_CALL, func(rec *journalv1.Record) error {
+		if rec.GetDeleted() {
+			delete(inExchange, rec.GetKey())
+		} else {
+			inExchange[rec.GetKey()] = rec.GetL2TpCall()
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("l2tp: replay of the call records: %w", err)
+	}
+	if err := assemble(c.journal, c.log, replayed{tunnels: records, messages: messages, calls: inExchange}); err != nil {
+		return fmt.Errorf("l2tp: the tunnel records made whole: %w", err)
+	}
 	of := map[string][]restoredSession{}
 	for _, s := range contexts {
 		if s.evidence != nil {
@@ -878,9 +906,7 @@ func (c *Component) resume(v *configView, rec *journalv1.L2TpTunnelRecord, sessi
 	group, grouped := v.tunnelGroups[rec.GetCircuit()]
 	if !known || lerr != nil || perr != nil || lns && !grouped {
 		c.log.Error("l2tp: tunnel record cannot be resumed, removed", "tunnel", rec.GetId(), "tunnel_profile", rec.GetTunnelProfile(), "circuit", rec.GetCircuit())
-		if _, err := c.journal.Delete(journalv1.Kind_KIND_L2TP_TUNNEL, rec.GetId()); err != nil {
-			c.log.Error("l2tp: tunnel record not deleted", "tunnel", rec.GetId(), "error", err)
-		}
+		erase(tunnelConfig{id: rec.GetId(), journal: c.journal, log: c.log}, keptOf(rec))
 		return false
 	}
 	key := tunnelKey{

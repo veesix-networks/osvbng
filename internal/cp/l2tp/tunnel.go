@@ -469,6 +469,12 @@ type tunnel struct {
 	answering  []*call
 	// Calls of the record a restore withdraws (ADR 0070 point 5).
 	withdrawn []*journalv1.L2TpTunnelRecord_Call
+	// Every call that may still be in its exchange, so a write of the
+	// record visits those and not every call the tunnel carries; and
+	// what the journal holds of the tunnel beside its record (ADR
+	// 0103, record.go).
+	exchanging map[string]*call
+	kept       journalled
 }
 
 // newTunnel makes the tunnel of row C1's Local Open request. Nothing
@@ -540,15 +546,17 @@ func acceptTunnel(cfg tunnelConfig, host tunnelHost, now time.Time, b []byte, pe
 
 func makeTunnel(cfg tunnelConfig, host tunnelHost, localID uint16) *tunnel {
 	return &tunnel{
-		cfg:      cfg,
-		host:     host,
-		localID:  localID,
-		queue:    itemQueue{wake: make(chan struct{}, 1)},
-		done:     make(chan struct{}),
-		sessions: newIDAllocator(cfg.random),
-		calls:    map[string]*call{},
-		byLocal:  map[uint16]*call{},
-		byPeer:   map[uint16]*call{},
+		cfg:        cfg,
+		host:       host,
+		localID:    localID,
+		queue:      itemQueue{wake: make(chan struct{}, 1)},
+		done:       make(chan struct{}),
+		sessions:   newIDAllocator(cfg.random),
+		calls:      map[string]*call{},
+		exchanging: map[string]*call{},
+		kept:       journalled{calls: map[string]callMark{}},
+		byLocal:    map[uint16]*call{},
+		byPeer:     map[uint16]*call{},
 	}
 }
 
