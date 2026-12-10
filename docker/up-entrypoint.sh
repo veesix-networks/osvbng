@@ -45,8 +45,10 @@ OSVBNG_PROFILE_LISTEN=${OSVBNG_PROFILE_LISTEN:-}
 # the same name is in /etc/frr/daemons.
 OSVBNG_NETNS=dataplane
 # The main core, an index into the container's cpuset (ADR 0048 point
-# 1, ADR 0050 point 8): VPP's main thread, the agent and FRR share it,
-# and VPP's workers poll the rest.
+# 1, ADR 0050 point 8): VPP's main thread and FRR share it, VPP's
+# workers poll the next CPUs, and the agent, started here, moves to
+# the CPUs the workers leave once it knows how many there are (ADR
+# 0102).
 OSVBNG_MAIN_CORE=${OSVBNG_MAIN_CORE:-0}
 # The buffer pool's hugepage size ("2M", "1G") and the budget in bytes
 # it must fit, the pod's limits.hugepages-<size> from the downward API
@@ -58,9 +60,10 @@ OSVBNG_HUGEPAGES=${OSVBNG_HUGEPAGES:-}
 # The cpuset as the kernel gives it to this process before anything is
 # narrowed: the kubelet's exclusive set under the static CPU manager,
 # every CPU on a host without one. The driver launches VPP over all of
-# it; the agent and FRR are pinned to the main core so they never run
-# on a core a worker polls (HLM-25). Read here because the agent, once
-# pinned, can no longer see the set.
+# it; the agent and FRR start pinned to the main core so they never
+# run on a core a worker polls (HLM-25), and the driver moves the agent
+# to the CPUs of the set VPP does not take, if any (ADR 0102). Read
+# here because the agent, once pinned, can no longer see the set.
 cpus=$(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status)
 cpu_list=()
 for item in ${cpus//,/ }; do

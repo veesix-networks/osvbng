@@ -48,7 +48,9 @@ import (
 //	                  ";" for "," ("2;12;14", "2-5;8"): the cpuset the
 //	                  entrypoint read before pinning the agent to the
 //	                  main core. main-core is an index into it. Unset,
-//	                  the agent's own affinity (ADR 0050 point 8).
+//	                  the agent's own affinity (ADR 0050 point 8). The
+//	                  agent moves to the CPUs of a configured set that
+//	                  VPP leaves spare (yield.go, ADR 0102).
 //	hugepage-size=<s> the buffer pool's page size, "2M" or "1G";
 //	                  unset is the node's default huge size.
 //	hugepages=<bytes> the hugepage budget the buffer pool must fit,

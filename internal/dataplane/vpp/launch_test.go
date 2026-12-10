@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"golang.org/x/sys/unix"
 )
 
 // The rendered conf is the ADR 0015 contract with the dataplane; the
@@ -351,6 +352,93 @@ func TestAgentYieldsTheMainCoreToADataplaneWithWorkers(t *testing.T) {
 	}
 	if err := startOver(exec.Command("true"), cpus[:1], yieldNice); err == nil {
 		t.Fatal("a launch from a thread that cannot be raised started a process")
+	}
+}
+
+// The agent takes the CPUs its dataplane leaves spare (ADR 0102): the
+// ones after the main thread's and the workers', at the default
+// priority; with none spare it shares the main core and yields; a
+// dataplane with more workers sends it back; a set that was never
+// configured, and a CPU the kernel refuses, leave it where it was.
+func TestAgentTakesTheCPUsItsDataplaneLeavesSpare(t *testing.T) {
+	for _, c := range []struct {
+		cpus    []int
+		main    int
+		workers uint32
+		want    []int
+	}{
+		{[]int{4, 5, 6, 7}, 0, 2, []int{7}},
+		{[]int{4, 5, 6}, 0, 2, nil},
+		{[]int{4, 5, 6, 7}, 0, 0, []int{5, 6, 7}},
+		{[]int{2, 12, 14, 15}, 1, 1, []int{14, 15}},
+		// VPP never places a worker on CPU 0, so it is spare.
+		{[]int{0, 1, 2, 3}, 1, 2, []int{0}},
+		{[]int{4}, 0, 0, nil},
+	} {
+		if got := spareCPUs(c.cpus, c.main, c.workers); !slices.Equal(got, c.want) {
+			t.Errorf("spareCPUs(%v, %d, %d) = %v, want %v", c.cpus, c.main, c.workers, got, c.want)
+		}
+	}
+
+	realSet, realAff, realThreads := setPriority, setAffinity, ownThreads
+	defer func() { setPriority, setAffinity, ownThreads = realSet, realAff, realThreads }()
+	var calls []string
+	var refuse error
+	setPriority = func(tid, nice int) error {
+		calls = append(calls, fmt.Sprintf("%d=%d", tid, nice))
+		return nil
+	}
+	setAffinity = func(tid int, cpus []int) error {
+		if tid == 12 {
+			return unix.ESRCH
+		}
+		if refuse != nil {
+			return refuse
+		}
+		calls = append(calls, fmt.Sprintf("%d@%s", tid, formatCPUList(cpus)))
+		return nil
+	}
+	ownThreads = func() []int { return []int{11, 12, 13} }
+	took := func() []string {
+		out := calls
+		calls = nil
+		return out
+	}
+
+	d := &Driver{log: slog.Default()}
+	d.cfg.Launch.CPUs = []int{4, 5, 6, 7}
+	d.yield(2)
+	if got := took(); !slices.Equal(got, []string{"11@7", "13@7"}) || d.niced != 0 {
+		t.Fatalf("a spare cpu: %v, niced %d", got, d.niced)
+	}
+	d.yield(2)
+	if got := took(); len(got) != 0 {
+		t.Fatalf("the same dataplane again: %v, want nothing", got)
+	}
+	d.yield(3)
+	if got := took(); !slices.Equal(got, []string{"11@4", "13@4", "0=1", "0=0", "11=19", "12=19", "13=19"}) || d.niced != yieldNice {
+		t.Fatalf("workers on every cpu: %v, niced %d, want the main core and the yield", got, d.niced)
+	}
+	d.yield(1)
+	if got := took(); !slices.Equal(got, []string{"11@6,7", "13@6,7", "11=0", "12=0", "13=0"}) || d.niced != 0 {
+		t.Fatalf("fewer workers: %v, niced %d", got, d.niced)
+	}
+
+	// No spare CPU from the start: nothing is moved.
+	d = &Driver{log: slog.Default()}
+	d.cfg.Launch.CPUs = []int{4, 5, 6}
+	d.yield(2)
+	if got := took(); !slices.Equal(got, []string{"0=1", "0=0", "11=19", "12=19", "13=19"}) {
+		t.Fatalf("no spare cpu: %v", got)
+	}
+
+	// A CPU the kernel refuses: the agent stays and yields.
+	d = &Driver{log: slog.Default()}
+	d.cfg.Launch.CPUs = []int{4, 5, 6, 7}
+	refuse = unix.EINVAL
+	d.yield(2)
+	if got := took(); !slices.Equal(got, []string{"0=1", "0=0", "11=19", "12=19", "13=19"}) || d.placed != "" {
+		t.Fatalf("a refused cpu: %v, placed %q", got, d.placed)
 	}
 }
 

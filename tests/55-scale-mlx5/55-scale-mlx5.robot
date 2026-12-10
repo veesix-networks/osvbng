@@ -100,6 +100,18 @@ The UP Comes Up, Attaches And Converges
     Wait For UP Attached    ${up}    90s
     Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
 
+The Agent Runs On The CPU The Dataplane Leaves Spare
+    [Documentation]    ADR 0102: box.env gives the user plane CPUs 4 to
+    ...    7 and the configuration asks for two workers, so VPP's main
+    ...    thread is on 4, its workers on 5 and 6, and every thread of
+    ...    the agent on 7 at the default priority. On the main thread's
+    ...    CPU the dataplane held a wave seconds after the control plane
+    ...    answered it, which is what the waves below measure as
+    ...    seconds_to_installed beside seconds_to_full.
+    Wait Until Keyword Succeeds    30s    2s    Agent Threads Should Run On    ${up}    7    0
+    ${main} =    VPP Thread CPU    ${up}    vpp_main
+    Should Be Equal As Strings    ${main}    4
+
 IPoE Subscribers Ramp Until A Wave Does Not Hold
     [Tags]    slow
     Ramp    ipoe
@@ -418,6 +430,11 @@ Deploy Box
     ${standing} =    Lab Is Standing    ${lab-file}
     IF    ${standing}    RETURN
     Run And Return Rc And Output    ${compose} down -v
+    # `down -v` skips a volume Compose did not create itself: one made
+    # by hand under the project's name carried the control plane's
+    # journal, and another suite's configuration with it, from run to
+    # run on the mlx5 host.
+    Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Host Should Succeed    ${hw} reset
     Create Directory    ${CURDIR}/waves
     Create Host Bridge    ${bridge}

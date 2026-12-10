@@ -1925,3 +1925,15 @@ L2TP Circuits Counter Total In VPP
     ${out} =    Execute VPP Command    ${up}    show bng_l2tp circuits
     ${total} =    Evaluate    sum(int(v) for v in re.findall(r'\\b${name} (\\d+)', $out))    modules=re
     RETURN    ${total}
+
+Agent Threads Should Run On
+    [Documentation]    Every thread of the UP's agent is allowed on
+    ...    exactly ${cpus} (a Linux CPU list) and the agent runs at
+    ...    ${nice}: on the CPUs its dataplane leaves spare at 0, or on
+    ...    the main thread's at 19 with workers (ADR 0102, ADR 0101).
+    [Arguments]    ${up}    ${cpus}    ${nice}
+    ${out} =    Docker Exec Should Succeed    ${up}
+    ...    p=$(pidof osvbng-up); for t in /proc/$p/task/*; do taskset -cp \${t##*/}; done | sed "s/.*: //" | sort -u; echo nice; cut -d" " -f19 /proc/$p/stat
+    ${lists}    ${ni} =    Split String    ${out}    nice
+    Should Be Equal As Strings    ${lists.strip()}    ${cpus}    the agent's threads may run on ${lists.strip()}, not only on ${cpus}
+    Should Be Equal As Integers    ${ni.strip()}    ${nice}    the agent runs at nice ${ni.strip()}

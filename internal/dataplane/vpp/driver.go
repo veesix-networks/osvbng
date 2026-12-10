@@ -240,6 +240,9 @@ type Driver struct {
 	// niced is the scheduling priority the agent runs at for this
 	// dataplane (yield.go), 0 for the default.
 	niced int
+	// placed is the CPU list the driver moved the agent to (yield.go),
+	// empty while it runs where the entrypoint put it.
+	placed string
 
 	// The link of each port with a source (links.go), by port name.
 	linkMu sync.RWMutex

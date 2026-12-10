@@ -245,8 +245,9 @@ OSVBNG_HOST_PORTS=eno2:access0;eno3:core0
 ```
 
 and the CPUs VPP runs on, as the unit's affinity. The first is VPP's
-main thread, shared with the agent and FRR; each of the others runs
-one worker:
+main thread, shared with FRR; each worker the configuration asks for
+runs on one of the others, and the agent runs on what is left, so
+give it one CPU more than the main thread and the workers need:
 
 ```
 mkdir -p /etc/systemd/system/osvbng-up.service.d

@@ -30,8 +30,11 @@ hosts.
   command line. `grep Huge /proc/meminfo` shows them.
 - CPUs for VPP that the host leaves alone: `isolcpus=` on the kernel
   command line, or a `CPUAffinity=` for systemd that excludes them. The
-  first is VPP's main thread, shared with the agent and FRR; each of
-  the others runs one worker at 100 percent.
+  first is VPP's main thread, shared with FRR; each worker the
+  configuration asks for runs on one of the others at 100 percent; the
+  agent runs on what is left. Give the set one CPU more than the main
+  thread and the workers need: with none left the agent shares the
+  main thread's and the user plane installs sessions more slowly.
 - The ports. Every port has a role name the configuration uses
   (`access0`, `core0`), bound here to a device.
 

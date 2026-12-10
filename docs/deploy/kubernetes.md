@@ -215,9 +215,9 @@ helm install up-1 oci://ghcr.io/veesix-networks/charts/osvbng-up \
 
 The pod runs on the node labelled for `up-1`, as a DaemonSet. `cpus`
 are whole CPUs, requested equal to the limit with the memory, so the
-pod is Guaranteed and gets an exclusive cpuset: VPP's main thread, the
-agent and FRR on the first, the workers the CP's configuration asks
-for on the rest. The UP keeps its mirror on the node under
+pod is Guaranteed and gets an exclusive cpuset: VPP's main thread and
+FRR on the first, the workers the CP's configuration asks for on the
+next, the agent on what is left (with none left it shares the first). The UP keeps its mirror on the node under
 `/var/lib/osvbng-up/<logical-up>`, so it survives the pod and dies
 with the node.
 

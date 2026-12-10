@@ -71,9 +71,10 @@ services:
     devices:
       - /dev/net/tun
       - /dev/vhost-net
-    # The CPUs VPP runs on: the first is the main thread's, shared with
-    # the agent and FRR, the rest poll as workers. Keep the host's own
-    # work off them (isolcpus or a systemd CPUAffinity).
+    # The user plane's CPUs: the first is VPP's main thread's, shared
+    # with FRR, the workers poll the next, and the agent runs on what
+    # is left (ADR 0102). Keep the host's own work off them (isolcpus
+    # or a systemd CPUAffinity).
     cpuset: ${OSVBNG_CPUS:?set OSVBNG_CPUS in .env}
     ulimits:
       memlock: -1

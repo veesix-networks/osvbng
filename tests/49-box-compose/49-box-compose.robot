@@ -133,6 +133,13 @@ VPP's Threads Are On The CPUs The Settings Name
     Sort List    ${workers}
     Should Be Equal    ${workers}    ${cpus}[1:]
 
+The Agent Shares The Main Thread's CPU When The Workers Leave None
+    [Documentation]    ADR 0102: the settings name three CPUs and the
+    ...    configuration two workers, so no CPU is spare and the agent
+    ...    stays on the main thread's, at the lowest priority (ADR 0101
+    ...    point 6).
+    Wait Until Keyword Succeeds    30s    2s    Agent Threads Should Run On    ${up}    ${cpus}[0]    19
+
 The UP Converges And The CLI Shows It
     [Documentation]    The operator's read: `docker compose exec cp osvbng
     ...    show user-planes` on the CP's loopback listener.
@@ -211,6 +218,11 @@ Deploy Box
     # segment and the oracle. The box itself is brought up by the
     # first cases.
     Run And Return Rc And Output    ${compose} down -v
+    # `down -v` skips a volume Compose did not create itself: one made
+    # by hand under the project's name carried the control plane's
+    # journal, and another suite's configuration with it, from run to
+    # run on the mlx5 host.
+    Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Host Should Succeed    ${hw} reset
     Create Host Bridge    ${bridge}
     Host Should Succeed    ${hw} segment ${bridge}
