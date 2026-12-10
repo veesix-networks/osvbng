@@ -125,9 +125,9 @@ module osvbng-l2tp {
     }
     leaf receive-window {
       type uint16 { range "1..max"; }
-      default 4;
+      default 16;
       osvbng:help "The Receive Window Size AVP we offer (rfc2661 4.4.3)";
-      description "The Receive Window Size we send in the SCCRQ and SCCRP (rfc2661 4.4.3; a peer assumes 4 when it is absent; 5.8: a value of 0 is invalid).";
+      description "The Receive Window Size we send in the SCCRQ and SCCRP (rfc2661 4.4.3; a peer assumes 4 when it is absent; 5.8: a value of 0 is invalid). How many control messages the peer may have unacknowledged on a tunnel, so how many calls it sets up at once: at 4 a tunnel placed its calls four at a time and 50,000 tunnelled subscribers took 68 s over four tunnels, at 16 they took 52 s and a larger window gained nothing more (ADR 0075's amendment of 2026-12-10).";
     }
     leaf session-limit {
       type uint32 { range "1..65535"; }
