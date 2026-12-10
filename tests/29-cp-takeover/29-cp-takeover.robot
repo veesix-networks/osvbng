@@ -288,9 +288,15 @@ No Session Flapped Across The Takeover
 
 A Renewal During The Takeover Is Answered From The Shipped Lease
     [Documentation]    CPT-14 (ADR 0055 point 5; rfc2131 4.4.5): the
-    ...    IPoE subscriber renews every 30 s (the profile's T1), so a
-    ...    renewal falls in the takeover and is retried until the new
-    ...    leader answers. The first ACK the new leader sends that
+    ...    IPoE subscriber renews every 30 s, so a renewal falls in the
+    ...    takeover and is retried until the new leader answers. The
+    ...    profile's lease is 60 s with T1 at 30: bngblaster takes T1
+    ...    from the ACK of its first REQUEST and half the lease from the
+    ...    ACK of every renewal after it (bbl_dhcp.c), so only a T1 of
+    ...    half the lease keeps it renewing every 30 s. With the lease
+    ...    at 240 s it renewed once at 30 s and then every 120 s, and
+    ...    the case failed whenever the leader was killed after that
+    ...    first renewal. The first ACK the new leader sends that
     ...    subscriber is that renewal, for the address the shipped lease
     ...    holds and within one renewal interval of the restore, and it
     ...    admitted nothing anew: every session it serves came from the
