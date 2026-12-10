@@ -16,8 +16,10 @@ IPCP, IP6CP, DHCPv6 IA_PD) each ramp through ${waves} subscribers at
 ${rate} a second, and IPoE again with a CGNAT mapping a subscriber
 (the pool cgn-scale, port block allocation, one block each). A wave
 holds when every session establishes within its window, the dataplane
-holds every one within the window again, and all are gone from the
-dataplane within the stop window of the end of bngblaster's stop; the
+holds every one within the window again, none of its packets was
+handed from one worker to another by cgnat-in2out, and all are gone
+from the dataplane within the stop window of the end of bngblaster's
+stop; the
 ramp stops at the first that does not, which is the ceiling it
 records. Each wave records the time to full, the time until the
 dataplane held them all, bngblaster's average setup rate, the time
@@ -246,6 +248,7 @@ Wave
     ${config} =    Replace String    ${config}    @OUTSTANDING@    ${outstanding}
     Create File    ${CURDIR}/waves/${protocol}-${count}.json    ${config}
     ${before} =    Memory Sample
+    ${handoffs0} =    CGNAT Pool Field    ${up}    1    handoffs
     ${acct0} =    Accounting Counts
     # The window: the wave at its rate six times over, and two minutes
     # for the last retries. Holding means every session establishes; the
@@ -296,6 +299,13 @@ Wave
     # took is the measurement).
     ${released} =    Run Keyword And Return Status    Wait For Release    ${protocol}    ${stop-window}s
     ${released_at} =    Get Time    epoch
+    # A wave carries no traffic: every packet of a mapped subscriber
+    # that cgnat-in2out sees is DHCP to this node, which is passed on
+    # the worker it arrived on. One handed to the mapping's owner
+    # crossed a frame queue that drops when it is full, and a
+    # DHCPRELEASE dropped there left its session to its lease.
+    ${handoffs1} =    CGNAT Pool Field    ${up}    1    handoffs
+    ${handed} =    Evaluate    ${handoffs1} - ${handoffs0}
     ${seconds_to_released} =    Evaluate    ${released_at} - ${stop_at} if ${released} else None
     # With RADIUS, every subscriber has one Start and one Stop at the
     # server (rfc2866 5.1) by the end of the release window.
@@ -314,12 +324,12 @@ Wave
     # A NAT wave's subscribers each hold a mapping at full; every other
     # wave's hold none.
     ${mapped} =    Evaluate    int($mappings) == (int($count) if $protocol.endswith("-nat") else 0)
-    ${held} =    Evaluate    bool($complete and $installed and $released and $accounted and $mapped)
+    ${held} =    Evaluate    bool($complete and $installed and $released and $accounted and $mapped and $handed == 0)
     ${starts} =    Evaluate    $acct[0] - $acct0[0]
     ${stops} =    Evaluate    $acct[1] - $acct0[1]
     ${result} =    Create Dictionary    protocol=${protocol}    count=${count}    rate=${rate}    aaa=${aaa}    outstanding=${outstanding}
     ...    accounting_starts=${starts}    accounting_stops=${stops}
-    ...    held=${held}    established=${established}    released=${released}    nat_mappings=${mappings}
+    ...    held=${held}    established=${established}    released=${released}    nat_mappings=${mappings}    nat_handoffs=${handed}
     ...    seconds_to_full=${seconds}    seconds_to_installed=${seconds_to_installed}    setup_rate_cps_avg=${setup_rate}
     ...    seconds_to_released=${seconds_to_released}
     ...    before=${before}    full=${full}    after=${after}
