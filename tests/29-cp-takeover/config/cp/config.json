@@ -101,11 +101,11 @@
     ]},
     "ipoe": {"profiles": {"profile": [
       {"config": {"name": "dhcp-std", "mode": "SERVER"},
-       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 240, "renewal-time": 30, "rebinding-time": 180}},
+       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 60, "renewal-time": 30, "rebinding-time": 50}},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 240, "valid-lifetime": 300, "renewal-time": 30, "rebinding-time": 180,
          "ra-interval": 6, "router-lifetime": 18, "dns-server": ["2001:db8::53"], "dns-search": ["lab.example"]}}},
       {"config": {"name": "dhcp-v4", "mode": "SERVER"},
-       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 240, "renewal-time": 30, "rebinding-time": 180}}},
+       "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 60, "renewal-time": 30, "rebinding-time": 50}}},
       {"config": {"name": "dhcp-storm", "mode": "SERVER"},
        "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 3600}},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 1800, "valid-lifetime": 3600, "ra-interval": 60, "dns-server": ["2001:db8::53"]}}}
