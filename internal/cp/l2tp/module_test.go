@@ -229,7 +229,7 @@ func TestTunnelProfileDefaultsAreTheSpecs(t *testing.T) {
 		name: "tp", hostName: "osvbng-lac",
 		helloInterval: 60e9, retransmissionInterval: 1e9, retransmissionCap: 16e9,
 		maxRetransmissions: 5, maxRetransmissionsNotEstablished: 5,
-		receiveWindow: 4, sessionLimit: 65535, tunnelLimit: 65535,
+		receiveWindow: 16, sessionLimit: 65535, tunnelLimit: 65535,
 		deadTime: 60e9, dataChecksum: true, hideProxyAuthentication: true,
 		sendProxyLCP: true, sendProxyAuthentication: true, sendLCPOptions: true,
 	}
