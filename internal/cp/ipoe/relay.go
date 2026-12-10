@@ -355,23 +355,39 @@ func (f *Frontend) upstream(fctx *pipeline.FrameContext) {
 		drop("reply for a foreign giaddr")
 		return
 	}
-	tx, err := f.tx.get(context.Background(), m.GatewayIP, m.ClientMAC, m.Xid)
-	if err != nil {
+	lookup := func() (*transaction, bool) {
+		tx, err := f.tx.get(context.Background(), m.GatewayIP, m.ClientMAC, m.Xid)
+		if err == nil {
+			return tx, true
+		}
 		if err == errNoTransaction {
 			f.drop("reply for an unknown transaction")
 			if f.log.Enabled(context.Background(), slog.LevelDebug) {
 				f.log.Debug("dhcpv4 reply for an unknown transaction", "mac", m.ClientMAC.String(), "type", m.Type, "xid", m.Xid, "server", m.SourceIP)
 			}
-			return
+			return nil, false
 		}
 		f.drop("refused: transaction store")
 		f.sample.Warn("dhcpv4 reply refused, transaction store", "err", err)
+		return nil, false
+	}
+	tx, ok := lookup()
+	if !ok {
 		return
 	}
 	key := tx.Key
 	server := m.SourceIP.String()
 	now := f.now()
 	err = fctx.Serialize(key, func() {
+		// The record again, as the key's one holder. The read above was
+		// for the key alone: two servers answer one request at once and
+		// their replies run on two punt workers (ADR 0010's amendment of
+		// 2026-12-10, point 17), so each read the record before the
+		// other wrote its offer into it, and the later write took the
+		// earlier offer out (tests/14, the proxied sessions).
+		if tx, ok = lookup(); !ok {
+			return
+		}
 		// Stage 2b for a reply from the core side: the attempt's or the
 		// session's group from the record, so the reply leaves through
 		// that group's active member (ADR 0065 point 3). An attempt
