@@ -797,9 +797,9 @@ func (d *Driver) NatPoolStatuses() []*upv1.NatPoolStatus {
 // report (SessionCounters.nat), by session id: each from the mapping
 // whose session_id is the session's, read in one
 // cgnat_mapping_counters_dump per countersChunk of them (cgnat 1.4). A
-// call a session was a round trip and a barrier a subscriber: a report
-// of 50,000 NAT subscribers took 35 s of its 60 s interval
-// (research/cgnat-at-scale.md, the counter read with accounting on).
+// call a session was a round trip and a barrier a subscriber: 50,000
+// NAT subscribers held for 200 s cost 350,917 calls where this costs
+// 33,490, one a read (research/cgnat-at-scale.md M8).
 // A session without a mapping, one the plugin does not hold, or a read
 // that fails is absent: the CP accounts from what it holds, never
 // zeros standing in.
