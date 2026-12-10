@@ -234,6 +234,82 @@ func TestAccountingLifecycleOnTheSessionContext(t *testing.T) {
 	r.p.Terminate(key1, userRequest)
 }
 
+// RAS-1 (research/radius-at-scale.md): a final report finds the stop
+// that waits for it by its session, whatever the number of stops
+// pending, each Stop carrying its own session's counters; the index is
+// empty again once every Stop is acknowledged. RAS-2: a subscriber
+// that ended, came back and ended again before the first Stop was
+// acknowledged has two stops pending, and each final report goes to
+// one that still waits for it, the older first.
+func TestAFinalReportFindsItsStopAmongManyAndAmongItsSubscribersOwn(t *testing.T) {
+	r, acct := acctRig(t)
+	const n = 100
+	key := func(i int) string { return fmt.Sprintf("ac-1/02:00:00:00:00:%02x", i) }
+	acctIDs := map[int]string{}
+	for i := 2; i < 2+n; i++ {
+		acctIDs[i] = r.onlineAs(t, i, "u").GetAccountingSessionId()
+	}
+	for i := 2; i < 2+n; i++ {
+		if err := r.p.Terminate(key(i), userRequest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(r.p.stopping) != n || len(r.p.stopBySession) != n {
+		t.Fatalf("%d stops pending, %d sessions indexed, want %d of each", len(r.p.stopping), len(r.p.stopBySession), n)
+	}
+	// The final reports arrive in the reverse of the order of the endings.
+	for i := 1 + n; i >= 2; i-- {
+		r.report("up1", SessionID(key(i)), counters(uint64(1000*i)), true)
+		if want := fmt.Sprintf("stop:%s:%d:", acctIDs[i], 1000*i); !strings.HasPrefix(acct.last(), want) {
+			t.Fatalf("subscriber %d: stop %q, want %q", i, acct.last(), want)
+		}
+	}
+	if c := r.p.counted(); c["stops-from-final-report"] != n {
+		t.Fatalf("counters %v", c)
+	}
+	for i := 2; i < 2+n; i++ {
+		r.p.AccountingAcked(AccountingAck{Kind: AckStop, SubscriberKey: key(i), AcctSessionID: acctIDs[i]})
+	}
+	if len(r.p.stopping) != 0 || len(r.p.stopBySession) != 0 {
+		t.Fatalf("after every ack: %d stops pending, %d sessions indexed", len(r.p.stopping), len(r.p.stopBySession))
+	}
+
+	// One subscriber, two endings, neither Stop acknowledged.
+	var ended [2]string
+	for round := range ended {
+		r.p.rand = func(n int) []byte { return []byte{0x80, 0x00, 9, 9, 9, 9, 9, byte(round)}[:n] }
+		ended[round] = r.onlineAs(t, 2, "u").GetAccountingSessionId()
+		if err := r.p.Terminate(key(2), userRequest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := SessionID(key(2))
+	if ended[0] == ended[1] || len(r.p.stopping) != 2 || len(r.p.stopBySession[id]) != 2 {
+		t.Fatalf("two endings of one subscriber: ids %v, %d stops pending, %d indexed", ended, len(r.p.stopping), len(r.p.stopBySession[id]))
+	}
+	for round, rx := range []uint64{100, 200} {
+		r.report("up1", id, counters(rx), true)
+		if want := fmt.Sprintf("stop:%s:%d:", ended[round], rx); !strings.HasPrefix(acct.last(), want) {
+			t.Fatalf("final report %d: stop %q, want %q", round+1, acct.last(), want)
+		}
+	}
+	// A third final report, with both Stops gone, sends the older
+	// one again with the newer counters (completeStop).
+	r.report("up1", id, counters(300), true)
+	if want := fmt.Sprintf("stop:%s:300:", ended[0]); !strings.HasPrefix(acct.last(), want) {
+		t.Fatalf("a final report after both stops went: stop %q, want %q", acct.last(), want)
+	}
+	// The first Stop's acknowledgement leaves the second indexed alone.
+	r.p.AccountingAcked(AccountingAck{Kind: AckStop, SubscriberKey: key(2), AcctSessionID: ended[0]})
+	if len(r.p.stopBySession[id]) != 1 || r.p.stopBySession[id][0] != r.p.stopping[ended[1]] {
+		t.Fatalf("after the first ack: %d indexed, %d pending", len(r.p.stopBySession[id]), len(r.p.stopping))
+	}
+	r.p.AccountingAcked(AccountingAck{Kind: AckStop, SubscriberKey: key(2), AcctSessionID: ended[1]})
+	if len(r.p.stopping) != 0 || len(r.p.stopBySession) != 0 {
+		t.Fatalf("after both acks: %d stops pending, %d sessions indexed", len(r.p.stopping), len(r.p.stopBySession))
+	}
+}
+
 // ADR 0033 point 5: a final report that does not arrive within the
 // bound sends the Stop from the baseline with a counter; a Lost
 // Service ending (the UP lost its state) and a session whose active

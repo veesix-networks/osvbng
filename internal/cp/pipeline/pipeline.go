@@ -937,7 +937,10 @@ type Pipeline struct {
 	admissions map[string]admission
 	drops      map[string]string // session id -> reason
 	stopping   map[string]*stopping
-	onGen      uint64
+	// stopBySession is stopping by the session's entity id, which is
+	// what a final report names; kept by addStop and dropStop.
+	stopBySession map[string][]*stopping
+	onGen         uint64
 	// The Place stage's memory (place.go), under mu: the subscribers
 	// placed and not yet installed, and the sessions by forwarding
 	// member, both derived and never journaled.
@@ -992,29 +995,30 @@ type admission struct {
 
 func New(log *slog.Logger, store Store, injector Injector, ds *config.Datastore, j Journal, locker Locker, auth Authenticator, allocator Allocator, frontends ...Frontend) *Pipeline {
 	p := &Pipeline{
-		log:        log,
-		sample:     logging.NewSampler(log),
-		store:      store,
-		injector:   injector,
-		ds:         ds,
-		j:          j,
-		locker:     locker,
-		auth:       auth,
-		allocator:  allocator,
-		nat:        noNat{},
-		byProto:    make(map[cpriv1.Protocol]Frontend),
-		byAccess:   make(map[string]Frontend),
-		handoffs:   make(map[uint32]HandoffProvider),
-		now:        time.Now,
-		rand:       randomBytes,
-		keys:       make(map[string]*sync.Mutex),
-		sessions:   make(map[string]*session),
-		admissions: make(map[string]admission),
-		drops:      make(map[string]string),
-		stopping:   make(map[string]*stopping),
-		pending:    make(map[string]*pendingPlacement),
-		counts:     make(map[string]uint64),
-		discards:   make(map[string]uint64),
+		log:           log,
+		sample:        logging.NewSampler(log),
+		store:         store,
+		injector:      injector,
+		ds:            ds,
+		j:             j,
+		locker:        locker,
+		auth:          auth,
+		allocator:     allocator,
+		nat:           noNat{},
+		byProto:       make(map[cpriv1.Protocol]Frontend),
+		byAccess:      make(map[string]Frontend),
+		handoffs:      make(map[uint32]HandoffProvider),
+		now:           time.Now,
+		rand:          randomBytes,
+		keys:          make(map[string]*sync.Mutex),
+		sessions:      make(map[string]*session),
+		admissions:    make(map[string]admission),
+		drops:         make(map[string]string),
+		stopping:      make(map[string]*stopping),
+		stopBySession: make(map[string][]*stopping),
+		pending:       make(map[string]*pendingPlacement),
+		counts:        make(map[string]uint64),
+		discards:      make(map[string]uint64),
 	}
 	for _, fe := range frontends {
 		p.Register(fe)
@@ -2454,7 +2458,7 @@ func (p *Pipeline) Restore() (sessions, withdrawn int, err error) {
 	err = p.j.Replay(journalv1.Kind_KIND_SESSION_CONTEXT, func(rec *journalv1.Record) error {
 		if rec.GetDeleted() {
 			delete(p.sessions, rec.GetKey())
-			delete(p.stopping, rec.GetKey())
+			p.dropStop(rec.GetKey())
 			return nil
 		}
 		sc := rec.GetSessionContext()
@@ -2470,7 +2474,7 @@ func (p *Pipeline) Restore() (sessions, withdrawn int, err error) {
 			// (RS-12): resumed, not withdrawn; the final report was
 			// lost with the process, so the Stop goes from the
 			// baseline at once (ADR 0033 point 5).
-			p.stopping[rec.GetKey()] = &stopping{sc: sc, deadline: now}
+			p.addStop(rec.GetKey(), &stopping{sc: sc, deadline: now})
 			return nil
 		}
 		p.sessions[rec.GetKey()] = &session{sc: sc, key: sc.GetSubscriberKey(), circuit: sc.GetCircuit(), entityType: entityTypeOf(fe, sc, rec.GetKey()), timeoutAt: at(sc.GetSessionTimeoutAt()), acct: p.newClocks(sc, now)}

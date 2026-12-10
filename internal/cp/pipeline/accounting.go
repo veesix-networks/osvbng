@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/binary"
 	"log/slog"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -150,6 +151,64 @@ type stopping struct {
 	deadline time.Time
 }
 
+// addStop and dropStop keep the pending stops and their index by
+// session together; both are called with mu held. A final report names
+// its session's entity, not the stop's record, and finding the stop by
+// walking every pending one was a square under the pipeline's lock: a
+// release of 50,000 subscribers with accounting on held it for most of
+// a minute, the releases behind it overflowed the punt queues, and
+// 14,969 sessions whose DHCPRELEASE was shed stayed until their leases
+// ended (tests/55-scale-mlx5, the NAT wave under RADIUS).
+func (p *Pipeline) addStop(acctID string, st *stopping) {
+	p.dropStop(acctID)
+	p.stopping[acctID] = st
+	id := SessionID(st.sc.GetSubscriberKey())
+	p.stopBySession[id] = append(p.stopBySession[id], st)
+}
+
+func (p *Pipeline) dropStop(acctID string) {
+	st, ok := p.stopping[acctID]
+	if !ok {
+		return
+	}
+	delete(p.stopping, acctID)
+	id := SessionID(st.sc.GetSubscriberKey())
+	left := slices.DeleteFunc(p.stopBySession[id], func(other *stopping) bool { return other == st })
+	if len(left) == 0 {
+		delete(p.stopBySession, id)
+		return
+	}
+	p.stopBySession[id] = left
+}
+
+// stopAwaiting is the pending stop of the session that the member's
+// final report is for. A subscriber has more than one pending stop
+// when it ended, came back and ended again before the first Stop was
+// acknowledged, and the walk this replaced took whichever of them the
+// map gave it. In order: the oldest whose Stop has not gone yet and
+// waits for the member (its bound still armed); else the oldest that
+// would send its Stop again with newer counters (completeStop arms
+// the source again); else any one, so the caller says why the report
+// is not used. Called with mu held.
+func (p *Pipeline) stopAwaiting(sessionID, member string) *stopping {
+	var again, any *stopping
+	for _, c := range p.stopBySession[sessionID] {
+		if c.awaiting[member] {
+			if !c.deadline.IsZero() {
+				return c
+			}
+			if again == nil {
+				again = c
+			}
+		}
+		any = c
+	}
+	if again != nil {
+		return again
+	}
+	return any
+}
+
 const (
 	// A final report that does not arrive within this bound sends the
 	// Stop from the baseline (ADR 0033 point 5; not a leaf, the SCi
@@ -276,7 +335,7 @@ func (p *Pipeline) beginStop(s *session, cause journalv1.TerminateCause) {
 		st.awaiting[old] = true
 	}
 	p.mu.Lock()
-	p.stopping[sc.GetAccountingSessionId()] = st
+	p.addStop(sc.GetAccountingSessionId(), st)
 	p.mu.Unlock()
 	if cause == journalv1.TerminateCause_TERMINATE_CAUSE_LOST_SERVICE || st.member == "" || !p.store.Associated(st.member) {
 		p.count("stops-from-baseline-no-report")
@@ -504,18 +563,12 @@ func (p *Pipeline) OnSessionStats(ev bus.Event) {
 	p.mu.Lock()
 	s := p.sessions[id]
 	if s == nil {
-		// The ending's final report, by the Acct-Session-Id of the
-		// stop that waits for it; the stops of other sessions are
-		// walked because the report names the entity, not the record.
-		// Nothing here is journaled.
+		// The ending's final report, for the stop that waits for it:
+		// the report names the entity, not the stop's record, so the
+		// stop is found by its session (addStop). Nothing here is
+		// journaled.
 		p.jmu.Unlock()
-		var st *stopping
-		for _, c := range p.stopping {
-			if SessionID(c.sc.GetSubscriberKey()) == id {
-				st = c
-				break
-			}
-		}
+		st := p.stopAwaiting(id, member)
 		switch {
 		case st == nil:
 			p.mu.Unlock()
@@ -940,7 +993,7 @@ func (p *Pipeline) acked(ack AccountingAck, w *journalWrites) {
 			p.discards["stale accounting ack"]++
 			return
 		}
-		delete(p.stopping, ack.AcctSessionID)
+		p.dropStop(ack.AcctSessionID)
 		w.withdraw(ack.AcctSessionID)
 		if p.log.Enabled(context.Background(), slog.LevelDebug) {
 			p.log.Debug("accounting stop acknowledged", "key", ack.SubscriberKey, "acct_session_id", ack.AcctSessionID)
