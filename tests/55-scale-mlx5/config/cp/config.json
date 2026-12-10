@@ -46,7 +46,9 @@
                 "ipv4-address": [
                   "100.64.0.1/16",
                   "100.65.0.1/16",
-                  "100.66.0.1/16"
+                  "100.66.0.1/16",
+                  "100.67.0.1/16",
+                  "10.1.1.1/24"
                 ],
                 "ipv6-address": [
                   "2001:db8:1::1/64"
@@ -325,6 +327,13 @@
               "homes-pd"
             ]
           }
+        },
+        {
+          "config": {
+            "name": "homes-relay",
+            "aaa-policy": "mac",
+            "service-profile": "basic"
+          }
         }
       ]
     },
@@ -348,6 +357,45 @@
                 "server-duid": "box-bng",
                 "dns-server": [
                   "2001:db8::53"
+                ]
+              }
+            }
+          },
+          {
+            "config": {
+              "name": "relay",
+              "mode": "RELAY"
+            },
+            "ipv4": {
+              "config": {
+                "enabled": true,
+                "address-model": "CONNECTED_SUBNET"
+              },
+              "servers": {
+                "server": [
+                  {
+                    "config": {
+                      "address": "10.100.4.2"
+                    }
+                  }
+                ]
+              }
+            },
+            "ipv6": {
+              "config": {
+                "enabled": true,
+                "server-duid": "box-bng",
+                "dns-server": [
+                  "2001:db8::53"
+                ]
+              },
+              "servers": {
+                "server": [
+                  {
+                    "config": {
+                      "address": "2001:db8:fe:4::2"
+                    }
+                  }
                 ]
               }
             }
@@ -621,6 +669,34 @@
                   "config": {
                     "position": 2,
                     "vid": 7
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-ipoe-relay",
+            "punt-protocol": [
+              "DHCPV4",
+              "DHCPV6"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-relay",
+            "ipoe-profile": "relay"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 202
                   }
                 }
               ]

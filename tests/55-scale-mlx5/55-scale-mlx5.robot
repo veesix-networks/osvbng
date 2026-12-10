@@ -18,7 +18,8 @@ ${rate} a second, and IPoE again with a CGNAT mapping a subscriber
 PPPoE again with every subscriber tunnelled to one of four L2TP LNSs
 (the box as a LAC, bngblaster the LNSs behind the core), and IPoE
 and PPPoE together inside a VXLAN tunnel (the subscribers container
-the access leaf, its underlay a VLAN of the same port). A wave
+the access leaf, its underlay a VLAN of the same port), and IPoE
+relayed in both families to a Kea server behind the core. A wave
 holds when every session establishes within its window, the dataplane
 holds every one within the window again, none of its packets was
 handed from one worker to another by cgnat-in2out, the control plane
@@ -158,6 +159,17 @@ IPoE And PPPoE Subscribers Inside A VXLAN Tunnel Ramp Until A Wave Does Not Hold
     ...    subscribers on the port.
     [Tags]    slow
     Ramp    vxlan
+
+IPoE Subscribers Relayed To A DHCP Server Ramp Until A Wave Does Not Hold
+    [Documentation]    The box as a DHCP relay in both families: the
+    ...    IPoE ramp on the circuit ac-ipoe-relay, whose profile's mode
+    ...    is RELAY, every DHCPv4 and DHCPv6 exchange forwarded through
+    ...    the user plane to a Kea server behind the core and its
+    ...    answer back to the subscriber. What a relayed session costs
+    ...    in setup, release and memory beside one this box leases
+    ...    itself.
+    [Tags]    slow
+    Ramp    relay
 
 IPoE And PPPoE Subscribers Held Together
     [Documentation]    One wave of ${mixed} dual-stack subscribers, half
@@ -420,7 +432,7 @@ Wait For Release
     IF    '${protocol}' in ('pppoe', 'mixed', 'vxlan')
         Wait For PPPoE Sessions Gone From VPP    ${up}    ${window}
     END
-    IF    '${protocol}' in ('ipoe', 'ipoe-nat', 'mixed', 'vxlan')
+    IF    '${protocol}' in ('ipoe', 'ipoe-nat', 'mixed', 'vxlan', 'relay')
         Wait Until Keyword Succeeds    ${window}    2s    No IPoE Sessions In VPP
     END
     IF    '${protocol}' == 'ipoe-nat'

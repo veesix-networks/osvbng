@@ -639,14 +639,34 @@ With kea1 Stopped A New Session Comes Up Through kea2
     Wait Until Keyword Succeeds    30s    1s
     ...    Docker Exec Should Succeed    ${kea1}    pgrep -c kea-dhcp4
 
+A Relayed Renewal Unicast To The Server Passes Through The Relay
+    [Documentation]    DH4-46 (rfc2131 4.3.2, 4.4.5; TR-459 A.5.1): a
+    ...    client renews by a unicast to the server that leased it,
+    ...    which under RELAY is Kea and not this node. The user plane
+    ...    hands it to the control plane whatever its destination, the
+    ...    relay fills giaddr, and Kea's ACK comes back through the
+    ...    relay, so the binding's expiry moves with the lease. Routed
+    ...    past the control plane instead, the session lost its
+    ...    address at the first expiry of a lease the client had
+    ...    renewed (tests/55-scale-mlx5's relay wave).
+    ${relayed} =    Count Log Lines    ${cp}    "msg":"dhcpv4 relayed"    "mode":"RELAY"
+    ${ack} =    DHCP Client    ${subscribers}    ${iface-plain}    ${mac-plain}
+    ...    request --ciaddr ${plain-address} --unicast ${virtual-mac},${plain-server}
+    Reply Should Be    ${ack}    ack
+    Should Be Equal    ${ack}[giaddr]    ${gateway}
+    Should Be Equal    ${ack}[yiaddr]    ${plain-address}
+    ${now} =    Count Log Lines    ${cp}    "msg":"dhcpv4 relayed"    "mode":"RELAY"
+    Should Be True    ${now} > ${relayed}    the renewal did not pass through the relay
+
 A Release Reaches Kea And The Session Ends
-    [Documentation]    DH4-54, DH4-60 (TR-459 4.5.35): the RELEASE is
+    [Documentation]    DH4-54, DH4-60 (TR-459 4.5.35; rfc2131 4.4.6): the
+    ...    RELEASE, unicast to the server as a client sends it, is
     ...    forwarded to both servers, Kea logs it, and the session ends
     ...    with User Request.
     ${releases} =    Kea Log Count    DHCPRELEASE
     ${n} =    Sessions In VPP    ${up1}
     ${reply} =    DHCP Client    ${subscribers}    ${iface-plain}    ${mac-plain}
-    ...    release --server ${plain-server} --ciaddr ${plain-address}
+    ...    release --server ${plain-server} --ciaddr ${plain-address} --unicast ${virtual-mac},${plain-server}
     Reply Should Be Silence    ${reply}
     Wait Until Keyword Succeeds    5s    1s    Kea Log Count Exceeds    DHCPRELEASE    ${releases}
     Wait For Sessions In VPP    ${up1}    ${n - 1}

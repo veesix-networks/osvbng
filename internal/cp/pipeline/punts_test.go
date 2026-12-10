@@ -137,6 +137,42 @@ func TestAnEthernetHeadedPuntIsQueuedByItsSourceAsBefore(t *testing.T) {
 	}
 }
 
+// ADR 0010's amendment of 2026-12-10, point 17 (RLS-1): the replies a
+// server sends for many clients arrive from the core side with one
+// Ethernet source, the next hop's, and are spread over the workers by
+// the hash of the whole packet; the same packet always takes the same
+// worker.
+func TestRepliesFromTheCoreSideAreSpreadOverTheWorkers(t *testing.T) {
+	w := NewPuntWorkers(slog.Default(), func(string, *cpriv1.UpFrame) {}, 32, 1)
+	reply := func(client byte) *cpriv1.UpFrame {
+		// The core router's MAC as the source of every reply; only the
+		// body, the client's hardware address in it, differs.
+		payload := append([]byte{2, 0, 0x5e, 0, 1, 1, 0xaa, 0xc1, 0xab, 0, 0, 1, 0x08, 0x00}, make([]byte, 64)...)
+		payload[50] = client
+		return &cpriv1.UpFrame{Protocol: cpriv1.Protocol_PROTOCOL_DHCPV4, Payload: payload,
+			Circuit: &cpriv1.CircuitRef{Arrival: &cpriv1.CircuitRef_CoreInterface{CoreInterface: "ci-core0"}}}
+	}
+	used := map[uint32]bool{}
+	for client := 0; client < 256; client++ {
+		at := w.worker(reply(byte(client)))
+		if again := w.worker(reply(byte(client))); again != at {
+			t.Fatalf("client %d: worker %d then %d for the same packet", client, at, again)
+		}
+		used[at] = true
+	}
+	if len(used) < 24 {
+		t.Fatalf("256 replies from one next hop took %d of 32 workers", len(used))
+	}
+	// The same frames from a port keep the source's worker: one.
+	onPort := reply(1)
+	onPort.Circuit = &cpriv1.CircuitRef{AcId: "ac-1", Arrival: &cpriv1.CircuitRef_Vlan{Vlan: &cpriv1.VlanArrival{}}}
+	other := reply(2)
+	other.Circuit = onPort.Circuit
+	if w.worker(onPort) != w.worker(other) {
+		t.Fatal("two frames of one Ethernet source on a port took two workers")
+	}
+}
+
 // A worker whose queue is full drops the frame and never blocks the
 // CPRi receive loop; a frame too short to carry an Ethernet source
 // still goes to a worker.
