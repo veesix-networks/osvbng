@@ -103,9 +103,9 @@ running. Core placement stays the node's.
 
 The punt policers bound the control packets a user plane's dataplane
 sends to the control plane, one node-wide rate per protocol. A protocol
-not listed keeps the dataplane's default: DHCPv4, DHCPv6 and PPPoE
-discovery 20000 packets a second, PPPoE session and PPP 40000, L2TP
-and packet triggers 500. A dual-stack PPPoE setup is about 10 session
+not listed keeps the dataplane's default: DHCPv4, DHCPv6, PPPoE
+discovery and L2TP control 20000 packets a second, PPPoE session and
+PPP 40000, packet triggers 500. A dual-stack PPPoE setup is about 10 session
 frames and 3 discovery frames, a DHCP setup about 2 frames a family,
 so the rate bounds the setups a second the user plane passes on. It
 bounds them well below half of itself when more is offered: a client

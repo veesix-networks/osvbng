@@ -14,7 +14,9 @@ product's defaults for every timer.
 IPoE (dual stack: DHCPv4, DHCPv6 IA_NA and IA_PD) and PPPoE (CHAP,
 IPCP, IP6CP, DHCPv6 IA_PD) each ramp through ${waves} subscribers at
 ${rate} a second, and IPoE again with a CGNAT mapping a subscriber
-(the pool cgn-scale, port block allocation, one block each). A wave
+(the pool cgn-scale, port block allocation, one block each), and
+PPPoE again with every subscriber tunnelled to one of four L2TP LNSs
+(the box as a LAC, bngblaster the LNSs behind the core). A wave
 holds when every session establishes within its window, the dataplane
 holds every one within the window again, none of its packets was
 handed from one worker to another by cgnat-in2out, and all are gone
