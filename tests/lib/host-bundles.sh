@@ -42,7 +42,7 @@ sed -n 's/^public: //p' <<<"$keys" > "$out/test.pub"
 
 # bundle <name> <version>: debs/<version> into <name>.bundle.
 bundle() {
-  go run ./cmd/bundle create -version "$2" -base debian13 -arch amd64 -data-format 1 \
+  go run ./cmd/bundle create -version "$2" -base debian13 -arch amd64 -data-format 2 \
     -out "$out/$1.bundle" \
     "$out/debs/$2"/*.deb vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
     vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb "$out/frr"/*.deb

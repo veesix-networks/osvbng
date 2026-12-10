@@ -760,17 +760,17 @@ func (c *Component) Restore() error {
 			contexts = append(contexts, restoredSession{key: r.Key, evidence: proto.Clone(r.Context.GetL2Tp()).(*journalv1.L2TpEvidence)})
 		}
 	})
-	records := map[string]*journalv1.L2TpTunnelRecord{}
-	if err := c.journal.Replay(journalv1.Kind_KIND_L2TP_TUNNEL, func(rec *journalv1.Record) error {
-		if rec.GetDeleted() {
-			delete(records, rec.GetKey())
-		} else {
-			records[rec.GetKey()] = rec.GetL2TpTunnel()
-		}
-		return nil
-	}); err != nil {
-		return fmt.Errorf("l2tp: replay of the tunnel records: %w", err)
+	// ADR 0103: a tunnel's queue and its calls in their exchange are
+	// records of their own, and each tunnel record is made whole from
+	// them before anything reads it.
+	all, err := replay(c.journal)
+	if err != nil {
+		return err
 	}
+	if err := assemble(c.journal, c.log, all); err != nil {
+		return fmt.Errorf("l2tp: the tunnel records made whole: %w", err)
+	}
+	records := all.tunnels
 	of := map[string][]restoredSession{}
 	for _, s := range contexts {
 		if s.evidence != nil {
@@ -878,9 +878,7 @@ func (c *Component) resume(v *configView, rec *journalv1.L2TpTunnelRecord, sessi
 	group, grouped := v.tunnelGroups[rec.GetCircuit()]
 	if !known || lerr != nil || perr != nil || lns && !grouped {
 		c.log.Error("l2tp: tunnel record cannot be resumed, removed", "tunnel", rec.GetId(), "tunnel_profile", rec.GetTunnelProfile(), "circuit", rec.GetCircuit())
-		if _, err := c.journal.Delete(journalv1.Kind_KIND_L2TP_TUNNEL, rec.GetId()); err != nil {
-			c.log.Error("l2tp: tunnel record not deleted", "tunnel", rec.GetId(), "error", err)
-		}
+		erase(tunnelConfig{id: rec.GetId(), journal: c.journal, log: c.log}, keptOf(rec))
 		return false
 	}
 	key := tunnelKey{

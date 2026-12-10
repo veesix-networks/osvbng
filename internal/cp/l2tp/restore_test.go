@@ -432,3 +432,49 @@ func TestARestoreRemovesWhatItCannotResume(t *testing.T) {
 		t.Fatalf("a journal that cannot be replayed: %v", err)
 	}
 }
+
+// ADR 0103 point 5 and the way back of ADR 0098 point 7, over the real
+// journal: a tunnel with two sessions and unacknowledged messages is
+// taken back to data format 1 between two leaders (what a rollback of
+// the packages does to a stopped control plane), and the next leader,
+// which meets a record of before, resumes it with both sessions and
+// leaves it in its own shape.
+func TestATakeoverResumesATunnelFromARecordOfBefore(t *testing.T) {
+	st := newStation(t, twoLNS())
+	a := st.lns[lnsA]
+	first, second := st.handOff(firstMAC), st.handOff(secondMAC)
+	ev1 := st.established(first)
+	st.established(second)
+	tunnel := ev1.GetTunnelId()
+	a.take()
+
+	st.stop()
+	if err := ToFormat1(st.j, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := replay(st.j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.messages) != 0 || len(before.calls) != 0 || before.tunnels[tunnel] == nil {
+		t.Fatalf("format 1 holds %d message and %d call records, the tunnel %t", len(before.messages), len(before.calls), before.tunnels[tunnel] != nil)
+	}
+	st.life(st.now().Add(5 * time.Second))
+
+	st.eventually("the Hello reaches the LNS", func() bool { return a.waiting() >= 1 })
+	st.settled()
+	snap := st.held(tunnel).t.snapshot()
+	if st.counter("tunnels-restored") != 1 || st.sessions() != 2 || snap.state != tunnelEstablished || snap.sessions != 2 {
+		t.Fatalf("restored %d tunnels with %d sessions: %+v", st.counter("tunnels-restored"), st.sessions(), snap)
+	}
+	if len(st.fe.ended()) != 0 {
+		t.Fatalf("the takeover ended %+v", st.fe.ended())
+	}
+	after, err := replay(st.j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := after.tunnels[tunnel]; rec == nil || len(rec.GetQueue()) != 0 || len(rec.GetCalls()) != 0 {
+		t.Fatalf("the resumed tunnel's record still holds its queue or its calls inside it: %+v", rec)
+	}
+}

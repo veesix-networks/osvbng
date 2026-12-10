@@ -332,6 +332,16 @@ installed with `osvbng install` keeps the bundle it was installed
 from, so its first update can be rolled back; a host installed by
 hand has nothing to go back to until its second update.
 
+A release may change how the control plane keeps its data on disk.
+When the release a rollback goes back to reads an earlier format, the
+control plane is stopped, the release still installed converts its
+data back (`osvbng-cp -convert-data-to`), and only then do the older
+packages go in. Sessions stay: the user plane forwards throughout and
+the older control plane starts on the converted data. A conversion
+that fails changes nothing: the control plane is started again as it
+was and `rollback` says why. 1.1.0 is the first release with a new
+format (2: an L2TP tunnel's queued messages are kept one a record).
+
 An update that stopped half way (the host lost power, the rollback
 itself failed) is shown by `status`, and the next `apply` is refused
 until `rollback` has finished it.

@@ -502,13 +502,17 @@ func kindOf(rec *journalv1.Record) journalv1.Kind {
 		return journalv1.Kind_KIND_L2TP_TUNNEL
 	case *journalv1.Record_ConfigGeneration:
 		return journalv1.Kind_KIND_CONFIG_GENERATION
+	case *journalv1.Record_L2TpMessage:
+		return journalv1.Kind_KIND_L2TP_MESSAGE
+	case *journalv1.Record_L2TpCall:
+		return journalv1.Kind_KIND_L2TP_CALL
 	}
 	return journalv1.Kind_KIND_UNSPECIFIED
 }
 
 // lastKind is the highest kind the store holds, the bound of a walk
 // over every kind (the shipper's iterators); it moves with the enum.
-const lastKind = journalv1.Kind_KIND_CONFIG_GENERATION
+const lastKind = journalv1.Kind_KIND_L2TP_CALL
 
 func validate(rec *journalv1.Record) error {
 	switch {

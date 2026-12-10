@@ -106,10 +106,17 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 		return []byte("Setting up\n"), nil
 	case call == "systemctl mask vpp.service frr.service", call == "systemctl daemon-reload":
 		return nil, nil
-	case call == "systemctl restart "+unitCP:
+	case call == "systemctl restart "+unitCP, call == "systemctl start "+unitCP:
 		h.cpActive = true
 		h.converged = h.installed[pkgCP] != h.unhealthyVersion
 		return nil, nil
+	case call == "systemctl stop "+unitCP:
+		h.cpActive = false
+		return nil, nil
+	case name == "osvbng-cp" && len(args) == 4 && args[2] == "-convert-data-to":
+		// The installed control plane converts its data back and
+		// moves the stamp (dataformat.Back).
+		return nil, os.WriteFile(filepath.Join(args[1], "FORMAT"), []byte(args[3]+"\n"), 0o644)
 	case call == "systemctl is-active "+unitCP:
 		if h.cpActive {
 			return []byte("active\n"), nil
@@ -608,18 +615,58 @@ func TestAControlPlaneOnlyHostTakesItsOwnPackages(t *testing.T) {
 	}
 }
 
-func TestRollbackIsRefusedOverNewerData(t *testing.T) {
+// ADR 0098 point 7, ADR 0103: a rollback over data a later format
+// wrote stops the control plane, has the release still installed
+// convert the data back, and only then puts the older packages in. A
+// conversion that fails changes no package and starts the control
+// plane again; a stamp that cannot be read is refused.
+func TestRollbackConvertsNewerDataBackOrIsRefused(t *testing.T) {
 	r := newRig(t, v10)
 	r.seed(v10)
 	if err := r.u.Apply(ctx, r.bundle(v11, 2, false), false); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(r.u.DataFormatFile, []byte("2\n"), 0o644)
-	if err := r.u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "format 1 and the data on disk is format 2") {
+	convert := "osvbng-cp -data " + filepath.Dir(r.u.DataFormatFile) + " -convert-data-to 1"
+
+	r.h.fail = map[string]bool{"osvbng-cp -data": true}
+	r.h.calls = nil
+	err := r.u.Rollback(ctx, false)
+	if err == nil || !strings.Contains(err.Error(), "format 1, the data on disk is format 2 and it could not be converted back") {
 		t.Fatalf("err %v", err)
+	}
+	if got := strings.Join(r.h.calls, "\n"); !strings.Contains(got, "systemctl stop "+unitCP+"\n"+convert+"\nsystemctl start "+unitCP) ||
+		strings.Contains(got, "dpkg --install") || r.h.installed[pkgCP] != "1.0.1" || !r.h.cpActive {
+		t.Fatalf("a failed conversion: installed %v, control plane active %t, calls:\n%s", r.h.installed, r.h.cpActive, got)
 	}
 	if j, _ := r.u.ReadJournal(); j.Phase != phaseFailed {
 		t.Fatalf("journal %+v", j)
+	}
+	r.h.fail["systemctl start"] = true
+	if err := r.u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "was not started again") {
+		t.Fatalf("a control plane that does not start again: %v", err)
+	}
+	r.h.fail = map[string]bool{"systemctl stop": true}
+	if err := r.u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "to convert its data") {
+		t.Fatalf("a control plane that does not stop: %v", err)
+	}
+
+	r.h.fail = nil
+	r.h.calls = nil
+	if err := r.u.Rollback(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(r.h.calls, "\n")
+	stop, conv, inst := strings.Index(got, "systemctl stop "+unitCP), strings.Index(got, convert), strings.Index(got, "dpkg --install")
+	if stop < 0 || conv < stop || inst < conv || r.h.installed[pkgCP] != "1.0.0" || !r.h.cpActive {
+		t.Fatalf("the rollback: installed %v, control plane active %t, calls:\n%s", r.h.installed, r.h.cpActive, got)
+	}
+	if stamp, _ := os.ReadFile(r.u.DataFormatFile); strings.TrimSpace(string(stamp)) != "1" {
+		t.Fatalf("the stamp after the rollback is %q", stamp)
+	}
+
+	if err := r.u.Apply(ctx, r.bundle(v11, 2, false), false); err != nil {
+		t.Fatal(err)
 	}
 	os.WriteFile(r.u.DataFormatFile, []byte("two\n"), 0o644)
 	if err := r.u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "not a format number") {

@@ -140,6 +140,10 @@ type Journal struct {
 	// PostHook is the post hook's failure: the update stands, and the
 	// status shows it.
 	PostHook string `json:"post_hook,omitempty"`
+	// Back is set on an operator's rollback: which kept bundle it was
+	// going to ("previous" or "current"), so one that did not finish
+	// is tried again toward the same release (rollbackTarget).
+	Back string `json:"back,omitempty"`
 }
 
 func (u *Updater) journalPath() string          { return filepath.Join(u.StateDir, "journal.json") }
@@ -489,7 +493,7 @@ func (u *Updater) reinstall(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	if err := u.checkDataFormat(c.Manifest); err != nil {
+	if err := u.dataBack(ctx, c.Manifest); err != nil {
 		return err
 	}
 	if len(plan.Changes) == 0 {
@@ -501,9 +505,16 @@ func (u *Updater) reinstall(ctx context.Context, path string) error {
 	return u.restartAndCheck(ctx, plan.Restart)
 }
 
-// checkDataFormat refuses to put a CP back on data a later format
-// wrote (ADR 0098 point 7).
-func (u *Updater) checkDataFormat(m *bundle.Manifest) error {
+// dataBack never puts a CP back on data a later format wrote (ADR
+// 0098 point 7): when the bundle going back reads an earlier format
+// than the stamp on disk, the control plane is stopped and the
+// release still installed, which wrote the data, converts it back
+// (`osvbng-cp -convert-data-to`). The older packages then go in over
+// data they read, and the restart that follows starts the older
+// control plane on it. A conversion that fails changes no package:
+// the control plane is started again as it was and the way back is
+// refused with the reason.
+func (u *Updater) dataBack(ctx context.Context, m *bundle.Manifest) error {
 	data, err := os.ReadFile(u.DataFormatFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -515,19 +526,38 @@ func (u *Updater) checkDataFormat(m *bundle.Manifest) error {
 	if _, err := fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &onDisk); err != nil {
 		return fmt.Errorf("%s: %q is not a format number", u.DataFormatFile, strings.TrimSpace(string(data)))
 	}
-	if m.DataFormat < onDisk {
-		return fmt.Errorf("osvbng %s reads the control plane's data in format %d and the data on disk is format %d: it cannot go back without converting the data", m.Version, m.DataFormat, onDisk)
+	if m.DataFormat >= onDisk {
+		return nil
 	}
-	return nil
+	u.say("converting the control plane's data from format %d back to format %d", onDisk, m.DataFormat)
+	if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "stop", unitCP); err != nil {
+		return fmt.Errorf("stopping %s to convert its data: %w: %s", unitCP, err, strings.TrimSpace(string(out)))
+	}
+	out, err := u.Sys.Run(ctx, hookTimeout, "osvbng-cp", "-data", filepath.Dir(u.DataFormatFile), "-convert-data-to", fmt.Sprint(m.DataFormat))
+	if err == nil {
+		return nil
+	}
+	cause := fmt.Errorf("osvbng %s reads the control plane's data in format %d, the data on disk is format %d and it could not be converted back: %w: %s",
+		m.Version, m.DataFormat, onDisk, err, strings.TrimSpace(string(out)))
+	if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "start", unitCP); err != nil {
+		return fmt.Errorf("%w; %s was not started again: %v: %s", cause, unitCP, err, strings.TrimSpace(string(out)))
+	}
+	return cause
 }
 
 // rollbackTarget is the kept bundle a rollback installs. After an
 // update that finished, or one that rolled itself back, the host runs
 // the bundle kept as current and the way back is the one before it.
 // An update that stopped half way left the host between two releases,
-// and the one it started from is still kept as current.
+// and the one it started from is still kept as current. A rollback
+// that did not finish goes back to the bundle it was going to: read
+// as an update that stopped half way, it would be pointed at the
+// release the host already runs, change nothing and say it had.
 func (u *Updater) rollbackTarget(j *Journal) string {
 	if j != nil && j.Phase != phaseCompleted && j.Phase != phaseRolledBack {
+		if j.Back != "" {
+			return u.keptPath(j.Back)
+		}
 		return u.keptPath("current")
 	}
 	return u.keptPath("previous")
@@ -556,7 +586,10 @@ func (u *Updater) Rollback(ctx context.Context, restartDataplane bool) error {
 		return ErrDataplaneRestart
 	}
 	u.say("rolling back to osvbng %s", plan.To)
-	nj := &Journal{From: plan.From, To: plan.To, Phase: phaseStarted, Started: u.Now().UTC()}
+	nj := &Journal{From: plan.From, To: plan.To, Phase: phaseStarted, Started: u.Now().UTC(), Back: "previous"}
+	if target == u.keptPath("current") {
+		nj.Back = "current"
+	}
 	if err := u.writeJournal(nj); err != nil {
 		return err
 	}

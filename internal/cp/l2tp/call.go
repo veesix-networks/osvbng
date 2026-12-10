@@ -152,7 +152,7 @@ func (t *tunnel) openCall(now time.Time, key string, icrq, iccn []avp) {
 		return
 	}
 	c := &call{key: key, icrq: icrq, iccn: iccn}
-	t.calls[key] = c
+	t.calls[key], t.exchanging[key] = c, c
 	if t.state == tunnelWaitReply {
 		// Row A1: "Initiate local tunnel open", wait-tunnel. 5.0: the
 		// control connection "MUST be established before an incoming
@@ -445,6 +445,7 @@ func (t *tunnel) icrq(now time.Time, d delivery, assigned uint16) {
 	}
 	c.in.key = c.key
 	t.calls[c.key], t.byLocal[local], t.byPeer[assigned] = c, c, c
+	t.exchanging[c.key] = c
 	t.idleAt = time.Time{}
 	t.asks(c)
 	// 6.7: Assigned Session ID "MUST be present". ADR 0070 point 2: the
