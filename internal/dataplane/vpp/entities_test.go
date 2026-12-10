@@ -84,7 +84,9 @@ type fakeAPI struct {
 	natPools    []natPoolDetail
 	natMappings []natMappingArgs
 	natCounters map[natKey]natMappingCounters
-	natEvents   chan natEvent
+	// How many mappings each counter read named, in the order made.
+	natCounterReads []int
+	natEvents       chan natEvent
 	// bng_pppoe's index of each session it was given, as the plugin
 	// keeps one per identity (l2tp_fake_test.go).
 	pppoeIdx map[pppoeKey]uint32
@@ -146,15 +148,19 @@ func (f *fakeAPI) NatMappingDump(context.Context) ([]natMappingArgs, error) {
 	return f.natMappings, f.dump("nat_mappings")
 }
 
-func (f *fakeAPI) NatMappingCounters(_ context.Context, k natKey) (natMappingCounters, error) {
+func (f *fakeAPI) NatMappingCounters(_ context.Context, keys []natKey) (map[int]natMappingCounters, error) {
 	if err := f.dump("nat_counters"); err != nil {
-		return natMappingCounters{}, err
+		return nil, err
 	}
-	c, ok := f.natCounters[k]
-	if !ok {
-		return natMappingCounters{}, fmt.Errorf("cgnat_mapping_counters: no such mapping")
+	f.natCounterReads = append(f.natCounterReads, len(keys))
+	out := map[int]natMappingCounters{}
+	for i, k := range keys {
+		// The plugin answers nothing for a key it holds no mapping at.
+		if c, ok := f.natCounters[k]; ok {
+			out[i] = c
+		}
 	}
-	return c, nil
+	return out, nil
 }
 
 func (f *fakeAPI) NatInterfaceEnableDisable(_ context.Context, swIfIndex uint32, enable, dropUnmapped bool) error {

@@ -168,7 +168,10 @@ type apiClient interface {
 	NatMappingUpsert(ctx context.Context, a natMappingArgs) error
 	NatMappingDel(ctx context.Context, k natKey) error
 	NatMappingDump(ctx context.Context) ([]natMappingArgs, error)
-	NatMappingCounters(ctx context.Context, k natKey) (natMappingCounters, error)
+	// NatMappingCounters reads the counters of the mappings named in
+	// one call (cgnat 1.4), answered by each key's position in keys; a
+	// key the plugin holds no mapping for is absent.
+	NatMappingCounters(ctx context.Context, keys []natKey) (map[int]natMappingCounters, error)
 	// NatInterfaceEnableDisable runs cgnat-in2out on an interface or
 	// stops it; dropUnmapped makes a source with no mapping a drop
 	// rather than a pass, the routed inside interface's rule.
