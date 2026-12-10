@@ -21,8 +21,31 @@ topology:
       kind: linux
       image: veesixnetworks/bngblaster:0.9.30
       image-pull-policy: Never
+      cap-add: [NET_ADMIN]
       binds:
         - waves:/waves
+      # The access leaf of the VXLAN wave, tests/51's stitch: a Linux
+      # VXLAN device (VNI 10155, remote the box's VTEP 192.0.2.1)
+      # bridged to a veth whose far end, acc0, is bngblaster's access
+      # interface in that wave. Its underlay is VLAN 10 of eth1, so
+      # the encapsulated frames cross the access bridge and the trunk
+      # and arrive on the ConnectX-5 as a leaf's would on a real port.
+      # The waves carry no traffic, so the underlay's 1500 octets are
+      # never met by a full inner frame.
+      exec:
+        - ip link add link eth1 name eth1.10 type vlan id 10
+        - ip addr add 10.100.3.2/24 dev eth1.10
+        - ip link set eth1.10 up
+        - ip route add 192.0.2.1/32 via 10.100.3.1
+        - ip link add vxlan-acc type vxlan id 10155 local 10.100.3.2 remote 192.0.2.1 dstport 4789 dev eth1.10 nolearning
+        - ip link add br-acc type bridge
+        - ip link add acc0 type veth peer name acc0b
+        - ip link set vxlan-acc master br-acc
+        - ip link set acc0b master br-acc
+        - ip link set vxlan-acc up
+        - ip link set acc0b up
+        - ip link set acc0 up
+        - ip link set br-acc up
 
     core:
       kind: linux

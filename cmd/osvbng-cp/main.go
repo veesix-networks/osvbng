@@ -430,6 +430,7 @@ func main() {
 	// 0099; the depth beyond is for what continues or ends a session.
 	punts = pipeline.NewPuntWorkers(log, pipe.HandlePunt, 32, 2048)
 	pipe.CountPuntDrops(punts)
+	pipe.CountInjectDrops(cpriSrv.Dropped)
 	// The RADIUS and HTTP providers are the aaa service's third and
 	// fourth identities and its two accounting senders (ADR 0033 point
 	// 3; ADR 0054 point 4: the service is the pipeline's one accounting

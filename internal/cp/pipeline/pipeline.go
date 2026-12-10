@@ -957,6 +957,9 @@ type Pipeline struct {
 	// point 6). Their own atomics, never under mu: the CPRi stream
 	// counts a drop and must not wait on the core to do it.
 	puntDrops func() map[string]uint64
+	// injectDrops is the other direction: the frames the CPRi server
+	// shed on their way to a UP, read into the same list.
+	injectDrops func() uint64
 }
 
 // admission is an attempt in flight: when it started and the

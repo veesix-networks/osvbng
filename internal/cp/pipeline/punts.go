@@ -99,6 +99,15 @@ func NewPuntWorkers(log *slog.Logger, handle func(logicalUP string, frame *cpriv
 // wiring, before the first punt.
 func (p *Pipeline) CountPuntDrops(w *PuntWorkers) { p.puntDrops = w.Drops }
 
+// injectDropReason is the reason a frame the CPRi server shed on its
+// way to a UP is counted under in subscriber-management/drops.
+const injectDropReason = "frame to the user plane dropped: send queue full"
+
+// CountInjectDrops puts the frames the CPRi server shed toward a UP
+// (cpri.Server.Dropped) into the core's subscriber-management/drops.
+// Called once at wiring, before the first frame.
+func (p *Pipeline) CountInjectDrops(dropped func() uint64) { p.injectDrops = dropped }
+
 // Drops is what the workers refused, by reason. Only reasons that
 // happened are returned.
 func (w *PuntWorkers) Drops() map[string]uint64 {

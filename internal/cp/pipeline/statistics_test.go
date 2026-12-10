@@ -51,6 +51,26 @@ func TestCoreCountersAndDrops(t *testing.T) {
 	}
 }
 
+// ADR 0010 (CPRi discipline, counters in both directions): the frames
+// the CPRi server shed on their way to a UP are a reason of the drops
+// list once there is one, and no entry while there is none.
+func TestInjectDropsAreInTheDropsList(t *testing.T) {
+	sr := newStateRig(t)
+	if err := sr.comp.AddProviders(sr.p.StatisticsProvider()); err != nil {
+		t.Fatal(err)
+	}
+	var shed uint64
+	sr.p.CountInjectDrops(func() uint64 { return shed })
+	at := "/subscriber-management/drops/drop[reason=frame to the user plane dropped: send queue full]/state/count"
+	if got := sr.read(t, "/subscriber-management")(at); got != "<absent>" {
+		t.Fatalf("nothing shed, and the drops list holds %q", got)
+	}
+	shed = 7
+	if got := sr.read(t, "/subscriber-management")(at); got != "7" {
+		t.Fatalf("seven frames shed, the drops list holds %q", got)
+	}
+}
+
 // Every counter literal the core's source counts, by p.count or by a
 // p.counts index under the mutex, is a leaf of the counters block.
 func TestEveryCountedNameIsALeaf(t *testing.T) {

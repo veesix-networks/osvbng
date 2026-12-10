@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,11 +112,12 @@ func TestPuntAndInjectRoundTrip(t *testing.T) {
 }
 
 func TestDropQueueShedsOldest(t *testing.T) {
-	q := newDropQueue[int](2)
+	var drops atomic.Uint64
+	q := newDropQueue[int](2, &drops)
 	q.push(1)
 	q.push(2)
 	q.push(3)
-	if n := q.drops.Load(); n != 1 {
+	if n := drops.Load(); n != 1 {
 		t.Fatalf("drops = %d, want 1", n)
 	}
 	if got := <-q.out(); got != 2 {
@@ -123,6 +125,31 @@ func TestDropQueueShedsOldest(t *testing.T) {
 	}
 	if got := <-q.out(); got != 3 {
 		t.Fatalf("next = %d, want 3", got)
+	}
+}
+
+// ADR 0010 (CPRi discipline): the send queue toward a UP holds
+// sendQueue frames while its stream takes none, sheds the oldest of
+// any more, and the server counts what it shed past the stream's end.
+func TestServerCountsTheFramesItsSendQueueShed(t *testing.T) {
+	srv := NewServer(slog.Default(), func(string, *cpriv1.UpFrame) {})
+	conn := &serverConn{out: newDropQueue[*cpriv1.CpFrame](sendQueue, &srv.dropped), cancel: func() {}}
+	srv.conns["up-test"] = conn
+	for i := 0; i < sendQueue+3; i++ {
+		if err := srv.Inject("up-test", &cpriv1.CpFrame{Payload: []byte{byte(i), byte(i >> 8)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := srv.Dropped(); n != 3 {
+		t.Fatalf("dropped = %d, want 3", n)
+	}
+	// The oldest three went: the head is the fourth frame queued.
+	if head := <-conn.out.out(); head.GetPayload()[0] != 3 || head.GetPayload()[1] != 0 {
+		t.Fatalf("head = %v, want the fourth frame", head.GetPayload())
+	}
+	delete(srv.conns, "up-test")
+	if n := srv.Dropped(); n != 3 {
+		t.Fatalf("dropped = %d after the stream ended, want 3", n)
 	}
 }
 
