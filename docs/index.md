@@ -121,9 +121,13 @@ module is in the
 
 What is proven and what is not:
 
-- Only IPoE and PPPoE with local authentication are measured at scale
-  (above). RADIUS, L2TP, VXLAN, DHCP relay and CGNAT work in the lab
-  suites, at a handful of subscribers each, and are not load tested.
+- IPoE, PPPoE, a CGNAT mapping a subscriber, L2TP as a LAC, VXLAN
+  access and DHCP relay are measured at 50,000 subscribers on one box,
+  with local authentication and no subscriber traffic
+  ([Measured scale](https://docs.osvbng.v6n.io/hardware/scale/)).
+  RADIUS, the L2TP LNS side, EVPN, the L2 gateway and CGNAT under
+  traffic work in the lab suites, at a handful of subscribers each,
+  and are not load tested.
 - There is no soak test: nothing has run for days under load, so slow
   leaks and timer drift are not ruled out.
 - The distribution packages are for Debian 13 on x86-64 only, and are
