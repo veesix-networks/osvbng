@@ -430,6 +430,11 @@ Deploy Box
     ${standing} =    Lab Is Standing    ${lab-file}
     IF    ${standing}    RETURN
     Run And Return Rc And Output    ${compose} down -v
+    # `down -v` skips a volume Compose did not create itself: one made
+    # by hand under the project's name carried the control plane's
+    # journal, and another suite's configuration with it, from run to
+    # run on the mlx5 host.
+    Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Host Should Succeed    ${hw} reset
     Create Directory    ${CURDIR}/waves
     Create Host Bridge    ${bridge}

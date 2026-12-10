@@ -218,6 +218,11 @@ Deploy Box
     # segment and the oracle. The box itself is brought up by the
     # first cases.
     Run And Return Rc And Output    ${compose} down -v
+    # `down -v` skips a volume Compose did not create itself: one made
+    # by hand under the project's name carried the control plane's
+    # journal, and another suite's configuration with it, from run to
+    # run on the mlx5 host.
+    Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Host Should Succeed    ${hw} reset
     Create Host Bridge    ${bridge}
     Host Should Succeed    ${hw} segment ${bridge}
