@@ -133,6 +133,13 @@ VPP's Threads Are On The CPUs The Settings Name
     Sort List    ${workers}
     Should Be Equal    ${workers}    ${cpus}[1:]
 
+The Agent Shares The Main Thread's CPU When The Workers Leave None
+    [Documentation]    ADR 0102: the settings name three CPUs and the
+    ...    configuration two workers, so no CPU is spare and the agent
+    ...    stays on the main thread's, at the lowest priority (ADR 0101
+    ...    point 6).
+    Wait Until Keyword Succeeds    30s    2s    Agent Threads Should Run On    ${up}    ${cpus}[0]    19
+
 The UP Converges And The CLI Shows It
     [Documentation]    The operator's read: `docker compose exec cp osvbng
     ...    show user-planes` on the CP's loopback listener.

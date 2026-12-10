@@ -25,9 +25,11 @@ image:
 # Whole CPUs, requested equal to the limit with the memory, so the pod
 # is Guaranteed and the static CPU manager gives it an exclusive
 # cpuset (HLM-12). VPP's main thread takes the CPU at mainCore, an
-# index into that set, with the agent and FRR pinned beside it; the
-# workers the CP's launch settings ask for poll the rest (ADR 0048,
-# ADR 0050 point 8).
+# index into that set, with FRR pinned beside it; the workers the CP's
+# launch settings ask for poll the next, and the agent runs on what is
+# left, or beside the main thread when nothing is (ADR 0048, ADR 0050
+# point 8, ADR 0102). One more than the main thread and the workers
+# gives the agent a CPU of its own.
 cpus: 2
 memory: 2Gi
 mainCore: 0

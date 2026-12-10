@@ -12,8 +12,10 @@ needs beyond a Linux x86-64 host; this page is about the user plane.
   command line.
 - CPUs the host leaves to VPP (`isolcpus=`, or a systemd
   `CPUAffinity=` that excludes them). The first is VPP's main thread,
-  shared with the agent and FRR; each of the others runs one worker
-  at 100 percent.
+  shared with FRR; each worker runs on one of the others at 100
+  percent; the agent runs on what is left, so count one CPU more than
+  the main thread and the workers. With none left the agent shares
+  the main thread's and sessions install more slowly.
 - The kernel modules `tun`, `vhost_net` and `mpls_router`. VPP's taps
   to the kernel mirror FRR routes over need the first two; MPLS needs
   the third.

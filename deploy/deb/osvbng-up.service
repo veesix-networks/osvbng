@@ -12,7 +12,8 @@
 #
 # The CPUs VPP runs on are the unit's CPUAffinity, which `osvbng
 # install` writes as a drop-in: the supervisor reads its own affinity
-# and gives the first CPU to VPP's main thread, the agent and FRR.
+# and gives the first CPU to VPP's main thread and FRR; the agent
+# takes the CPUs the workers leave (ADR 0102).
 [Unit]
 Description=osvbng user plane
 Documentation=https://docs.osvbng.v6n.io

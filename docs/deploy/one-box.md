@@ -50,8 +50,11 @@ vfio-pci (the Intel ixgbe, i40e and ice families, which the
   interface port alone needs none.
 - CPUs for VPP that the host leaves alone: `isolcpus=` on the kernel
   command line, or a systemd `CPUAffinity=` that excludes them. The
-  first of them is VPP's main thread, shared with the agent and FRR;
-  each of the others runs one worker at 100 percent.
+  first of them is VPP's main thread, shared with FRR; each worker the
+  configuration asks for runs on one of the others at 100 percent; the
+  agent runs on what is left. Give the set one CPU more than the main
+  thread and the workers need: with none left the agent shares the
+  main thread's and the user plane installs sessions more slowly.
 - The ports. Each has a role name the configuration uses (`access0`,
   `core0`), bound here to a device.
 
@@ -101,7 +104,7 @@ Copy `env.example` to `.env` beside the compose file and edit it:
 | `OSVBNG_UP_IMAGE` | `veesixnetworks/osvbng-up:1.0.0` | The UP image |
 | `OSVBNG_NODE_ID` | `box-1` | This host's node name |
 | `OSVBNG_LOGICAL_UP` | `up-1` | The user plane this host runs, as the configuration names it under `/user-planes` |
-| `OSVBNG_CPUS` | `2-5` | The CPUs VPP runs on, the main thread's first. Two or more: one CPU leaves VPP no worker |
+| `OSVBNG_CPUS` | `2-5` | The CPUs of the user plane, the main thread's first: one for the main thread, one a worker and one for the agent. Two or more: one CPU leaves VPP no worker |
 | `OSVBNG_DPDK_PORTS` | `access0:0000:01:00.0` | DPDK ports as `role:pci-address`, semicolons between them |
 | `OSVBNG_HOST_PORTS` | `eno2:core0` | Kernel interfaces under af_packet as `interface:role`, semicolons between them |
 | `OSVBNG_HUGEPAGE_SIZE` | `2M` | The hugepage size the host reserved, `2M` or `1G`. A DPDK port needs it |
@@ -131,7 +134,8 @@ docker compose exec cp osvbng commit -m "first configuration"
 
 The configuration must name the user plane `OSVBNG_LOGICAL_UP` under
 `/user-planes`, with its ports, and its `dataplane/config/workers` is
-at most the CPUs in `OSVBNG_CPUS` less one. The [guides](../guides/index.md)
+at most the CPUs in `OSVBNG_CPUS` less one, and less two for the agent
+to have a CPU of its own. The [guides](../guides/index.md)
 build complete configurations, [IPoE and PPPoE together](../guides/ipoe-pppoe.md)
 among them; the one tests/49-box-compose commits is
 [config/cp/config.json](https://github.com/veesix-networks/osvbng/blob/main/tests/49-box-compose/config/cp/config.json)
