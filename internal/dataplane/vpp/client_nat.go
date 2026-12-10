@@ -220,19 +220,38 @@ func (c *govppClient) NatMappingDump(ctx context.Context) ([]natMappingArgs, err
 	}
 }
 
-func (c *govppClient) NatMappingCounters(ctx context.Context, k natKey) (natMappingCounters, error) {
-	inside, err := ip_types.ParseIP4Address(k.InsideIP)
-	if err != nil {
-		return natMappingCounters{}, fmt.Errorf("cgnat_mapping_counters: %w", err)
+func (c *govppClient) NatMappingCounters(ctx context.Context, keys []natKey) (map[int]natMappingCounters, error) {
+	req := &cgnat.CgnatMappingCountersDump{Mappings: make([]cgnat.CgnatMappingKey, len(keys))}
+	for i, k := range keys {
+		inside, err := ip_types.ParseIP4Address(k.InsideIP)
+		if err != nil {
+			return nil, fmt.Errorf("cgnat_mapping_counters_dump: %w", err)
+		}
+		req.Mappings[i] = cgnat.CgnatMappingKey{VrfID: k.Table, InsideAddress: inside}
 	}
-	reply, err := c.nat.CgnatMappingCounters(ctx, &cgnat.CgnatMappingCounters{VrfID: k.Table, InsideAddress: inside})
+	stream, err := c.nat.CgnatMappingCountersDump(ctx, req)
 	if err != nil {
-		return natMappingCounters{}, fmt.Errorf("cgnat_mapping_counters: %w", err)
+		return nil, fmt.Errorf("cgnat_mapping_counters_dump: %w", err)
 	}
-	return natMappingCounters{ActiveSessions: reply.ActiveSessions, PortsInUse: reply.PortsInUse,
-		In2outPackets: reply.In2outPackets, Out2inPackets: reply.Out2inPackets,
-		PortExhaustionDrops: reply.PortExhaustionDrops, SessionLimitDrops: reply.SessionLimitDrops,
-		PortlessDrops: reply.PortlessDrops}, nil
+	out := make(map[int]natMappingCounters, len(keys))
+	for {
+		d, err := stream.Recv()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("cgnat_mapping_counters_dump: %w", err)
+		}
+		// The plugin answers by the key's position; one outside the
+		// request is not ours to place.
+		if int(d.Index) >= len(keys) {
+			continue
+		}
+		out[int(d.Index)] = natMappingCounters{ActiveSessions: d.ActiveSessions, PortsInUse: d.PortsInUse,
+			In2outPackets: d.In2outPackets, Out2inPackets: d.Out2inPackets,
+			PortExhaustionDrops: d.PortExhaustionDrops, SessionLimitDrops: d.SessionLimitDrops,
+			PortlessDrops: d.PortlessDrops}
+	}
 }
 
 // IP4ShallowReassemblySet is ip_reassembly_set for the IPv4 shallow
