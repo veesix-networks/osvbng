@@ -82,6 +82,19 @@ func (d *Driver) SessionCounters(keys [][2]string) map[[2]string]*upv1.SessionCo
 		d.log.Warn("session counters unavailable", "err", err)
 		return out
 	}
+	// The NAT counters of every session named, read once for all of
+	// them (nat.go natCounters).
+	ids := make([]string, 0, len(ipoe)+len(pppoe)+len(l2tp))
+	for _, s := range ipoe {
+		ids = append(ids, s.ID)
+	}
+	for _, s := range pppoe {
+		ids = append(ids, s.ID)
+	}
+	for _, s := range l2tp {
+		ids = append(ids, s.ID)
+	}
+	nat := d.natCounters(api, ids)
 
 	if len(ipoe) > 0 {
 		indexes := make([]uint32, len(ipoe))
@@ -95,7 +108,7 @@ func (d *Driver) SessionCounters(keys [][2]string) map[[2]string]*upv1.SessionCo
 					Ipv4RxPackets: c.RxPackets, Ipv4RxBytes: c.RxBytes, Ipv4TxPackets: c.TxPackets, Ipv4TxBytes: c.TxBytes,
 					Ipv6RxPackets: c.Rx6Packets, Ipv6RxBytes: c.Rx6Bytes, Ipv6TxPackets: c.Tx6Packets, Ipv6TxBytes: c.Tx6Bytes,
 					UpstreamPolicer: policerCountersProto(s.UpPolicer, c.Up), DownstreamPolicer: policerCountersProto(s.DownPolicer, c.Down),
-					DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: d.natCounters(s.ID)}
+					DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: nat[s.ID]}
 			}
 		}
 	}
@@ -111,7 +124,7 @@ func (d *Driver) SessionCounters(keys [][2]string) map[[2]string]*upv1.SessionCo
 					Ipv4RxPackets: c.RxPackets, Ipv4RxBytes: c.RxBytes, Ipv4TxPackets: c.TxPackets, Ipv4TxBytes: c.TxBytes,
 					Ipv6RxPackets: c.Rx6Packets, Ipv6RxBytes: c.Rx6Bytes, Ipv6TxPackets: c.Tx6Packets, Ipv6TxBytes: c.Tx6Bytes,
 					UpstreamPolicer: policerCountersProto(s.UpPolicer, c.Up), DownstreamPolicer: policerCountersProto(s.DownPolicer, c.Down),
-					DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: d.natCounters(s.ID)}
+					DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: nat[s.ID]}
 			}
 		}
 	}
@@ -127,7 +140,7 @@ func (d *Driver) SessionCounters(keys [][2]string) map[[2]string]*upv1.SessionCo
 					Ipv4RxPackets: c.RxPackets, Ipv4RxBytes: c.RxBytes, Ipv4TxPackets: c.TxPackets, Ipv4TxBytes: c.TxBytes,
 					Ipv6RxPackets: c.Rx6Packets, Ipv6RxBytes: c.Rx6Bytes, Ipv6TxPackets: c.Tx6Packets, Ipv6TxBytes: c.Tx6Bytes,
 					UpstreamPolicer: policerCountersProto(s.UpPolicer, c.Up), DownstreamPolicer: policerCountersProto(s.DownPolicer, c.Down),
-					DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: d.natCounters(s.ID)}
+					DownstreamScheduler: schedulerCountersProto(s.DownScheduler, c.Sched), Nat: nat[s.ID]}
 			}
 		}
 	}

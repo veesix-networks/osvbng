@@ -793,31 +793,43 @@ func (d *Driver) NatPoolStatuses() []*upv1.NatPoolStatus {
 	return out
 }
 
-// natCounters is the session's NAT counters for the stats report
-// (SessionCounters.nat): cgnat_mapping_counters by the mapping whose
-// session_id is the session's; nil for a session without a mapping or
-// when the plugin does not answer (the CP accounts from what it holds,
-// never zeros standing in).
-func (d *Driver) natCounters(sessionID string) *upv1.NatCounters {
-	m, ok := d.circuits.natMappingBySession(sessionID)
-	if !ok {
-		return nil
+// natCounters is the NAT counters of the sessions named, for the stats
+// report (SessionCounters.nat), by session id: each from the mapping
+// whose session_id is the session's, read in one
+// cgnat_mapping_counters_dump per countersChunk of them (cgnat 1.4). A
+// call a session was a round trip and a barrier a subscriber: a report
+// of 50,000 NAT subscribers took 35 s of its 60 s interval
+// (research/cgnat-at-scale.md, the counter read with accounting on).
+// A session without a mapping, one the plugin does not hold, or a read
+// that fails is absent: the CP accounts from what it holds, never
+// zeros standing in.
+func (d *Driver) natCounters(api apiClient, sessionIDs []string) map[string]*upv1.NatCounters {
+	var keys []natKey
+	var ids []string
+	for _, id := range sessionIDs {
+		if m, ok := d.circuits.natMappingBySession(id); ok {
+			keys = append(keys, m.key())
+			ids = append(ids, id)
+		}
 	}
-	api, err := d.api()
-	if err != nil {
-		return nil
+	out := make(map[string]*upv1.NatCounters, len(keys))
+	for start := 0; start < len(keys); start += countersChunk {
+		end := min(start+countersChunk, len(keys))
+		ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
+		got, err := api.NatMappingCounters(ctx, keys[start:end])
+		cancel()
+		if err != nil {
+			d.log.Warn("nat counters unavailable", "err", err)
+			return out
+		}
+		for i, c := range got {
+			out[ids[start+i]] = &upv1.NatCounters{ActiveSessions: c.ActiveSessions, PortsInUse: c.PortsInUse,
+				In2OutPackets: c.In2outPackets, Out2InPackets: c.Out2inPackets,
+				PortExhaustionDrops: c.PortExhaustionDrops, SessionLimitDrops: c.SessionLimitDrops,
+				PortlessDrops: c.PortlessDrops}
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
-	defer cancel()
-	c, err := api.NatMappingCounters(ctx, m.key())
-	if err != nil {
-		d.log.Debug("nat counters unavailable", "session", sessionID, "err", err)
-		return nil
-	}
-	return &upv1.NatCounters{ActiveSessions: c.ActiveSessions, PortsInUse: c.PortsInUse,
-		In2OutPackets: c.In2outPackets, Out2InPackets: c.Out2inPackets,
-		PortExhaustionDrops: c.PortExhaustionDrops, SessionLimitDrops: c.SessionLimitDrops,
-		PortlessDrops: c.PortlessDrops}
+	return out
 }
 
 // watchNatEvents turns the plugin's ports-exhausted events into the

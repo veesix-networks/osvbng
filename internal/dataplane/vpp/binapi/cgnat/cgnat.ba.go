@@ -7,8 +7,8 @@
 //
 // Contents:
 // -  2 enums
-// -  2 structs
-// - 25 messages
+// -  3 structs
+// - 27 messages
 package cgnat
 
 import (
@@ -28,8 +28,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "cgnat"
-	APIVersion = "1.3.0"
-	VersionCrc = 0xdc1ca687
+	APIVersion = "1.4.0"
+	VersionCrc = 0xba9091ee
 )
 
 // CgnatEventReason defines enum 'cgnat_event_reason'.
@@ -98,6 +98,12 @@ type CgnatDestination struct {
 	Prefix    ip_types.Prefix `binapi:"prefix,name=prefix" json:"prefix,omitempty"`
 	PortStart uint16          `binapi:"u16,name=port_start" json:"port_start,omitempty"`
 	PortEnd   uint16          `binapi:"u16,name=port_end" json:"port_end,omitempty"`
+}
+
+// CgnatMappingKey defines type 'cgnat_mapping_key'.
+type CgnatMappingKey struct {
+	VrfID         uint32              `binapi:"u32,name=vrf_id" json:"vrf_id,omitempty"`
+	InsideAddress ip_types.IP4Address `binapi:"ip4_address,name=inside_address" json:"inside_address,omitempty"`
 }
 
 // What this plugin implements. Asked before a control plane
@@ -562,6 +568,146 @@ func (m *CgnatMappingCounters) Unmarshal(b []byte) error {
 	buf := codec.NewBuffer(b)
 	m.VrfID = buf.DecodeUint32()
 	copy(m.InsideAddress[:], buf.DecodeBytes(4))
+	return nil
+}
+
+// One named mapping's counters (1.4)
+//   - index - the mapping's position in the request's list
+//
+// CgnatMappingCountersDetails defines message 'cgnat_mapping_counters_details'.
+type CgnatMappingCountersDetails struct {
+	Index               uint32 `binapi:"u32,name=index" json:"index,omitempty"`
+	ActiveSessions      uint32 `binapi:"u32,name=active_sessions" json:"active_sessions,omitempty"`
+	PortsInUse          uint32 `binapi:"u32,name=ports_in_use" json:"ports_in_use,omitempty"`
+	In2outPackets       uint64 `binapi:"u64,name=in2out_packets" json:"in2out_packets,omitempty"`
+	In2outBytes         uint64 `binapi:"u64,name=in2out_bytes" json:"in2out_bytes,omitempty"`
+	Out2inPackets       uint64 `binapi:"u64,name=out2in_packets" json:"out2in_packets,omitempty"`
+	Out2inBytes         uint64 `binapi:"u64,name=out2in_bytes" json:"out2in_bytes,omitempty"`
+	PortExhaustionDrops uint64 `binapi:"u64,name=port_exhaustion_drops" json:"port_exhaustion_drops,omitempty"`
+	SessionLimitDrops   uint64 `binapi:"u64,name=session_limit_drops" json:"session_limit_drops,omitempty"`
+	RateLimitDrops      uint64 `binapi:"u64,name=rate_limit_drops" json:"rate_limit_drops,omitempty"`
+	PortlessDrops       uint64 `binapi:"u64,name=portless_drops" json:"portless_drops,omitempty"`
+}
+
+func (m *CgnatMappingCountersDetails) Reset()               { *m = CgnatMappingCountersDetails{} }
+func (*CgnatMappingCountersDetails) GetMessageName() string { return "cgnat_mapping_counters_details" }
+func (*CgnatMappingCountersDetails) GetCrcString() string   { return "18439be7" }
+func (*CgnatMappingCountersDetails) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *CgnatMappingCountersDetails) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Index
+	size += 4 // m.ActiveSessions
+	size += 4 // m.PortsInUse
+	size += 8 // m.In2outPackets
+	size += 8 // m.In2outBytes
+	size += 8 // m.Out2inPackets
+	size += 8 // m.Out2inBytes
+	size += 8 // m.PortExhaustionDrops
+	size += 8 // m.SessionLimitDrops
+	size += 8 // m.RateLimitDrops
+	size += 8 // m.PortlessDrops
+	return size
+}
+func (m *CgnatMappingCountersDetails) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(m.Index)
+	buf.EncodeUint32(m.ActiveSessions)
+	buf.EncodeUint32(m.PortsInUse)
+	buf.EncodeUint64(m.In2outPackets)
+	buf.EncodeUint64(m.In2outBytes)
+	buf.EncodeUint64(m.Out2inPackets)
+	buf.EncodeUint64(m.Out2inBytes)
+	buf.EncodeUint64(m.PortExhaustionDrops)
+	buf.EncodeUint64(m.SessionLimitDrops)
+	buf.EncodeUint64(m.RateLimitDrops)
+	buf.EncodeUint64(m.PortlessDrops)
+	return buf.Bytes(), nil
+}
+func (m *CgnatMappingCountersDetails) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Index = buf.DecodeUint32()
+	m.ActiveSessions = buf.DecodeUint32()
+	m.PortsInUse = buf.DecodeUint32()
+	m.In2outPackets = buf.DecodeUint64()
+	m.In2outBytes = buf.DecodeUint64()
+	m.Out2inPackets = buf.DecodeUint64()
+	m.Out2inBytes = buf.DecodeUint64()
+	m.PortExhaustionDrops = buf.DecodeUint64()
+	m.SessionLimitDrops = buf.DecodeUint64()
+	m.RateLimitDrops = buf.DecodeUint64()
+	m.PortlessDrops = buf.DecodeUint64()
+	return nil
+}
+
+// The counters of the mappings named, one call for all of them
+//
+//	(1.4): a statistics report of many subscribers costs those mappings
+//	and one call, not a call a subscriber
+//	- n_mappings - how many are named
+//	- mappings - their keys. One that names no mapping is answered
+//	       with no details.
+//
+// CgnatMappingCountersDump defines message 'cgnat_mapping_counters_dump'.
+type CgnatMappingCountersDump struct {
+	NMappings uint32            `binapi:"u32,name=n_mappings" json:"-"`
+	Mappings  []CgnatMappingKey `binapi:"cgnat_mapping_key[n_mappings],name=mappings" json:"mappings,omitempty"`
+}
+
+func (m *CgnatMappingCountersDump) Reset()               { *m = CgnatMappingCountersDump{} }
+func (*CgnatMappingCountersDump) GetMessageName() string { return "cgnat_mapping_counters_dump" }
+func (*CgnatMappingCountersDump) GetCrcString() string   { return "5a482e92" }
+func (*CgnatMappingCountersDump) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *CgnatMappingCountersDump) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.NMappings
+	for j1 := 0; j1 < len(m.Mappings); j1++ {
+		var s1 CgnatMappingKey
+		_ = s1
+		if j1 < len(m.Mappings) {
+			s1 = m.Mappings[j1]
+		}
+		size += 4     // s1.VrfID
+		size += 1 * 4 // s1.InsideAddress
+	}
+	return size
+}
+func (m *CgnatMappingCountersDump) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(uint32(len(m.Mappings)))
+	for j0 := 0; j0 < len(m.Mappings); j0++ {
+		var v0 CgnatMappingKey // Mappings
+		if j0 < len(m.Mappings) {
+			v0 = m.Mappings[j0]
+		}
+		buf.EncodeUint32(v0.VrfID)
+		buf.EncodeBytes(v0.InsideAddress[:], 4)
+	}
+	return buf.Bytes(), nil
+}
+func (m *CgnatMappingCountersDump) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.NMappings = buf.DecodeUint32()
+	m.Mappings = make([]CgnatMappingKey, m.NMappings)
+	for j0 := 0; j0 < len(m.Mappings); j0++ {
+		m.Mappings[j0].VrfID = buf.DecodeUint32()
+		copy(m.Mappings[j0].InsideAddress[:], buf.DecodeBytes(4))
+	}
 	return nil
 }
 
@@ -1776,6 +1922,8 @@ func file_cgnat_binapi_init() {
 	api.RegisterMessage((*CgnatInterfaceEnableDisable)(nil), "cgnat_interface_enable_disable_1cc90672")
 	api.RegisterMessage((*CgnatInterfaceEnableDisableReply)(nil), "cgnat_interface_enable_disable_reply_e8d4e804")
 	api.RegisterMessage((*CgnatMappingCounters)(nil), "cgnat_mapping_counters_38f2255e")
+	api.RegisterMessage((*CgnatMappingCountersDetails)(nil), "cgnat_mapping_counters_details_18439be7")
+	api.RegisterMessage((*CgnatMappingCountersDump)(nil), "cgnat_mapping_counters_dump_5a482e92")
 	api.RegisterMessage((*CgnatMappingCountersReply)(nil), "cgnat_mapping_counters_reply_26cee14b")
 	api.RegisterMessage((*CgnatMappingDel)(nil), "cgnat_mapping_del_38f2255e")
 	api.RegisterMessage((*CgnatMappingDelReply)(nil), "cgnat_mapping_del_reply_e8d4e804")
@@ -1806,6 +1954,8 @@ func AllMessages() []api.Message {
 		(*CgnatInterfaceEnableDisable)(nil),
 		(*CgnatInterfaceEnableDisableReply)(nil),
 		(*CgnatMappingCounters)(nil),
+		(*CgnatMappingCountersDetails)(nil),
+		(*CgnatMappingCountersDump)(nil),
 		(*CgnatMappingCountersReply)(nil),
 		(*CgnatMappingDel)(nil),
 		(*CgnatMappingDelReply)(nil),
