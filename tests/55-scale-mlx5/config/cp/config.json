@@ -566,6 +566,16 @@
             ],
             "active-member": "up-box-1"
           },
+          "local-addresses": {
+            "local-address": [
+              {
+                "config": {
+                  "network-instance": "default",
+                  "address": "192.0.2.1"
+                }
+              }
+            ]
+          },
           "members": {
             "member": [
               {
