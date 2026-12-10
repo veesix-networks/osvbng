@@ -86,15 +86,17 @@ type StateSource interface {
 type Server struct {
 	gpb.UnimplementedGNMIServer
 	miv1.UnimplementedManagementServiceServer
-	log     *slog.Logger
-	ds      *config.Datastore
-	target  func() string
-	auth    Authenticator
-	floor   time.Duration
-	hub     *subscription.Hub
-	show    ShowFunc
-	state   StateSource
-	actions ActionSource
+	log    *slog.Logger
+	ds     *config.Datastore
+	target func() string
+	auth   Authenticator
+	floor  time.Duration
+	// showFloor is showFloor (show.go); a field so tests sample faster.
+	showFloor time.Duration
+	hub       *subscription.Hub
+	show      ShowFunc
+	state     StateSource
+	actions   ActionSource
 	// candMu serializes the candidate edits of the mi service
 	// (transaction.go): the datastore hands out a candidate's tree.
 	candMu sync.Mutex
@@ -125,7 +127,7 @@ func (s *Server) authenticate(ctx context.Context, rpc string) (string, error) {
 }
 
 func New(log *slog.Logger, ds *config.Datastore, opts Options) *Server {
-	s := &Server{log: log, ds: ds, target: opts.Target, auth: opts.Auth, floor: opts.SampleFloor, show: opts.Show, state: opts.State, actions: opts.Actions}
+	s := &Server{log: log, ds: ds, target: opts.Target, auth: opts.Auth, floor: opts.SampleFloor, showFloor: showFloor, show: opts.Show, state: opts.State, actions: opts.Actions}
 	if s.auth == nil {
 		s.auth = NoAuth{Principal: "anonymous"}
 	}

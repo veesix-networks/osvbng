@@ -27,6 +27,7 @@ Resource            ../common.robot
 Resource            ../osvbng.robot
 Resource            ../bngblaster.robot
 Resource            ../frr.robot
+Resource            ../gnmi.robot
 
 Suite Setup         Deploy Routing Lab
 Suite Teardown      Destroy Routing Lab
@@ -150,6 +151,29 @@ The Operator Reads A Member's Peers Over gNMI
     Should Be Equal As Integers    ${result.rc}    0    gNMI Get refused: ${result.stdout}
     Should Contain    ${result.stdout}    ${core-lo}    the show does not name the core
     Should Contain    ${result.stdout}    Established    the show does not report the session established
+
+A Sample Subscription On A Member's Peers Sees The Session Drop
+    [Documentation]    #579 (research/gnmi-show-ldp-subscribe.md GSH-4,
+    ...    GSH-5): a STREAM SAMPLE Subscribe on up1's bgp-summary is
+    ...    answered with a sample of the member's own stack once per
+    ...    interval it asked for, and a sample after the core shuts the
+    ...    session down shows it no longer Established. The core lets
+    ...    the session back and the pool returns to up1.
+    [Tags]    slow
+    ${handle} =    Start gNMI Watch    ${cp}    osvbng-show:/bgp-summary[user-plane=up-lab-1]    bgp-sample    sample=10s
+    Wait Until Keyword Succeeds    30s    1s    Samples Should Number At Least    bgp-sample    2
+    ${before} =    Watch Updates    bgp-sample
+    Core BGP Neighbor    ${lo-up1}    shutdown
+    Wait Until Keyword Succeeds    40s    1s    A Sample Should Show The Core Session Down    bgp-sample
+    Core BGP Neighbor    ${lo-up1}    no shutdown
+    Stop gNMI Watch    bgp-sample    ${handle}
+    Samples Should Be Spaced By At Least    ${before}    9
+    Wait For Core BGP Peer Established    ${core}    ${lo-up1}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Best Path Should Be From    ${core}    ${pool}    ${lo-up1}
+    [Teardown]    Run Keywords
+    ...    Run Keyword And Ignore Error    Core BGP Neighbor    ${lo-up1}    no shutdown    AND
+    ...    Run And Return Rc And Output    docker rm -f osvbng-watch-bgp-sample
 
 Subscribers Come Online And Traffic Flows By Routing
     [Documentation]    v0 01's forwarding half: three subscribers online
@@ -281,6 +305,47 @@ Every Flow Is Verified At The End
     Should Be Equal As Integers    ${flapped}    0    ${flapped} session(s) renegotiated
 
 *** Keywords ***
+Core BGP Neighbor
+    [Documentation]    Shuts or restores the core's BGP session to one
+    ...    member ("shutdown", "no shutdown").
+    [Arguments]    ${neighbor}    ${action}
+    ${line} =    Set Variable If    '${action}' == 'shutdown'    neighbor ${neighbor} shutdown    no neighbor ${neighbor} shutdown
+    Docker Exec Should Succeed    ${core}    vtysh -c "configure terminal" -c "router bgp 65000" -c "${line}"
+
+Samples Should Number At Least
+    [Arguments]    ${name}    ${n}
+    ${lines} =    Watch Updates    ${name}
+    ${len} =    Get Length    ${lines}
+    Should Be True    ${len} >= ${n}    ${len} samples, want at least ${n}
+
+Core Session State In Sample
+    [Documentation]    The IPv4 unicast state of the member's session to
+    ...    the core in one watch line, "none" when the sample lacks it.
+    [Arguments]    ${line}
+    ${state} =    Evaluate    json.loads($line.split(' ', 2)[2]).get('ipv4Unicast', {}).get('peers', {}).get('${core-lo}', {}).get('state', 'none')    modules=json
+    RETURN    ${state}
+
+A Sample Should Show The Core Session Down
+    [Arguments]    ${name}
+    ${lines} =    Watch Updates    ${name}
+    ${last} =    Get From List    ${lines}    -1
+    ${state} =    Core Session State In Sample    ${last}
+    Should Not Be Equal    ${state}    Established    the last sample still shows the session established
+
+Samples Should Be Spaced By At Least
+    [Documentation]    Consecutive samples are at least the seconds apart
+    ...    (the sample interval, less the timer's jitter), and every one
+    ...    of them showed the session established.
+    [Arguments]    ${lines}    ${seconds}
+    @{ts} =    Evaluate    [int(l.split(' ', 1)[0]) for l in $lines]
+    ${gaps} =    Evaluate    [(b - a) / 1e9 for a, b in zip($ts, $ts[1:])]
+    ${short} =    Evaluate    [g for g in $gaps if g < ${seconds}]
+    Should Be Empty    ${short}    samples closer than ${seconds} s: ${gaps}
+    FOR    ${line}    IN    @{lines}
+        ${state} =    Core Session State In Sample    ${line}
+        Should Be Equal    ${state}    Established
+    END
+
 bgpd Restarted
     [Documentation]    watchfrr brought bgpd back under a new pid.
     [Arguments]    ${up}    ${previous}

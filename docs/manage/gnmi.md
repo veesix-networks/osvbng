@@ -213,6 +213,23 @@ dataplane's or the routing stack's own JSON passed through, outside
 the YANG model: `osvbng-show:/bgp-summary[user-plane=up-1]`. The shows
 are listed on [The osvbng CLI](cli.md#a-user-planes-shows).
 
+A show is read by Get, and by Subscribe in `ONCE` mode or in `STREAM`
+mode with `SAMPLE`. Each sample runs the show on the user plane, so
+the sample interval is at least 10 seconds; a lower one is refused
+`InvalidArgument`, and 0 means 10 seconds. `TARGET_DEFINED` samples at
+10 seconds. `ON_CHANGE` is refused `Unimplemented`, since a show has
+no change event. `suppress_redundant`, `heartbeat_interval` and
+`updates_only` are honoured. A sample the user plane does not answer
+sends nothing and the subscription stays; the next answer is sent. A
+subscription runs its shows one at a time and skips a sample that
+comes while the previous one still runs. Show paths and schema paths
+cannot be mixed in one subscription list.
+
+```
+$ gnmic ... subscribe --mode stream --stream-mode sample --sample-interval 30s \
+    --path 'osvbng-show:/bgp-summary[user-plane=up-1]'
+```
+
 ## Actions and the transaction service
 
 YANG actions (`clear`, `announce`, `restart-dataplane`, `rebalance`,

@@ -81,6 +81,9 @@ gNMI Subscribe and NETCONF YANG-push stream the same state:
 - gNMI `STREAM` subscriptions in `ON_CHANGE`, `SAMPLE` (one second or
   more) or `TARGET_DEFINED` mode, where the counters are sampled and
   the rest is sent on change. See [gNMI](gnmi.md#subscribe).
+- gNMI `SAMPLE` subscriptions (10 seconds or more) and `ONCE` on a
+  user plane's `osvbng-show` shows, such as `bgp-summary`. See
+  [gNMI](gnmi.md#user-plane-shows).
 - NETCONF `establish-subscription` on `ds:operational`, periodic or
   on-change. See [NETCONF](netconf.md#notifications).
 - `osvbng watch <path>` is an on-change subscription from the CLI.

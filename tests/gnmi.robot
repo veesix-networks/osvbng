@@ -171,8 +171,9 @@ Subscriber Counters Should Exceed
 Start gNMI Watch
     [Documentation]    gnmic subscribe ON_CHANGE on the path, in the
     ...    background under a name the stop uses; returns once the
-    ...    initial updates are on disk.
-    [Arguments]    ${cp}    ${path}    ${name}
+    ...    initial updates are on disk. With a sample interval the
+    ...    subscription is SAMPLE at it instead.
+    [Arguments]    ${cp}    ${path}    ${name}    ${sample}=${EMPTY}
     # Under the checkout's own log directory, never /tmp: a fixed /tmp
     # name written by one user is a file the runner user cannot
     # overwrite (the first nightly, 2026-11-25: PermissionError on
@@ -181,7 +182,7 @@ Start gNMI Watch
     Create Directory    ${TEST_LOG_DIR}
     Remove File    ${file}
     Run And Return Rc And Output    docker rm -f osvbng-watch-${name}
-    ${handle} =    Start Process    ${CURDIR}/lib/gnmi-watch.sh    ${cp}    ${path}    ${file}    osvbng-watch-${name}
+    ${handle} =    Start Process    ${CURDIR}/lib/gnmi-watch.sh    ${cp}    ${path}    ${file}    osvbng-watch-${name}    ${sample}
     Wait Until Keyword Succeeds    30s    0.5s    Watch File Has Content    ${file}
     RETURN    ${handle}
 
