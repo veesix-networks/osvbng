@@ -382,6 +382,98 @@ func reshape(j tunnelJournal, rec *journalv1.L2TpTunnelRecord, messages, calls [
 	return err
 }
 
+// replayer is the journal as a reader of the l2tp records uses it.
+type replayer interface {
+	tunnelJournal
+	Replay(kind journalv1.Kind, fn func(*journalv1.Record) error) error
+}
+
+// replay reads the l2tp records of a journal: the tunnels by id, the
+// messages and the calls by their own keys, each as its newest record
+// left it.
+func replay(j replayer) (replayed, error) {
+	r := replayed{
+		tunnels:  map[string]*journalv1.L2TpTunnelRecord{},
+		messages: map[string]*journalv1.L2TpMessageRecord{},
+		calls:    map[string]*journalv1.L2TpCallRecord{},
+	}
+	if err := j.Replay(journalv1.Kind_KIND_L2TP_TUNNEL, func(rec *journalv1.Record) error {
+		if rec.GetDeleted() {
+			delete(r.tunnels, rec.GetKey())
+		} else {
+			r.tunnels[rec.GetKey()] = rec.GetL2TpTunnel()
+		}
+		return nil
+	}); err != nil {
+		return r, fmt.Errorf("l2tp: replay of the tunnel records: %w", err)
+	}
+	if err := j.Replay(journalv1.Kind_KIND_L2TP_MESSAGE, func(rec *journalv1.Record) error {
+		if rec.GetDeleted() {
+			delete(r.messages, rec.GetKey())
+		} else {
+			r.messages[rec.GetKey()] = rec.GetL2TpMessage()
+		}
+		return nil
+	}); err != nil {
+		return r, fmt.Errorf("l2tp: replay of the message records: %w", err)
+	}
+	if err := j.Replay(journalv1.Kind_KIND_L2TP_CALL, func(rec *journalv1.Record) error {
+		if rec.GetDeleted() {
+			delete(r.calls, rec.GetKey())
+		} else {
+			r.calls[rec.GetKey()] = rec.GetL2TpCall()
+		}
+		return nil
+	}); err != nil {
+		return r, fmt.Errorf("l2tp: replay of the call records: %w", err)
+	}
+	return r, nil
+}
+
+// ToFormat1 writes the l2tp records of a journal as a control plane
+// of before ADR 0103 reads them (data format 1, ADR 0098 point 7):
+// every tunnel record with its queue and its calls inside it, and no
+// message or call record left. It is the way back that a rollback of
+// the packages runs on a stopped control plane's data.
+//
+// A tunnel's record is written whole before its message and call
+// records are deleted, so a conversion that stops half way leaves a
+// record with both inside it and records beside it, which either
+// control plane reads as the record alone (assemble's second case).
+func ToFormat1(j replayer, log *slog.Logger) error {
+	r, err := replay(j)
+	if err != nil {
+		return err
+	}
+	if err := assemble(j, log, r); err != nil {
+		return err
+	}
+	for id, rec := range r.tunnels {
+		if len(rec.GetQueue()) == 0 && len(rec.GetCalls()) == 0 {
+			continue
+		}
+		if _, err := j.Append(&journalv1.Record{
+			Kind: journalv1.Kind_KIND_L2TP_TUNNEL,
+			Key:  id,
+			Body: &journalv1.Record_L2TpTunnel{L2TpTunnel: rec},
+		}); err != nil {
+			return err
+		}
+		kept := keptOf(rec)
+		for ns := kept.first; ns != kept.next; ns++ {
+			if _, err := j.Delete(journalv1.Kind_KIND_L2TP_MESSAGE, messageKey(id, ns)); err != nil {
+				return err
+			}
+		}
+		for key := range kept.calls {
+			if _, err := j.Delete(journalv1.Kind_KIND_L2TP_CALL, callKey(id, key)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // recordStates maps 7.2.1's states to the record's.
 var recordStates = map[tunnelState]journalv1.L2TpTunnelRecord_State{
 	tunnelWaitReply:   journalv1.L2TpTunnelRecord_STATE_WAIT_CTL_REPLY,

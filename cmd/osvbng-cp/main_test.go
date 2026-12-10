@@ -37,6 +37,7 @@ import (
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
 	leasev1 "github.com/veesix-networks/osvbng/gen/lease/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
+	"github.com/veesix-networks/osvbng/internal/cp/dataformat"
 	"github.com/veesix-networks/osvbng/internal/cp/replica"
 	"github.com/veesix-networks/osvbng/internal/journal"
 	"github.com/veesix-networks/osvbng/internal/kube"
@@ -909,5 +910,26 @@ func TestWitnessServesVotesOnly(t *testing.T) {
 	l = run(t, "-lease-witness", "127.0.0.1:-1", "-data", t.TempDir())
 	if code := l.wait(t); code != 1 || !strings.Contains(l.log(), `"msg":"witness"`) {
 		t.Fatalf("bad listen: exit %d, log:\n%s", code, l.log())
+	}
+}
+
+// ADR 0098 point 7, ADR 0103: -convert-data-to takes a stopped
+// control plane's data back to an earlier format and exits, the stamp
+// with it; a format this release does not convert to is refused.
+func TestConvertDataToTakesTheDataBackAndExits(t *testing.T) {
+	dir := t.TempDir()
+	if err := dataformat.Check(dir); err != nil {
+		t.Fatal(err)
+	}
+	l := run(t, "-data", dir, "-convert-data-to", "1")
+	if code := l.wait(t); code != 0 || !strings.Contains(l.log(), "data converted") {
+		t.Fatalf("exit %d: %s", code, l.log())
+	}
+	if stamp, _ := os.ReadFile(filepath.Join(dir, dataformat.File)); strings.TrimSpace(string(stamp)) != "1" {
+		t.Fatalf("the stamp is %q", stamp)
+	}
+	l = run(t, "-data", dir, "-convert-data-to", "7")
+	if code := l.wait(t); code != 1 || !strings.Contains(l.log(), "converts to formats 1 to") {
+		t.Fatalf("format 7: exit %d: %s", code, l.log())
 	}
 }

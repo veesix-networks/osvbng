@@ -436,3 +436,125 @@ func TestARestoreMakesEachTunnelRecordWholeFromItsMessagesAndCalls(t *testing.T)
 		t.Errorf("the restore reads a queue of %d and %d calls from the record of before", len(old.GetQueue()), len(old.GetCalls()))
 	}
 }
+
+// memJournal is a journal in memory: the newest record of each key by
+// kind, replayed in the order written.
+type memJournal struct {
+	log []*journalv1.Record
+}
+
+func (j *memJournal) Append(rec *journalv1.Record) (uint64, error) {
+	j.log = append(j.log, rec)
+	return 0, nil
+}
+
+func (j *memJournal) Delete(kind journalv1.Kind, key string) (uint64, error) {
+	j.log = append(j.log, &journalv1.Record{Kind: kind, Key: key, Deleted: true})
+	return 0, nil
+}
+
+func (j *memJournal) Replay(kind journalv1.Kind, fn func(*journalv1.Record) error) error {
+	for _, rec := range j.log {
+		if rec.GetKind() == kind {
+			if err := fn(rec); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ADR 0103 and ADR 0098 point 7, the way back to data format 1: every
+// tunnel record holds its queue and its calls inside it again, no
+// message or call record is left, and a control plane of this format
+// that meets the result reads the same tunnel and writes it forward.
+func TestTheWayBackToFormat1FoldsMessagesAndCallsIntoTheirTunnelRecords(t *testing.T) {
+	j := &memJournal{}
+	put := func(kind journalv1.Kind, key string, rec *journalv1.Record) {
+		rec.Kind, rec.Key = kind, key
+		j.Append(rec)
+	}
+	put(journalv1.Kind_KIND_L2TP_TUNNEL, "t-busy", &journalv1.Record{Body: &journalv1.Record_L2TpTunnel{L2TpTunnel: &journalv1.L2TpTunnelRecord{Id: "t-busy", Ns: 5, Nr: 9}}})
+	put(journalv1.Kind_KIND_L2TP_TUNNEL, "t-idle", &journalv1.Record{Body: &journalv1.Record_L2TpTunnel{L2TpTunnel: &journalv1.L2TpTunnelRecord{Id: "t-idle", Ns: 2}}})
+	for _, ns := range []uint16{4, 3} {
+		put(journalv1.Kind_KIND_L2TP_MESSAGE, messageKey("t-busy", ns), &journalv1.Record{Body: &journalv1.Record_L2TpMessage{L2TpMessage: &journalv1.L2TpMessageRecord{TunnelId: "t-busy", Ns: uint32(ns), Message: []byte{byte(ns)}}}})
+	}
+	put(journalv1.Kind_KIND_L2TP_CALL, callKey("t-busy", "a"), &journalv1.Record{Body: &journalv1.Record_L2TpCall{L2TpCall: &journalv1.L2TpCallRecord{TunnelId: "t-busy", Call: &journalv1.L2TpTunnelRecord_Call{Key: "a", LocalSessionId: 7, IcrqSent: true}}}})
+	// A message a tunnel's end left behind.
+	put(journalv1.Kind_KIND_L2TP_MESSAGE, messageKey("t-gone", 1), &journalv1.Record{Body: &journalv1.Record_L2TpMessage{L2TpMessage: &journalv1.L2TpMessageRecord{TunnelId: "t-gone", Ns: 1}}})
+	written := len(j.log)
+
+	if err := ToFormat1(j, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := replay(j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := r.tunnels["t-busy"]
+	if len(r.messages) != 0 || len(r.calls) != 0 {
+		t.Errorf("%d message and %d call records left in format 1", len(r.messages), len(r.calls))
+	}
+	if q := busy.GetQueue(); len(q) != 2 || q[0][0] != 3 || q[1][0] != 4 || busy.GetNs() != 5 || busy.GetNr() != 9 {
+		t.Errorf("the busy tunnel reads queue %v, Ns %d, Nr %d", q, busy.GetNs(), busy.GetNr())
+	}
+	if c := busy.GetCalls(); len(c) != 1 || c[0].GetKey() != "a" || c[0].GetLocalSessionId() != 7 || !c[0].GetIcrqSent() {
+		t.Errorf("the busy tunnel's calls read %v", c)
+	}
+	// The tunnel with nothing queued was not written again.
+	for _, rec := range j.log[written:] {
+		if rec.GetKey() == "t-idle" {
+			t.Error("a tunnel with nothing beside its record was written again")
+		}
+	}
+
+	// Forward again: this format's restore reads the record of before
+	// and writes it in its own shape.
+	if err := assemble(j, slog.New(slog.DiscardHandler), r); err != nil {
+		t.Fatal(err)
+	}
+	again, err := replay(j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := again.tunnels["t-busy"]; len(rec.GetQueue()) != 0 || len(rec.GetCalls()) != 0 || len(again.messages) != 2 || len(again.calls) != 1 {
+		t.Errorf("forward again: the record holds %d messages and %d calls inside it, with %d message and %d call records beside it",
+			len(rec.GetQueue()), len(rec.GetCalls()), len(again.messages), len(again.calls))
+	}
+
+	// A journal that cannot be read or written converts nothing.
+	boom := errors.New("journal closed")
+	if err := ToFormat1(failingJournal{memJournal: j, replay: boom}, slog.New(slog.DiscardHandler)); !errors.Is(err, boom) {
+		t.Errorf("a journal that cannot be replayed: %v", err)
+	}
+	if err := ToFormat1(failingJournal{memJournal: j, write: boom}, slog.New(slog.DiscardHandler)); !errors.Is(err, boom) {
+		t.Errorf("a journal that cannot be written: %v", err)
+	}
+}
+
+// failingJournal fails its replays or its writes.
+type failingJournal struct {
+	*memJournal
+	replay, write error
+}
+
+func (j failingJournal) Replay(kind journalv1.Kind, fn func(*journalv1.Record) error) error {
+	if j.replay != nil {
+		return j.replay
+	}
+	return j.memJournal.Replay(kind, fn)
+}
+
+func (j failingJournal) Append(rec *journalv1.Record) (uint64, error) {
+	if j.write != nil {
+		return 0, j.write
+	}
+	return j.memJournal.Append(rec)
+}
+
+func (j failingJournal) Delete(kind journalv1.Kind, key string) (uint64, error) {
+	if j.write != nil {
+		return 0, j.write
+	}
+	return j.memJournal.Delete(kind, key)
+}

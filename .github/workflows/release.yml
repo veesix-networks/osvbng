@@ -146,7 +146,7 @@ jobs:
             exit 0
           fi
           # data-format is dataformat.Current (internal/cp/dataformat).
-          go run ./cmd/bundle create -version "$SEMVER" -base debian13 -arch amd64 -data-format 1 \
+          go run ./cmd/bundle create -version "$SEMVER" -base debian13 -arch amd64 -data-format 2 \
             -out "dist/release/osvbng-$SEMVER-debian13-amd64.bundle" \
             dist/debs/*.deb vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
             vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb dist/frr/*.deb

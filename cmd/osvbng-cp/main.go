@@ -96,6 +96,7 @@ func main() {
 	profileListen := flag.String("profile-listen", "", "pprof listen address with block and mutex profiling on, plain HTTP (design/cp-performance-and-logging.md); empty disables")
 	logLevel := slog.LevelInfo
 	flag.TextVar(&logLevel, "log-level", slog.LevelInfo, "log level: debug, info, warn or error; per-event detail is debug (design/cp-performance-and-logging.md)")
+	convertDataTo := flag.Int("convert-data-to", 0, "convert the data under -data to this earlier data format and exit, for a rollback of the packages to a release that reads it (ADR 0098 point 7); the control plane must not be running on the data")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -126,6 +127,22 @@ func main() {
 		if err := replica.RunWitness(wctx, log, *leaseWitness, *dataDir, *leaseDuration); err != nil {
 			fatal("witness", err)
 		}
+		return
+	}
+	// The way back for a rollback of the packages: each format's step
+	// belongs to the package whose records changed.
+	if *convertDataTo != 0 {
+		err := dataformat.Back(*dataDir, *convertDataTo, func(int) error {
+			j, err := journal.Open(*dataDir)
+			if err != nil {
+				return err
+			}
+			return errors.Join(l2tp.ToFormat1(j, log), j.Sync(), j.Close())
+		})
+		if err != nil {
+			fatal("convert data", err)
+		}
+		log.Info("data converted", "format", *convertDataTo)
 		return
 	}
 	// Before anything reads the directory: a CP put back on data a
