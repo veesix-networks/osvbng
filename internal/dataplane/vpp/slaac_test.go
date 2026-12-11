@@ -182,3 +182,73 @@ func TestAnAdoptedSessionsSlaacLinkLeavesWithItsPrefix(t *testing.T) {
 		strings.TrimSuffix(slaacAdd, " framed=2001:db8:7::/64"),
 	})
 }
+
+// rsSession is the entity of a session a Router Solicitation started
+// (contract v0.22): no lease, the SLAAC prefix, the subscriber's
+// link-local as the next hop and the neighbour probe.
+func rsSession(interval, missed uint32) *upv1.Entity {
+	s := &upv1.IpoeSession{Id: "sess-1", AcId: "ac-1", ClientMac: "02:00:00:00:00:07",
+		Addressing: &upv1.SubscriberAddressing{SlaacPrefix: "2001:db8:7::/64", Ipv6NextHop: "fe80::ff:fe00:7"},
+		Slaac:      &upv1.Ipv6RaPrefix{Prefix: "2001:db8:7::/64", Autonomous: true, ValidLifetimeSeconds: 7200, PreferredLifetimeSeconds: 3600}}
+	if interval != 0 {
+		s.NeighborProbe = &upv1.NeighborProbe{IntervalSeconds: interval, MaxMissed: missed}
+	}
+	return &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: s}}
+}
+
+// RST-5, RST-6 (ADR 0105; rule 12): a session with no lease is its
+// prefix's route and a link that carries the probe of its subscriber's
+// link-local; the same entity again calls nothing; a new interval is
+// one call on the link; the plugin's report of that subscriber is the
+// session's keepalive timeout, and one for a link this driver does not
+// hold is counted and dropped.
+func TestIpoeRsSessionIsProbedAndItsSilenceReported(t *testing.T) {
+	d, api := withSlaac(t)
+	d.mu.Lock()
+	d.caps.Srg.NdProbe, d.caps.Srg.RsPunt = true, true
+	d.caps.SupportedProtocols |= 1 << protoNDRS
+	d.mu.Unlock()
+	if c := d.Capabilities(); !c.GetIpoeRsTrigger() {
+		t.Fatal("ipoe_rs_trigger not advertised with the rs punt, the probe and ipoe_slaac")
+	}
+	var got []*upv1.SessionEvent
+	d.cfg.OnSessionEvent = func(e *upv1.SessionEvent) { got = append(got, e) }
+
+	mustApply(t, d, "ipoe_session", "sess-1", rsSession(30, 3))
+	// bng_ipoe names a session by an address or its delegated prefix:
+	// with no lease the /64 is programmed as the prefix delegated to
+	// the subscriber, by its link-local.
+	if n := len(api.calls); n != 3 || !strings.HasPrefix(api.calls[0], "ipoe add client=02:00:00:00:00:07 ") ||
+		!strings.HasSuffix(api.calls[0], " pd=2001:db8:7::/64 ll=fe80::ff:fe00:7") ||
+		!strings.HasPrefix(api.calls[1], "srg ra-listener 101 mac=02:00:00:00:00:07 ") ||
+		!strings.HasPrefix(api.calls[2], slaacLnk+" ") || !strings.HasSuffix(api.calls[2], " probe=fe80::ff:fe00:7/30s/3") {
+		t.Fatalf("the install: %q", api.calls)
+	}
+	api.calls = nil
+	mustApply(t, d, "ipoe_session", "sess-1", rsSession(30, 3))
+	assertCalls(t, api.calls, nil)
+	mustApply(t, d, "ipoe_session", "sess-1", rsSession(10, 3))
+	if n := len(api.calls); n != 1 || !strings.HasSuffix(api.calls[0], " probe=fe80::ff:fe00:7/10s/3") {
+		t.Fatalf("a new interval: %q", api.calls)
+	}
+
+	d.onUnreachable(srgUnreachable{SwIfIndex: 101, ClientMAC: "02:00:00:00:00:07", Missed: 3})
+	d.onUnreachable(srgUnreachable{SwIfIndex: 101, ClientMAC: "02:00:00:00:00:99", Missed: 3})
+	if len(got) != 1 || got[0].GetSessionId() != "sess-1" || got[0].GetType() != upv1.SessionEvent_TYPE_KEEPALIVE_TIMEOUT {
+		t.Fatalf("events %v", got)
+	}
+	if d.eventsUnknown.Load() != 1 {
+		t.Fatalf("%d events for unknown links", d.eventsUnknown.Load())
+	}
+
+	// A probe needs a prefix's link and a plugin that probes.
+	bad := rsSession(30, 3)
+	bad.GetIpoeSession().Slaac = nil
+	bad.GetIpoeSession().Addressing.SlaacPrefix = ""
+	bad.GetIpoeSession().Addressing.Ipv4Address = "10.1.1.10"
+	mustFail(t, d.ApplyEntity("ipoe_session", "sess-2", bad), "neighbor_probe without a slaac prefix")
+	d.mu.Lock()
+	d.caps.Srg.NdProbe = false
+	d.mu.Unlock()
+	mustFail(t, d.ApplyEntity("ipoe_session", "sess-1", rsSession(5, 3)), "nd_probe")
+}

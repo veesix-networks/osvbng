@@ -690,6 +690,7 @@ var puntByName = map[string]upv1.PuntProtocol{
 	"DHCPV6":          upv1.PuntProtocol_PUNT_PROTOCOL_DHCPV6,
 	"PPPOE_DISCOVERY": upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_DISCOVERY,
 	"PPPOE_SESSION":   upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_SESSION,
+	"ND_RS":           upv1.PuntProtocol_PUNT_PROTOCOL_ND_RS,
 }
 
 // ownedTypes are the entity types this reconciler places; anything

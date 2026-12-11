@@ -147,7 +147,8 @@ func raEqual(a, b *raParams) bool {
 	}
 	if a.MaxInterval != b.MaxInterval || a.RouterLifetime != b.RouterLifetime || a.HopLimit != b.HopLimit ||
 		a.MTU != b.MTU || a.Managed != b.Managed || a.Other != b.Other || len(a.DNS) != len(b.DNS) ||
-		string(a.DNSSL) != string(b.DNSSL) || len(a.Prefixes) != len(b.Prefixes) {
+		string(a.DNSSL) != string(b.DNSSL) || len(a.Prefixes) != len(b.Prefixes) ||
+		a.ProbeInterval != b.ProbeInterval || a.ProbeMaxMissed != b.ProbeMaxMissed || a.ProbeTarget != b.ProbeTarget {
 		return false
 	}
 	for i := range a.DNS {

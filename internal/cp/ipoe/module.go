@@ -159,6 +159,10 @@ type ipv6Config struct {
 	SubscriberID           string `json:"subscriber-id"`
 	ClientLinkLayerAddress *bool  `json:"client-link-layer-address"`
 	ClientLease            uint32 `json:"client-lease"`
+	// The neighbour probe of a session a Router Solicitation started
+	// (ADR 0105 point 4).
+	NeighborProbeInterval uint16 `json:"neighbor-probe-interval"`
+	NeighborProbeRetries  uint8  `json:"neighbor-probe-retries"`
 }
 
 // rapidCommit is the leaf with its default of true (ADR 0040 point 5).
@@ -258,6 +262,12 @@ func verifyPunt(t *config.Tree) error {
 		}
 		if p.ipv6Enabled() && !punts["DHCPV6"] {
 			return fmt.Errorf("circuit %s: ipoe profile %s serves ipv6 but punt-protocol lists no DHCPV6", c.Config.ID, p.Config.Name)
+		}
+		// A Router Solicitation starts a session only to give it a
+		// SLAAC prefix, which a profile that serves no IPv6 never
+		// advertises (ADR 0105).
+		if punts["ND_RS"] && !p.ipv6Enabled() {
+			return fmt.Errorf("circuit %s: punt-protocol lists ND_RS but ipoe profile %s serves no ipv6", c.Config.ID, p.Config.Name)
 		}
 	}
 	return nil

@@ -61,6 +61,7 @@ type fakeAPI struct {
 	// Sessions bng_pppoe holds, and its event channel.
 	pppoeSessions []pppoeDetail
 	keepalives    chan pppoeKeepalive
+	unreachable   chan srgUnreachable
 	pppoeCounters []pppoeCounters
 	// The show's extras: the echo state per staged session and the
 	// groups the plugin holds, with their gate.
@@ -403,8 +404,18 @@ func (f *fakeAPI) SrgRaConfig(_ context.Context, t raTarget, ra *raParams, isAdd
 	if len(ra.Prefixes) > 0 {
 		prefixes = fmt.Sprintf(" prefixes=%+v", ra.Prefixes)
 	}
+	if ra.ProbeInterval != 0 {
+		prefixes += fmt.Sprintf(" probe=%s/%ds/%d", ra.ProbeTarget, ra.ProbeInterval, ra.ProbeMaxMissed)
+	}
 	return f.record("srg ra %s interval=%d lifetime=%d hop=%d mtu=%d m=%v o=%v dns=%v dnssl=%x%s",
 		where, ra.MaxInterval, ra.RouterLifetime, ra.HopLimit, ra.MTU, ra.Managed, ra.Other, ra.DNS, ra.DNSSL, prefixes)
+}
+
+func (f *fakeAPI) WatchSrgUnreachable(context.Context) (<-chan srgUnreachable, error) {
+	if f.watchErr != nil {
+		return nil, f.watchErr
+	}
+	return f.unreachable, nil
 }
 
 func (f *fakeAPI) SrgRaListenerAddDel(_ context.Context, l raListener, isAdd bool) error {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 
 	"go.fd.io/govpp/api"
@@ -234,6 +235,20 @@ type raParams struct {
 	// Prefixes: the Prefix Information options, a PPP link's SLAAC
 	// /64 (ADR 0041 amendment point 1); an IPoE circuit has none.
 	Prefixes []raPrefix
+	// The neighbour probe of an Ethernet link (bng_srg 1.10; ADR 0105):
+	// zero interval for none, else the subscriber's link-local as the
+	// target and the misses at which the plugin reports it.
+	ProbeInterval  uint16
+	ProbeMaxMissed uint8
+	ProbeTarget    string
+}
+
+// srgUnreachable is bng_srg's report of an Ethernet link whose
+// subscriber missed its probes.
+type srgUnreachable struct {
+	SwIfIndex uint32
+	ClientMAC string
+	Missed    uint32
 }
 
 // raTarget is the advertising interface an RA configuration is for
@@ -341,11 +356,46 @@ func (c *govppClient) SrgRaConfig(ctx context.Context, t raTarget, ra *raParams,
 			}
 		}
 		msg.NPrefixes = uint8(len(ra.Prefixes))
+		if ra.ProbeInterval != 0 {
+			target, err := ip_types.ParseIP6Address(ra.ProbeTarget)
+			if err != nil {
+				return fmt.Errorf("ra config: probe target %q: %w", ra.ProbeTarget, err)
+			}
+			msg.ProbeInterval, msg.ProbeMaxMissed, msg.ProbeTarget = ra.ProbeInterval, ra.ProbeMaxMissed, target
+		}
 	}
 	if _, err := c.srg.BngSrgRaConfig(ctx, msg); err != nil {
 		return fmt.Errorf("bng_srg_ra_config: %w", err)
 	}
 	return nil
+}
+
+// WatchSrgUnreachable registers for bng_srg's unreachable events and
+// hands them over as they arrive until ctx ends; the channel closes
+// with the watch (WatchPppoeKeepalives' shape).
+func (c *govppClient) WatchSrgUnreachable(ctx context.Context) (<-chan srgUnreachable, error) {
+	w, err := c.conn.WatchEvent(ctx, &bng_srg.BngSrgUnreachableEvent{})
+	if err != nil {
+		return nil, fmt.Errorf("bng_srg_unreachable_event: %w", err)
+	}
+	if _, err := c.srg.WantBngSrgUnreachableEvents(ctx, &bng_srg.WantBngSrgUnreachableEvents{
+		EnableDisable: true, PID: uint32(os.Getpid()),
+	}); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("want_bng_srg_unreachable_events: %w", err)
+	}
+	out := make(chan srgUnreachable, 64)
+	go func() {
+		defer close(out)
+		for m := range w.Events() {
+			e, ok := m.(*bng_srg.BngSrgUnreachableEvent)
+			if !ok {
+				continue
+			}
+			out <- srgUnreachable{SwIfIndex: uint32(e.SwIfIndex), ClientMAC: e.ClientMac.String(), Missed: e.Missed}
+		}
+	}()
+	return out, nil
 }
 
 func (c *govppClient) SrgRaListenerAddDel(ctx context.Context, l raListener, isAdd bool) error {

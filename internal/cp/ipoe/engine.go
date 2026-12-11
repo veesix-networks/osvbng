@@ -73,6 +73,11 @@ type Delivery struct {
 	Interface      string
 	Local6         []net.IP
 	V6             dhcpv6.Delivery
+	// The neighbour probe of a session a Router Solicitation started
+	// (ADR 0105 point 4): the interval in seconds and the misses in a
+	// row that end it.
+	ProbeInterval uint32
+	ProbeRetries  uint32
 }
 
 // familyRefusal is why a frame of one family cannot be served on the

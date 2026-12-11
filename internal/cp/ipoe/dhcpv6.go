@@ -32,6 +32,7 @@ type Core interface {
 	Sessions(accessProtocol string) []pipeline.SessionRef
 	Allocator() pipeline.Allocator
 	Narrow(key string, cause journalv1.TerminateCause) (bool, error)
+	Terminate(key string, cause journalv1.TerminateCause) error
 }
 
 // SetCore binds the pipeline for the sweep (main wiring).
@@ -365,6 +366,16 @@ func (f *Frontend) OnCommitted(bus.Event) {
 			}
 		}
 		if !changed {
+			continue
+		}
+		// A session a Router Solicitation started is held by its link
+		// and not by a lease (LinkHeld), so narrowing would keep it
+		// with nothing: its prefix gone and no lease beside it, it
+		// ends here (ADR 0105 point 4).
+		if left, held := alloc.Lookup(s.Key); s.Context.GetIpoeRs() != nil && (!held || !left.Leased()) {
+			if err := f.core.Terminate(s.Key, journalv1.TerminateCause_TERMINATE_CAUSE_ADMIN_RESET); err != nil {
+				f.sample.Error("family sweep terminate failed", "key", s.Key, "err", err)
+			}
 			continue
 		}
 		ended, err := f.core.Narrow(s.Key, journalv1.TerminateCause_TERMINATE_CAUSE_ADMIN_RESET)

@@ -32,6 +32,8 @@
       {"config": {"name": "dual", "mode": "SERVER"},
        "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-time": 300}},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 300, "valid-lifetime": 600, "ra-interval": 10, "dns-server": ["2001:db8::53"], "dns-search": ["lab.example"]}}},
+      {"config": {"name": "rs", "mode": "SERVER"},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 300, "valid-lifetime": 600, "ra-interval": 10, "neighbor-probe-interval": 5, "neighbor-probe-retries": 2, "dns-server": ["2001:db8::53"]}}},
       {"config": {"name": "v6-only", "mode": "SERVER"},
        "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "preferred-lifetime": 300, "valid-lifetime": 600, "ra-interval": 10, "dns-server": ["2001:db8::53"]}}}
     ]}}
@@ -53,6 +55,9 @@
       {"config": {"id": "ac-slaac", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "slaac", "ipoe-profile": "dual"},
        "handover": {"config": {"parent-type": "PORT", "port": "access0"},
                     "tags": {"tag": [{"config": {"position": 1, "vid": 104, "tpid": "DOT1Q"}}]}}},
+      {"config": {"id": "ac-rs", "punt-protocol": ["DHCPV6", "ND_RS"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "slaac", "ipoe-profile": "rs"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 105, "tpid": "DOT1Q"}}]}}},
       {"config": {"id": "ac-any", "punt-protocol": ["DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "homes", "ipoe-profile": "v6-only"},
        "handover": {"config": {"parent-type": "PORT", "port": "access0"},
                     "tags": {"tag": [{"config": {"position": 1, "vid": 200, "tpid": "DOT1Q"}}, {"config": {"position": 2, "any": true}}]}}}

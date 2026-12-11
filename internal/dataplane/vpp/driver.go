@@ -487,6 +487,9 @@ func (d *Driver) Run(ctx context.Context) error {
 	if client != nil && d.PuntCapabilities().Pppoe != nil {
 		d.watchKeepalives(ctx, client)
 	}
+	if srg := d.PuntCapabilities().Srg; client != nil && srg != nil && srg.NdProbe {
+		d.watchUnreachable(ctx, client)
+	}
 	if l2tp := d.PuntCapabilities().L2tp; client != nil && l2tp != nil && l2tp.LcpEchoOffload {
 		d.watchL2tpKeepalives(ctx, client)
 	}
@@ -698,6 +701,11 @@ func (d *Driver) Capabilities() *upv1.Capabilities {
 		// and the prefix routed to its session and admitted as its
 		// source (bng_ipoe's framed routes, in IPv6).
 		caps.IpoeSlaac = p.RaSender && p.RaEtherLink && d.caps.Ipoe != nil && d.caps.Ipoe.IPv6 && d.caps.Ipoe.FramedRoutes
+		// Contract v0.22 (ADR 0105): a Router Solicitation as a
+		// session's start needs its copy punted (bng_srg toward a
+		// bng_punt that knows the protocol), and the probe that ends
+		// such a session.
+		caps.IpoeRsTrigger = caps.IpoeSlaac && p.RsPunt && p.NdProbe && d.caps.Supports(protoNDRS)
 	}
 	if p := d.caps.Pppoe; p != nil {
 		caps.PluginVersions["bng_pppoe"] = fmt.Sprintf("%d.%d", p.APIVersion>>16, p.APIVersion&0xffff)

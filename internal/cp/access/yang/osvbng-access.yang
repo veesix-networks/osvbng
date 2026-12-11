@@ -16,6 +16,10 @@ module osvbng-access {
      and its own entity module; the circuit and the tag stack do not
      change.";
   osvbng:version "0.13.0";
+  revision 2026-12-11 {
+    description "ADR 0105: the ND_RS identity of PUNT_PROTOCOL, a Router Solicitation as what starts an IPoE session.";
+    reference "ADR 0105, research/ipoe-rs-trigger.md";
+  }
   revision 2026-12-07 {
     description "vbng #632: the vxlan-terminators, a VXLAN tunnel on a group's local address that circuits ride as their parent; the handover parent VXLAN_TERMINATOR and the circuit's vxlan-terminator leaf; a member's logical-port may name a terminator of its group. vbng #633, the same day (0.13.0): a terminator's remote is a choice, the remote-address or evpn, which learns it from EVPN type-3 routes with an optional route distinguisher and route targets per VNI.";
     reference "ADR 0091 points 2 to 6, ADR 0091 amendment of 2026-12-07 (vbng #633), ADR 0028 points 1 and 2, ADR 0069 point 2, design/vxlan.md The tree and EVPN type-3";
@@ -102,6 +106,16 @@ module osvbng-access {
   identity PPPOE_SESSION {
     base PUNT_PROTOCOL;
     description "PPPoE session control frames.";
+  }
+  identity ND_RS {
+    base PUNT_PROTOCOL;
+    description
+      "A Router Solicitation from a link-local source (rfc4861 4.1), as
+       what starts the session of a subscriber that sends no DHCP (ADR
+       0105). The user plane still answers the solicitation and every
+       other Neighbor Discovery message itself; a copy reaches the
+       control plane, which admits the subscriber and gives it a SLAAC
+       prefix of its own when one has a source.";
   }
 
   grouping circuit-config {

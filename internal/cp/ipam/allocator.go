@@ -537,8 +537,10 @@ func (a *Allocator) Grant(req pipeline.AddressRequest, g pipeline.Grant, until t
 		if prev.Bound && prev.Address.Equal(addr) {
 			l.Binding = prev.Binding
 		}
-		// The IPv6 arms ride along: the grant is the IPv4 arm's.
-		l.NA, l.PD, l.DNS6 = prev.NA, prev.PD, prev.DNS6
+		// The IPv6 arms ride along, the SLAAC prefix among them (a
+		// session a Router Solicitation started holds one before any
+		// lease, ADR 0105): the grant is the IPv4 arm's.
+		l.NA, l.PD, l.SLAAC, l.DNS6 = prev.NA, prev.PD, prev.SLAAC, prev.DNS6
 	}
 	l.UpstreamServer, l.UpstreamExpiresAt, l.UpstreamRenewalAt = g.Server, g.ExpiresAt, g.RenewalAt
 	if err := a.write(req.Key, l); err != nil {
@@ -681,7 +683,7 @@ func (a *Allocator) offer(v *poolsView, req pipeline.AddressRequest, cur *lease,
 	// A key that already holds IPv6 arms (the other family came first)
 	// keeps them: the IPv4 arm joins the same lease.
 	if cur != nil {
-		l.NA, l.PD, l.DNS6 = cur.NA, cur.PD, cur.DNS6
+		l.NA, l.PD, l.SLAAC, l.DNS6 = cur.NA, cur.PD, cur.SLAAC, cur.DNS6
 	}
 	if err := a.write(req.Key, l); err != nil {
 		a.space(pool).drop(addr.String(), req.Key)

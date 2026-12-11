@@ -150,6 +150,11 @@ type SrgCapabilities struct {
 	// rfc8273); Capabilities.ipoe_slaac follows it, and without it a
 	// SLAAC prefix on an IpoeSession is refused by name.
 	RaEtherLink bool
+	// RsPunt and NdProbe (api 1.10; ADR 0105): a Router Solicitation
+	// is copied toward bng_punt, and an Ethernet link takes a
+	// neighbour probe whose misses are reported as events;
+	// Capabilities.ipoe_rs_trigger follows both.
+	RsPunt, NdProbe bool
 }
 
 // PppoeCapabilities is bng_pppoe's own capability answer.
@@ -427,6 +432,8 @@ func querySrgCapabilities(ctx context.Context, conn api.Connection) (*SrgCapabil
 		LocalAddress: reply.LocalAddress,
 		RaL2tpLink:   reply.RaL2tpLink,
 		RaEtherLink:  reply.RaEtherLink,
+		RsPunt:       reply.RsPunt,
+		NdProbe:      reply.NdProbe,
 	}, nil
 }
 
