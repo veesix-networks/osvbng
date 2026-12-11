@@ -316,6 +316,10 @@ func verifyProfiles(t *config.Tree) error {
 		if err := dhcpv6.VerifyRA(name, v6.RAConfig); err != nil {
 			return err
 		}
+		// The mode's companions (ADR 0106 point 1; PPR-11).
+		if err := dhcpv6.VerifyRelay(name, v6.RelayLeaves); err != nil {
+			return err
+		}
 	}
 	return nil
 }

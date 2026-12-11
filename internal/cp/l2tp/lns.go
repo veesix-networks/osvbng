@@ -106,6 +106,11 @@ type lnsDelivery struct {
 	hostName  string
 	local     net.IP
 	linkLocal net.IP
+	// The circuit's IPv6 gateway and its network instance, what the
+	// session's DHCPv6 is relayed from and through under RELAY and
+	// PROXY (ADR 0106 point 1); nil when the circuit has none.
+	gateway6 net.IP
+	instance string
 }
 
 // lnsSession is one LNS session from its established call until its
@@ -182,11 +187,14 @@ func deliveryOf(v *configView, circuit, group, profile string) (lnsDelivery, str
 	if !grouped {
 		return lnsDelivery{}, "resilience group is not configured"
 	}
+	g := v.tunnelGroups[circuit]
 	return lnsDelivery{
 		profile:   p,
 		hostName:  v.tunnelProfiles[p.tunnelProfile].hostName,
-		local:     v.tunnelGroups[circuit].local,
+		local:     g.local,
 		linkLocal: linkLocal,
+		gateway6:  g.gateway6,
+		instance:  g.subscriberInstance,
 	}, ""
 }
 
@@ -844,12 +852,93 @@ func (s *lnsSession) IPv6(info []byte, now time.Time) {
 		s.f.c.drop("dhcpv6 dropped: session has no admission")
 		return
 	}
-	s.f.engine6.ServePPP(now, info, dhcpv6.PPPLink{
+	s.f.engine6.ServePPP(now, info, s.link6(), s)
+}
+
+// link6 is the session's facts for the in-band server and the relay
+// (dhcpv6.PPPLink): its key and binding, the peer's link-local, the
+// profile's delivery, and under RELAY and PROXY the circuit's gateway
+// and the two formats rendered with the session's values (ADR 0106
+// point 2). The session has no link-layer address, so no Client
+// Link-Layer Address is added and $mac-address$ renders empty; a
+// tunnel group's circuit has no port and no tags. Caller holds the
+// session's mutex with s.fctx set and s.adm not nil.
+func (s *lnsSession) link6() dhcpv6.PPPLink {
+	v6 := s.d.profile.ipv6
+	l := dhcpv6.PPPLink{
 		Log: s.f.c.log, Sample: s.f.c.sample,
-		Key: s.key, Circuit: s.circuit, SubscriberProfile: s.fctx.Trigger().SubscriberProfile, Profile: s.d.profile.name,
-		Peer: s.link.PeerLinkLocal(), Delivery: s.d.profile.ipv6.server(s.d.linkLocal),
+		Key: s.key, Circuit: s.circuit, SubscriberProfile: s.fctx.SubscriberProfileOf(s.circuit), Profile: s.d.profile.name,
+		Peer: s.link.PeerLinkLocal(), Delivery: v6.server(s.d.linkLocal),
 		Admission: s.adm, Allocator: s.fctx.Allocator(),
-	}, s)
+	}
+	if v6.Relaying() {
+		vars := dhcpv6.RelayVars{Circuit: s.circuit}
+		l.Mode, l.Access = v6.Mode, s.f.AccessProtocol()
+		l.RelayGateway, l.NetworkInstance = s.d.gateway6, s.d.instance
+		l.RemoteID, l.SubscriberID = dhcpv6.RenderRelay(v6.RemoteID, vars), dhcpv6.RenderRelay(v6.SubscriberID, vars)
+		l.Route = s.fctx.Route
+	}
+	return l
+}
+
+// SetTransactions gives the frontend the PPP relay's records (ADR 0106
+// point 4), shared with the pppoe frontend. Without them a profile
+// under RELAY or PROXY forwards nothing and counts it. Set before the
+// first frame.
+func (f *LNS) SetTransactions(tx *dhcpv6.Transactions) { f.engine6.Tx = tx }
+
+// TakeReply takes a server's Relay-reply redirected from the core side
+// when it answers a message this frontend relayed from one of its
+// sessions (pipeline.ReplyTaker; ADR 0106 points 3 and 4), as the
+// pppoe frontend takes its own: the session by the record's key, under
+// the key's serialization and the session's mutex, then the PPP
+// relay's server-to-client rules. A reply for a session this table
+// does not hold is dropped and counted; the client's retransmission
+// rebuilds the session and is answered.
+func (f *LNS) TakeReply(fctx *pipeline.FrameContext) bool {
+	return f.engine6.UpstreamPPP(f.c.clock(), fctx.Payload(), f.AccessProtocol(), func(key string, serve func(dhcpv6.PPPLink, dhcpv6.PPPSession)) {
+		f.mu.Lock()
+		s := f.sessions[pipeline.SessionID(key)]
+		f.mu.Unlock()
+		if s == nil {
+			f.c.drop("dhcpv6 relay dropped: reply for no session")
+			return
+		}
+		err := fctx.Serialize(key, func() {
+			// Stage 2b for a reply from the core side: the session's own
+			// group, whose active member the reply leaves through.
+			if err := fctx.Place(key, s.group); err != nil {
+				if !errors.Is(err, pipeline.ErrNotGroupsActive) {
+					f.c.drop("refused: placement")
+				}
+				return
+			}
+			// The session again, as the key's one holder: an ending
+			// (a clear, a timeout) holds the key while it releases the
+			// leases and withdraws the entity, and a reply that waited
+			// behind it must not bind a new lease and install a session
+			// on a call that is over.
+			f.mu.Lock()
+			still := f.sessions[pipeline.SessionID(key)] == s
+			f.mu.Unlock()
+			if !still || !fctx.Installed(key) {
+				f.c.drop("dhcpv6 relay dropped: reply for no session")
+				return
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.fctx, s.at = fctx, f.c.clock()
+			defer func() { s.fctx = nil }()
+			if s.adm == nil || s.link == nil || !s.link.IPv6Opened() {
+				f.c.drop("dhcpv6 relay dropped: reply for a link without ipv6")
+				return
+			}
+			serve(s.link6(), s)
+		})
+		if err != nil {
+			f.c.drop("refused: lock")
+		}
+	})
 }
 
 // BindDhcpv6 is the DHCPv6 arm of the context at a Reply that binds an
@@ -1064,7 +1153,8 @@ func (f *LNS) Entity(sc *journalv1.SessionContext, common pipeline.EntityCommon)
 // they say what the session's DHCPv6 serves (ADR 0087 point 23,
 // L2TP-V6-9), the pppoe rule: O always, M exactly when the session
 // has an IA_NA source, which is the subscriber profile's ipv6-pool
-// (ipv6Pool) or an address or a pool from AAA. The bound SLAAC prefix
+// (ipv6Pool), an address or a pool from AAA, or the upstream server
+// of a profile that relays or proxies (ADR 0106). The bound SLAAC prefix
 // is the one Prefix Information option with A=1, L=0 and the profile's
 // lifetimes; a session with no SLAAC source advertises none.
 func linkRA(c *ipv6Leaves, ipv6Pool bool, aaa *journalv1.AaaAddressing, slaacPrefix string) *upv1.Ipv6Ra {
@@ -1077,7 +1167,7 @@ func linkRA(c *ipv6Leaves, ipv6Pool bool, aaa *journalv1.AaaAddressing, slaacPre
 		RouterLifetimeSeconds: lifetime,
 		HopLimit:              uint32(c.HopLimit),
 		Mtu:                   c.MTU,
-		Managed:               ipv6Pool || aaa.GetIpv6Address() != "" || aaa.GetIpv6Pool() != "",
+		Managed:               ipv6Pool || c.Relaying() || aaa.GetIpv6Address() != "" || aaa.GetIpv6Pool() != "",
 		Other:                 true,
 		DnsServers:            append([]string(nil), c.DNSServer...),
 		DnsSearch:             append([]string(nil), c.DNSSearch...),

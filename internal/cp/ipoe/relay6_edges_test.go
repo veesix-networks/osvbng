@@ -295,13 +295,13 @@ func TestRelay6PdOnlyGrantAndTheLostRecord(t *testing.T) {
 	// The lifetime floors and the lifetimes-0 pass-through of the
 	// proxy's cap.
 	d6 := dhcpv6.Delivery{ClientLease: 60, Preferred: 60}
-	if p, v := proxyLifetimes(d6, 0, 0); p != 1 || v != 1 {
+	if p, v := dhcpv6.ProxyLifetimes(d6, 0, 0); p != 1 || v != 1 {
 		t.Fatalf("floors %d %d", p, v)
 	}
-	if p, v := proxyLifetimes(d6, -1, -1); p != 60 || v != 60 {
+	if p, v := dhcpv6.ProxyLifetimes(d6, -1, -1); p != 60 || v != 60 {
 		t.Fatalf("unknown remainders %d %d", p, v)
 	}
-	if p, v, t1, t2 := proxyCaps(d6)(0, 0); p != 0 || v != 0 || t1 != 0 || t2 != 0 {
+	if p, v, t1, t2 := dhcpv6.ProxyCaps(d6)(0, 0); p != 0 || v != 0 || t1 != 0 || t2 != 0 {
 		t.Fatal("lifetimes 0 were rewritten")
 	}
 	if ev := relayEvidence(&dhcpv6.Message{Relays: []dhcpv6.Relay{{InterfaceID: []byte("x")}}}); ev.CircuitID != "x" || ev.RemoteID != "" {
@@ -309,10 +309,10 @@ func TestRelay6PdOnlyGrantAndTheLostRecord(t *testing.T) {
 	}
 	// The upstream DUID a proxied key names: the IA_NA's, else the
 	// IA_PD's, else none (a binding served from the CP's own pools).
-	if up := upstreamDUID(pipeline.Binding{PD: &pipeline.Lease6{UpstreamDUID: keaDUID}}); !bytes.Equal(up, keaDUID) {
+	if up := dhcpv6.UpstreamDUID(pipeline.Binding{PD: &pipeline.Lease6{UpstreamDUID: keaDUID}}); !bytes.Equal(up, keaDUID) {
 		t.Fatalf("pd-only upstream %x", up)
 	}
-	if up := upstreamDUID(pipeline.Binding{NA: &pipeline.Lease6{}, PD: &pipeline.Lease6{}}); up != nil {
+	if up := dhcpv6.UpstreamDUID(pipeline.Binding{NA: &pipeline.Lease6{}, PD: &pipeline.Lease6{}}); up != nil {
 		t.Fatalf("a served binding named an upstream %x", up)
 	}
 }

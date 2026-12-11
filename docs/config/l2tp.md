@@ -267,7 +267,7 @@ tunnel groups need two groups or two instances.
 | `proxy-lcp` | `RENEGOTIATE`, `ADOPT` | RENEGOTIATE | Negotiate LCP afresh, or adopt the LAC's proxy LCP when present and acceptable. |
 | `proxy-authentication` | `RENEGOTIATE`, `ADOPT` | RENEGOTIATE | Authenticate afresh, or pass the LAC's proxy authentication to this CP's AAA as the subscriber's credentials. `ADOPT` needs `proxy-lcp ADOPT`. |
 | `authentication`, `echo-interval`, `echo-misses`, `restart-timer`, `max-configure`, `max-terminate`, `max-failure` | - | as PPPoE | The PPP settings, as on a [PPPoE profile](pppoe.md). |
-| `ipv6/config/...` | - | - | IPv6CP, the RA and in-band DHCPv6, as on a PPPoE profile. |
+| `ipv6/config/...` | - | - | IPv6CP, the RA and in-band DHCPv6, as on a PPPoE profile, its `mode` included: under `RELAY` and `PROXY` a session's DHCPv6 is [relayed or proxied](pppoe.md#dhcpv6-relay-and-proxy) from the first IPv6 address of the tunnel group circuit's `unnumbered-interface`. A session inside a tunnel has no link-layer address, so no Client Link-Layer Address option is added and `$mac-address$`, `$port$`, `$svlan$` and `$cvlan$` render empty. |
 
 ## Example
 

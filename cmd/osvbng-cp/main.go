@@ -31,6 +31,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/component"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 	"github.com/veesix-networks/osvbng/internal/cp/dataformat"
+	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 	"github.com/veesix-networks/osvbng/internal/cp/gnmi"
 	"github.com/veesix-networks/osvbng/internal/cp/ipam"
 	"github.com/veesix-networks/osvbng/internal/cp/ipoe"
@@ -452,6 +453,12 @@ func main() {
 	// registered before the restore hands it the sessions it withdraws
 	// (ADR 0032 point 2).
 	pppoeFe := pppoe.New(log, cfg.Datastore(), pipe)
+	// DHCPv6 relayed from inside a PPP session keeps its transaction in
+	// the same Redis (ADR 0106 point 4), one set of records for the
+	// pppoe frontend and the LNS.
+	pppTx := dhcpv6.NewTransactions(*redisAddr, *shardID)
+	defer pppTx.Close()
+	pppoeFe.SetTransactions(pppTx)
 	pipe.Register(pppoeFe)
 	// The L2GW frontend (ADR 0091 point 5): a trigger on an armed
 	// circuit makes a line; registered before the restore, which
@@ -469,6 +476,7 @@ func main() {
 	// (ADR 0071 point 2): the sessions of the calls its tunnel groups
 	// accept, registered before the restore like the pppoe frontend.
 	lnsFe := tunnels.ServeLNS()
+	lnsFe.SetTransactions(pppTx)
 	pipe.Register(lnsFe)
 	// The subscribers tree (ADR 0044; design/operational-state.md "The
 	// subscribers tree"): the core's entries first, then the blocks the

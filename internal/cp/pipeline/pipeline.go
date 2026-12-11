@@ -1356,6 +1356,36 @@ func (p *Pipeline) HandlePunt(logicalUP string, frame *cpriv1.UpFrame) {
 	})
 }
 
+// ReplyTaker is a frontend that forwards its subscribers' messages
+// through the core side and so may be whom a server's reply redirected
+// from there is for (ADR 0106 point 3). A protocol has one frontend
+// here (Register), and a reply carries nothing that says which access
+// type its subscriber is on: the protocol's frontend offers what is not
+// its own, and the frontend whose record the reply matches takes it.
+// TakeReply reports whether the frame was this frontend's; false means
+// nothing was done with it.
+type ReplyTaker interface {
+	TakeReply(fctx *FrameContext) bool
+}
+
+// OfferReply hands the frame to every other frontend that takes
+// replies, in a stable order, until one says it was its own. The
+// frontend that owns the frame's protocol calls it for a reply that
+// matches no transaction of its own and drops the frame when nobody
+// took it. Neither it nor the core learns who did.
+func (f *FrameContext) OfferReply() bool {
+	for _, fe := range f.p.frontends() {
+		taker, ok := fe.(ReplyTaker)
+		if !ok || fe == f.fe {
+			continue
+		}
+		if taker.TakeReply(&FrameContext{p: f.p, fe: fe, trigger: f.trigger, payload: f.payload}) {
+			return true
+		}
+	}
+	return false
+}
+
 // Identify is stage 2: the subscriber key from the arrival context and
 // the protocol's client identity (rfc2131 4.2 for DHCPv4: the client
 // identifier, else chaddr). One MAC on two circuits is two subscribers.

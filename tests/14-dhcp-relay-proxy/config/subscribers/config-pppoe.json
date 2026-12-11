@@ -1,0 +1,23 @@
+{
+  "interfaces": {
+    "network": [
+      {"interface": "eth2", "address": "10.100.0.2/24", "gateway": "10.100.0.1", "address-ipv6": "2001:db8:ffff::2/64", "gateway-ipv6": "2001:db8:ffff::1"}
+    ],
+    "access": [
+      {"interface": "eth1", "network-interface": "eth2", "type": "pppoe", "vlan-mode": "N:1",
+       "outer-vlan": 800, "authentication-protocol": "CHAP"},
+      {"interface": "eth1", "network-interface": "eth2", "type": "pppoe", "vlan-mode": "N:1",
+       "outer-vlan": 850, "authentication-protocol": "CHAP"}
+    ]
+  },
+  "sessions": {"count": 2},
+  "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},
+  "pppoe": {"reconnect": false, "discovery-timeout": 5, "discovery-retry": 10, "host-uniq": true},
+  "ppp": {
+    "authentication": {"username": "ppp1", "password": "test", "timeout": 10, "retry": 10},
+    "lcp": {"conf-request-timeout": 5, "conf-request-retry": 10, "keepalive-interval": 5, "keepalive-retry": 5},
+    "ipcp": {"enable": true},
+    "ip6cp": {"enable": true}
+  },
+  "dhcpv6": {"enable": true, "ia-na": false, "ia-pd": true, "rapid-commit": false, "retry": 30}
+}

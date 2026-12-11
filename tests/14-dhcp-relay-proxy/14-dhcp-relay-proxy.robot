@@ -770,7 +770,79 @@ The CLI's Circuit Clear Ends Its Sessions
     Wait Until Keyword Succeeds    15s    1s    Circuit Entries Should Be    ${cp}    ac-proxy    0
     Wait For Sessions In VPP    ${up1}    ${n - 1}
 
+# --- DHCPv6 inside a PPPoE session (ADR 0106, research/ppp-dhcpv6-relay.md) ---
+
+DHCPv6 Inside A PPPoE Session Is Relayed To Kea And Its Reply Binds The Session
+    [Documentation]    PPR-1, PPR-2, PPR-4, PPR-5 (rfc9915 19.1.1, 19.2;
+    ...    rfc6939 5; TR-187 R-41): two PPPoE sessions authenticate
+    ...    against the local user and open IPv6CP; the one on VLAN 800 is
+    ...    under a RELAY pppoe profile, the one on VLAN 850 under PROXY.
+    ...    Each holds a prefix Kea delegated, the
+    ...    member routes both, and every flow of both sessions is
+    ...    verified both ways, the delegated prefix's included. Kea's
+    ...    lease for the relayed session records our level: hop 0, the
+    ...    gateway as the link-address, the circuit as the Interface-Id,
+    ...    the PPPoE client's MAC as option 79, our Remote-ID and our
+    ...    Subscriber-ID from the circuit and its tag, and the peer's
+    ...    link-local as the peer-address.
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    ${forwards-before} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-relay-forwards
+    ${relayed-before} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-relayed-replies
+    Start BNG Blaster In Background    ${subscribers}    /config/config-pppoe.json
+    Wait For Sessions Established    ${subscribers}    2
+    Wait For PPPoE Sessions In VPP    ${up1}    2
+    Wait For Traffic Flowing    ${subscribers}    2    flows=6
+    FOR    ${id}    IN    1    2
+        ${pd} =    Session Info Field    ${subscribers}    ${id}    ipv6-delegated-prefix
+        Should Start With    ${pd}    2001:db8:1    session ${id}'s prefix ${pd} is not Kea's
+    END
+    ${line} =    Last Log Line    ${cp}    "msg":"dhcpv6 over ppp relayed reply"    "mode":"RELAY"
+    Should Contain    ${line}    "key":"ac-ppp-relay/    no relayed Reply bound the session of ac-ppp-relay: ${line}
+    # bngblaster's PPPoE client asks for a delegated prefix alone: the
+    # lease read is the prefix's. tests/46 relays an IA_NA beside it.
+    ${pd} =    Get Regexp Matches    ${line}    "prefix":"(2001:db8:1[0-9a-f:]+/56)"    1
+    Should Not Be Empty    ${pd}    the relayed Reply delegated no prefix: ${line}
+    ${pd-address} =    Evaluate    "${pd}[0]".split("/")[0]
+    ${lease} =    Kea6 Lease    ${pd-address}
+    ${upper} =    Convert To Upper Case    ${lease}
+    Should Contain    ${lease}    "link": "2001:db8:1::1"    Kea's lease lacks our link-address: ${lease}
+    Should Contain    ${lease}    "hop": 0    Kea's lease lacks hop 0: ${lease}
+    Should Contain    ${lease}    "peer": "fe80:    Kea's lease lacks the peer's link-local as peer-address: ${lease}
+    ${interface-id} =    Evaluate    "0012%04X" % len("ac-ppp-relay") + "ac-ppp-relay".encode().hex().upper()
+    ${subscriber-id} =    Evaluate    "0026%04X" % len("ac-ppp-relay:800") + "ac-ppp-relay:800".encode().hex().upper()
+    Should Contain    ${upper}    ${interface-id}    Kea's lease lacks the circuit as Interface-Id: ${lease}
+    Should Contain    ${upper}    ${hex6-option79}    Kea's lease lacks the Client Link-Layer Address option: ${lease}
+    Should Contain    ${upper}    00250015000103A7    Kea's lease lacks our Remote-ID: ${lease}
+    Should Contain    ${upper}    ${subscriber-id}    Kea's lease lacks our Subscriber-ID: ${lease}
+    ${line} =    Last Log Line    ${cp}    "msg":"dhcpv6 over ppp relayed reply"    "mode":"PROXY"
+    Should Contain    ${line}    "key":"ac-ppp-proxy/    no proxied Reply bound the session of ac-ppp-proxy: ${line}
+    Should Match Regexp    ${line}    "prefix":"2001:db8:1[0-9a-f:]+/56"    the proxied Reply delegated no prefix of Kea's: ${line}
+    ${forwards} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-relay-forwards
+    ${relayed} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-relayed-replies
+    Should Be True    ${forwards} - ${forwards-before} >= 8    each Solicit and Request of both sessions goes to both servers (${forwards} forwards)
+    Should Be True    ${relayed} - ${relayed-before} >= 2    the two sessions' Replies were not Kea's delivered into the sessions (${relayed})
+
+A Proxied PPPoE Session's Renewal Is Answered From The Record
+    [Documentation]    PPR-8 (ADR 0040 point 10): the proxied session
+    ...    holds the client lease of 60 s with T1 at 15 s against Kea's
+    ...    180 s, so its client renews well before Kea's renew timer of
+    ...    60 s: that Renew is answered by the control plane from the
+    ...    lease record, no RENEW of the session reaches either Kea, and
+    ...    the session and its flows stand.
+    [Tags]    slow
+    ${before} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-proxy-answered-locally
+    Wait Until Keyword Succeeds    40s    2s    PPPoE Proxy Has Answered Locally    ${before}
+    Sessions Established Should Be    ${subscribers}    2
+    Verify No Session Flaps    ${subscribers}
+    [Teardown]    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+
 *** Keywords ***
+PPPoE Proxy Has Answered Locally
+    [Arguments]    ${before}
+    ${now} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-proxy-answered-locally
+    Should Be True    ${now} > ${before}    no proxied renewal of a PPPoE session was answered from the record
+
+
 Circuit Entries Should Be
     [Documentation]    How many entries of the subscribers tree name the
     ...    circuit, ADMITTING ones included.

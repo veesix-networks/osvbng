@@ -303,20 +303,54 @@ type ipoeProfilesConfig struct {
 	} `json:"profile"`
 }
 
+// pppProfilesConfig is the profiles of a frontend whose sessions are
+// PPP links, with what the redirect rule reads of the shared ipv6
+// grouping (osvbng-ppp; ADR 0106 points 1 and 3): a profile relays
+// DHCPv6 when its ipv6 is enabled under RELAY or PROXY. It has no
+// DHCPv4 to relay: IPv4 is IPCP's.
+type pppProfilesConfig struct {
+	Profile []struct {
+		Config struct {
+			Name string `json:"name"`
+		} `json:"config"`
+		IPv6 *struct {
+			Config struct {
+				Enabled bool   `json:"enabled"`
+				Mode    string `json:"mode"`
+			} `json:"config"`
+		} `json:"ipv6"`
+	} `json:"profile"`
+}
+
+// relaying is the profiles that relay DHCPv6, by name.
+func (c pppProfilesConfig) relaying() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range c.Profile {
+		if p.IPv6 != nil && p.IPv6.Config.Enabled && (p.IPv6.Config.Mode == "RELAY" || p.IPv6.Config.Mode == "PROXY") {
+			out[p.Config.Name] = true
+		}
+	}
+	return out
+}
+
 type circuitsConfig struct {
 	Circuits struct {
 		Circuit []struct {
 			Config struct {
 				UnnumberedInterface string `json:"unnumbered-interface"`
 				IpoeProfile         string `json:"ipoe-profile"`
+				PppoeProfile        string `json:"pppoe-profile"`
+				L2tpProfile         string `json:"l2tp-profile"`
 			} `json:"config"`
 		} `json:"circuit"`
 	} `json:"circuits"`
 }
 
 var (
-	ipoeProfilesPath = config.MustParsePath("/subscriber-management/ipoe/profiles")
-	accessPath       = config.MustParsePath("/access")
+	ipoeProfilesPath  = config.MustParsePath("/subscriber-management/ipoe/profiles")
+	pppoeProfilesPath = config.MustParsePath("/subscriber-management/pppoe/profiles")
+	l2tpProfilesPath  = config.MustParsePath("/subscriber-management/l2tp/profiles")
+	accessPath        = config.MustParsePath("/access")
 )
 
 // relayingInstances is, per network instance in which some circuit is
@@ -351,13 +385,29 @@ func relayingInstances(t *config.Tree, cfg niConfig) (map[string][]upv1.PuntProt
 			instanceOf[i.Config.ID] = ni.Config.Name
 		}
 	}
+	// A circuit whose sessions are PPP links relays their in-band
+	// DHCPv6 from the same interface (ADR 0106 point 3): its pppoe
+	// profile's ipv6 mode, or its l2tp profile's on an LNS tunnel group.
+	var pppoe, l2tp pppProfilesConfig
+	if err := t.Decode(pppoeProfilesPath, &pppoe); err != nil && !errors.Is(err, config.ErrNoSchemaNode) { // covskip: the path is a compiled-in module's
+		return nil, err
+	}
+	if err := t.Decode(l2tpProfilesPath, &l2tp); err != nil && !errors.Is(err, config.ErrNoSchemaNode) { // covskip: the path is a compiled-in module's
+		return nil, err
+	}
+	pppoeRelaying, l2tpRelaying := pppoe.relaying(), l2tp.relaying()
 	families := map[string][2]bool{}
 	for _, c := range circuits.Circuits.Circuit {
-		if fam, ok := relaying[c.Config.IpoeProfile]; ok {
-			if name, ok := instanceOf[c.Config.UnnumberedInterface]; ok {
-				cur := families[name]
-				families[name] = [2]bool{cur[0] || fam[0], cur[1] || fam[1]}
-			}
+		fam := relaying[c.Config.IpoeProfile]
+		if pppoeRelaying[c.Config.PppoeProfile] || l2tpRelaying[c.Config.L2tpProfile] {
+			fam[1] = true
+		}
+		if !fam[0] && !fam[1] {
+			continue
+		}
+		if name, ok := instanceOf[c.Config.UnnumberedInterface]; ok {
+			cur := families[name]
+			families[name] = [2]bool{cur[0] || fam[0], cur[1] || fam[1]}
 		}
 	}
 	out := map[string][]upv1.PuntProtocol{}

@@ -578,7 +578,9 @@ func TestEveryChangeIsHitless(t *testing.T) {
 // One more is no refusal: the nine counters after inject-failures are
 // the LNS's (vbng #561), the PPP engine's own, which are the same for
 // every frontend and counted by leaf name, and the installs. The
-// design's print predates the frontend that counts them.
+// design's print predates the frontend that counts them. The six
+// after dhcpv6-declines are the PPP relay's (ADR 0106), and so are the
+// mode and the relay leaves of a profile's ipv6 container.
 func TestTheModulePrintsTheDesignsTree(t *testing.T) {
 	mods := config.BaseModules()
 	for _, r := range registrations() {
@@ -743,6 +745,12 @@ module: osvbng-l2tp
        |        +--ro ncp-finished?                uint64
        |        +--ro dhcpv6-releases?             uint64
        |        +--ro dhcpv6-declines?             uint64
+       |        +--ro dhcpv6-relay-forwards?       uint64
+       |        +--ro dhcpv6-forward-failures?     uint64
+       |        +--ro dhcpv6-relayed-advertises?   uint64
+       |        +--ro dhcpv6-relayed-replies?      uint64
+       |        +--ro dhcpv6-proxy-answered-locally? uint64
+       |        +--ro dhcpv6-proxy-retired?        uint64
        +--ro drops
        |  +--ro drop* [reason]
        |     +--ro reason   -> ../state/reason

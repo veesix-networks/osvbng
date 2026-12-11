@@ -75,6 +75,13 @@ type ipv6Delivery struct {
 	// ipv6Pool: the circuit's subscriber profile names an ipv6-pool, an
 	// IA_NA source the RA's M flag announces.
 	ipv6Pool bool
+	// The relay half (ADR 0106 points 1 and 2): the profile's mode and
+	// formats, the circuit's IPv6 gateway (the first IPv6 address of
+	// its unnumbered interface, nil when it has none) and that
+	// interface's network instance, where the servers are reached.
+	relay    dhcpv6.RelayLeaves
+	gateway6 net.IP
+	instance string
 }
 
 type deliveryView struct {
@@ -130,11 +137,16 @@ func (h handoverView) parent() string {
 
 type instancesView struct {
 	NetworkInstance []struct {
+		Config struct {
+			Name string `json:"name"`
+			Type string `json:"type"`
+		} `json:"config"`
 		Interfaces struct {
 			Interface []struct {
 				Config struct {
 					ID          string   `json:"id"`
 					Ipv4Address []string `json:"ipv4-address"`
+					Ipv6Address []string `json:"ipv6-address"`
 				} `json:"config"`
 			} `json:"interface"`
 		} `json:"interfaces"`
@@ -185,6 +197,8 @@ type ipv6Config struct {
 	RapidCommit       *bool  `json:"rapid-commit"`
 	OfferTimeout      uint32 `json:"offer-timeout"`
 	DeclineHold       uint32 `json:"decline-hold"`
+	// The mode and the relay leaves (ADR 0106 point 1).
+	dhcpv6.RelayLeaves
 
 	RaInterval     uint16   `json:"ra-interval"`
 	RouterLifetime *uint16  `json:"router-lifetime"`
@@ -254,9 +268,21 @@ func render(tree *config.Tree, gen uint64) *deliveryView {
 	_ = tree.Decode(subscriberProfilesPath, &subscribers)
 
 	addresses := map[string][]string{}
+	// The relay's gateway and instance per interface (ADR 0106 point 1,
+	// as the ipoe frontend reads them): the first IPv6 address, and the
+	// L3VRF's name, the default instance being "".
+	gateway6 := map[string]net.IP{}
+	instanceOf := map[string]string{}
 	for _, ni := range instances.NetworkInstance {
 		for _, i := range ni.Interfaces.Interface {
 			addresses[i.Config.ID] = i.Config.Ipv4Address
+			if len(i.Config.Ipv6Address) > 0 {
+				ip, _, _ := net.ParseCIDR(i.Config.Ipv6Address[0]) // vt:ipv6-prefix admits only what ParseCIDR parses
+				gateway6[i.Config.ID] = ip
+			}
+			if ni.Config.Type == "L3VRF" {
+				instanceOf[i.Config.ID] = ni.Config.Name
+			}
 		}
 	}
 	// The link-local per group: the virtual MAC's EUI-64 (ADR 0041
@@ -296,6 +322,7 @@ func render(tree *config.Tree, gen uint64) *deliveryView {
 		}
 		d.ipv6.v6.Gateway = d.ipv6.linkLocal
 		d.ipv6.ipv6Pool = ipv6Pool[cfg.SubscriberProfile]
+		d.ipv6.gateway6, d.ipv6.instance = gateway6[cfg.UnnumberedInterface], instanceOf[cfg.UnnumberedInterface]
 		v.byCircuit[cfg.ID] = d
 	}
 	return v
@@ -356,8 +383,8 @@ func renderCircuit(profileName, unnumbered string, local []string, profiles full
 
 // renderIPv6 is the ipv6 container as the engine and the link's RA
 // take it (ADR 0040 points 4 to 7 for the engine's leaves, ADR 0041
-// point 3 for the RA's). The relay fields stay empty: a PPP link's
-// DHCPv6 is served from the CP's records.
+// point 3 for the RA's), and the relay leaves under RELAY and PROXY
+// (ADR 0106 point 1).
 func renderIPv6(c *ipv6Config) ipv6Delivery {
 	out := ipv6Delivery{
 		enabled: c.Enabled,
@@ -369,7 +396,9 @@ func renderIPv6(c *ipv6Config) ipv6Delivery {
 		},
 		raInterval: c.RaInterval, hopLimit: c.HopLimit, mtu: c.MTU,
 		dnsServers: c.DNSServer, dnsSearch: c.DNSSearch,
+		relay: c.RelayLeaves,
 	}
+	c.RelayLeaves.Apply(&out.v6)
 	if c.RouterLifetime != nil {
 		out.routerLifetime = *c.RouterLifetime
 	}
