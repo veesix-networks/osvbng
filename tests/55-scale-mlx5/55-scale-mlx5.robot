@@ -445,7 +445,7 @@ Frames Shed Toward The UP
     ...    zero while the reason is not there.
     ${rc}    ${out} =    Run And Return Rc And Output
     ...    docker exec ${cp} osvbng show /subscriber-management/drops 2>/dev/null
-    ${n} =    Get Regexp Matches    ${out}    reason: frame to the user plane dropped: send queue full\s+count: (\d+)    1
+    ${n} =    Get Regexp Matches    ${out}    reason: frame to the user plane dropped: send queue full\\s+count: (\\d+)    1
     IF    not $n    RETURN    ${0}
     RETURN    ${{ int($n[0]) }}
 
