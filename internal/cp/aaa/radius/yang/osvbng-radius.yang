@@ -285,6 +285,10 @@ module osvbng-radius {
         type uint64;
         description "Accounting-Requests that ran out the server's schedule without a reply.";
       }
+      leaf timeouts-while-answering {
+        type uint64;
+        description "Requests that ran out the server's schedule while the server answered others: each failed by itself and the server was not marked dead. A server is marked dead when a request runs out its schedule and the server gave no valid reply to anything from that request's first send to its last timeout.";
+      }
       leaf invalid-authenticator {
         type uint64;
         description "Replies discarded because the Response Authenticator or the Message-Authenticator did not verify (rfc2865 sec 3, rfc2869 5.14).";
