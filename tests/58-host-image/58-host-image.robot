@@ -81,7 +81,7 @@ The Image's Login Is osvbng On The Console, To Be Changed At Once, And Not Over 
     ${same} =    In The Guest Should Succeed    perl -e 'my $h = (getpwnam("osvbng"))[1]; print crypt("osvbng", $h) eq $h ? "yes" : "no"'
     Should Be Equal    ${same}    yes    the image's password is not the documented one
     ${age} =    In The Guest Should Succeed    chage -l osvbng
-    Should Match Regexp    ${age}    Last password change\s*: password must be changed
+    Should Match Regexp    ${age}    Last password change\\s*: password must be changed
     ${groups} =    In The Guest Should Succeed    id -nG osvbng
     Should Contain    ${groups.split()}    sudo
     In The Guest Should Succeed    command -v sudo
