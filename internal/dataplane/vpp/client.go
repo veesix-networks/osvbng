@@ -119,6 +119,7 @@ type apiClient interface {
 	SrgNdEnableDisable(ctx context.Context, swIfIndex uint32, enable bool) error
 	SrgRaConfig(ctx context.Context, t raTarget, ra *raParams, isAdd bool) error
 	SrgRaListenerAddDel(ctx context.Context, l raListener, isAdd bool) error
+	WatchSrgUnreachable(ctx context.Context) (<-chan srgUnreachable, error)
 	SrgNdDump(ctx context.Context) ([]ndDetail, error)
 
 	// bng_pppoe (ADR 0034): a session by its wire identity, the per

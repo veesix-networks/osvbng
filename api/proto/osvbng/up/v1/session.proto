@@ -217,6 +217,21 @@ message IpoeSession {
   // and is a listener of the circuit's RA, as before this field. Set
   // only toward a UP that advertises Capabilities.ipoe_slaac.
   Ipv6RaPrefix slaac = 8;
+  // Contract v0.22 (ADR 0105): the neighbour probe of a session that
+  // has no lease to end it, one a Router Solicitation started. The UP
+  // sends a Neighbor Solicitation for addressing.ipv6_next_hop, the
+  // subscriber's link-local, unicast to client_mac every
+  // interval_seconds (rfc4861 7.2.2) and reports the session with
+  // SessionEvent KEEPALIVE_TIMEOUT when max_missed in a row went
+  // unanswered, on the member whose group is active. Absent: no probe.
+  // Set only beside slaac and only toward a UP that advertises
+  // Capabilities.ipoe_rs_trigger.
+  NeighborProbe neighbor_probe = 9;
+}
+
+message NeighborProbe {
+  uint32 interval_seconds = 1;
+  uint32 max_missed = 2;
 }
 
 message PppoeSession {

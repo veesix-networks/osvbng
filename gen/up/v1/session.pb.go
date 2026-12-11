@@ -870,7 +870,17 @@ type IpoeSession struct {
 	// true (rfc8273 section 4). Absent: the session has no SLAAC prefix
 	// and is a listener of the circuit's RA, as before this field. Set
 	// only toward a UP that advertises Capabilities.ipoe_slaac.
-	Slaac         *Ipv6RaPrefix `protobuf:"bytes,8,opt,name=slaac,proto3" json:"slaac,omitempty"`
+	Slaac *Ipv6RaPrefix `protobuf:"bytes,8,opt,name=slaac,proto3" json:"slaac,omitempty"`
+	// Contract v0.22 (ADR 0105): the neighbour probe of a session that
+	// has no lease to end it, one a Router Solicitation started. The UP
+	// sends a Neighbor Solicitation for addressing.ipv6_next_hop, the
+	// subscriber's link-local, unicast to client_mac every
+	// interval_seconds (rfc4861 7.2.2) and reports the session with
+	// SessionEvent KEEPALIVE_TIMEOUT when max_missed in a row went
+	// unanswered, on the member whose group is active. Absent: no probe.
+	// Set only beside slaac and only toward a UP that advertises
+	// Capabilities.ipoe_rs_trigger.
+	NeighborProbe *NeighborProbe `protobuf:"bytes,9,opt,name=neighbor_probe,json=neighborProbe,proto3" json:"neighbor_probe,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -954,6 +964,65 @@ func (x *IpoeSession) GetSlaac() *Ipv6RaPrefix {
 	return nil
 }
 
+func (x *IpoeSession) GetNeighborProbe() *NeighborProbe {
+	if x != nil {
+		return x.NeighborProbe
+	}
+	return nil
+}
+
+type NeighborProbe struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	IntervalSeconds uint32                 `protobuf:"varint,1,opt,name=interval_seconds,json=intervalSeconds,proto3" json:"interval_seconds,omitempty"`
+	MaxMissed       uint32                 `protobuf:"varint,2,opt,name=max_missed,json=maxMissed,proto3" json:"max_missed,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *NeighborProbe) Reset() {
+	*x = NeighborProbe{}
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NeighborProbe) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NeighborProbe) ProtoMessage() {}
+
+func (x *NeighborProbe) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NeighborProbe.ProtoReflect.Descriptor instead.
+func (*NeighborProbe) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *NeighborProbe) GetIntervalSeconds() uint32 {
+	if x != nil {
+		return x.IntervalSeconds
+	}
+	return 0
+}
+
+func (x *NeighborProbe) GetMaxMissed() uint32 {
+	if x != nil {
+		return x.MaxMissed
+	}
+	return 0
+}
+
 type PppoeSession struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -997,7 +1066,7 @@ type PppoeSession struct {
 
 func (x *PppoeSession) Reset() {
 	*x = PppoeSession{}
-	mi := &file_osvbng_up_v1_session_proto_msgTypes[9]
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1009,7 +1078,7 @@ func (x *PppoeSession) String() string {
 func (*PppoeSession) ProtoMessage() {}
 
 func (x *PppoeSession) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_session_proto_msgTypes[9]
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1022,7 +1091,7 @@ func (x *PppoeSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PppoeSession.ProtoReflect.Descriptor instead.
 func (*PppoeSession) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{9}
+	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PppoeSession) GetId() string {
@@ -1146,7 +1215,7 @@ type L2TpBridge struct {
 
 func (x *L2TpBridge) Reset() {
 	*x = L2TpBridge{}
-	mi := &file_osvbng_up_v1_session_proto_msgTypes[10]
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1227,7 @@ func (x *L2TpBridge) String() string {
 func (*L2TpBridge) ProtoMessage() {}
 
 func (x *L2TpBridge) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_session_proto_msgTypes[10]
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1240,7 @@ func (x *L2TpBridge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use L2TpBridge.ProtoReflect.Descriptor instead.
 func (*L2TpBridge) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{10}
+	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *L2TpBridge) GetTunnelId() string {
@@ -1250,7 +1319,7 @@ type L2TpTunnel struct {
 
 func (x *L2TpTunnel) Reset() {
 	*x = L2TpTunnel{}
-	mi := &file_osvbng_up_v1_session_proto_msgTypes[11]
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1262,7 +1331,7 @@ func (x *L2TpTunnel) String() string {
 func (*L2TpTunnel) ProtoMessage() {}
 
 func (x *L2TpTunnel) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_session_proto_msgTypes[11]
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1275,7 +1344,7 @@ func (x *L2TpTunnel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use L2TpTunnel.ProtoReflect.Descriptor instead.
 func (*L2TpTunnel) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{11}
+	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *L2TpTunnel) GetId() string {
@@ -1405,7 +1474,7 @@ type L2TpSession struct {
 
 func (x *L2TpSession) Reset() {
 	*x = L2TpSession{}
-	mi := &file_osvbng_up_v1_session_proto_msgTypes[12]
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1417,7 +1486,7 @@ func (x *L2TpSession) String() string {
 func (*L2TpSession) ProtoMessage() {}
 
 func (x *L2TpSession) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_session_proto_msgTypes[12]
+	mi := &file_osvbng_up_v1_session_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1430,7 +1499,7 @@ func (x *L2TpSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use L2TpSession.ProtoReflect.Descriptor instead.
 func (*L2TpSession) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{12}
+	return file_osvbng_up_v1_session_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *L2TpSession) GetId() string {
@@ -1594,7 +1663,7 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"\x10delegated_prefix\x18\x04 \x01(\tR\x0fdelegatedPrefix\x12\"\n" +
 	"\ripv6_next_hop\x18\x05 \x01(\tR\vipv6NextHop\x12#\n" +
 	"\rframed_routes\x18\x06 \x03(\tR\fframedRoutes\x12!\n" +
-	"\fslaac_prefix\x18\a \x01(\tR\vslaacPrefix\"\xa8\x02\n" +
+	"\fslaac_prefix\x18\a \x01(\tR\vslaacPrefix\"\xec\x02\n" +
 	"\vIpoeSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05ac_id\x18\x02 \x01(\tR\x04acId\x12\x1d\n" +
@@ -1605,7 +1674,12 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"addressing\x127\n" +
 	"\bservices\x18\x06 \x01(\v2\x1b.osvbng.up.v1.ServiceBundleR\bservices\x12\x15\n" +
 	"\x06srg_id\x18\a \x01(\tR\x05srgId\x120\n" +
-	"\x05slaac\x18\b \x01(\v2\x1a.osvbng.up.v1.Ipv6RaPrefixR\x05slaacJ\x04\b\x04\x10\x05R\tlocal_mac\"\x87\x04\n" +
+	"\x05slaac\x18\b \x01(\v2\x1a.osvbng.up.v1.Ipv6RaPrefixR\x05slaac\x12B\n" +
+	"\x0eneighbor_probe\x18\t \x01(\v2\x1b.osvbng.up.v1.NeighborProbeR\rneighborProbeJ\x04\b\x04\x10\x05R\tlocal_mac\"Y\n" +
+	"\rNeighborProbe\x12)\n" +
+	"\x10interval_seconds\x18\x01 \x01(\rR\x0fintervalSeconds\x12\x1d\n" +
+	"\n" +
+	"max_missed\x18\x02 \x01(\rR\tmaxMissed\"\x87\x04\n" +
 	"\fPppoeSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05ac_id\x18\x02 \x01(\tR\x04acId\x12(\n" +
@@ -1681,7 +1755,7 @@ func file_osvbng_up_v1_session_proto_rawDescGZIP() []byte {
 }
 
 var file_osvbng_up_v1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_osvbng_up_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_osvbng_up_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_osvbng_up_v1_session_proto_goTypes = []any{
 	(Policer_Type)(0),            // 0: osvbng.up.v1.Policer.Type
 	(PolicerAction_Type)(0),      // 1: osvbng.up.v1.PolicerAction.Type
@@ -1695,12 +1769,13 @@ var file_osvbng_up_v1_session_proto_goTypes = []any{
 	(*MssClamp)(nil),             // 9: osvbng.up.v1.MssClamp
 	(*SubscriberAddressing)(nil), // 10: osvbng.up.v1.SubscriberAddressing
 	(*IpoeSession)(nil),          // 11: osvbng.up.v1.IpoeSession
-	(*PppoeSession)(nil),         // 12: osvbng.up.v1.PppoeSession
-	(*L2TpBridge)(nil),           // 13: osvbng.up.v1.L2tpBridge
-	(*L2TpTunnel)(nil),           // 14: osvbng.up.v1.L2tpTunnel
-	(*L2TpSession)(nil),          // 15: osvbng.up.v1.L2tpSession
-	(*Ipv6RaPrefix)(nil),         // 16: osvbng.up.v1.Ipv6RaPrefix
-	(*Ipv6Ra)(nil),               // 17: osvbng.up.v1.Ipv6Ra
+	(*NeighborProbe)(nil),        // 12: osvbng.up.v1.NeighborProbe
+	(*PppoeSession)(nil),         // 13: osvbng.up.v1.PppoeSession
+	(*L2TpBridge)(nil),           // 14: osvbng.up.v1.L2tpBridge
+	(*L2TpTunnel)(nil),           // 15: osvbng.up.v1.L2tpTunnel
+	(*L2TpSession)(nil),          // 16: osvbng.up.v1.L2tpSession
+	(*Ipv6RaPrefix)(nil),         // 17: osvbng.up.v1.Ipv6RaPrefix
+	(*Ipv6Ra)(nil),               // 18: osvbng.up.v1.Ipv6Ra
 }
 var file_osvbng_up_v1_session_proto_depIdxs = []int32{
 	0,  // 0: osvbng.up.v1.Policer.type:type_name -> osvbng.up.v1.Policer.Type
@@ -1716,21 +1791,22 @@ var file_osvbng_up_v1_session_proto_depIdxs = []int32{
 	6,  // 10: osvbng.up.v1.ServiceBundle.downstream_scheduler:type_name -> osvbng.up.v1.DownstreamScheduler
 	10, // 11: osvbng.up.v1.IpoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
 	5,  // 12: osvbng.up.v1.IpoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	16, // 13: osvbng.up.v1.IpoeSession.slaac:type_name -> osvbng.up.v1.Ipv6RaPrefix
-	10, // 14: osvbng.up.v1.PppoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
-	5,  // 15: osvbng.up.v1.PppoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	8,  // 16: osvbng.up.v1.PppoeSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
-	17, // 17: osvbng.up.v1.PppoeSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
-	13, // 18: osvbng.up.v1.PppoeSession.l2tp:type_name -> osvbng.up.v1.L2tpBridge
-	10, // 19: osvbng.up.v1.L2tpSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
-	5,  // 20: osvbng.up.v1.L2tpSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	8,  // 21: osvbng.up.v1.L2tpSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
-	17, // 22: osvbng.up.v1.L2tpSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	17, // 13: osvbng.up.v1.IpoeSession.slaac:type_name -> osvbng.up.v1.Ipv6RaPrefix
+	12, // 14: osvbng.up.v1.IpoeSession.neighbor_probe:type_name -> osvbng.up.v1.NeighborProbe
+	10, // 15: osvbng.up.v1.PppoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
+	5,  // 16: osvbng.up.v1.PppoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
+	8,  // 17: osvbng.up.v1.PppoeSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
+	18, // 18: osvbng.up.v1.PppoeSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
+	14, // 19: osvbng.up.v1.PppoeSession.l2tp:type_name -> osvbng.up.v1.L2tpBridge
+	10, // 20: osvbng.up.v1.L2tpSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
+	5,  // 21: osvbng.up.v1.L2tpSession.services:type_name -> osvbng.up.v1.ServiceBundle
+	8,  // 22: osvbng.up.v1.L2tpSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
+	18, // 23: osvbng.up.v1.L2tpSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_session_proto_init() }
@@ -1739,19 +1815,19 @@ func file_osvbng_up_v1_session_proto_init() {
 		return
 	}
 	file_osvbng_up_v1_attachment_proto_init()
-	file_osvbng_up_v1_session_proto_msgTypes[9].OneofWrappers = []any{
+	file_osvbng_up_v1_session_proto_msgTypes[10].OneofWrappers = []any{
 		(*PppoeSession_L2Tp)(nil),
 	}
-	file_osvbng_up_v1_session_proto_msgTypes[10].OneofWrappers = []any{}
 	file_osvbng_up_v1_session_proto_msgTypes[11].OneofWrappers = []any{}
 	file_osvbng_up_v1_session_proto_msgTypes[12].OneofWrappers = []any{}
+	file_osvbng_up_v1_session_proto_msgTypes[13].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_session_proto_rawDesc), len(file_osvbng_up_v1_session_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   13,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -290,7 +290,9 @@ enum Tpid {
   TPID_DOT1AD = 2;
 }
 
-// ARP and IPv6 ND are deliberately absent: they NEVER punt. The UP drops
+// ARP and IPv6 ND are deliberately absent, PUNT_PROTOCOL_ND_RS's
+// copy of a Router Solicitation aside (ADR 0105): they are never the
+// CP's to answer. The UP drops
 // them until a session is installed, then answers locally (gateway
 // ARP/NA/RA/ICMP echo, SGRP virtual MAC, active-state gated) per TR-459
 // R-109/R-110 and section 6.2.2 drop semantics. See
@@ -316,6 +318,12 @@ enum PuntProtocol {
   // L2TP tunnel (the LNS). Names a PuntPolicer's protocol only; it is
   // never a circuit's punt protocol, which the tunnel implies.
   PUNT_PROTOCOL_PPP = 7;
+  // Contract v0.22 (ADR 0105): a Router Solicitation from a link-local
+  // source on the circuit is copied to the CP, as what starts the
+  // session of a subscriber that speaks no DHCP. The UP still answers
+  // the solicitation itself and answers every other ND message as
+  // before: this is a trigger, never ND handling handed to the CP.
+  PUNT_PROTOCOL_ND_RS = 8;
 }
 
 // PuntPolicer rate-limits one punted protocol node-wide. Day-one

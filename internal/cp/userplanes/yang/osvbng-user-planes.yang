@@ -15,6 +15,10 @@ module osvbng-user-planes {
      names. The same role name on two UPs is what lets a group span
      them.";
   osvbng:version "0.9.0";
+  revision 2026-12-11 {
+    description "ADR 0105: the punt policer protocol ND_RS, Router Solicitations that may start an IPoE session.";
+    reference "ADR 0105";
+  }
   revision 2026-12-08 {
     description "The dataplane's stats-size, its statistics memory: VPP's default ran out at about 46,600 subscribers. The state's last-dataplane-exit. The punt-policers list, the node-wide punt rates.";
     reference "tests/55-scale-mlx5; contract v0.19";
@@ -439,6 +443,7 @@ module osvbng-user-planes {
         enum L2TP { description "L2TP tunnel control."; }
         enum ANY_TRIGGER { description "The first frame of an L2GW line."; }
         enum PPP { description "PPP control of sessions terminated inside an L2TP tunnel (the LNS)."; }
+        enum ND_RS { description "Router Solicitations on circuits that punt them as a session's start."; }
       }
       mandatory true;
       osvbng:help "The punted protocol";

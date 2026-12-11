@@ -23,7 +23,7 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_punt"
-	APIVersion = "1.2.0"
+	APIVersion = "1.3.0"
 	VersionCrc = 0x41ec662c
 )
 

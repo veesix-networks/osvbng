@@ -197,7 +197,8 @@ A subscriber is given a /64 of its own for SLAAC (rfc8273) when the
 AAA reply names one (Framed-IPv6-Prefix shorter than /128, or
 Framed-IPv6-Pool), the local user does, or the subscriber profile has
 a `slaac-pool`. The session is started by DHCPv4 or DHCPv6 as usual and
-takes the prefix when it installs, under any mode. From then on the
+takes the prefix when it installs, under any mode. A subscriber that
+sends no DHCP can start one with a Router Solicitation, see below. From then on the
 subscriber is sent its own Router Advertisement, addressed to its MAC
 alone: the circuit's RA with one prefix, the autonomous flag set and
 the on-link flag clear, with the profile's `preferred-lifetime` and
@@ -343,11 +344,40 @@ current `lease-time`. A change under `ipv6` re-renders the circuits' RA
 in place. Clearing a family's `enabled` ends that family on live
 sessions at the commit and leaves the other forwarding.
 
+### A subscriber with no DHCP
+
+A host that configures itself by SLAAC alone sends no DHCP, only a
+Router Solicitation. A circuit that lists `ND_RS` in its
+`punt-protocol` starts a session from it. The user plane answers the
+solicitation as on any circuit and passes a copy to the control plane,
+which admits the subscriber by its MAC through the profile's AAA
+policy, as it would a DHCP client, and gives it a /64 as above. With no
+SLAAC source for the subscriber no session starts.
+
+Such a session has no lease, so nothing the subscriber sends ends it.
+The user plane sends a Neighbor Solicitation for the subscriber's
+link-local address every `neighbor-probe-interval`. After
+`neighbor-probe-retries` unanswered in a row the session ends with
+cause Lost Carrier and the prefix is freed. An idle timeout or a
+session timeout from the service profile or RADIUS ends it as well.
+DHCPv4 or DHCPv6 from the same subscriber joins the session, and
+releasing those leases leaves the session and its prefix in place.
+
+| Leaf | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `neighbor-probe-interval` | 5 to 3600 seconds | 30 | Seconds between the probes of a session a Router Solicitation started. |
+| `neighbor-probe-retries` | 1 to 10 | 3 | Unanswered probes in a row that end such a session. |
+
+Both leaves sit under the profile's `ipv6` container and are read only
+for sessions a Router Solicitation started. Every user plane of the
+circuit's resilience group must support the trigger, or the
+solicitation is refused and counted.
+
 ## State
 
 | Path | What it holds |
 | --- | --- |
-| `/subscriber-management/ipoe/statistics/state/counters` | DHCPv4 OFFERs, ACKs, NAKs, RELEASEs and DECLINEs, the relayed OFFERs, ACKs and NAKs, renewals answered locally under `PROXY`, option 82 insertions and forward failures; the same for DHCPv6 (Advertises, Replies, the relayed ones, Releases, Declines, local answers, proxied arms retired, relay options inserted, forward failures); install, inject, grant and bind failures; sessions ended; IPv4 and IPv6 families ended on live sessions; SLAAC prefixes bound. |
+| `/subscriber-management/ipoe/statistics/state/counters` | DHCPv4 OFFERs, ACKs, NAKs, RELEASEs and DECLINEs, the relayed OFFERs, ACKs and NAKs, renewals answered locally under `PROXY`, option 82 insertions and forward failures; the same for DHCPv6 (Advertises, Replies, the relayed ones, Releases, Declines, local answers, proxied arms retired, relay options inserted, forward failures); install, inject, grant and bind failures; sessions ended; IPv4 and IPv6 families ended on live sessions; SLAAC prefixes bound; sessions a Router Solicitation started. |
 | `/subscriber-management/ipoe/drops` | What the IPoE frontend dropped, by reason, with a count. |
 | `/subscriber-management/ipoe/profiles/profile[name=relay]/ipv4/servers/server` | Per upstream server: `last-reply-at`, and `forwarded`, `replies` and `timeouts` under `counters`. The same under `ipv6/servers`. |
 | `/subscriber-management/subscribers/subscriber[id=<id>]/state/dhcpv4` | The DHCPv4 facts the session was admitted with: the profile, option 61, the hostname (option 12), the vendor class (option 60), and the access node's agent circuit id and remote id. |
@@ -366,7 +396,7 @@ address     last-reply-at
 | Check | Refusal |
 | --- | --- |
 | `ipoe-families` | A profile with neither family enabled; IPv4 enabled without an `address-model`; IPv6 enabled without a `server-duid`. |
-| `ipoe-punt` | A circuit bound to a profile that serves a family it does not punt: `circuit olt1: ipoe profile dual-stack serves ipv6 but punt-protocol lists no DHCPV6`. |
+| `ipoe-punt` | A circuit that lists `ND_RS` with a profile that serves no IPv6. A circuit bound to a profile that serves a family it does not punt: `circuit olt1: ipoe profile dual-stack serves ipv6 but punt-protocol lists no DHCPV6`. |
 | `dhcpv4-mode` | `RELAY` or `PROXY` with no IPv4 server; `SERVER` with servers; `PROXY` without `client-lease` (`ipoe profile proxy: mode PROXY needs client-lease`); `client-lease` under another mode; an option 82 format with an unknown variable. |
 | `dhcpv6-mode` | The same rules for the IPv6 servers, the IPv6 `client-lease`, and the `remote-id` and `subscriber-id` formats. |
 | `dhcpv4-timers` | `renewal-time` or `rebinding-time` not earlier than the lease (`lease-time`, or `client-lease` under `PROXY`), or `renewal-time` not earlier than `rebinding-time` (rfc2131 4.4.5): `ipoe profile dual-stack: renewal-time 4000 is not earlier than lease-time 3600 (rfc2131 4.4.5)`. |
@@ -375,8 +405,10 @@ address     last-reply-at
 
 ## Limitations
 
-- A subscriber gets its SLAAC prefix once DHCPv4 or DHCPv6 has started
-  its session. A Router Solicitation alone starts none.
+- A Router Solicitation from the unspecified address (`::`) starts no
+  session. The host solicits again from its link-local address.
+- A session a Router Solicitation started is replaced, with a short
+  gap in forwarding, when a DHCP lease first joins it.
 - Under `RELAY` and `PROXY`, upstream servers have no priority and no
   dead detection.
 - The DHCPv6 relay sends unicast to the servers listed; there is no

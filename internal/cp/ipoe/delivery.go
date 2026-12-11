@@ -332,6 +332,7 @@ func renderCircuit(profileName, unnumbered string, local, local6 []string, profi
 			d.V6.RemoteIDFormat, d.V6.SubscriberIDFormat = c.RemoteID, c.SubscriberID
 			d.V6.ClientLinkLayer = c.clientLinkLayer()
 			d.V6.ClientLease = c.ClientLease
+			d.ProbeInterval, d.ProbeRetries = uint32(c.NeighborProbeInterval), uint32(c.NeighborProbeRetries)
 		}
 	}
 	if !found { // covskip: the circuit's ipoe-profile is a leafref the commit validated

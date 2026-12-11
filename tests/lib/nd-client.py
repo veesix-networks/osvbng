@@ -22,6 +22,7 @@ solicited-node group) and rfc2464 7 (the multicast MAC).
   nd-client.py ... ns 2001:db8:1::1
   nd-client.py ... ns 2001:db8:1::1 --dad
   nd-client.py ... ra-listen --timeout 15
+  nd-client.py ... --timeout 20 ns-answer
   nd-client.py ... ra-send
   nd-client.py ... na 2001:db8:2::1
   nd-client.py ... send --src 2001:db8:1::100 --dst 2001:db8:ffff::1 --count 50 --pps 10
@@ -279,6 +280,14 @@ def parse(data):
         for o in out["options"]:
             if o["type"] == 2:
                 out["target_link_layer"] = o["mac"]
+    elif kind == 135 and len(icmp) >= 24:
+        # rfc4861 4.3: a Neighbor Solicitation, read for the router's
+        # probe of this client (ns-answer).
+        out["kind"] = "ns"
+        out.update(target=ip6_text(icmp[8:24]), options=parse_options(icmp[24:]))
+        for o in out["options"]:
+            if o["type"] == 1:
+                out["source_link_layer"] = o["mac"]
     else:
         return None
     return out
@@ -388,6 +397,29 @@ def cmd_ra_send(args):
     return {"sent": {"src": src, "dst": dst, "type": 134}}
 
 
+def cmd_ns_answer(args):
+    # What a host does with the router's reachability probe (rfc4861
+    # 7.2.3, 7.2.4): every Neighbor Solicitation for our link-local
+    # that arrives at our MAC in the window is answered with a
+    # solicited Neighbor Advertisement, S and O set, R clear, the
+    # Target Link-Layer Address option, unicast to the solicitor. The
+    # probes seen are reported, answered or not (--silent answers none).
+    s = open_socket(args)
+    deadline = time.monotonic() + args.timeout
+    probes = []
+    while time.monotonic() < deadline:
+        m = wait_for(s, deadline, lambda m: m["kind"] == "ns" and m["dst_mac"] == args.mac and m["target"] == args.link_local)
+        if not m:
+            continue
+        probes.append({"src": m["src"], "src_mac": m["src_mac"], "dst": m["dst"], "hop_limit": m["hop_limit"],
+                       "source_link_layer": m.get("source_link_layer"), "time": m["time"]})
+        if args.silent:
+            continue
+        icmp = struct.pack("!BBHI", 136, 0, 0, 0x60000000) + ip6(args.link_local) + bytes([2, 1]) + mac_bytes(args.mac)
+        s.send(nd_frame(args, args.link_local, m["src"], icmp, dst_mac=mac_bytes(m["src_mac"])))
+    return {"probes": probes, "answered": 0 if args.silent else len(probes)}
+
+
 def cmd_na(args):
     # count unsolicited NAs for the address, one per interval (rfc9131
     # 6.1.2's RetransTimer pacing by default).
@@ -445,6 +477,8 @@ def main():
     ns.add_argument("--dad", action="store_true", help="a DAD probe: source ::, to the solicited-node group")
     ns.add_argument("--multicast", action="store_true", help="to the solicited-node group with a unicast source")
     sub.add_parser("ra-listen")
+    answer = sub.add_parser("ns-answer")
+    answer.add_argument("--silent", action="store_true", help="report the probes and answer none")
     sub.add_parser("ra-send")
     na = sub.add_parser("na")
     na.add_argument("target", help="the client's own address the NA announces")
@@ -475,6 +509,8 @@ def main():
         out = cmd_ra_listen(args)
     elif args.command == "ra-send":
         out = cmd_ra_send(args)
+    elif args.command == "ns-answer":
+        out = cmd_ns_answer(args)
     elif args.command == "na":
         out = cmd_na(args)
     else:

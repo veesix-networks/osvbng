@@ -198,4 +198,11 @@ message Capabilities {
   // a SLAAC prefix only when every member of the circuit's group
   // advertises it.
   bool ipoe_slaac = 30;
+  // Contract v0.22 (ADR 0105): the UP punts a Router Solicitation on a
+  // circuit that lists PUNT_PROTOCOL_ND_RS, probes an IPoE session's
+  // subscriber as IpoeSession.neighbor_probe says, and reports one that
+  // stopped answering with SessionEvent KEEPALIVE_TIMEOUT. The CP
+  // starts a session from a Router Solicitation only when every member
+  // of the circuit's group advertises it and ipoe_slaac.
+  bool ipoe_rs_trigger = 31;
 }

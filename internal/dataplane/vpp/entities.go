@@ -38,6 +38,7 @@ var puntFromContract = map[upv1.PuntProtocol]uint8{
 	upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_DISCOVERY: protoPPPoEDiscovery,
 	upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_SESSION:   protoPPPoESession,
 	upv1.PuntProtocol_PUNT_PROTOCOL_ANY_TRIGGER:     protoL2GWTrigger,
+	upv1.PuntProtocol_PUNT_PROTOCOL_ND_RS:           protoNDRS,
 }
 
 // errAdopting refuses an apply or delete while the attachment's
@@ -1111,7 +1112,23 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		return fmt.Errorf("ipoe_session %s: bng_ipoe is not loaded on this dataplane", id)
 	}
 	addressing := sess.GetAddressing()
-	hasIPv6 := addressing.GetIpv6Address() != "" || addressing.GetDelegatedPrefix() != ""
+	// A session with no lease, one a Router Solicitation started
+	// (contract v0.22, ADR 0105), has its SLAAC prefix and nothing
+	// else. bng_ipoe names a session by an address or by its delegated
+	// prefix, so there the /64 is programmed as the prefix delegated to
+	// the subscriber, which is what it is to the dataplane: routed by
+	// the subscriber's link-local and admitted whole as its source. A
+	// lease joining later is another identity, and the session is
+	// replaced with the /64 as a route of it.
+	delegated, slaacRoute := addressing.GetDelegatedPrefix(), addressing.GetSlaacPrefix()
+	if addressing.GetIpv4Address() == "" && addressing.GetIpv6Address() == "" && delegated == "" && slaacRoute != "" {
+		routes, err := slaacRoutes(nil, slaacRoute)
+		if err != nil {
+			return fmt.Errorf("ipoe_session %s: %w", id, err)
+		}
+		delegated, slaacRoute = routes[0], ""
+	}
+	hasIPv6 := addressing.GetIpv6Address() != "" || delegated != ""
 	// A session holds IPv4, IPv6 or both (ADR 0042 point 1); one with
 	// neither forwards nothing and is refused rather than programmed
 	// empty. IPv6 members on a plugin that says ipv6 false are refused
@@ -1128,7 +1145,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	}
 	// The SLAAC prefix is routed to the session and admitted as its
 	// source with the framed routes (contract v0.21, slaac.go).
-	routes, err := slaacRoutes(addressing.GetFramedRoutes(), addressing.GetSlaacPrefix())
+	routes, err := slaacRoutes(addressing.GetFramedRoutes(), slaacRoute)
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
@@ -1206,7 +1223,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		TableID:         table,
 		IPv4:            addressing.GetIpv4Address(),
 		IPv6:            addressing.GetIpv6Address(),
-		DelegatedPrefix: addressing.GetDelegatedPrefix(),
+		DelegatedPrefix: delegated,
 		LinkLocal:       addressing.GetIpv6NextHop(),
 		MAC:             strings.ToLower(sess.GetClientMac()),
 		LocalMAC:        localMAC.String(),
@@ -1231,7 +1248,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	if ok && *prev == *want {
 		// The session stands as it is; its SLAAC link may not (new
 		// lifetimes, the option gone with the profile's ipv6).
-		return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac())
+		return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac(), sess.GetNeighborProbe())
 	}
 	if !ok {
 		if orphan, found := d.circuits.takeOrphan(want.key()); found {
@@ -1248,7 +1265,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 			}
 			if *orphan == *want {
 				d.circuits.putSession(want)
-				return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac())
+				return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac(), sess.GetNeighborProbe())
 			}
 			prev = orphan
 		}
@@ -1312,7 +1329,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	}
 	// After the add: the prefix is routed and admitted before the
 	// subscriber is told of it.
-	return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac())
+	return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac(), sess.GetNeighborProbe())
 }
 
 // sameIpoeIdentity reports whether bng_ipoe's add of want finds prev:
@@ -1374,7 +1391,7 @@ func (d *Driver) teardownSession(ctx context.Context, api apiClient, s *ipoeSess
 	}
 	// The SLAAC link leaves before the session too: its last RA
 	// deprecates the prefix while the session still forwards (slaac.go).
-	if err := d.reconcileSlaacLink(ctx, api, s, nil); err != nil {
+	if err := d.reconcileSlaacLink(ctx, api, s, nil, nil); err != nil {
 		return err
 	}
 	if err := api.IpoeSessionDel(ctx, s.key()); err != nil {

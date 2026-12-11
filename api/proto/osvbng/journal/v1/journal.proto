@@ -601,6 +601,20 @@ message SessionContext {
   // the accounting providers, which report it (L2GW-7). Unset for any
   // other session.
   L2gwEvidence l2gw = 58;
+  // An IPoE session a Router Solicitation started (ADR 0105): written
+  // by the ipoe frontend at Commit, beside any DHCP evidence that
+  // joins later. While it is set the session is held by its link and
+  // not by a lease: the user plane's neighbour probe, the idle timeout
+  // or the session timeout ends it.
+  IpoeRsEvidence ipoe_rs = 59;
+}
+
+// IpoeRsEvidence is what the Router Solicitation that started a
+// session said: the subscriber's link-local, the solicitation's source
+// (rfc4861 4.1), which the RA and the probe are sent to.
+message IpoeRsEvidence {
+  string profile = 1;
+  string link_local = 2;
 }
 
 // L2gwEvidence is what a line was admitted with: its entity and its

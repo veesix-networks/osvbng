@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 )
@@ -99,7 +100,7 @@ func slaacRoutes(framed []string, slaacPrefix string) ([]string, error) {
 // entity's option, and none on a circuit that advertises nothing (no
 // RA parameters, or the ND node not on it), where the prefix is routed
 // and the subscriber is told once the profile gains ipv6.
-func (d *Driver) slaacLinkWant(s *ipoeSess, pio *upv1.Ipv6RaPrefix) (slaacLink, bool, error) {
+func (d *Driver) slaacLinkWant(s *ipoeSess, pio *upv1.Ipv6RaPrefix, probe *upv1.NeighborProbe) (slaacLink, bool, error) {
 	if pio == nil {
 		return slaacLink{}, false, nil
 	}
@@ -131,6 +132,26 @@ func (d *Driver) slaacLinkWant(s *ipoeSess, pio *upv1.Ipv6RaPrefix) (slaacLink, 
 	if third := pio.GetPreferredLifetimeSeconds() / 3; third != 0 && third < uint32(params.MaxInterval) {
 		params.MaxInterval = uint16(max(third, 4))
 	}
+	// The neighbour probe of a session no lease ends (contract v0.22,
+	// ADR 0105): the link's, since the link is the plugin's record of
+	// this one subscriber. Its target is the session's IPv6 next hop,
+	// the subscriber's link-local.
+	if probe != nil {
+		if srg := d.PuntCapabilities().Srg; srg == nil || !srg.NdProbe {
+			return slaacLink{}, false, fmt.Errorf("neighbor_probe on a bng_srg that probes no subscriber (no nd_probe capability)")
+		}
+		ll := net.ParseIP(s.LinkLocal)
+		if ll == nil || !ll.IsLinkLocalUnicast() || ll.To4() != nil {
+			return slaacLink{}, false, fmt.Errorf("neighbor_probe needs the subscriber's link-local as ipv6_next_hop, got %q", s.LinkLocal)
+		}
+		if probe.GetIntervalSeconds() == 0 || probe.GetIntervalSeconds() > 65535 || probe.GetMaxMissed() == 0 || probe.GetMaxMissed() > 255 {
+			return slaacLink{}, false, fmt.Errorf("neighbor_probe interval %d s and max missed %d are outside 1 to 65535 and 1 to 255",
+				probe.GetIntervalSeconds(), probe.GetMaxMissed())
+		}
+		params.ProbeInterval, params.ProbeMaxMissed, params.ProbeTarget = uint16(probe.GetIntervalSeconds()), uint8(probe.GetMaxMissed()), ll.String()
+	} else {
+		params.ProbeInterval, params.ProbeMaxMissed, params.ProbeTarget = 0, 0, ""
+	}
 	return slaacLink{
 		target: raTarget{swIfIndex: s.SwIfIndex, clientMAC: s.MAC, outer: s.Outer, inner: s.Inner, outerTPID: s.TPID, srg: s.Srg, ether: true},
 		params: &params,
@@ -143,8 +164,11 @@ func (d *Driver) slaacLinkWant(s *ipoeSess, pio *upv1.Ipv6RaPrefix) (slaacLink, 
 // and the old link's delete first only when the link itself is another
 // (the subscriber's MAC, the circuit or the tags), which the plugin
 // keys it by.
-func (d *Driver) reconcileSlaacLink(ctx context.Context, api apiClient, s *ipoeSess, pio *upv1.Ipv6RaPrefix) error {
-	want, has, err := d.slaacLinkWant(s, pio)
+func (d *Driver) reconcileSlaacLink(ctx context.Context, api apiClient, s *ipoeSess, pio *upv1.Ipv6RaPrefix, probe *upv1.NeighborProbe) error {
+	if pio == nil && probe != nil {
+		return fmt.Errorf("ipoe_session %s: neighbor_probe without a slaac prefix: the probe is the prefix's link's", s.ID)
+	}
+	want, has, err := d.slaacLinkWant(s, pio, probe)
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", s.ID, err)
 	}
@@ -212,9 +236,65 @@ func (d *Driver) refreshSlaacLinks(ctx context.Context, api apiClient, acID stri
 		p := cur.params.Prefixes[0]
 		pio := &upv1.Ipv6RaPrefix{Prefix: p.Prefix, OnLink: p.OnLink, Autonomous: p.Autonomous,
 			ValidLifetimeSeconds: p.Valid, PreferredLifetimeSeconds: p.Preferred}
-		if err := d.reconcileSlaacLink(ctx, api, s, pio); err != nil {
+		var probe *upv1.NeighborProbe
+		if cur.params.ProbeInterval != 0 {
+			probe = &upv1.NeighborProbe{IntervalSeconds: uint32(cur.params.ProbeInterval), MaxMissed: uint32(cur.params.ProbeMaxMissed)}
+		}
+		if err := d.reconcileSlaacLink(ctx, api, s, pio, probe); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// slaacSessionAt is the session whose link is one subscriber of one
+// circuit, as the plugin names a link in its reports.
+func (r *circuitRegistry) slaacSessionAt(swIfIndex uint32, mac string) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for id, l := range r.slaacLinks {
+		if l.target.swIfIndex == swIfIndex && strings.EqualFold(l.target.clientMAC, mac) {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// watchUnreachable turns bng_srg's reports of a subscriber that missed
+// its probes into the contract's SessionEvent for the agent, for as
+// long as the attachment lives (watchKeepalives' shape; ADR 0105). The
+// plugin names the link by its circuit and MAC; a report for a link
+// this driver does not hold (deleted since) is counted and dropped,
+// never guessed (rule 5).
+func (d *Driver) watchUnreachable(ctx context.Context, api apiClient) {
+	events, err := api.WatchSrgUnreachable(ctx)
+	if err != nil {
+		d.log.Error("bng_srg unreachable events unavailable, a silent subscriber will not reach the cp", "err", err)
+		return
+	}
+	go func() {
+		for ev := range events {
+			d.onUnreachable(ev)
+		}
+	}()
+}
+
+func (d *Driver) onUnreachable(ev srgUnreachable) {
+	id, ok := d.circuits.slaacSessionAt(ev.SwIfIndex, ev.ClientMAC)
+	if !ok {
+		d.eventsUnknown.Add(1)
+		d.sample.Warn("neighbour probe timeout for a session this driver does not hold, dropped",
+			"sw_if_index", ev.SwIfIndex, "client_mac", ev.ClientMAC)
+		return
+	}
+	d.eventsForwarded.Add(1)
+	if d.cfg.OnSessionEvent == nil {
+		return
+	}
+	d.cfg.OnSessionEvent(&upv1.SessionEvent{
+		SessionId:     id,
+		Type:          upv1.SessionEvent_TYPE_KEEPALIVE_TIMEOUT,
+		Detail:        fmt.Sprintf("%d neighbour probes missed", ev.Missed),
+		UpLocalTimeNs: uint64(time.Now().UnixNano()),
+	})
 }

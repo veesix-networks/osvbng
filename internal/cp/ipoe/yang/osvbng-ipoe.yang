@@ -24,6 +24,15 @@ module osvbng-ipoe {
      the pipeline refuses a circuit with no profile rather than assuming
      one (rule 8a).";
   osvbng:version "0.9.2";
+  revision 2026-12-12 {
+    description
+      "ADR 0105: a Router Solicitation starts the session of a
+       subscriber that sends no DHCP, on a circuit that punts ND_RS;
+       the neighbour probe leaves that end such a session
+       (neighbor-probe-interval, neighbor-probe-retries) and the
+       counter rs-sessions-started.";
+    reference "ADR 0105, research/ipoe-rs-trigger.md";
+  }
   revision 2026-12-11 {
     description
       "ADR 0104 (rfc8273): an IPoE session takes a SLAAC prefix of its
@@ -382,6 +391,30 @@ module osvbng-ipoe {
          one, rfc6939 5). On by default: its value is a fact the relay
          knows, not operator identity (ADR 0040 point 8).";
     }
+    leaf neighbor-probe-interval {
+      type uint16 { range "5..3600"; }
+      units "seconds";
+      default 30;
+      osvbng:help "Seconds between the neighbour probes of a session a Router Solicitation started";
+      description
+        "A session a Router Solicitation started has no lease to end
+         it (rfc8273 section 5: the router never learns that a prefix
+         is no longer used). The user plane sends a Neighbor
+         Solicitation for the subscriber's link-local, unicast to its
+         MAC, every this many seconds (rfc4861 7.2.2), and an interval
+         with no answer is a miss. Read only for such sessions; a
+         session DHCP started ends with its leases (ADR 0105).";
+    }
+    leaf neighbor-probe-retries {
+      type uint8 { range "1..10"; }
+      default 3;
+      osvbng:help "Unanswered neighbour probes in a row that end a session a Router Solicitation started";
+      description
+        "The misses in a row at which the session ends with cause Lost
+         Carrier and its prefix is freed (rfc4861 10 MAX_UNICAST_SOLICIT
+         is 3). An idle timeout or a session timeout from the service
+         profile or RADIUS ends it as well, whichever comes first.";
+    }
     leaf client-lease {
       type uint32 { range "60..max"; }
       units "seconds";
@@ -607,6 +640,10 @@ module osvbng-ipoe {
       leaf install-failures {
         type uint64;
         description "Sessions the core refused to install at the ACK or the Reply.";
+      }
+      leaf rs-sessions-started {
+        type uint64;
+        description "Sessions a Router Solicitation started: a subscriber that sent no DHCP, admitted and given a SLAAC prefix of its own (ADR 0105).";
       }
       leaf slaac-prefixes-bound {
         type uint64;

@@ -141,7 +141,7 @@ full` reasons, one per kind of message.
 
 | Leaf | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `protocol` | `DHCPV4`, `DHCPV6`, `PPPOE_DISCOVERY`, `PPPOE_SESSION`, `L2TP`, `ANY_TRIGGER`, `PPP` | mandatory | The punted protocol. `PPPOE_SESSION` is PPP control inside PPPoE sessions (LCP, authentication, NCPs); `ANY_TRIGGER` is the first frame of an L2GW line; `PPP` is PPP control of sessions an L2TP LNS terminates. |
+| `protocol` | `DHCPV4`, `DHCPV6`, `PPPOE_DISCOVERY`, `PPPOE_SESSION`, `L2TP`, `ANY_TRIGGER`, `PPP`, `ND_RS` | mandatory | The punted protocol. `PPPOE_SESSION` is PPP control inside PPPoE sessions (LCP, authentication, NCPs); `ANY_TRIGGER` is the first frame of an L2GW line; `PPP` is PPP control of sessions an L2TP LNS terminates; `ND_RS` is Router Solicitations on circuits that punt them. |
 | `rate-pps` | 1 to 10000000 | mandatory | The protocol's rate in packets a second, across all of the user plane's workers. |
 | `burst` | 1 to 1000000 packets | the protocol's own | The burst a worker passes above the rate. |
 

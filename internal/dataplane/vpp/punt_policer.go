@@ -23,6 +23,7 @@ var policerProtocols = map[upv1.PuntProtocol]uint8{
 	upv1.PuntProtocol_PUNT_PROTOCOL_L2TP:            protoL2TP,
 	upv1.PuntProtocol_PUNT_PROTOCOL_ANY_TRIGGER:     protoL2GWTrigger,
 	upv1.PuntProtocol_PUNT_PROTOCOL_PPP:             protoPPP,
+	upv1.PuntProtocol_PUNT_PROTOCOL_ND_RS:           protoNDRS,
 }
 
 // applyPuntPolicer sets one protocol's node-wide punt rate (contract

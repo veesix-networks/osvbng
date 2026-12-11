@@ -7,7 +7,7 @@
 //
 // Contents:
 // -  1 struct
-// - 28 messages
+// - 31 messages
 package bng_srg
 
 import (
@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_srg"
-	APIVersion = "1.9.0"
-	VersionCrc = 0x25cb7020
+	APIVersion = "1.10.0"
+	VersionCrc = 0x11ab820e
 )
 
 // BngSrgAnnounceEntry defines type 'bng_srg_announce_entry'.
@@ -360,6 +360,15 @@ func (m *BngSrgCapabilitiesGet) Unmarshal(b []byte) error {
 //     when bng_l2tp is not loaded
 //   - ra_ether_link - (1.9) bng_srg_ra_config takes ether_link:
 //     one IPoE subscriber's RA with a prefix of its own (rfc8273)
+//   - rs_punt - (1.10) a copy of a Router Solicitation from a
+//     link-local source on a circuit is sent toward bng_punt as
+//     its protocol 7, which punts it where the interface is
+//     enabled for it: what starts the session of a subscriber
+//     that speaks no DHCP. The solicitation is still answered
+//     here. False when bng_punt is not loaded
+//   - nd_probe - (1.10) bng_srg_ra_config takes a neighbour probe
+//     for an Ethernet link, and bng_srg_unreachable_event reports
+//     a subscriber that stopped answering it
 //
 // BngSrgCapabilitiesGetReply defines message 'bng_srg_capabilities_get_reply'.
 type BngSrgCapabilitiesGetReply struct {
@@ -375,11 +384,13 @@ type BngSrgCapabilitiesGetReply struct {
 	RaL2tpLink   bool   `binapi:"bool,name=ra_l2tp_link" json:"ra_l2tp_link,omitempty"`
 	RsL2tpLink   bool   `binapi:"bool,name=rs_l2tp_link" json:"rs_l2tp_link,omitempty"`
 	RaEtherLink  bool   `binapi:"bool,name=ra_ether_link" json:"ra_ether_link,omitempty"`
+	RsPunt       bool   `binapi:"bool,name=rs_punt" json:"rs_punt,omitempty"`
+	NdProbe      bool   `binapi:"bool,name=nd_probe" json:"nd_probe,omitempty"`
 }
 
 func (m *BngSrgCapabilitiesGetReply) Reset()               { *m = BngSrgCapabilitiesGetReply{} }
 func (*BngSrgCapabilitiesGetReply) GetMessageName() string { return "bng_srg_capabilities_get_reply" }
-func (*BngSrgCapabilitiesGetReply) GetCrcString() string   { return "f39fb16d" }
+func (*BngSrgCapabilitiesGetReply) GetCrcString() string   { return "dcabdc56" }
 func (*BngSrgCapabilitiesGetReply) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -400,6 +411,8 @@ func (m *BngSrgCapabilitiesGetReply) Size() (size int) {
 	size += 1 // m.RaL2tpLink
 	size += 1 // m.RsL2tpLink
 	size += 1 // m.RaEtherLink
+	size += 1 // m.RsPunt
+	size += 1 // m.NdProbe
 	return size
 }
 func (m *BngSrgCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
@@ -419,6 +432,8 @@ func (m *BngSrgCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeBool(m.RaL2tpLink)
 	buf.EncodeBool(m.RsL2tpLink)
 	buf.EncodeBool(m.RaEtherLink)
+	buf.EncodeBool(m.RsPunt)
+	buf.EncodeBool(m.NdProbe)
 	return buf.Bytes(), nil
 }
 func (m *BngSrgCapabilitiesGetReply) Unmarshal(b []byte) error {
@@ -435,6 +450,8 @@ func (m *BngSrgCapabilitiesGetReply) Unmarshal(b []byte) error {
 	m.RaL2tpLink = buf.DecodeBool()
 	m.RsL2tpLink = buf.DecodeBool()
 	m.RaEtherLink = buf.DecodeBool()
+	m.RsPunt = buf.DecodeBool()
+	m.NdProbe = buf.DecodeBool()
 	return nil
 }
 
@@ -1322,6 +1339,20 @@ func (m *BngSrgNdEnableDisableReply) Unmarshal(b []byte) error {
 //	       sends nothing until it is deleted or its index is a
 //	       session's again; a caller deletes the RA state before the
 //	       session
+//	- probe_interval - (1.10) seconds between the neighbour
+//	       probes of an Ethernet link, zero for none: a Neighbor
+//	       Solicitation for probe_target unicast to client_mac
+//	       (rfc4861 7.2.2). An interval with no Neighbor Advertisement
+//	       and no Router Solicitation from the subscriber is a miss.
+//	       Refused with INVALID_VALUE on any other kind of link, with
+//	       probe_max_missed zero or with a target that is not
+//	       link-local. A change of the probe alone restarts no
+//	       advertisement. Sent only while the link's group is active
+//	- probe_max_missed - (1.10) the misses in a row at which the
+//	       link is reported by bng_srg_unreachable_event, and again
+//	       every interval until it answers or is deleted. Nothing is
+//	       deleted here
+//	- probe_target - (1.10) the subscriber's link-local address
 //	- ether_link - (1.9) the link is one IPoE subscriber of the
 //	       circuit with a prefix of its own (rfc8273), named by
 //	       sw_if_index and client_mac with pppoe_session_id zero; a
@@ -1367,11 +1398,14 @@ type BngSrgRaConfig struct {
 	L2tpLink         bool                           `binapi:"bool,name=l2tp_link" json:"l2tp_link,omitempty"`
 	L2tpSessionIndex uint32                         `binapi:"u32,name=l2tp_session_index" json:"l2tp_session_index,omitempty"`
 	EtherLink        bool                           `binapi:"bool,name=ether_link" json:"ether_link,omitempty"`
+	ProbeInterval    uint16                         `binapi:"u16,name=probe_interval" json:"probe_interval,omitempty"`
+	ProbeMaxMissed   uint8                          `binapi:"u8,name=probe_max_missed" json:"probe_max_missed,omitempty"`
+	ProbeTarget      ip_types.IP6Address            `binapi:"ip6_address,name=probe_target" json:"probe_target,omitempty"`
 }
 
 func (m *BngSrgRaConfig) Reset()               { *m = BngSrgRaConfig{} }
 func (*BngSrgRaConfig) GetMessageName() string { return "bng_srg_ra_config" }
-func (*BngSrgRaConfig) GetCrcString() string   { return "3338a5b8" }
+func (*BngSrgRaConfig) GetCrcString() string   { return "ecc67208" }
 func (*BngSrgRaConfig) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -1404,13 +1438,16 @@ func (m *BngSrgRaConfig) Size() (size int) {
 		size += 1 * 16 // m.Prefix[j1].Address
 		size += 1      // m.Prefix[j1].Len
 	}
-	size += 4 * 4 // m.PrefixValid
-	size += 4 * 4 // m.PrefixPreferred
-	size += 1 * 4 // m.PrefixFlags
-	size += 64    // m.SrgName
-	size += 1     // m.L2tpLink
-	size += 4     // m.L2tpSessionIndex
-	size += 1     // m.EtherLink
+	size += 4 * 4  // m.PrefixValid
+	size += 4 * 4  // m.PrefixPreferred
+	size += 1 * 4  // m.PrefixFlags
+	size += 64     // m.SrgName
+	size += 1      // m.L2tpLink
+	size += 4      // m.L2tpSessionIndex
+	size += 1      // m.EtherLink
+	size += 2      // m.ProbeInterval
+	size += 1      // m.ProbeMaxMissed
+	size += 1 * 16 // m.ProbeTarget
 	return size
 }
 func (m *BngSrgRaConfig) Marshal(b []byte) ([]byte, error) {
@@ -1461,6 +1498,9 @@ func (m *BngSrgRaConfig) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeBool(m.L2tpLink)
 	buf.EncodeUint32(m.L2tpSessionIndex)
 	buf.EncodeBool(m.EtherLink)
+	buf.EncodeUint16(m.ProbeInterval)
+	buf.EncodeUint8(m.ProbeMaxMissed)
+	buf.EncodeBytes(m.ProbeTarget[:], 16)
 	return buf.Bytes(), nil
 }
 func (m *BngSrgRaConfig) Unmarshal(b []byte) error {
@@ -1504,6 +1544,9 @@ func (m *BngSrgRaConfig) Unmarshal(b []byte) error {
 	m.L2tpLink = buf.DecodeBool()
 	m.L2tpSessionIndex = buf.DecodeUint32()
 	m.EtherLink = buf.DecodeBool()
+	m.ProbeInterval = buf.DecodeUint16()
+	m.ProbeMaxMissed = buf.DecodeUint8()
+	copy(m.ProbeTarget[:], buf.DecodeBytes(16))
 	return nil
 }
 
@@ -1748,6 +1791,138 @@ func (m *BngSrgSetStateReply) Unmarshal(b []byte) error {
 	return nil
 }
 
+// An Ethernet link's subscriber missed its probes (1.10)
+//
+//	Sent when probe_max_missed probes in a row went unanswered and at
+//	every interval after, until the subscriber answers or the link is
+//	deleted. The plugin keeps the link and keeps advertising: ending
+//	the session is the control plane's.
+//	- pid - the client's process id
+//	- sw_if_index - the link's circuit
+//	- client_mac - the link's subscriber
+//	- missed - the misses in a row so far
+//
+// BngSrgUnreachableEvent defines message 'bng_srg_unreachable_event'.
+type BngSrgUnreachableEvent struct {
+	PID       uint32                         `binapi:"u32,name=pid" json:"pid,omitempty"`
+	SwIfIndex interface_types.InterfaceIndex `binapi:"interface_index,name=sw_if_index" json:"sw_if_index,omitempty"`
+	ClientMac ethernet_types.MacAddress      `binapi:"mac_address,name=client_mac" json:"client_mac,omitempty"`
+	Missed    uint32                         `binapi:"u32,name=missed" json:"missed,omitempty"`
+}
+
+func (m *BngSrgUnreachableEvent) Reset()               { *m = BngSrgUnreachableEvent{} }
+func (*BngSrgUnreachableEvent) GetMessageName() string { return "bng_srg_unreachable_event" }
+func (*BngSrgUnreachableEvent) GetCrcString() string   { return "904231c6" }
+func (*BngSrgUnreachableEvent) GetMessageType() api.MessageType {
+	return api.EventMessage
+}
+
+func (m *BngSrgUnreachableEvent) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4     // m.PID
+	size += 4     // m.SwIfIndex
+	size += 1 * 6 // m.ClientMac
+	size += 4     // m.Missed
+	return size
+}
+func (m *BngSrgUnreachableEvent) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(m.PID)
+	buf.EncodeUint32(uint32(m.SwIfIndex))
+	buf.EncodeBytes(m.ClientMac[:], 6)
+	buf.EncodeUint32(m.Missed)
+	return buf.Bytes(), nil
+}
+func (m *BngSrgUnreachableEvent) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.PID = buf.DecodeUint32()
+	m.SwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
+	copy(m.ClientMac[:], buf.DecodeBytes(6))
+	m.Missed = buf.DecodeUint32()
+	return nil
+}
+
+// Register for unreachable events (1.10)
+//   - enable_disable - true to register, false to cancel
+//   - pid - the client's process id, echoed in each event
+//
+// WantBngSrgUnreachableEvents defines message 'want_bng_srg_unreachable_events'.
+type WantBngSrgUnreachableEvents struct {
+	EnableDisable bool   `binapi:"bool,name=enable_disable" json:"enable_disable,omitempty"`
+	PID           uint32 `binapi:"u32,name=pid" json:"pid,omitempty"`
+}
+
+func (m *WantBngSrgUnreachableEvents) Reset()               { *m = WantBngSrgUnreachableEvents{} }
+func (*WantBngSrgUnreachableEvents) GetMessageName() string { return "want_bng_srg_unreachable_events" }
+func (*WantBngSrgUnreachableEvents) GetCrcString() string   { return "c5e2af94" }
+func (*WantBngSrgUnreachableEvents) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *WantBngSrgUnreachableEvents) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 1 // m.EnableDisable
+	size += 4 // m.PID
+	return size
+}
+func (m *WantBngSrgUnreachableEvents) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeBool(m.EnableDisable)
+	buf.EncodeUint32(m.PID)
+	return buf.Bytes(), nil
+}
+func (m *WantBngSrgUnreachableEvents) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.EnableDisable = buf.DecodeBool()
+	m.PID = buf.DecodeUint32()
+	return nil
+}
+
+// WantBngSrgUnreachableEventsReply defines message 'want_bng_srg_unreachable_events_reply'.
+type WantBngSrgUnreachableEventsReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *WantBngSrgUnreachableEventsReply) Reset() { *m = WantBngSrgUnreachableEventsReply{} }
+func (*WantBngSrgUnreachableEventsReply) GetMessageName() string {
+	return "want_bng_srg_unreachable_events_reply"
+}
+func (*WantBngSrgUnreachableEventsReply) GetCrcString() string { return "e8d4e804" }
+func (*WantBngSrgUnreachableEventsReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *WantBngSrgUnreachableEventsReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *WantBngSrgUnreachableEventsReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *WantBngSrgUnreachableEventsReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
 func init() { file_bng_srg_binapi_init() }
 func file_bng_srg_binapi_init() {
 	api.RegisterMessage((*BngSrgAddDel)(nil), "bng_srg_add_del_29649cc3")
@@ -1755,7 +1930,7 @@ func file_bng_srg_binapi_init() {
 	api.RegisterMessage((*BngSrgAnnounce)(nil), "bng_srg_announce_93491000")
 	api.RegisterMessage((*BngSrgAnnounceReply)(nil), "bng_srg_announce_reply_e8d4e804")
 	api.RegisterMessage((*BngSrgCapabilitiesGet)(nil), "bng_srg_capabilities_get_51077d14")
-	api.RegisterMessage((*BngSrgCapabilitiesGetReply)(nil), "bng_srg_capabilities_get_reply_f39fb16d")
+	api.RegisterMessage((*BngSrgCapabilitiesGetReply)(nil), "bng_srg_capabilities_get_reply_dcabdc56")
 	api.RegisterMessage((*BngSrgDetails)(nil), "bng_srg_details_2c346e91")
 	api.RegisterMessage((*BngSrgDump)(nil), "bng_srg_dump_ebf79a66")
 	api.RegisterMessage((*BngSrgGatewayAddDel)(nil), "bng_srg_gateway_add_del_2256b893")
@@ -1772,12 +1947,15 @@ func file_bng_srg_binapi_init() {
 	api.RegisterMessage((*BngSrgNdDump)(nil), "bng_srg_nd_dump_51077d14")
 	api.RegisterMessage((*BngSrgNdEnableDisable)(nil), "bng_srg_nd_enable_disable_ae6cfcfb")
 	api.RegisterMessage((*BngSrgNdEnableDisableReply)(nil), "bng_srg_nd_enable_disable_reply_e8d4e804")
-	api.RegisterMessage((*BngSrgRaConfig)(nil), "bng_srg_ra_config_3338a5b8")
+	api.RegisterMessage((*BngSrgRaConfig)(nil), "bng_srg_ra_config_ecc67208")
 	api.RegisterMessage((*BngSrgRaConfigReply)(nil), "bng_srg_ra_config_reply_e8d4e804")
 	api.RegisterMessage((*BngSrgRaListenerAddDel)(nil), "bng_srg_ra_listener_add_del_bd1cf8ba")
 	api.RegisterMessage((*BngSrgRaListenerAddDelReply)(nil), "bng_srg_ra_listener_add_del_reply_e8d4e804")
 	api.RegisterMessage((*BngSrgSetState)(nil), "bng_srg_set_state_2e722d37")
 	api.RegisterMessage((*BngSrgSetStateReply)(nil), "bng_srg_set_state_reply_e8d4e804")
+	api.RegisterMessage((*BngSrgUnreachableEvent)(nil), "bng_srg_unreachable_event_904231c6")
+	api.RegisterMessage((*WantBngSrgUnreachableEvents)(nil), "want_bng_srg_unreachable_events_c5e2af94")
+	api.RegisterMessage((*WantBngSrgUnreachableEventsReply)(nil), "want_bng_srg_unreachable_events_reply_e8d4e804")
 }
 
 // Messages returns list of all messages in this module.
@@ -1811,5 +1989,8 @@ func AllMessages() []api.Message {
 		(*BngSrgRaListenerAddDelReply)(nil),
 		(*BngSrgSetState)(nil),
 		(*BngSrgSetStateReply)(nil),
+		(*BngSrgUnreachableEvent)(nil),
+		(*WantBngSrgUnreachableEvents)(nil),
+		(*WantBngSrgUnreachableEventsReply)(nil),
 	}
 }
