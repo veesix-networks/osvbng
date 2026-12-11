@@ -388,12 +388,13 @@ func TestSecondFamilyJoinsWithoutAccessRequest(t *testing.T) {
 	user := net.HardwareAddr{2, 0, 0, 0, 0, 9}
 	l.punt(t, "ac-local", clientFrame{msgType: dhcpv4.TypeDiscover, mac: user})
 	l.punt(t, "ac-local", clientFrame{msgType: dhcpv4.TypeRequest, mac: user, requested: l.inj.last(t).yiaddr, serverID: serverIP})
-	// The user's slaac-prefix names a PPP link's advertisement; an IPoE
-	// circuit advertises none (ADR 0041 point 3), so each admitting
-	// message (the Discover and the Request) counts it and goes on (rule
-	// 8a, never silently honoured).
-	if n := l.fe.counted()["slaac from aaa ignored: an ipoe circuit advertises no prefix"]; n != 2 {
-		t.Fatalf("slaac ignored counted %d times", n)
+	// The user's slaac-prefix is the session's own /64 (ADR 0104,
+	// SLA-1): bound at the install the ACK made and advertised to this
+	// subscriber alone, with A set and L clear.
+	local := l.store.entities[len(l.store.entities)-1].GetIpoeSession()
+	if local.GetAddressing().GetSlaacPrefix() != "2001:db8:7::/64" || local.GetSlaac().GetPrefix() != "2001:db8:7::/64" ||
+		!local.GetSlaac().GetAutonomous() || local.GetSlaac().GetOnLink() || l.fe.counted()["slaac-prefixes-bound"] != 1 {
+		t.Fatalf("the user's slaac prefix at the install: %+v, counters %v", local, l.fe.counted())
 	}
 	if err := commit(t, l.ds, `{"subscriber-management": {"aaa": {"users": {"user": [{"config": {"username": "02:00:00:00:00:09", "enabled": false}}]}}}}`); err != nil {
 		t.Fatal(err)

@@ -286,7 +286,7 @@ IPoE Session Counters In VPP
     [Arguments]    ${up}    ${address}
     ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
     ${pattern} =    Replace String    ${address}    .    \\.
-    ${m} =    Get Regexp Matches    ${out}    client \\S+ ${pattern} .*\\n.*\\n\\s+rx (\\d+) packets \\d+ bytes, tx (\\d+) packets    1    2
+    ${m} =    Get Regexp Matches    ${out}    client \\S+ ${pattern} .*\\n.*\\n(?:\\s+framed[^\\n]*\\n)?\\s+rx (\\d+) packets \\d+ bytes, tx (\\d+) packets    1    2
     Should Not Be Empty    ${m}    no bng_ipoe session at ${address}: ${out}
     RETURN    ${m}[0][0]    ${m}[0][1]
 
@@ -599,7 +599,7 @@ IPoE Session RX6 Packets In VPP
     ...    sessions forwarding IPv6 can still say this one stood still.
     [Arguments]    ${up}    ${address6}
     ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
-    ${m} =    Get Regexp Matches    ${out}    client \\S+ [^\\n]*?${address6} [^\\n]*\\n[^\\n]*\\n[^\\n]*\\n\\s+rx6 (\\d+) packets    1
+    ${m} =    Get Regexp Matches    ${out}    client \\S+ [^\\n]*?${address6} [^\\n]*\\n[^\\n]*\\n(?:\\s+framed[^\\n]*\\n)?[^\\n]*\\n\\s+rx6 (\\d+) packets    1
     Should Not Be Empty    ${m}    no bng_ipoe session at ${address6}: ${out}
     RETURN    ${m}[0]
 

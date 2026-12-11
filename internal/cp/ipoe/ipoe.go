@@ -165,6 +165,16 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 			a.Ipv6NextHop = ll
 		}
 	}
+	// The session's SLAAC prefix is advertised to the subscriber alone
+	// with the profile's lifetimes (ADR 0104, slaac.go); a profile that
+	// has stopped serving IPv6 advertises none, and the commit's sweep
+	// frees the prefix (OnCommitted).
+	var slaac *upv1.Ipv6RaPrefix
+	if prefix := common.Addressing.GetSlaacPrefix(); prefix != "" {
+		if d, reason := f.delivery(common.Circuit); reason == "" {
+			slaac = slaacRA(d, prefix)
+		}
+	}
 	return &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: &upv1.IpoeSession{
 		Id:         common.ID,
 		AcId:       common.Circuit,
@@ -172,6 +182,7 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 		Addressing: common.Addressing,
 		Services:   common.Services,
 		SrgId:      common.SrgID,
+		Slaac:      slaac,
 	}}}
 }
 
@@ -303,7 +314,6 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 				f.sample.Warn("dhcpv4 admission refused", "ac", acID, "key", key, "err", err)
 				return
 			}
-			f.ignoreSLAAC(acID, key, adm)
 		case installed:
 			if a, ok := fctx.Admitted(key); ok {
 				adm = a
@@ -340,7 +350,7 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 					AgentRemoteId:    ev.AgentRemoteID,
 				}}
 			}
-			if err := fctx.Commit(adm, res.Binding, fill); err != nil {
+			if err := fctx.Commit(adm, f.slaacArm(fctx, key, acID, adm, d, res.Binding), fill); err != nil {
 				// Nothing is announced that the journal does not hold
 				// (RS-2): the lease is bound but the session is not,
 				// so the client retransmits its REQUEST and is

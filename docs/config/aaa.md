@@ -213,8 +213,8 @@ subscriber profile's choice.
 | `ipv6-pool` | IPv6 pool | - | The IA_NA pool (Stateful-IPv6-Address-Pool). |
 | `delegated-prefix` | IPv6 prefix | - | A static delegated prefix (Delegated-IPv6-Prefix). |
 | `pd-pool` | PD pool | - | The IA_PD pool (Delegated-IPv6-Prefix-Pool). |
-| `slaac-prefix` | IPv6 prefix | - | A static /64 a PPP session advertises for SLAAC (Framed-IPv6-Prefix). PPPoE only. |
-| `slaac-pool` | PD pool | - | A pd-pool of delegated length 64 the PPP SLAAC prefix comes from (Framed-IPv6-Pool). |
+| `slaac-prefix` | IPv6 prefix | - | A static /64 the session is advertised for SLAAC (Framed-IPv6-Prefix). |
+| `slaac-pool` | PD pool | - | A pd-pool of delegated length 64 the SLAAC prefix comes from (Framed-IPv6-Pool). |
 | `ipv6-dns-server` | IPv6 addresses, ordered | - | DHCPv6 DNS servers, ahead of the profile's. |
 | `password` | string, 1..255, sensitive | - | The PAP password and the CHAP secret. Unset, PAP is admitted whatever password the peer sent, and CHAP is refused since nothing can verify it. DHCP never reads it. Stored as given. |
 | `tunnel-set` | L2TP tunnel set | - | Hand the session to an LNS through this tunnel set (see [L2TP](l2tp.md)). |
@@ -328,7 +328,7 @@ profile the configuration lacks is treated as a reject, by name.
 | Framed-IPv6-Route (99) | An IPv6 route to the session; the prefix length is required. |
 | MS-Primary-DNS-Server, MS-Secondary-DNS-Server (Microsoft 311, 28 and 29) | IPv4 DNS servers. |
 | Framed-IPv6-Address (168) | A static IA_NA address. |
-| Framed-IPv6-Prefix (97) | A /128 is a static IA_NA address; a shorter prefix is the PPP SLAAC prefix. |
+| Framed-IPv6-Prefix (97) | A /128 is a static IA_NA address; a shorter prefix is the session's SLAAC prefix, PPP or IPoE. |
 | Framed-Interface-Id (96) | The interface identifier IPv6CP suggests. |
 | Delegated-IPv6-Prefix (123) | A static delegated prefix. |
 | Stateful-IPv6-Address-Pool (172) | The IPv6 pool. |

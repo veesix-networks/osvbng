@@ -24,6 +24,9 @@ DNS-Server-IPv6-Address become the IA_NA, the IA_PD and the Reply's DNS
 Framed-IPv6-Address, Framed-IPv6-Prefix and Delegated-IPv6-Prefix; the
 Stop carries the addresses of the family whose RELEASE ended the
 session, the other family's released by then (rfc2866 4.1, #347).
+The Accept's Framed-IPv6-Prefix /64 is the subscriber's own SLAAC
+prefix (rfc8273, ADR 0104): routed to the session, advertised to its
+MAC alone, and in the Start and the Stop whichever family ended it.
 
 *** Settings ***
 Library             OperatingSystem
@@ -129,6 +132,19 @@ The Accept's IPv6 Attributes Become The Session's Address, Prefix And DNS
     Should Be Equal    ${dns}    2001:db8::53    the Reply's DNS ${dns} is not the Accept's
     Wait For Traffic Flowing    ${subscribers}    1    flows=6
 
+The Accept's Framed-IPv6-Prefix Is The Subscriber's Own SLAAC Prefix
+    [Documentation]    rfc3162 2.3 with rfc8273 (SLA-1, SLA-3, SLA-6;
+    ...    ADR 0104): a Framed-IPv6-Prefix shorter than /128 is the /64
+    ...    the subscriber is advertised alone, beside its IA_NA address
+    ...    and its delegated prefix. The user plane routes it to the
+    ...    session and holds an RA link to the subscriber's MAC for it.
+    ${sessions} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
+    Should Match Regexp    ${sessions}    framed[^\n]* 2001:db8:4:1::/64    the prefix is not routed to the session: ${sessions}
+    ${links} =    Execute VPP Command    ${up1}    show bng srg ra
+    Should Match Regexp    ${links}    ether [0-9a-f:]{17}    no RA link to the subscriber: ${links}
+    ${bound} =    State Leaf Or Empty    ${cp}    /subscriber-management/ipoe/statistics/state/counters/slaac-prefixes-bound
+    Should Be Equal As Integers    ${bound}    1
+
 One Access-Request Admits Both Families
     [Documentation]    ADR 0040 point 2 (TR-459 6.8.1.5's unified
     ...    session): the DISCOVER's admission is the Solicit's, so the
@@ -189,6 +205,7 @@ Accounting Start Carries The Session's Identity With Acct-Authentic RADIUS
     Wait For Radius Detail    ${freeradius}    Acct-Status-Type = Start
     FOR    ${attr}    IN    Acct-Session-Id = "sess-ac-1-    Acct-Authentic = RADIUS    NAS-Identifier = "vbng-lab"    NAS-Port-Id = "ac-1:100.7"    User-Name = "DEV-1"
     ...    Framed-IPv6-Address = 2001:db8:2::100    Framed-IPv6-Prefix = 2001:db8:2::100/128    Delegated-IPv6-Prefix = 2001:db8:100:aa00::/56
+    ...    Framed-IPv6-Prefix = 2001:db8:4:1::/64
         Radius Detail Should Have    ${freeradius}    ${attr}
     END
     ${ppp} =    Radius Detail Count    ${freeradius}    Framed-Protocol
@@ -277,7 +294,12 @@ The Client's Release Sends A Stop With Cause User-Request And The Final Counters
     ELSE
         Should Be Empty    ${v4}    the Stop names ${v4}, released before the DHCPv6 RELEASE ended the session
     END
-    FOR    ${attr}    IN    Framed-IPv6-Address    Framed-IPv6-Prefix    Delegated-IPv6-Prefix
+    # The SLAAC /64 has no lease of its own and is the session's to its
+    # end, whichever family ended it (ADR 0104 point 4): the last
+    # Framed-IPv6-Prefix of the Stop, after the IA_NA's /128 if any.
+    ${slaac} =    Radius Detail Last    ${freeradius}    Stop    Framed-IPv6-Prefix
+    Should Be Equal    ${slaac}    2001:db8:4:1::/64    the Stop's SLAAC prefix
+    FOR    ${attr}    IN    Framed-IPv6-Address    Delegated-IPv6-Prefix
         ${v} =    Radius Detail Last    ${freeradius}    Stop    ${attr}
         IF    '${last}' == 'ipv6'
             Should Not Be Empty    ${v}    the Stop after the DHCPv6 RELEASE carries no ${attr}

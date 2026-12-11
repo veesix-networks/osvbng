@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_srg"
-	APIVersion = "1.8.0"
-	VersionCrc = 0xc622e064
+	APIVersion = "1.9.0"
+	VersionCrc = 0x25cb7020
 )
 
 // BngSrgAnnounceEntry defines type 'bng_srg_announce_entry'.
@@ -358,6 +358,8 @@ func (m *BngSrgCapabilitiesGet) Unmarshal(b []byte) error {
 //     gated by the link's group (rfc4861 6.2.6). No message
 //     carries it: bng_l2tp hands the solicitation over. False
 //     when bng_l2tp is not loaded
+//   - ra_ether_link - (1.9) bng_srg_ra_config takes ether_link:
+//     one IPoE subscriber's RA with a prefix of its own (rfc8273)
 //
 // BngSrgCapabilitiesGetReply defines message 'bng_srg_capabilities_get_reply'.
 type BngSrgCapabilitiesGetReply struct {
@@ -372,11 +374,12 @@ type BngSrgCapabilitiesGetReply struct {
 	LocalAddress bool   `binapi:"bool,name=local_address" json:"local_address,omitempty"`
 	RaL2tpLink   bool   `binapi:"bool,name=ra_l2tp_link" json:"ra_l2tp_link,omitempty"`
 	RsL2tpLink   bool   `binapi:"bool,name=rs_l2tp_link" json:"rs_l2tp_link,omitempty"`
+	RaEtherLink  bool   `binapi:"bool,name=ra_ether_link" json:"ra_ether_link,omitempty"`
 }
 
 func (m *BngSrgCapabilitiesGetReply) Reset()               { *m = BngSrgCapabilitiesGetReply{} }
 func (*BngSrgCapabilitiesGetReply) GetMessageName() string { return "bng_srg_capabilities_get_reply" }
-func (*BngSrgCapabilitiesGetReply) GetCrcString() string   { return "c591e447" }
+func (*BngSrgCapabilitiesGetReply) GetCrcString() string   { return "f39fb16d" }
 func (*BngSrgCapabilitiesGetReply) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -396,6 +399,7 @@ func (m *BngSrgCapabilitiesGetReply) Size() (size int) {
 	size += 1 // m.LocalAddress
 	size += 1 // m.RaL2tpLink
 	size += 1 // m.RsL2tpLink
+	size += 1 // m.RaEtherLink
 	return size
 }
 func (m *BngSrgCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
@@ -414,6 +418,7 @@ func (m *BngSrgCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeBool(m.LocalAddress)
 	buf.EncodeBool(m.RaL2tpLink)
 	buf.EncodeBool(m.RsL2tpLink)
+	buf.EncodeBool(m.RaEtherLink)
 	return buf.Bytes(), nil
 }
 func (m *BngSrgCapabilitiesGetReply) Unmarshal(b []byte) error {
@@ -429,6 +434,7 @@ func (m *BngSrgCapabilitiesGetReply) Unmarshal(b []byte) error {
 	m.LocalAddress = buf.DecodeBool()
 	m.RaL2tpLink = buf.DecodeBool()
 	m.RsL2tpLink = buf.DecodeBool()
+	m.RaEtherLink = buf.DecodeBool()
 	return nil
 }
 
@@ -1316,6 +1322,22 @@ func (m *BngSrgNdEnableDisableReply) Unmarshal(b []byte) error {
 //	       sends nothing until it is deleted or its index is a
 //	       session's again; a caller deletes the RA state before the
 //	       session
+//	- ether_link - (1.9) the link is one IPoE subscriber of the
+//	       circuit with a prefix of its own (rfc8273), named by
+//	       sw_if_index and client_mac with pppoe_session_id zero; a
+//	       non-zero pppoe_session_id or l2tp_link beside it is refused
+//	       with INVALID_VALUE. Its RA is an Ethernet frame to client_mac
+//	       with the tags given, sent to the all-nodes address with the
+//	       Source Link-Layer Address option (rfc8273 section 4,
+//	       rfc6085), so no other host of the circuit learns the prefix;
+//	       a prefix of such a link is given with A set and L clear. The
+//	       add sends the first RA at once and starts the burst, a change
+//	       applies in place, and the subscriber's Router Solicitations
+//	       on the circuit are answered with this RA on the link's own
+//	       schedule. The delete sends one last RA with every prefix's
+//	       lifetimes zero (rfc4862 5.5.3), the subscriber staying on the
+//	       circuit after its session. srg_name is the link's group as a
+//	       PPP link's is
 //
 // BngSrgRaConfig defines message 'bng_srg_ra_config'.
 type BngSrgRaConfig struct {
@@ -1344,11 +1366,12 @@ type BngSrgRaConfig struct {
 	SrgName          string                         `binapi:"string[64],name=srg_name" json:"srg_name,omitempty"`
 	L2tpLink         bool                           `binapi:"bool,name=l2tp_link" json:"l2tp_link,omitempty"`
 	L2tpSessionIndex uint32                         `binapi:"u32,name=l2tp_session_index" json:"l2tp_session_index,omitempty"`
+	EtherLink        bool                           `binapi:"bool,name=ether_link" json:"ether_link,omitempty"`
 }
 
 func (m *BngSrgRaConfig) Reset()               { *m = BngSrgRaConfig{} }
 func (*BngSrgRaConfig) GetMessageName() string { return "bng_srg_ra_config" }
-func (*BngSrgRaConfig) GetCrcString() string   { return "415eb80f" }
+func (*BngSrgRaConfig) GetCrcString() string   { return "3338a5b8" }
 func (*BngSrgRaConfig) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -1387,6 +1410,7 @@ func (m *BngSrgRaConfig) Size() (size int) {
 	size += 64    // m.SrgName
 	size += 1     // m.L2tpLink
 	size += 4     // m.L2tpSessionIndex
+	size += 1     // m.EtherLink
 	return size
 }
 func (m *BngSrgRaConfig) Marshal(b []byte) ([]byte, error) {
@@ -1436,6 +1460,7 @@ func (m *BngSrgRaConfig) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeString(m.SrgName, 64)
 	buf.EncodeBool(m.L2tpLink)
 	buf.EncodeUint32(m.L2tpSessionIndex)
+	buf.EncodeBool(m.EtherLink)
 	return buf.Bytes(), nil
 }
 func (m *BngSrgRaConfig) Unmarshal(b []byte) error {
@@ -1478,6 +1503,7 @@ func (m *BngSrgRaConfig) Unmarshal(b []byte) error {
 	m.SrgName = buf.DecodeString(64)
 	m.L2tpLink = buf.DecodeBool()
 	m.L2tpSessionIndex = buf.DecodeUint32()
+	m.EtherLink = buf.DecodeBool()
 	return nil
 }
 
@@ -1729,7 +1755,7 @@ func file_bng_srg_binapi_init() {
 	api.RegisterMessage((*BngSrgAnnounce)(nil), "bng_srg_announce_93491000")
 	api.RegisterMessage((*BngSrgAnnounceReply)(nil), "bng_srg_announce_reply_e8d4e804")
 	api.RegisterMessage((*BngSrgCapabilitiesGet)(nil), "bng_srg_capabilities_get_51077d14")
-	api.RegisterMessage((*BngSrgCapabilitiesGetReply)(nil), "bng_srg_capabilities_get_reply_c591e447")
+	api.RegisterMessage((*BngSrgCapabilitiesGetReply)(nil), "bng_srg_capabilities_get_reply_f39fb16d")
 	api.RegisterMessage((*BngSrgDetails)(nil), "bng_srg_details_2c346e91")
 	api.RegisterMessage((*BngSrgDump)(nil), "bng_srg_dump_ebf79a66")
 	api.RegisterMessage((*BngSrgGatewayAddDel)(nil), "bng_srg_gateway_add_del_2256b893")
@@ -1746,7 +1772,7 @@ func file_bng_srg_binapi_init() {
 	api.RegisterMessage((*BngSrgNdDump)(nil), "bng_srg_nd_dump_51077d14")
 	api.RegisterMessage((*BngSrgNdEnableDisable)(nil), "bng_srg_nd_enable_disable_ae6cfcfb")
 	api.RegisterMessage((*BngSrgNdEnableDisableReply)(nil), "bng_srg_nd_enable_disable_reply_e8d4e804")
-	api.RegisterMessage((*BngSrgRaConfig)(nil), "bng_srg_ra_config_415eb80f")
+	api.RegisterMessage((*BngSrgRaConfig)(nil), "bng_srg_ra_config_3338a5b8")
 	api.RegisterMessage((*BngSrgRaConfigReply)(nil), "bng_srg_ra_config_reply_e8d4e804")
 	api.RegisterMessage((*BngSrgRaListenerAddDel)(nil), "bng_srg_ra_listener_add_del_bd1cf8ba")
 	api.RegisterMessage((*BngSrgRaListenerAddDelReply)(nil), "bng_srg_ra_listener_add_del_reply_e8d4e804")

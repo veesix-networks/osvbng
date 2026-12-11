@@ -19,6 +19,10 @@ module osvbng-ipam {
      management is the CP's (TR-459 R-64 to R-66); a UP holds no pool
      and no lease.";
   osvbng:version "0.6.0";
+  revision 2026-12-11 {
+    description "ADR 0104: the subscriber profile's slaac-pool is read for an IPoE session too, whose SLAAC prefix is a /64 of its own (rfc8273).";
+    reference "ADR 0104, research/ipoe-slaac.md";
+  }
   revision 2026-11-25 {
     description
       "vbng #485: the subscriber profile's ipv4-pool, ipv6-pool,
@@ -266,19 +270,21 @@ module osvbng-ipam {
       osvbng:validate "pool-instances";
       osvbng:validate "ipv6-pool-range";
       osvbng:validate "pool-resilience-group";
-      osvbng:help "The pd-pools of delegated-length 64 a PPP session's SLAAC /64 comes from, one per resilience group, unless the user or AAA names a prefix or another pool";
+      osvbng:help "The pd-pools of delegated-length 64 a session's SLAAC /64 comes from, one per resilience group, unless the user or AAA names a prefix or another pool";
       description
-        "The pool a PPP session's SLAAC prefix is allocated from when
+        "The pool a session's SLAAC prefix is allocated from when
          the user or the Accept names neither a prefix (Framed-IPv6-
          Prefix below /128, rfc6911 2.1) nor a pool (Framed-IPv6-Pool,
          rfc6911 2.4): a pd-pool whose delegated-length is 64, since a
-         PPP peer forms its address from the prefix and its 64-bit
+         host forms its address from the prefix and its 64-bit
          interface identifier (rfc4862 5.5.3 d, rfc5072 sec 5), which
          the verifier holds; the same pool is never both a profile's
          pd-pool and its slaac-pool. Unset, the link's RA carries no
          prefix and the peer's WAN address is DHCPv6's or none (rfc7084
-         WAA-7). Read by the pppoe frontend alone (issue #205, ADR 0041
-         amendment point 2).";
+         WAA-7). A PPP session advertises the prefix on its link (issue
+         #205, ADR 0041 amendment point 2); an IPoE session is
+         advertised it alone, at its own MAC, beside its DHCP leases
+         (rfc8273, ADR 0104).";
     }
   }
 

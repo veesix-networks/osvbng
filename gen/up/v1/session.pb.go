@@ -757,6 +757,8 @@ type SubscriberAddressing struct {
 	// link, advertised with A=1 on the link's RA (PppoeSession.ipv6_ra),
 	// routed to the session and admitted whole as its source (a PPP peer
 	// forms its addresses with identifiers of its own, rfc5072 sec 5).
+	// Contract v0.21 (ADR 0104): an IPoE session's too, advertised to
+	// the one subscriber by IpoeSession.slaac.
 	SlaacPrefix   string `protobuf:"bytes,7,opt,name=slaac_prefix,json=slaacPrefix,proto3" json:"slaac_prefix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -858,7 +860,17 @@ type IpoeSession struct {
 	// refused by name (6.7.6's rejection rule). Empty means the
 	// circuit's one group, as before this field; a UP holding the circuit
 	// in several groups refuses an empty one by name.
-	SrgId         string `protobuf:"bytes,7,opt,name=srg_id,json=srgId,proto3" json:"srg_id,omitempty"`
+	SrgId string `protobuf:"bytes,7,opt,name=srg_id,json=srgId,proto3" json:"srg_id,omitempty"`
+	// Contract v0.21 (ADR 0104; rfc8273): the session's SLAAC prefix as
+	// the Prefix Information option of a Router Advertisement the UP
+	// sends to this subscriber alone, at its link-layer address, with
+	// the circuit's own RA parameters (AttachmentCircuit.ipv6_ra) around
+	// it. The prefix is addressing.slaac_prefix, routed to the session
+	// and admitted whole as its source; on_link is false and autonomous
+	// true (rfc8273 section 4). Absent: the session has no SLAAC prefix
+	// and is a listener of the circuit's RA, as before this field. Set
+	// only toward a UP that advertises Capabilities.ipoe_slaac.
+	Slaac         *Ipv6RaPrefix `protobuf:"bytes,8,opt,name=slaac,proto3" json:"slaac,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -933,6 +945,13 @@ func (x *IpoeSession) GetSrgId() string {
 		return x.SrgId
 	}
 	return ""
+}
+
+func (x *IpoeSession) GetSlaac() *Ipv6RaPrefix {
+	if x != nil {
+		return x.Slaac
+	}
+	return nil
 }
 
 type PppoeSession struct {
@@ -1575,7 +1594,7 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"\x10delegated_prefix\x18\x04 \x01(\tR\x0fdelegatedPrefix\x12\"\n" +
 	"\ripv6_next_hop\x18\x05 \x01(\tR\vipv6NextHop\x12#\n" +
 	"\rframed_routes\x18\x06 \x03(\tR\fframedRoutes\x12!\n" +
-	"\fslaac_prefix\x18\a \x01(\tR\vslaacPrefix\"\xf6\x01\n" +
+	"\fslaac_prefix\x18\a \x01(\tR\vslaacPrefix\"\xa8\x02\n" +
 	"\vIpoeSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05ac_id\x18\x02 \x01(\tR\x04acId\x12\x1d\n" +
@@ -1585,7 +1604,8 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"addressing\x18\x05 \x01(\v2\".osvbng.up.v1.SubscriberAddressingR\n" +
 	"addressing\x127\n" +
 	"\bservices\x18\x06 \x01(\v2\x1b.osvbng.up.v1.ServiceBundleR\bservices\x12\x15\n" +
-	"\x06srg_id\x18\a \x01(\tR\x05srgIdJ\x04\b\x04\x10\x05R\tlocal_mac\"\x87\x04\n" +
+	"\x06srg_id\x18\a \x01(\tR\x05srgId\x120\n" +
+	"\x05slaac\x18\b \x01(\v2\x1a.osvbng.up.v1.Ipv6RaPrefixR\x05slaacJ\x04\b\x04\x10\x05R\tlocal_mac\"\x87\x04\n" +
 	"\fPppoeSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05ac_id\x18\x02 \x01(\tR\x04acId\x12(\n" +
@@ -1679,7 +1699,8 @@ var file_osvbng_up_v1_session_proto_goTypes = []any{
 	(*L2TpBridge)(nil),           // 13: osvbng.up.v1.L2tpBridge
 	(*L2TpTunnel)(nil),           // 14: osvbng.up.v1.L2tpTunnel
 	(*L2TpSession)(nil),          // 15: osvbng.up.v1.L2tpSession
-	(*Ipv6Ra)(nil),               // 16: osvbng.up.v1.Ipv6Ra
+	(*Ipv6RaPrefix)(nil),         // 16: osvbng.up.v1.Ipv6RaPrefix
+	(*Ipv6Ra)(nil),               // 17: osvbng.up.v1.Ipv6Ra
 }
 var file_osvbng_up_v1_session_proto_depIdxs = []int32{
 	0,  // 0: osvbng.up.v1.Policer.type:type_name -> osvbng.up.v1.Policer.Type
@@ -1695,20 +1716,21 @@ var file_osvbng_up_v1_session_proto_depIdxs = []int32{
 	6,  // 10: osvbng.up.v1.ServiceBundle.downstream_scheduler:type_name -> osvbng.up.v1.DownstreamScheduler
 	10, // 11: osvbng.up.v1.IpoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
 	5,  // 12: osvbng.up.v1.IpoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	10, // 13: osvbng.up.v1.PppoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
-	5,  // 14: osvbng.up.v1.PppoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	8,  // 15: osvbng.up.v1.PppoeSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
-	16, // 16: osvbng.up.v1.PppoeSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
-	13, // 17: osvbng.up.v1.PppoeSession.l2tp:type_name -> osvbng.up.v1.L2tpBridge
-	10, // 18: osvbng.up.v1.L2tpSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
-	5,  // 19: osvbng.up.v1.L2tpSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	8,  // 20: osvbng.up.v1.L2tpSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
-	16, // 21: osvbng.up.v1.L2tpSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	16, // 13: osvbng.up.v1.IpoeSession.slaac:type_name -> osvbng.up.v1.Ipv6RaPrefix
+	10, // 14: osvbng.up.v1.PppoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
+	5,  // 15: osvbng.up.v1.PppoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
+	8,  // 16: osvbng.up.v1.PppoeSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
+	17, // 17: osvbng.up.v1.PppoeSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
+	13, // 18: osvbng.up.v1.PppoeSession.l2tp:type_name -> osvbng.up.v1.L2tpBridge
+	10, // 19: osvbng.up.v1.L2tpSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
+	5,  // 20: osvbng.up.v1.L2tpSession.services:type_name -> osvbng.up.v1.ServiceBundle
+	8,  // 21: osvbng.up.v1.L2tpSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
+	17, // 22: osvbng.up.v1.L2tpSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_session_proto_init() }

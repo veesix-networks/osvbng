@@ -393,6 +393,9 @@ func (f *fakeAPI) SrgRaConfig(_ context.Context, t raTarget, ra *raParams, isAdd
 	if t.l2tp {
 		where = fmt.Sprintf("l2tp=%d%s", t.l2tpSession, srgText(t.srg))
 	}
+	if t.ether {
+		where = fmt.Sprintf("%d ether mac=%s tags=%d/%d/%x%s", t.swIfIndex, t.clientMAC, t.outer, t.inner, t.outerTPID, srgText(t.srg))
+	}
 	if !isAdd {
 		return f.record("srg ra %s del", where)
 	}

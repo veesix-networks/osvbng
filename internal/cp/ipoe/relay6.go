@@ -732,7 +732,7 @@ func (f *Frontend) upstream6(fctx *pipeline.FrameContext) {
 				sc.AccessProtocol = "IPOE"
 				sc.Dhcpv6 = ev
 			}
-			if err := fctx.Commit(adm, bound, fill); err != nil {
+			if err := fctx.Commit(adm, f.slaacArm(fctx, key, tx.AC, adm, d, bound), fill); err != nil {
 				f.count("install-failures")
 				f.sample.Error("session install failed", "key", key, "err", err)
 				return

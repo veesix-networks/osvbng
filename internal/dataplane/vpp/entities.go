@@ -470,7 +470,10 @@ func (d *Driver) reconcileCircuit(ctx context.Context, api apiClient,
 	}
 
 	d.circuits.put(c)
-	return nil
+	// The SLAAC links of the circuit's sessions are its RA parameters
+	// around each one's prefix: they follow a change of them, and a
+	// call is made only for a link that differs (slaac.go).
+	return d.refreshSlaacLinks(ctx, api, c.ACID)
 }
 
 func (d *Driver) deleteAttachmentCircuit(id string) error {
@@ -1123,7 +1126,16 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
-	framed, err := framedRoutesText(addressing.GetFramedRoutes(), d.PuntCapabilities().Ipoe.FramedRoutes, "bng_ipoe")
+	// The SLAAC prefix is routed to the session and admitted as its
+	// source with the framed routes (contract v0.21, slaac.go).
+	routes, err := slaacRoutes(addressing.GetFramedRoutes(), addressing.GetSlaacPrefix())
+	if err != nil {
+		return fmt.Errorf("ipoe_session %s: %w", id, err)
+	}
+	if addressing.GetSlaacPrefix() != "" && !d.PuntCapabilities().Ipoe.IPv6 {
+		return fmt.Errorf("ipoe_session %s: a slaac prefix on a bng_ipoe that does not forward IPv6", id)
+	}
+	framed, err := framedRoutesText(routes, d.PuntCapabilities().Ipoe.FramedRoutes, "bng_ipoe")
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
@@ -1217,7 +1229,9 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		want.Index = prev.Index
 	}
 	if ok && *prev == *want {
-		return nil
+		// The session stands as it is; its SLAAC link may not (new
+		// lifetimes, the option gone with the profile's ipv6).
+		return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac())
 	}
 	if !ok {
 		if orphan, found := d.circuits.takeOrphan(want.key()); found {
@@ -1226,9 +1240,15 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 			// them (the group's MAC it holds is compared).
 			orphan.ID, orphan.ACID, orphan.Srg, orphan.SchedulerProfile = id, want.ACID, want.Srg, want.SchedulerProfile
 			want.Index = orphan.Index
+			if sess.GetSlaac() == nil || !sameIpoeIdentity(orphan, want) {
+				// The link an earlier life of this agent programmed is
+				// not in the plugin's dump; an entity that names no
+				// prefix, or another session, leaves none behind.
+				d.dropUnheldSlaacLink(ctx, api, orphan)
+			}
 			if *orphan == *want {
 				d.circuits.putSession(want)
-				return nil
+				return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac())
 			}
 			prev = orphan
 		}
@@ -1290,7 +1310,9 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 			d.sample.Warn("ipoe session is not an ra listener", "session", id, "err", err)
 		}
 	}
-	return nil
+	// After the add: the prefix is routed and admitted before the
+	// subscriber is told of it.
+	return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac())
 }
 
 // sameIpoeIdentity reports whether bng_ipoe's add of want finds prev:
@@ -1349,6 +1371,11 @@ func (d *Driver) teardownSession(ctx context.Context, api apiClient, s *ipoeSess
 		if err := api.SrgRaListenerAddDel(ctx, l, false); err != nil {
 			d.log.Debug("ipoe session was not an ra listener", "session", s.ID, "err", err)
 		}
+	}
+	// The SLAAC link leaves before the session too: its last RA
+	// deprecates the prefix while the session still forwards (slaac.go).
+	if err := d.reconcileSlaacLink(ctx, api, s, nil); err != nil {
+		return err
 	}
 	if err := api.IpoeSessionDel(ctx, s.key()); err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", s.ID, err)

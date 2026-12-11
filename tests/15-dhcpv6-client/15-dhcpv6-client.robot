@@ -14,8 +14,11 @@ inside the IA and a Renew with no binding. Every assertion is the
 reply rfc9915 18.3 says the server MUST send or MUST NOT send, plus
 the CP's own log of why. The circuits: ac-1 (100/7) dual stack with
 both pools, ac-pd (101) PD only, ac-v6 (102) v6 only over the dual
-pools, ac-tiny (103) a /126 pool with three usable addresses. The
-policy is ACCEPT_ALL over the MAC, so admission never refuses here.
+pools, ac-tiny (103) a /126 pool with three usable addresses, ac-slaac
+(104) DHCPv4 with a slaac-pool. The policy is ACCEPT_ALL over the MAC,
+so admission never refuses here. The last cases are SLAAC for an IPoE
+subscriber (research/ipoe-slaac.md): a /64 of its own advertised to it
+alone, routed to it, and withdrawn with its session.
 
 *** Settings ***
 Library             OperatingSystem
@@ -52,6 +55,10 @@ ${mac-b}            02:00:00:00:15:02
 ${mac-c}            02:00:00:00:15:03
 ${mac-d}            02:00:00:00:15:04
 ${mac-e}            02:00:00:00:15:05
+# The two subscribers of ac-slaac (104), each with a /64 of its own.
+${slaac}            eth1.104
+${mac-s1}           02:00:00:00:15:11
+${mac-s2}           02:00:00:00:15:12
 # DUID-EN with PEN 3561 and "foo": nobody's server here (rfc9915 11.3).
 ${foreign-duid}     000200000de9666f6f
 
@@ -374,7 +381,141 @@ The Release Frees Both Arms And Ends The Session
     Wait For Log Line    ${cp}    "msg":"dhcpv6 release"    5s    ac-1/${mac-a}
     Wait For IPv6 Sessions In VPP    ${up1}    3
 
+An IPoE Subscriber Is Advertised A /64 Of Its Own
+    [Documentation]    rfc8273 section 4 with rfc6085 (SLA-1, SLA-3;
+    ...    ADR 0104): the session DHCPv4 starts takes a /64 from
+    ...    the profile's slaac-pool, and the subscriber's Router
+    ...    Solicitation is answered at its own MAC by an RA whose one
+    ...    Prefix Information option is that prefix, A set so it forms
+    ...    addresses in it, L clear so it sends everything to the
+    ...    router, with the profile's lifetimes.
+    ${ack} =    Client Exchange    ${subscribers}    ${slaac}    ${mac-s1}
+    Set Suite Variable    ${s1-address}    ${ack}[yiaddr]
+    Set Suite Variable    ${s1-server}    ${ack}[server_id]
+    Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Be In VPP    ${up1}    ${mac-s1}
+    # The link sent its first RA when it was made, so this answer is
+    # due MIN_DELAY_BETWEEN_RAS after that one plus the random delay
+    # (rfc4861 6.2.6): up to 3.5 s.
+    ${out} =    ND Client    ${subscribers}    ${slaac}    ${mac-s1}    rs    pre=--timeout 5
+    ${ra} =    Set Variable    ${out}[reply]
+    Reply Should Be An RA    ${ra}    ${virtual-mac}
+    Should Be Equal    ${ra}[dst_mac]    ${mac-s1}    the RA went to ${ra}[dst_mac]
+    ${prefix} =    The One SLAAC Prefix Of    ${ra}
+    Should Start With    ${prefix}    2001:db8:a000:    prefix ${prefix}
+    Should Be Equal As Integers    ${ra}[prefixes][0][valid]    600
+    Should Be Equal As Integers    ${ra}[prefixes][0][preferred]    300
+    Set Suite Variable    ${s1-prefix}    ${prefix}
+    ${bound} =    State Leaf Or Empty    ${cp}    /subscriber-management/ipoe/statistics/state/counters/slaac-prefixes-bound
+    Should Be Equal As Integers    ${bound}    1
+
+A Second Subscriber Has Another Prefix And Never Hears The First's
+    [Documentation]    rfc8273 sections 3 and 4 (SLA-2, SLA-3, SLA-5):
+    ...    the second subscriber of the same circuit is given a
+    ...    different /64, and over more than one RA interval every RA
+    ...    that carries a subscriber's prefix is addressed to that
+    ...    subscriber's MAC alone, sent again unsolicited so the
+    ...    lifetimes never run out, while the circuit's own multicast
+    ...    RA carries no prefix.
+    Client Exchange    ${subscribers}    ${slaac}    ${mac-s2}
+    Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Be In VPP    ${up1}    ${mac-s2}
+    ${ras} =    Client Listens For RAs    ${subscribers}    ${slaac}    ${mac-s2}    13
+    ${own} =    Evaluate    [r for r in $ras if r["dst_mac"] == "${mac-s2}" and r["prefixes"]]
+    Should Not Be Empty    ${own}    no unsolicited RA at ${mac-s2} in 13 s: ${ras}
+    ${prefix} =    The One SLAAC Prefix Of    ${own}[0]
+    Should Not Be Equal    ${prefix}    ${s1-prefix}    both subscribers were given ${prefix}
+    Set Suite Variable    ${s2-prefix}    ${prefix}
+    ${first} =    Evaluate    [r for r in $ras if r["dst_mac"] == "${mac-s1}" and r["prefixes"]]
+    Should Not Be Empty    ${first}    no unsolicited RA at ${mac-s1} in 13 s: ${ras}
+    ${leaked} =    Evaluate    [r for r in $ras if any((p["prefix"] == "${s1-prefix}") != (r["dst_mac"] == "${mac-s1}") or (p["prefix"] == "${prefix}") != (r["dst_mac"] == "${mac-s2}") for p in r["prefixes"])]
+    Should Be Empty    ${leaked}    a prefix was advertised to somebody else: ${leaked}
+
+IPv6 From The Subscriber's Prefix Is Forwarded And Any Other Source Is Dropped
+    [Documentation]    ADR 0104 point 3 (SLA-6; BCP 38): any
+    ...    address the subscriber forms in its /64 is admitted as its
+    ...    source and counted on its session; the same address from the
+    ...    other subscriber's MAC, and a source in no session's prefix,
+    ...    are dropped at the input node and counted.
+    ${rx0} =    IPoE Session RX6 Packets Of    ${up1}    ${mac-s1}
+    Client Sends IPv6    ${subscribers}    ${slaac}    ${mac-s1}    ${s1-prefix}1234    2001:db8:ffff::1    20    50
+    Client Sends IPv6    ${subscribers}    ${slaac}    ${mac-s1}    ${s1-prefix}a:b:c    2001:db8:ffff::1    20    50
+    Wait Until Keyword Succeeds    5s    0.5s    IPoE Session RX6 Packets Of Should Be    ${up1}    ${mac-s1}    ${rx0} + 40
+    ${mac0} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input6    wrong_mac
+    Client Sends IPv6    ${subscribers}    ${slaac}    ${mac-s2}    ${s1-prefix}1234    2001:db8:ffff::1    10    50
+    Wait Until Keyword Succeeds    10s    1s
+    ...    Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    wrong_mac    ${mac0}
+    ${none0} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input6    no_session
+    Client Sends IPv6    ${subscribers}    ${slaac}    ${mac-s1}    2001:db8:a000:ffff::1    2001:db8:ffff::1    10    50
+    Wait Until Keyword Succeeds    10s    1s
+    ...    Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    no_session    ${none0}
+    IPoE Session RX6 Packets Of Should Be    ${up1}    ${mac-s1}    ${rx0} + 40
+
+The Prefix Is Withdrawn When The Session's Last Lease Ends
+    [Documentation]    ADR 0104 point 4 (SLA-4, SLA-8; rfc4861 6.2.5 by
+    ...    analogy): the DHCPv4 RELEASE ends the session, which had no
+    ...    other lease, and the prefix with it. The subscriber is told
+    ...    by one last RA with the prefix's lifetimes zero, its route
+    ...    and RA link are gone, a Router Solicitation is answered by
+    ...    the circuit's RA with no prefix, and the other subscriber
+    ...    keeps its own.
+    ${listen} =    Start Process    docker    exec    ${subscribers}    python3    ${ND_CLIENT}
+    ...    --iface    ${slaac}    --mac    ${mac-s1}    --timeout    5    ra-listen
+    Sleep    1s    the listener is on the wire
+    DHCP Client    ${subscribers}    ${slaac}    ${mac-s1}
+    ...    release --server ${s1-server} --ciaddr ${s1-address} --unicast ${virtual-mac},${s1-server}
+    Wait For Log Line    ${cp}    "msg":"dhcp release"    5s    ac-slaac/${mac-s1}
+    ${result} =    Wait For Process    ${listen}    timeout=15s
+    ${heard} =    Evaluate    json.loads($result.stdout)["ras"]    modules=json
+    ${last} =    Evaluate    [p for r in $heard if r["dst_mac"] == "${mac-s1}" for p in r["prefixes"] if p["prefix"] == "${s1-prefix}" and p["valid"] == 0 and p["preferred"] == 0]
+    Should Not Be Empty    ${last}    no RA withdrew ${s1-prefix} at ${mac-s1}: ${heard}
+    Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Not Be In VPP    ${up1}    ${mac-s1}
+    ${routes} =    Execute VPP Command    ${up1}    show ip6 fib ${s1-prefix}/64
+    Should Not Contain    ${routes}    ${s1-prefix}/64    the prefix is still routed: ${routes}
+    Sleep    4s    the subscriber's solicitation interval
+    ${ra} =    Client Router Solicitation    ${subscribers}    ${slaac}    ${mac-s1}
+    Reply Should Be An RA    ${ra}    ${virtual-mac}
+    Should Be Empty    ${ra}[prefixes]    a prefix after the session ended: ${ra}
+    SLAAC Link Should Be In VPP    ${up1}    ${mac-s2}
+
 *** Keywords ***
+SLAAC Link Should Be In VPP
+    [Documentation]    bng_srg prints the RA link of an IPoE subscriber
+    ...    as "ether" and its MAC.
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng srg ra
+    Should Contain    ${out}    ether ${mac}    no RA link for ${mac}: ${out}
+
+SLAAC Link Should Not Be In VPP
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng srg ra
+    Should Not Contain    ${out}    ether ${mac}    an RA link for ${mac} remains: ${out}
+
+The One SLAAC Prefix Of
+    [Documentation]    The RA's one Prefix Information option as rfc8273
+    ...    section 4 wants it: a /64, A set, L clear. Returns the prefix
+    ...    as text ending in "::".
+    [Arguments]    ${ra}
+    ${n} =    Get Length    ${ra}[prefixes]
+    Should Be Equal As Integers    ${n}    1    the RA carries ${n} prefixes: ${ra}
+    ${p} =    Set Variable    ${ra}[prefixes][0]
+    Should Be Equal As Integers    ${p}[prefix_len]    64
+    Should Be True    ${p}[autonomous]    A is clear: ${p}
+    Should Not Be True    ${p}[on_link]    L is set: ${p}
+    RETURN    ${p}[prefix]
+
+IPoE Session RX6 Packets Of
+    [Documentation]    bng_ipoe's upstream IPv6 packet counter of the
+    ...    session of one client MAC.
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    ${m} =    Evaluate    [re.search(r"rx6 (\\d+) packets", b) for b in re.split(r"\\n(?=\\[\\d+\\] client )", $out) if "client ${mac} " in b]    modules=re
+    Should Not Be Empty    ${m}    no bng_ipoe session of ${mac}: ${out}
+    RETURN    ${m[0].group(1)}
+
+IPoE Session RX6 Packets Of Should Be
+    [Arguments]    ${up}    ${mac}    ${expected}
+    ${n} =    IPoE Session RX6 Packets Of    ${up}    ${mac}
+    Should Be True    ${n} == ${expected}    ${mac} counted ${n} IPv6 packets upstream, want ${expected}
+
 PD-Only Session Should Be In VPP
     [Documentation]    bng_ipoe prints a session with no IA_NA as the
     ...    client MAC followed by its delegated prefix alone.

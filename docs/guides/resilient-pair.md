@@ -188,8 +188,9 @@ paths and uses the active member's; after a switchover the preferences
 swap.
 
 `homes-pd` gives delegated prefixes to both protocols. `homes-slaac`
-gives each PPPoE subscriber a /64 for SLAAC on its link; IPoE
-subscribers take IA_NA addresses from `homes6` instead.
+gives each PPPoE subscriber a /64 for SLAAC on its link; the IPoE
+subscribers here take IA_NA addresses from `homes6`, and would be
+given a /64 each too if their profile named a `slaac-pool`.
 
 ### Subscribers
 

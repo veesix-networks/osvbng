@@ -334,7 +334,7 @@ func (p *Pipeline) Change(m Match, c Change) (Changed, error) {
 			continue
 		}
 		bind, held := p.allocator.Lookup(key)
-		if (!held || !bind.AnyBound()) && !p.byAccess[cur.GetAccessProtocol()].LinkHeld(cur) {
+		if (!held || !bind.Leased()) && !p.byAccess[cur.GetAccessProtocol()].LinkHeld(cur) {
 			// No bound arm left on a session that is its leases: the
 			// lease timer's narrow ends it. A link held by its frontend
 			// stands with nothing bound (narrow) and takes the change

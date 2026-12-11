@@ -4,7 +4,7 @@ The control plane holds every subscriber address it gives out: user
 planes hold no pool and no lease. Three kinds of pool sit under
 `/subscriber-management`: IPv4 pools, IPv6 address pools for DHCPv6
 IA_NA, and prefix delegation pools for IA_PD and for the SLAAC prefix of
-a PPP session. A subscriber profile names the pools its sessions
+a session. A subscriber profile names the pools its sessions
 allocate from; a local user or an AAA reply may name another pool, or an
 address, instead.
 
@@ -100,7 +100,7 @@ module: osvbng-ipam
 | `ipv4-pool` | The pools IPv4 addresses come from when the user or the AAA reply names neither an address nor a pool. Unset, such a session is refused. |
 | `ipv6-pool` | The pools IA_NA addresses come from. Unset, an IA_NA is answered with NoAddrsAvail (rfc9915 18.3.9): a prefix-delegation-only profile. |
 | `pd-pool` | The pools delegated prefixes come from. Unset, an IA_PD is answered with NoPrefixAvail. |
-| `slaac-pool` | The /64 pools a PPP session's SLAAC prefix comes from, advertised in the link's RA. Read by PPPoE alone. Unset, the RA carries no prefix and the CPE's WAN address is DHCPv6's or none. |
+| `slaac-pool` | The /64 pools a session's SLAAC prefix comes from. A PPP session advertises it in its link's RA; an IPoE session is advertised its /64 alone, at its own MAC, beside its DHCP leases (rfc8273). Unset, the RA carries no prefix and the CPE's WAN address is DHCPv6's or none. |
 
 Each is a list so that a profile whose circuits' sessions land in
 several resilience groups can name one pool per group per kind. A
@@ -121,7 +121,7 @@ the two-member case is on [Resilience groups](../resilience/groups.md).
 ## Example
 
 A residential IPv4 pool in the default instance, a business pool in a
-VRF, an IA_NA pool, a delegation pool, and a /64 pool for PPP SLAAC,
+VRF, an IA_NA pool, a delegation pool, and a /64 pool for SLAAC,
 with the three subscriber profiles that use them:
 
 ```json

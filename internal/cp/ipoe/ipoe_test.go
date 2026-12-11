@@ -209,6 +209,9 @@ type fakeStore struct {
 	noIpoe       bool
 	noServerCpri bool
 	noIpv6       bool
+	// noSlaac: it did not advertise a prefix of its own to an IPoE
+	// subscriber (ADR 0104, Capabilities.ipoe_slaac).
+	noSlaac bool
 	// away: the member is not associated, so it advertised nothing
 	// (ADR 0036 point 6 as amended 2026-11-10).
 	away map[string]bool
@@ -246,7 +249,7 @@ func (f *fakeStore) Capabilities(up string) (*upv1.Capabilities, bool) {
 		return &upv1.Capabilities{}, true
 	}
 	return &upv1.Capabilities{AccessTechnologies: []upv1.AccessTechnology{upv1.AccessTechnology_ACCESS_TECHNOLOGY_IPOE}, ServerCpri: !f.noServerCpri, Ipv6: !f.noIpv6, NdOffload: !f.noIpv6,
-		NatModes: []upv1.NatMode{upv1.NatMode_NAT_MODE_CP_CENTRIC}}, true
+		NatModes: []upv1.NatMode{upv1.NatMode_NAT_MODE_CP_CENTRIC}, IpoeSlaac: !f.noSlaac}, true
 }
 
 func (f *fakeStore) QueryStats(string, []string) error { return nil }

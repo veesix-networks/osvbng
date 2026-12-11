@@ -75,6 +75,9 @@ type circuitRegistry struct {
 
 	// programmed IPoE sessions by contract id.
 	sessions map[string]*ipoeSess
+	// The RA link of each session that has a SLAAC prefix (slaac.go),
+	// by session id; made at the first one and emptied with sessions.
+	slaacLinks map[string]slaacLink
 
 	// L2GW circuits and lines by contract id (l2gw.go): per epoch like
 	// the handles they hold, since bng_l2gw's tables die with VPP and the
@@ -573,6 +576,7 @@ func (r *circuitRegistry) reset() {
 	r.coreIfs = make(map[string]*coreIf)
 	r.parentPairs = make(map[string]bool)
 	r.sessions = make(map[string]*ipoeSess)
+	r.slaacLinks = nil
 	r.l2gwCircuits = make(map[string]*l2gwCircuit)
 	r.l2gwLines = make(map[string]*l2gwLine)
 	r.observed = make(map[uint32]*observedIf)
