@@ -16,7 +16,7 @@ CLAUDE.md apply to every change, whoever or whatever writes it.
 ## The test environment you have
 
 The maintainers test on their own hosts: a dev box that runs every lab
-suite nightly and hardware hosts with ConnectX-5 and X520 NICs
+suite before a release and hardware hosts with ConnectX-5 and X520 NICs
 ([context/design/test-hosts.md](context/design/test-hosts.md)). You
 have no access to them, and you do not need it to contribute:
 

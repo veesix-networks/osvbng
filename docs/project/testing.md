@@ -46,15 +46,17 @@ Intel X520 and a Mellanox ConnectX-5 (see
 - On a pull request, by its author: the cases that prove the change,
   on a lab kept standing between runs (`make lab-up`, `lab-sync`,
   `lab-case`). The pull request names the cases it ran.
-- Every night on main, when main has moved: every lab suite, from a
-  fresh build of VPP and the images, with the coverage check. The
-  hardware suites run on their hosts on the same schedule, and on
-  every release tag.
-- On a release tag: every suite, the hardware suites, and the
-  dataplane performance build on the hardware hosts.
+- Before a release, on the commit that will be released: every lab
+  suite, from a fresh build of VPP and the images, with the coverage
+  check, and the hardware suites on their hosts. A release is not
+  published unless all of it passed on that commit. Nothing runs on a
+  schedule.
+- On a release tag: the dataplane performance build on the hardware
+  hosts.
 
-Statement coverage per package is a ratchet: it is checked nightly
-with every suite's coverage profile merged in, and it only moves up.
+Statement coverage per package is a ratchet: it is checked in that
+run with every suite's coverage profile merged in, and it only moves
+up.
 
 ## The suites
 

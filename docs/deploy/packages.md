@@ -8,7 +8,7 @@ nothing else.
 ## What is proven
 
 [tests/56-host-packages](https://github.com/veesix-networks/osvbng/tree/main/tests/56-host-packages)
-runs every night on a Debian 13 virtual machine under KVM, started
+runs before every release on a Debian 13 virtual machine under KVM, started
 from Debian's own cloud image, with two kernel interfaces as the
 ports:
 
