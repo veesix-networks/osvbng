@@ -254,7 +254,7 @@ module osvbng-ipoe {
       description
         "A forwarded request's transaction (the record that matches the
          servers' replies to the client, design/dhcpv4-relay-and-proxy
-         .md) lives this long in Redis; a reply after it is dropped and
+         .md) is open this long; a reply after it is dropped and
          counted and the client retransmits. 10 seconds is the research
          note's choice, the offer timeout's reasoning (step 5 (e)).";
     }
@@ -355,7 +355,7 @@ module osvbng-ipoe {
       description
         "A forwarded message's transaction (the record that matches the
          servers' Relay-replies to the client, design/dhcpv6-ipoe.md)
-         lives this long in Redis; a reply after it is dropped and
+         is open this long; a reply after it is dropped and
          counted and the client retransmits. The DHCPv4 leaf's
          reasoning.";
     }

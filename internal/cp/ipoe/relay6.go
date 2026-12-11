@@ -159,6 +159,15 @@ func (f *Frontend) relay6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d Deli
 						}
 					}
 				}
+				// A Request sent again after its Reply was lost on the
+				// way to the client (18.2.2's retransmission): the
+				// offers went with the record the Reply ended, and the
+				// upstream is the one the bound arms name. An arm an
+				// Advertise only holds names nothing.
+				bound := (bind.NA != nil && bind.NA.Bound) || (bind.PD != nil && bind.PD.Bound)
+				if up := dhcpv6.UpstreamDUID(bind); upstream == "" && bound && up != nil {
+					upstream = hex.EncodeToString(up)
+				}
 				if upstream == "" {
 					drop("request for an address no upstream advertised")
 					f.abandon(fctx, key, admits)
@@ -186,7 +195,7 @@ func (f *Frontend) relay6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d Deli
 		for _, s := range d6.Servers {
 			tx.Servers = append(tx.Servers, s.String())
 		}
-		timedOut, err := f.tx6.begin(context.Background(), tx, d6.TransactionTimeout, d6.TransactionTimeout)
+		timedOut, err := f.tx6.begin(context.Background(), tx, recordLife(d6.TransactionTimeout), d6.TransactionTimeout)
 		if err != nil {
 			f.drop("refused: transaction store")
 			f.sample.Warn("dhcpv6 relay refused, transaction store", "ac", acID, "key", key, "err", err)
@@ -353,7 +362,11 @@ func (f *Frontend) proxyDelivery(d6 dhcpv6.Delivery, b pipeline.Binding, now tim
 // server engine with our DUID and the capped lifetimes; the outcome is
 // the SERVER path's (an install, a narrowing).
 func (f *Frontend) proxyLocal6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d Delivery, d6 dhcpv6.Delivery, key string) {
-	req := pipeline.AddressRequest{Key: key, Circuit: fctx.Trigger().ACID, SubscriberProfile: fctx.Trigger().SubscriberProfile}
+	// No subscriber profile on the request: a proxied key's leases are
+	// the upstream's (ADR 0040 point 7), and with the profile's own
+	// pools in reach a Rebind for an arm the key does not hold bound an
+	// address of a local pool beside the upstream's (18.3.5).
+	req := pipeline.AddressRequest{Key: key, Circuit: fctx.Trigger().ACID}
 	adm := &pipeline.Admission{SubscriberKey: key, ClientMAC: m.SrcMAC.String(), Circuit: fctx.Trigger().ACID}
 	if a, ok := fctx.Admitted(key); ok {
 		adm = a
@@ -463,6 +476,12 @@ func (f *Frontend) upstream6(fctx *pipeline.FrameContext) {
 		if reason != "" {
 			f.drop("refused: " + reason)
 			f.sample.Warn("dhcpv6 reply refused", "ac", tx.AC, "reason", reason)
+			return
+		}
+		// The record outlives its timeout to be read as timed out
+		// (recordLife); a reply does not.
+		if tx.late(now, d.V6.TransactionTimeout) {
+			drop("reply after the transaction's timeout")
 			return
 		}
 		// Stage 2b for a reply from the core side: the group from the

@@ -896,8 +896,12 @@ func TestProxy6CapsTheClientLeaseAndRenewsLocallyUntilT1(t *testing.T) {
 func TestProxy6ShrinksThenRetiresWhenTheUpstreamIsSilent(t *testing.T) {
 	l := relay6Rig(t)
 	bringProxied6(t, l)
+	// Redis's clock moves with the lab's throughout (pass): the silence
+	// is read from a record after its timeout, which a record that
+	// ended with the timeout never showed.
+	at := func(s int) { l.pass(t0.Add(time.Duration(s) * time.Second).Sub(l.now)) }
 	// After T1, forwarded and unanswered.
-	l.now = t0.Add(61 * time.Second)
+	at(61)
 	mark := len(l.inj.frames)
 	l.punt6On(t, "ac-proxy6", "access0", 400, v6Frame{typ: dhcpv6.TypeRenew, mac: subMAC, serverID: serverDU, na: true, naAddr: keaAddr, pd: true, pdPrefix: keaPrefix, xid: 0x000005})
 	if len(l.forwards6(t, mark)) != 2 || len(l.toClient6(t, mark)) != 0 {
@@ -905,23 +909,32 @@ func TestProxy6ShrinksThenRetiresWhenTheUpstreamIsSilent(t *testing.T) {
 	}
 	// The retransmission after the timeout: local with the remaining
 	// lifetimes, and forwarded again.
-	l.now = t0.Add(72 * time.Second)
+	at(72)
 	mark = len(l.inj.frames)
 	l.punt6On(t, "ac-proxy6", "access0", 400, v6Frame{typ: dhcpv6.TypeRenew, mac: subMAC, serverID: serverDU, na: true, naAddr: keaAddr, pd: true, pdPrefix: keaPrefix, xid: 0x000005})
 	rep := l.toClient6(t, mark)
 	if len(rep) != 1 || len(l.forwards6(t, mark)) != 2 || rep[0].m.IANA[0].Addresses[0].Valid != 60 || rep[0].m.IANA[0].Addresses[0].Preferred != 48 {
 		t.Fatalf("shrinking renew %+v, %d forwards", rep, len(l.forwards6(t, mark)))
 	}
-	// Later: the remaining valid lifetime (180 s from t0) drives the
-	// cap below the client lease.
-	l.now = t0.Add(130 * time.Second)
+	// The client's next renewal, at its new T1: the silence is no
+	// longer on record, so it is forwarded and not answered. Its
+	// retransmission, REN_TIMEOUT later, is: the remaining valid
+	// lifetime (180 s from t0) now drives the cap below the client
+	// lease.
+	at(130)
 	mark = len(l.inj.frames)
 	l.punt6On(t, "ac-proxy6", "access0", 400, v6Frame{typ: dhcpv6.TypeRenew, mac: subMAC, serverID: serverDU, na: true, naAddr: keaAddr, pd: true, pdPrefix: keaPrefix, xid: 0x000006})
-	if rep := l.toClient6(t, mark); len(rep) != 1 || rep[0].m.IANA[0].Addresses[0].Valid != 50 || rep[0].m.IANA[0].Addresses[0].Preferred != 50 || rep[0].m.IAPD[0].Prefixes[0].Valid != 50 {
+	if len(l.forwards6(t, mark)) != 2 || len(l.toClient6(t, mark)) != 0 {
+		t.Fatal("a new renewal was answered locally from a record that had ended")
+	}
+	at(141)
+	mark = len(l.inj.frames)
+	l.punt6On(t, "ac-proxy6", "access0", 400, v6Frame{typ: dhcpv6.TypeRenew, mac: subMAC, serverID: serverDU, na: true, naAddr: keaAddr, pd: true, pdPrefix: keaPrefix, xid: 0x000006})
+	if rep := l.toClient6(t, mark); len(rep) != 1 || rep[0].m.IANA[0].Addresses[0].Valid != 39 || rep[0].m.IANA[0].Addresses[0].Preferred != 39 || rep[0].m.IAPD[0].Prefixes[0].Valid != 39 {
 		t.Fatalf("capped renew %+v", rep)
 	}
 	// At the floor: lifetimes 0, the arms freed, the session ends.
-	l.now = t0.Add(155 * time.Second)
+	at(155)
 	mark = len(l.inj.frames)
 	l.punt6On(t, "ac-proxy6", "access0", 400, v6Frame{typ: dhcpv6.TypeRenew, mac: subMAC, serverID: serverDU, na: true, naAddr: keaAddr, pd: true, pdPrefix: keaPrefix, xid: 0x000007})
 	rep = l.toClient6(t, mark)
@@ -1051,7 +1064,7 @@ func TestRelay6PerServerCounters(t *testing.T) {
 	l := relay6Rig(t)
 	l.punt6On(t, "ac-relay6", "access0", 300, v6Frame{typ: dhcpv6.TypeSolicit, mac: subMAC, na: true})
 	l.reply6(t, serverFrame6{typ: dhcpv6.TypeAdvertise, na: true})
-	l.now = t0.Add(11 * time.Second)
+	l.pass(11 * time.Second)
 	l.punt6On(t, "ac-relay6", "access0", 300, v6Frame{typ: dhcpv6.TypeSolicit, mac: subMAC, na: true})
 	s4, s5 := l.fe.server("2001:db8:fe:4::2"), l.fe.server("2001:db8:fe:5::2")
 	if s4.forwarded != 2 || s5.forwarded != 2 || s4.replies != 1 || !s4.lastReply.Equal(t0) || s5.timeouts != 1 || s4.timeouts != 0 || l.fe.counted()["dhcpv6-relayed-advertises"] != 1 {
