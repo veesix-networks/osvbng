@@ -157,6 +157,10 @@ topology:
         # tests/16-dhcpv6-ldra's bngblaster: the same sessions as an
         # LDRA (rfc6221), started by that suite with -C.
         - config/subscribers/config-ldra.json:/config/config-ldra.json:ro
+        # Two PPPoE sessions whose in-band DHCPv6 is relayed (VLAN 800)
+        # and proxied (VLAN 850) to the same Kea servers (ADR 0106),
+        # started by the last cases with -C.
+        - config/subscribers/config-pppoe.json:/config/config-pppoe.json:ro
         # The scripted clients (tests/dhcpclient.robot,
         # tests/dhcp6client.robot) beside blaster, as tests/01 mounts
         # them: one kernel VLAN device per circuit they drive,

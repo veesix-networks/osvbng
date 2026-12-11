@@ -29,7 +29,11 @@ module osvbng-l2tp {
      their reasons (ADR 0075 point 3); a value nobody stated has no
      default and its absence has a stated meaning or is refused at
      commit (rule 8a).";
-  osvbng:version "0.3.0";
+  osvbng:version "0.4.0";
+  revision 2026-12-11 {
+    description "The counters of DHCPv6 relayed or proxied from inside an LNS session (dhcpv6-relay-forwards, dhcpv6-forward-failures, dhcpv6-relayed-advertises, dhcpv6-relayed-replies, dhcpv6-proxy-answered-locally, dhcpv6-proxy-retired); the mode and the relay leaves are osvbng-ppp's ipv6 grouping's.";
+    reference "ADR 0106, research/ppp-dhcpv6-relay.md";
+  }
   revision 2026-12-05 {
     description "Issue #560: initial revision. Issue #561: the counters of the LNS's sessions (the PPP engine's own and the installs), the dead peer reason EXCHANGE_STALLED. Issue #593: the counters of the in-band DHCPv6 of an LNS session (dhcpv6-advertises, dhcpv6-replies, dhcpv6-releases, dhcpv6-declines).";
     reference "ADR 0075, ADR 0076, ADR 0077, ADR 0078, ADR 0080, ADR 0081, ADR 0087, design/l2tp.md The tree, IPv6 inside an LNS session";
@@ -728,6 +732,30 @@ module osvbng-l2tp {
       leaf dhcpv6-declines {
         type uint64;
         description "DHCPv6 Declines over the PPP link of an LNS session acted on (rfc9915 18.3.8).";
+      }
+      leaf dhcpv6-relay-forwards {
+        type uint64;
+        description "Relay-forwards sent to an upstream server for a message of an LNS session under RELAY or PROXY, one per server (rfc9915 19.1.1; ADR 0106).";
+      }
+      leaf dhcpv6-forward-failures {
+        type uint64;
+        description "Relay-forwards the user plane refused to send toward a server.";
+      }
+      leaf dhcpv6-relayed-advertises {
+        type uint64;
+        description "Upstream Advertises delivered into the PPP link of an LNS session (rfc9915 19.2).";
+      }
+      leaf dhcpv6-relayed-replies {
+        type uint64;
+        description "Upstream Replies delivered into the PPP link of an LNS session (rfc9915 19.2).";
+      }
+      leaf dhcpv6-proxy-answered-locally {
+        type uint64;
+        description "Renews and Rebinds of LNS sessions under PROXY answered from the lease record (ADR 0040 point 10).";
+      }
+      leaf dhcpv6-proxy-retired {
+        type uint64;
+        description "Leases of LNS sessions under PROXY ended with lifetimes 0 because the upstream stopped answering renewals (ADR 0040 point 10).";
       }
     }
   }

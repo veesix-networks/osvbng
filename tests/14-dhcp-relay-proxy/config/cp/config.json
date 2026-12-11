@@ -58,6 +58,8 @@
     "ipv6-pools": {"ipv6-pool": [{"config": {"name": "homes6", "prefix": "2001:db8:1::/64",
       "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}}]},
     "pd-pools": {"pd-pool": [{"config": {"name": "homes-pd", "prefix": "2001:db8:100::/40", "delegated-length": 56,
+      "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}},
+      {"config": {"name": "ppp-slaac", "prefix": "2001:db8:3::/48", "delegated-length": 64,
       "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}}]},
     "aaa": {
       "radius": {"server-groups": {"server-group": [
@@ -70,16 +72,31 @@
         {"config": {"name": "line", "authentication-provider": "RADIUS", "username-format": "$circuit-id$"},
          "radius": {"config": {"authentication-group": "g1", "accounting-group": "g1", "password": "secret"}}},
         {"config": {"name": "mac", "authentication-provider": "ACCEPT_ALL", "username-format": "$mac-address$"}},
-        {"config": {"name": "local-mac", "authentication-provider": "LOCAL", "username-format": "$mac-address$"}}
+        {"config": {"name": "local-mac", "authentication-provider": "LOCAL", "username-format": "$mac-address$"}},
+        {"config": {"name": "ppp-local", "authentication-provider": "LOCAL", "username-format": "$peer-id$"}}
       ]},
-      "users": {"user": [{"config": {"username": "02:00:00:00:07:50", "ipv6-address": "2001:db8:1::250"}}]}
+      "users": {"user": [
+        {"config": {"username": "02:00:00:00:07:50", "ipv6-address": "2001:db8:1::250"}},
+        {"config": {"username": "ppp1", "enabled": true, "password": "test"}}
+      ]}
     },
     "subscriber-profiles": {"subscriber-profile": [
       {"config": {"name": "relayed", "aaa-policy": "line", "service-profile": "basic"}},
       {"config": {"name": "proxied", "aaa-policy": "line", "service-profile": "basic"}},
       {"config": {"name": "scripted", "aaa-policy": "mac", "service-profile": "basic"}},
-      {"config": {"name": "statics", "aaa-policy": "local-mac", "service-profile": "basic"}}
+      {"config": {"name": "statics", "aaa-policy": "local-mac", "service-profile": "basic"}},
+      {"config": {"name": "ppp", "aaa-policy": "ppp-local", "service-profile": "basic", "ipv4-pool": ["homes"], "slaac-pool": ["ppp-slaac"]}}
     ]},
+    "pppoe": {"profiles": {"profile": [
+      {"config": {"name": "ppp-relay", "ac-name": "vbng-lab", "echo-interval": 5, "echo-misses": 3},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "ra-interval": 6, "dns-server": ["2001:db8::53"],
+                           "mode": "RELAY", "dhcpv6-server": ["2001:db8:fe:4::2", "2001:db8:fe:5::2"],
+                           "remote-id": "$mac-address$", "subscriber-id": "$circuit$:$svlan$"}}},
+      {"config": {"name": "ppp-proxy", "ac-name": "vbng-lab", "echo-interval": 5, "echo-misses": 3},
+       "ipv6": {"config": {"enabled": true, "server-duid": "lab-bng", "ra-interval": 6, "dns-server": ["2001:db8::53"],
+                           "mode": "PROXY", "dhcpv6-server": ["2001:db8:fe:4::2", "2001:db8:fe:5::2"],
+                           "client-lease": 60, "preferred-lifetime": 60, "valid-lifetime": 120, "renewal-time": 15, "rebinding-time": 45}}}
+    ]}},
     "ipoe": {"profiles": {"profile": [
       {"config": {"name": "dhcp-relay", "mode": "RELAY"},
        "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET", "lease-grace": 10},
@@ -120,7 +137,13 @@
                     "tags": {"tag": [{"config": {"position": 1, "vid": 700}}]}}},
       {"config": {"id": "ac-static6", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "statics", "ipoe-profile": "dhcp-relay"},
        "handover": {"config": {"parent-type": "PORT", "port": "access0"},
-                    "tags": {"tag": [{"config": {"position": 1, "vid": 750}}]}}}
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 750}}]}}},
+      {"config": {"id": "ac-ppp-relay", "punt-protocol": ["PPPOE_DISCOVERY", "PPPOE_SESSION"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "ppp", "pppoe-profile": "ppp-relay"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 800}}]}}},
+      {"config": {"id": "ac-ppp-proxy", "punt-protocol": ["PPPOE_DISCOVERY", "PPPOE_SESSION"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "ppp", "pppoe-profile": "ppp-proxy"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 850}}]}}}
     ]},
     "resilience-groups": {"resilience-group": [
       {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "gateway-ipv6-address": ["2001:db8:1::1"], "active-member": "up-lab-1", "advertise-when-backup": true},

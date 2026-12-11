@@ -149,6 +149,7 @@ topology:
         - ip link set eth1 master br0
         - ip link set eth2 master br0
         - ip link set eth3 master br0
+        - ip link set eth5 master br0
         - ip link set br0 up
         - ip addr add 10.100.0.2/24 dev br0
         - ip addr add 10.100.0.21/24 dev br0
@@ -164,6 +165,30 @@ topology:
         - ../lib/udp-tool.py:/lib/udp-tool.py:ro
         - ../lib/l2tp-send.py:/lib/l2tp-send.py:ro
 
+    # The upstream DHCPv6 server of the case that relays a session's
+    # in-band DHCPv6 (ADR 0106): kea-dhcp6 on the core link's subnet,
+    # which answers the relay at the tunnel group's gateway through the
+    # member's uplink. Its pools are apart from the control plane's own
+    # inside the prefixes the core routes to the member.
+    kea:
+      kind: linux
+      image: osvbng-kea:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN]
+      sysctls:
+        net.ipv6.conf.all.disable_ipv6: 0
+        net.ipv6.conf.default.disable_ipv6: 0
+      # kea-dhcp6 alone: the image's entrypoint starts both servers
+      # when both configurations exist, and the package ships one for
+      # DHCPv4, which this link has no address for.
+      cmd: sh -c "until ip -6 addr show dev eth1 scope global | grep -q inet6; do sleep 1; done; exec kea-dhcp6 -c /etc/kea/kea-dhcp6.conf"
+      binds:
+        - config/kea/kea-dhcp6.conf:/etc/kea/kea-dhcp6.conf:ro
+      exec:
+        - ip link set eth1 up
+        - ip -6 addr add 2001:db8:ffff::47/64 dev eth1 nodad
+        - ip -6 route add 2001:db8:1::1/128 via 2001:db8:ffff::1
+
   links:
     - endpoints: [up1:eth2, core:eth1]
       mtu: 1500
@@ -172,4 +197,6 @@ topology:
     - endpoints: [lac2:eth1, core:eth3]
       mtu: 1500
     - endpoints: [up1:eth1, core:eth4]
+      mtu: 1500
+    - endpoints: [kea:eth1, core:eth5]
       mtu: 1500

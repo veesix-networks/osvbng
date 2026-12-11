@@ -106,6 +106,39 @@ for that reason, and its sessions are IPv4-only.
 | `server-duid` | string, 1 to 128 | none, required when enabled | The in-band DHCPv6 server's DUID-EN identifier (rfc9915 11.3, enterprise number 66471). |
 | `preferred-lifetime`, `valid-lifetime`, `renewal-time`, `rebinding-time`, `rapid-commit`, `offer-timeout`, `decline-hold` | - | 3600, 7200, half and 0.8 of the preferred lifetime, true, 10, 600 | The DHCPv6 server's timers and holds, the same leaves with the same meaning as on an IPoE profile; see [IPoE and DHCP](ipoe.md#ipv6-dhcpv6-and-ra). |
 | `ra-interval`, `router-lifetime`, `hop-limit`, `mtu`, `dns-server`, `dns-search` | - | 600, 3 x `ra-interval`, 64, the link's, -, - | The Router Advertisement sent on each PPP link, as on an IPoE profile. A link that advertises a SLAAC prefix repeats it every `ra-interval`, or every third of `preferred-lifetime` if that is shorter (rfc8273 5). `dns-server` and `dns-search` are also DHCPv6's DNS options. |
+| `mode` | `SERVER`, `RELAY`, `PROXY` | `SERVER` | Who allocates a session's DHCPv6 address and delegated prefix. See [DHCPv6 relay and proxy](#dhcpv6-relay-and-proxy). A change reaches new sessions. |
+| `dhcpv6-server` | IPv6 address, ordered list | - | `RELAY`, `PROXY`: the upstream servers. Every message goes to every server listed. At least one under those modes, none under `SERVER`. |
+| `transaction-timeout` | 1 second or more | 10 | `RELAY`, `PROXY`: how long a forwarded message waits for the servers' replies. A reply after it is dropped and counted. |
+| `remote-id`, `subscriber-id` | format, 1 to 255 | unset | `RELAY`, `PROXY`: our Remote-ID (rfc4649, enterprise number 66471) and Subscriber-ID (rfc4580) on the Relay-forward. Unset, not added. Variables: `$circuit$`, `$port$`, `$svlan$`, `$cvlan$`, `$mac-address$`. |
+| `client-link-layer-address` | boolean | true | `RELAY`, `PROXY`: add the PPPoE client's MAC as the Client Link-Layer Address option (rfc6939). |
+| `client-lease` | 60 seconds or more | none, required under `PROXY` | `PROXY`: the valid lifetime the client is given, capped at the upstream's remaining lifetime. |
+
+### DHCPv6 relay and proxy
+
+Under `RELAY` a client's DHCPv6 message inside the session is forwarded
+to every server in `dhcpv6-server` as a Relay-forward (rfc9915 19), and
+the server's answer is delivered into the session unmodified. Under
+`PROXY` the client sees the profile's `server-duid` as its server and
+holds `client-lease`; its renewals are answered by the control plane
+from the lease record until the upstream's T1 has passed, as on an
+[IPoE profile](ipoe.md#modes).
+
+The Relay-forward's link-address and source are the first IPv6 address
+of the circuit's `unnumbered-interface`, and the servers are reached in
+that interface's network instance. Its peer-address is the peer's
+link-local, the Interface-Id is the circuit id, and the Client
+Link-Layer Address is the PPPoE client's MAC. A server selects the
+subnet by the link-address, so a PPPoE circuit and an IPoE circuit on
+the same interface need the same server configuration. A circuit whose
+interface has no IPv6 address relays nothing, and the drop is counted.
+
+PPP still admits and ends the session. A lease that ends, a Release or
+an upstream that answers with lifetimes 0 frees the address or the
+prefix and leaves the link up. The session's SLAAC prefix is the
+link's own in every mode. An IPv6 address, a delegated prefix or a
+pool RADIUS names for DHCPv6 is not applied under `RELAY` and `PROXY`
+and is counted as `framed address ignored under relay`: the upstream
+allocates.
 
 ### Circuit
 
@@ -243,7 +276,7 @@ osvbng commit -m "faster echo"
 
 | Path | What it holds |
 | --- | --- |
-| `/subscriber-management/pppoe/statistics/state/counters` | PADOs and PADSs sent, PADSs repeated and Service-Name-Errors, PADTs sent and received, sessions installed and rebuilt after a control plane restart, client restarts, LCP Protocol-Rejects and Terminate-Requests, IPCP and IPv6CP rejected by the peer, IPv6CP opened, DHCPv6 Advertises, Replies, Releases and Declines over PPP, NCPs finished, how each ending began (Terminate-Requests, a PADT alone, a PADT after the Terminate-Ack, nothing because the peer's PADT ended it), install and inject failures. |
+| `/subscriber-management/pppoe/statistics/state/counters` | PADOs and PADSs sent, PADSs repeated and Service-Name-Errors, PADTs sent and received, sessions installed and rebuilt after a control plane restart, client restarts, LCP Protocol-Rejects and Terminate-Requests, IPCP and IPv6CP rejected by the peer, IPv6CP opened, DHCPv6 Advertises, Replies, Releases and Declines over PPP, under `RELAY` and `PROXY` the Relay-forwards sent and refused, the upstream Advertises and Replies delivered into a session, the renewals the proxy answered from the record and the leases it ended, NCPs finished, how each ending began (Terminate-Requests, a PADT alone, a PADT after the Terminate-Ack, nothing because the peer's PADT ended it), install and inject failures. |
 | `/subscriber-management/pppoe/drops` | What the PPPoE frontend dropped, by reason, with a count. |
 | `/subscriber-management/subscribers/subscriber[id=<id>]/state/pppoe` | The session's PPPoE and PPP facts: the profile, the PPPoE session id, the Service-Name accepted, Host-Uniq, the access node's agent circuit id and remote id (rfc4679), both MRUs and magic numbers, the authentication protocol (`NONE`, `PAP`, `CHAP`) and its outcome (`PENDING`, `ACCEPTED`, `REFUSED`), whether IPCP and IPv6CP opened, and both IPv6CP interface identifiers. |
 
@@ -257,9 +290,14 @@ resilience group.
 | schema | A profile without `ac-name`; `max-payload` outside 1492 to 9000; `echo-misses`, `restart-timer`, `max-configure`, `max-terminate` or `max-failure` of 0. |
 | `pppoe-service-names` | `service-names` under `ACCEPT_ANY`: `pppoe profile ppp-std: service-names are read under ACCEPT_LISTED only (rfc2516 sec 9); ACCEPT_ANY serves every name`. |
 | `pppoe-max-payload` | A `max-payload` that, plus 8, exceeds the MTU of a port a circuit bound to the profile rides, on any user plane: `pppoe profile ppp-std: max-payload 1500 needs an mtu of at least 1508 on port "access0", which circuit olt1-pppoe rides on user-plane "up-1" at mtu 1500 (rfc4638 5.1)`. |
-| `pppoe-ipv6` | IPv6 enabled without a `server-duid`; the DHCPv6 timer and RA rules of an IPoE profile ([IPoE and DHCP](ipoe.md#what-is-refused)). |
+| `pppoe-ipv6` | IPv6 enabled without a `server-duid`; the DHCPv6 timer and RA rules of an IPoE profile ([IPoE and DHCP](ipoe.md#what-is-refused)); `mode` `RELAY` or `PROXY` without a `dhcpv6-server`, `SERVER` with one or with a `remote-id` or `subscriber-id`, `PROXY` without `client-lease` or `client-lease` under another mode: `pppoe profile ppp-std: ipv6 mode RELAY needs at least one dhcpv6-server`. |
 
 ## Limitations
 
 - IPv6 on a PPPoE circuit needs the circuit's port in a resilience
   group; on a port in none, sessions come up IPv4-only.
+- Under `RELAY` and `PROXY` a Relay-forward from the peer is dropped: a
+  PPP link has no access node that could be a relay in front of it.
+- Relayed and proxied DHCPv6 inside PPPoE sessions is not load tested.
+- Nothing tells the upstream server when a session ends: its lease
+  runs out there.

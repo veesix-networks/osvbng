@@ -84,6 +84,29 @@ type PPPLink struct {
 	// admitted session.
 	Admission *pipeline.Admission
 	Allocator pipeline.Allocator
+
+	// The relay half (ADR 0106; ppprelay.go), read only when Mode is
+	// ModeRelay or ModeProxy; Delivery then carries the upstream
+	// servers, the transaction's life and the proxy's client lease.
+	Mode string
+	// Access is the frontend's AccessProtocol, which the transaction
+	// record names so the reply is taken by the frontend that forwarded.
+	Access string
+	// RelayGateway is the circuit's IPv6 gateway, the Relay-forward's
+	// link-address and source (ADR 0106 point 1); nil when the circuit's
+	// unnumbered interface has no IPv6 address, which forwards nothing.
+	// NetworkInstance is that interface's, where the servers are reached.
+	RelayGateway    net.IP
+	NetworkInstance string
+	// ClientMAC is the link-layer source the message arrived from (the
+	// PPPoE client's, rfc6939 5), nil on a link that has none. RemoteID
+	// and SubscriberID are the profile's formats rendered for this
+	// session, empty when not added.
+	ClientMAC              net.HardwareAddr
+	RemoteID, SubscriberID string
+	// Route sends a datagram toward the core in a network instance
+	// through the session's user plane (FrameContext.Route).
+	Route func(networkInstance string, payload []byte) error
 }
 
 // ServePPP handles one IPv6 datagram a PPP link handed over, which it
@@ -105,6 +128,10 @@ func (s *Server) ServePPP(now time.Time, info []byte, l PPPLink, sess PPPSession
 		sess.Drop("dhcpv6 dropped: source is not the peer's link-local")
 		return
 	}
+	if l.Mode == ModeRelay || l.Mode == ModeProxy {
+		s.relayPPP(now, m, l, sess)
+		return
+	}
 	d := l.Delivery
 	if reason := Validate(m, d.ServerDUID); reason != "" {
 		sess.Drop("dhcpv6 dropped: " + reason)
@@ -113,8 +140,24 @@ func (s *Server) ServePPP(now time.Time, info []byte, l PPPLink, sess PPPSession
 		}
 		return
 	}
-	req := pipeline.AddressRequest{Key: l.Key, Circuit: l.Circuit, SubscriberProfile: l.SubscriberProfile}
-	req.Addressing6(l.Admission.AuthResult)
+	s.servePPP(now, m, d, l, sess, true)
+}
+
+// servePPP answers one validated message from the session's binding
+// and acts on the outcome. provider says the Address stage may use
+// what the provider named for the session (an address, a prefix, a
+// pool) and the subscriber profile's own pools: true for a link served
+// from the control plane's records, false for the proxy's local
+// answers, whose leases are the upstream's (ADR 0040 point 7). With no
+// source a Rebind for an arm the key does not hold creates nothing
+// here (18.3.5), where it would have bound an address of a local pool
+// beside the upstream's.
+func (s *Server) servePPP(now time.Time, m *Message, d Delivery, l PPPLink, sess PPPSession, provider bool) {
+	req := pipeline.AddressRequest{Key: l.Key, Circuit: l.Circuit}
+	if provider {
+		req.SubscriberProfile = l.SubscriberProfile
+		req.Addressing6(l.Admission.AuthResult)
+	}
 	if len(l.Admission.DNS6) > 0 {
 		// DNS-Server-IPv6-Address or the local user's list over the
 		// profile's (design/subscriber-management.md, precedence).

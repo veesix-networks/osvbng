@@ -121,11 +121,13 @@ func (s *pppSession) inputs() ppp.Inputs {
 // Send injects one PPP packet of the session toward the peer: through
 // the frame's own UP while a frame is being handled, else by circuit
 // and client MAC toward the circuit's active member (ADR 0029), which
-// is what a timer-driven retransmit has.
+// is what a timer-driven retransmit has, and what a frame that did not
+// come from the session has: a server's reply redirected from the core
+// side (ADR 0106 point 3), whose own arrival is an uplink.
 func (s *pppSession) Send(protocol uint16, info []byte) {
 	payload := BuildSession(s.id, protocol, info)
 	var err error
-	if s.fctx != nil {
+	if s.fctx != nil && s.fctx.Trigger().Circuit.GetCoreInterface() == "" {
 		err = s.fctx.ReplyAs(cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, payload, s.macS)
 	} else {
 		err = s.fe.core.Inject(s.acID, s.group, s.macS, cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, payload)
@@ -402,7 +404,9 @@ func (s *pppSession) fill(sc *journalv1.SessionContext) {
 // leaves as the access reconciler renders a circuit's, O always, M
 // exactly when the session has an IA_NA source (the subscriber
 // profile's ipv6-pool, Framed-IPv6-Address or Stateful-IPv6-Address-
-// Pool), and the bound SLAAC prefix as the one Prefix Information
+// Pool) or its DHCPv6 is relayed or proxied, since the upstream is
+// then the source and what the provider named is not read (ADR 0106
+// point 6), and the bound SLAAC prefix as the one Prefix Information
 // option with A=1, L=0 and the profile's lifetimes.
 func linkRA(d *ipv6Delivery, aaa *journalv1.AaaAddressing, slaacPrefix string) *upv1.Ipv6Ra {
 	lifetime := uint32(3 * d.raInterval)
@@ -414,7 +418,7 @@ func linkRA(d *ipv6Delivery, aaa *journalv1.AaaAddressing, slaacPrefix string) *
 		RouterLifetimeSeconds: lifetime,
 		HopLimit:              uint32(d.hopLimit),
 		Mtu:                   d.mtu,
-		Managed:               d.ipv6Pool || aaa.GetIpv6Address() != "" || aaa.GetIpv6Pool() != "",
+		Managed:               d.ipv6Pool || d.relay.Relaying() || aaa.GetIpv6Address() != "" || aaa.GetIpv6Pool() != "",
 		Other:                 true,
 		DnsServers:            append([]string(nil), d.dnsServers...),
 		DnsSearch:             append([]string(nil), d.dnsSearch...),

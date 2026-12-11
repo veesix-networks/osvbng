@@ -21,6 +21,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/contract"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
+	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 	"github.com/veesix-networks/osvbng/internal/cp/ipam"
 	"github.com/veesix-networks/osvbng/internal/cp/lock"
 	"github.com/veesix-networks/osvbng/internal/cp/pipeline"
@@ -792,6 +793,10 @@ func (st *station) life(now time.Time) {
 	switch {
 	case st.serve:
 		st.lnsFe = st.c.ServeLNS()
+		// As main wires it: the PPP relay's records in the lock's Redis.
+		tx := dhcpv6.NewTransactions(st.redis, "shard-test")
+		t.Cleanup(func() { tx.Close() })
+		st.lnsFe.SetTransactions(tx)
 		st.pipe.Register(st.lnsFe)
 	case st.rec != nil:
 		st.c.lns = st.rec

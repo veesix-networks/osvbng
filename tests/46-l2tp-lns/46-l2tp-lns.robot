@@ -81,6 +81,13 @@ ${up1}              clab-${lab-name}-up1
 ${lac1}             clab-${lab-name}-lac1
 ${lac2}             clab-${lab-name}-lac2
 ${core}             clab-${lab-name}-core
+${kea}              clab-${lab-name}-kea
+# What kea-dhcp6 gives a relayed session (ADR 0106): the text an
+# address of its pool starts with, 2001:db8:2::e00 to ::e4f, and the
+# shape of a /56 of its pd-pool 2001:db8:3f0::/44. Neither is in a
+# range the control plane's own pools hand out first.
+${kea-na-pool}      2001:db8:2::e
+${kea-pd-pattern}    ^2001:db8:3f[0-9a-f]:[0-9a-f:]*/56$
 ${cover-nodes}      cp up1
 ${logical-up}       up-lab-1
 # srg-1's local address in the default instance: the address the LACs
@@ -1165,6 +1172,56 @@ The Binding Survives A CP Restart And A Renew Is Answered
     Wait Until Keyword Succeeds    15s    2s
     ...    Docker Exec Should Succeed    ${lac1}    ping -6 -c 3 -i 0.3 -W 2 -I ${address} ${core-ip6}
     LAC Pings Through    ${lac1}    ppp0    ${core-ip}
+
+DHCPv6 Inside A Session Is Relayed To Kea And Its Reply Binds The Session
+    [Documentation]    ADR 0106, research/ppp-dhcpv6-relay.md PPR-1,
+    ...    PPR-2, PPR-4, PPR-5 (rfc9915 19.1.1, 19.2; TR-187 R-41):
+    ...    tg-lac is put on the l2tp profile lns-relay, whose ipv6 mode
+    ...    is RELAY toward kea-dhcp6 on the core. A new session's
+    ...    dhcp6c is given an address and a prefix from Kea's pools,
+    ...    never the control plane's; the session holds both on the CP
+    ...    and on the member beside its SLAAC prefix, which is still
+    ...    the link's own, and the address forwards. Nothing was
+    ...    answered from the control plane's records. Kea's lease
+    ...    records our level: hop 0, the tunnel group's gateway as the
+    ...    link-address, the circuit as the Interface-Id, our
+    ...    Subscriber-ID, the peer's link-local as the peer-address,
+    ...    and no Client Link-Layer Address, since a session inside a
+    ...    tunnel has no link-layer address. The l2tp profile is put
+    ...    back whatever the outcome.
+    Quiet The LACs
+    ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/profile-relay.json
+    Wait For New Audit Clean    ${cp}    ${audits}
+    Start xl2tpd    ${lac1}
+    LAC Places A Call    ${lac1}    plain
+    ${ours}    ${sub} =    Wait Until Keyword Succeeds    45s    1s
+    ...    Only Session Is    ${lac1}    ${lac1-ip}    plain
+    Wait For pppd Log    ${lac1}    plain    remote LL address fe80::
+    ${before} =    L2TP Counters    ${cp}
+    Start dhcp6c    ${lac1}
+    ${address}    ${prefix} =    Wait For dhcp6c Bound    ${lac1}    ${kea-na-pool}
+    Should Match Regexp    ${prefix}    ${kea-pd-pattern}    dhcp6c was delegated ${prefix}, not a prefix of Kea's
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Session Should Hold The Binding    ${sub}    ${address}    ${prefix}
+    L2TP Counter Delta Should Reach    ${cp}    ${before}    dhcpv6-relay-forwards    2
+    L2TP Counter Delta Should Reach    ${cp}    ${before}    dhcpv6-relayed-replies    1
+    L2TP Counter Delta Should Be    ${cp}    ${before}    ${dhcp6-replies}    0
+    ${rc}    ${lease} =    Run And Return Rc And Output
+    ...    docker exec ${kea} cat /var/lib/kea/kea-leases6.csv 2>/dev/null | grep -i '^${address},' | tail -1
+    Should Not Be Empty    ${lease}    kea-dhcp6 holds no lease for ${address}
+    ${upper} =    Convert To Upper Case    ${lease}
+    Should Contain    ${lease}    "link": "2001:db8:1::1"    Kea's lease lacks the gateway as link-address: ${lease}
+    Should Contain    ${lease}    "hop": 0    Kea's lease lacks hop 0: ${lease}
+    Should Contain    ${lease}    "peer": "fe80:    Kea's lease lacks the peer's link-local as peer-address: ${lease}
+    ${interface-id} =    Evaluate    "0012%04X" % len("tg-lac") + "tg-lac".encode().hex().upper()
+    ${subscriber-id} =    Evaluate    "0026%04X" % len("tg-lac") + "tg-lac".encode().hex().upper()
+    Should Contain    ${upper}    ${interface-id}    Kea's lease lacks the circuit as Interface-Id: ${lease}
+    Should Contain    ${upper}    ${subscriber-id}    Kea's lease lacks our Subscriber-ID: ${lease}
+    Should Not Contain    ${upper}    004F0008    a Client Link-Layer Address was made for a session that has none: ${lease}
+    Wait Until Keyword Succeeds    15s    2s
+    ...    Docker Exec Should Succeed    ${lac1}    ping -6 -c 3 -i 0.3 -W 2 -I ${address} ${core-ip6}
+    [Teardown]    Put The Dual Profile Back
 
 *** Keywords ***
 Deploy L2TP LNS Lab

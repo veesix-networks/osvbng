@@ -92,6 +92,10 @@ func verifyIPv6(t *config.Tree) error {
 		if err := dhcpv6.VerifyRA(name, dhcpv6.RAConfig{RaInterval: c.RaInterval, RouterLifetime: c.RouterLifetime, DNSServer: c.DNSServer, DNSSearch: c.DNSSearch}); err != nil {
 			return err
 		}
+		// The mode's companions (ADR 0106 point 1; PPR-11).
+		if err := dhcpv6.VerifyRelay(name, c.RelayLeaves); err != nil {
+			return err
+		}
 	}
 	return nil
 }

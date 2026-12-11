@@ -4,6 +4,7 @@ module osvbng-ppp {
   prefix osvbng-ppp;
   import osvbng-extensions { prefix osvbng; }
   import osvbng-subscriber-management { prefix osvbng-sm; }
+  import osvbng-types { prefix vt; }
   organization "veesix ::networks";
   contact "veesix ::networks, https://github.com/veesix-networks";
   description
@@ -15,7 +16,16 @@ module osvbng-ppp {
      sit in the tree is the using module's, and leaves that belong to
      one transport alone (a pppoe profile's ac-name, service names and
      max-payload) stay in that transport's module.";
-  osvbng:version "0.1.0";
+  osvbng:version "0.2.0";
+  revision 2026-12-11 {
+    description
+      "The ipv6 grouping's mode and relay leaves: DHCPv6 inside a PPP
+       session relayed or proxied to external servers, as an ipoe
+       profile's is (mode, dhcpv6-server, transaction-timeout,
+       remote-id, subscriber-id, client-link-layer-address,
+       client-lease).";
+    reference "ADR 0106, research/ppp-dhcpv6-relay.md";
+  }
   revision 2026-12-03 {
     description
       "Issue #554: initial revision. The ppp-config and ppp-ipv6
@@ -161,6 +171,93 @@ module osvbng-ppp {
          holds it.";
     }
     uses osvbng-sm:dhcpv6-server-config;
+    leaf mode {
+      type enumeration {
+        enum SERVER { description "DHCPv6 is answered from the control plane's own pools and records."; }
+        enum RELAY { description "Every client message is forwarded to the configured servers and their answers are passed on unmodified (rfc9915 19)."; }
+        enum PROXY { description "Relayed as RELAY, but the client sees this server's DUID and a lease capped at the upstream's (ADR 0040 point 10)."; }
+      }
+      default SERVER;
+      osvbng:validate "pppoe-ipv6";
+      osvbng:help "SERVER, RELAY or PROXY: who allocates the DHCPv6 address and delegated prefix of a session";
+      description
+        "Who answers a session's in-band DHCPv6 (ADR 0106). SERVER: the
+         control plane, from the subscriber profile's pools or what
+         RADIUS named. RELAY and PROXY: the servers under
+         dhcpv6-server, reached from the first IPv6 address of the
+         circuit's unnumbered interface in that interface's network
+         instance; an address, prefix or pool RADIUS named for IA_NA or
+         IA_PD is then not applied and is counted. The session, its
+         authentication and its SLAAC prefix are the link's in every
+         mode. Changing it reaches new sessions.";
+    }
+    leaf-list dhcpv6-server {
+      type vt:ipv6-address;
+      ordered-by user;
+      osvbng:validate "pppoe-ipv6";
+      osvbng:help "Upstream DHCPv6 server under RELAY and PROXY; every message goes to every server listed";
+      description
+        "The servers a relayed message is forwarded to, each as a
+         Relay-forward whose link-address and source are the circuit's
+         IPv6 gateway and whose peer-address is the peer's link-local
+         (rfc9915 19.1.1; ADR 0106 point 2). The client selects among
+         the Advertises. Unicast only. The server's subnet must contain
+         the gateway or list it as a relay address: stated here,
+         verified nowhere. At least one under RELAY and PROXY, none
+         under SERVER.";
+    }
+    leaf transaction-timeout {
+      type uint32 { range "1..max"; }
+      units "seconds";
+      default 10;
+      osvbng:help "How long a forwarded DHCPv6 message waits for the servers' Relay-replies";
+      description
+        "A forwarded message's record, which matches the servers'
+         Relay-replies to the session, lives this long; a reply after it
+         is dropped and counted and the client retransmits.";
+    }
+    leaf remote-id {
+      type string { length "1..255"; }
+      osvbng:validate "pppoe-ipv6";
+      osvbng:help "Our Remote-ID format (rfc4649), e.g. $mac-address$; unset, not added";
+      description
+        "Our Remote-ID option on the Relay-forward, added only when this
+         format is set, with the veesix ::networks enterprise number.
+         Variables: $circuit$, $port$, $svlan$, $cvlan$ and
+         $mac-address$; one a session has no value for (the MAC of an
+         L2TP session) renders empty.";
+    }
+    leaf subscriber-id {
+      type string { length "1..255"; }
+      osvbng:validate "pppoe-ipv6";
+      osvbng:help "Our Subscriber-ID format (rfc4580), e.g. $circuit$; unset, not added";
+      description
+        "Our Subscriber-ID option on the Relay-forward, added only when
+         this format is set. The same variables and rules as remote-id.";
+    }
+    leaf client-link-layer-address {
+      type boolean;
+      default true;
+      osvbng:help "Add the PPPoE client's MAC as the Client Link-Layer Address option (rfc6939) on the Relay-forward";
+      description
+        "rfc6939's Client Link-Layer Address option on the Relay-forward
+         (rfc9915 19.1.1: the relay SHOULD insert it): the link-layer
+         source of the frame the message arrived in, which is the PPPoE
+         client's MAC. A session inside an L2TP tunnel has no link-layer
+         address and none is added, whatever this leaf says.";
+    }
+    leaf client-lease {
+      type uint32 { range "60..max"; }
+      units "seconds";
+      osvbng:validate "pppoe-ipv6";
+      osvbng:help "PROXY: the client's valid lifetime, capped at the upstream's remaining lifetime";
+      description
+        "Under PROXY the client holds this valid lifetime (its preferred
+         lifetime is preferred-lifetime capped at it) and renews against
+         the control plane, which answers from the lease record until
+         the upstream's T1 has passed (ADR 0040 point 10). Required
+         under PROXY, refused under SERVER and RELAY.";
+    }
     uses osvbng-sm:ipv6-ra-config;
   }
 
