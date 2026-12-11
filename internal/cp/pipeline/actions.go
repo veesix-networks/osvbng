@@ -144,7 +144,7 @@ func (p *Pipeline) ClearAccounting(id string) (dropped string, err error) {
 	p.jmu.Lock()
 	p.mu.Lock()
 	if st, ending := p.stopping[r.acctID]; r.acctID != "" && ending {
-		delete(p.stopping, r.acctID)
+		p.dropStop(r.acctID)
 		w.withdraw(r.acctID)
 		p.mu.Unlock()
 		p.write(&w)
