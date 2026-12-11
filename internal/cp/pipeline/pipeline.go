@@ -252,6 +252,17 @@ func (b Binding) AnyBound() bool {
 	return (b.Address != nil && b.Bound) || (b.NA != nil && b.NA.Bound) || (b.PD != nil && b.PD.Bound) || (b.SLAAC != nil && b.SLAAC.Bound)
 }
 
+// Leased reports whether a bound arm with a lease of its own exists:
+// the IPv4 address, the IA_NA address or the delegated prefix. A SLAAC
+// prefix is not one: nothing renews it and nothing releases it
+// (rfc8273 section 5: the router never knows when a subscriber stops
+// using addresses from a prefix), so it never holds a session by
+// itself. A session whose frontend holds no link (LinkHeld) ends with
+// its last lease, and its SLAAC prefix with it (ADR 0104 point 4).
+func (b Binding) Leased() bool {
+	return (b.Address != nil && b.Bound) || (b.NA != nil && b.NA.Bound) || (b.PD != nil && b.PD.Bound)
+}
+
 // Held reports whether the binding holds any arm at all, bound or
 // reserved.
 func (b Binding) Held() bool {
@@ -1661,6 +1672,15 @@ func (f *FrameContext) Allocator() Allocator {
 	return f.p.allocator
 }
 
+// SubscriberProfileOf is the subscriber profile a circuit is bound to
+// in the core's own module, "" when the operator set none: what
+// Trigger.SubscriberProfile is for the frame's own circuit, for a
+// frame that did not arrive on the circuit it acts for (a server's
+// reply redirected from the core side).
+func (f *FrameContext) SubscriberProfileOf(acID string) string {
+	return f.p.view().byCircuit[acID]
+}
+
 // Commit is stage 6, delayed mode: the session context is journaled
 // (RS-2), the admission ends, and the session entity is installed
 // through the journal. The frontend's fill sets the protocol's arm of
@@ -2020,7 +2040,7 @@ func (p *Pipeline) narrow(key string, cause journalv1.TerminateCause) (ended boo
 		return false, nil
 	}
 	// An installed session's record names a registered frontend (Commit).
-	if (!held || !bind.AnyBound()) && !p.byAccess[sc.GetAccessProtocol()].LinkHeld(sc) {
+	if (!held || !bind.Leased()) && !p.byAccess[sc.GetAccessProtocol()].LinkHeld(sc) {
 		return true, p.terminate(key, cause)
 	}
 	var w journalWrites

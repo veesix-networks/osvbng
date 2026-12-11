@@ -1085,6 +1085,7 @@ func linkRA(c *ipv6Leaves, ipv6Pool bool, aaa *journalv1.AaaAddressing, slaacPre
 	if slaacPrefix != "" {
 		ra.Prefixes = []*upv1.Ipv6RaPrefix{{Prefix: slaacPrefix, OnLink: false, Autonomous: true,
 			ValidLifetimeSeconds: c.ValidLifetime, PreferredLifetimeSeconds: c.PreferredLifetime}}
+		ra.MaxIntervalSeconds = dhcpv6.AdvertiseInterval(c.RaInterval, c.PreferredLifetime)
 	}
 	return ra
 }

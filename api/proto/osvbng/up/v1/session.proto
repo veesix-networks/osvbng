@@ -178,6 +178,8 @@ message SubscriberAddressing {
   // link, advertised with A=1 on the link's RA (PppoeSession.ipv6_ra),
   // routed to the session and admitted whole as its source (a PPP peer
   // forms its addresses with identifiers of its own, rfc5072 sec 5).
+  // Contract v0.21 (ADR 0104): an IPoE session's too, advertised to
+  // the one subscriber by IpoeSession.slaac.
   string slaac_prefix = 7;
 }
 
@@ -205,6 +207,16 @@ message IpoeSession {
   // circuit's one group, as before this field; a UP holding the circuit
   // in several groups refuses an empty one by name.
   string srg_id = 7;
+  // Contract v0.21 (ADR 0104; rfc8273): the session's SLAAC prefix as
+  // the Prefix Information option of a Router Advertisement the UP
+  // sends to this subscriber alone, at its link-layer address, with
+  // the circuit's own RA parameters (AttachmentCircuit.ipv6_ra) around
+  // it. The prefix is addressing.slaac_prefix, routed to the session
+  // and admitted whole as its source; on_link is false and autonomous
+  // true (rfc8273 section 4). Absent: the session has no SLAAC prefix
+  // and is a listener of the circuit's RA, as before this field. Set
+  // only toward a UP that advertises Capabilities.ipoe_slaac.
+  Ipv6RaPrefix slaac = 8;
 }
 
 message PppoeSession {

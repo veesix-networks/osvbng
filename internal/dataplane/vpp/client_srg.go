@@ -256,6 +256,11 @@ type raTarget struct {
 	// plugin reads none of the fields above but srg, which it requires.
 	l2tp        bool
 	l2tpSession uint32
+	// One IPoE subscriber of the circuit with a prefix of its own
+	// (bng_srg 1.9, ADR 0104; rfc8273): named by the circuit, clientMAC
+	// and the tags with sessionID zero, its RA an Ethernet frame to
+	// that MAC alone.
+	ether bool
 }
 
 // raListener is one session the circuit's RA teaches (ADR 0041 point
@@ -290,8 +295,8 @@ func (c *govppClient) SrgNdEnableDisable(ctx context.Context, swIfIndex uint32, 
 func (c *govppClient) SrgRaConfig(ctx context.Context, t raTarget, ra *raParams, isAdd bool) error {
 	msg := &bng_srg.BngSrgRaConfig{SwIfIndex: interface_types.InterfaceIndex(t.swIfIndex), IsAdd: isAdd,
 		PppoeSessionID: t.sessionID, OuterVlan: t.outer, InnerVlan: t.inner, OuterTpid: t.outerTPID, SrgName: t.srg,
-		L2tpLink: t.l2tp, L2tpSessionIndex: t.l2tpSession}
-	if t.sessionID != 0 {
+		L2tpLink: t.l2tp, L2tpSessionIndex: t.l2tpSession, EtherLink: t.ether}
+	if t.sessionID != 0 || t.ether {
 		mac, err := ethernet_types.ParseMacAddress(t.clientMAC)
 		if err != nil {
 			return fmt.Errorf("ra config: client mac %q: %w", t.clientMAC, err)

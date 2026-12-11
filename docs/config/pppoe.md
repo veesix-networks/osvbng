@@ -105,7 +105,7 @@ for that reason, and its sessions are IPv4-only.
 | `enabled` | boolean | false | Negotiate IPv6CP on the profile's sessions. A change reaches new sessions. |
 | `server-duid` | string, 1 to 128 | none, required when enabled | The in-band DHCPv6 server's DUID-EN identifier (rfc9915 11.3, enterprise number 66471). |
 | `preferred-lifetime`, `valid-lifetime`, `renewal-time`, `rebinding-time`, `rapid-commit`, `offer-timeout`, `decline-hold` | - | 3600, 7200, half and 0.8 of the preferred lifetime, true, 10, 600 | The DHCPv6 server's timers and holds, the same leaves with the same meaning as on an IPoE profile; see [IPoE and DHCP](ipoe.md#ipv6-dhcpv6-and-ra). |
-| `ra-interval`, `router-lifetime`, `hop-limit`, `mtu`, `dns-server`, `dns-search` | - | 600, 3 x `ra-interval`, 64, the link's, -, - | The Router Advertisement sent on each PPP link, as on an IPoE profile. `dns-server` and `dns-search` are also DHCPv6's DNS options. |
+| `ra-interval`, `router-lifetime`, `hop-limit`, `mtu`, `dns-server`, `dns-search` | - | 600, 3 x `ra-interval`, 64, the link's, -, - | The Router Advertisement sent on each PPP link, as on an IPoE profile. A link that advertises a SLAAC prefix repeats it every `ra-interval`, or every third of `preferred-lifetime` if that is shorter (rfc8273 5). `dns-server` and `dns-search` are also DHCPv6's DNS options. |
 
 ### Circuit
 

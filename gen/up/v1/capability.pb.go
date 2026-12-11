@@ -532,7 +532,14 @@ type Capabilities struct {
 	// advertises the VNI and reports the remote VTEPs) and its dataplane
 	// holds a tunnel with no remote. The CP places a terminator with
 	// evpn set only on a member that advertises it.
-	VxlanEvpn     bool `protobuf:"varint,29,opt,name=vxlan_evpn,json=vxlanEvpn,proto3" json:"vxlan_evpn,omitempty"`
+	VxlanEvpn bool `protobuf:"varint,29,opt,name=vxlan_evpn,json=vxlanEvpn,proto3" json:"vxlan_evpn,omitempty"`
+	// Contract v0.21 (ADR 0104): the UP advertises a prefix of its own
+	// to one IPoE subscriber (IpoeSession.slaac): a Router Advertisement
+	// to that subscriber alone (rfc8273), the prefix routed to the
+	// session and admitted as its source. The CP offers an IPoE session
+	// a SLAAC prefix only when every member of the circuit's group
+	// advertises it.
+	IpoeSlaac     bool `protobuf:"varint,30,opt,name=ipoe_slaac,json=ipoeSlaac,proto3" json:"ipoe_slaac,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -770,6 +777,13 @@ func (x *Capabilities) GetVxlanEvpn() bool {
 	return false
 }
 
+func (x *Capabilities) GetIpoeSlaac() bool {
+	if x != nil {
+		return x.IpoeSlaac
+	}
+	return false
+}
+
 var File_osvbng_up_v1_capability_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_capability_proto_rawDesc = "" +
@@ -793,8 +807,7 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"\vtotal_cores\x18\x02 \x01(\rR\n" +
 	"totalCores\x12%\n" +
 	"\x0eisolated_cores\x18\x03 \x03(\rR\risolatedCores\x12.\n" +
-	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xef\n" +
-	"\n" +
+	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\x8e\v\n" +
 	"\fCapabilities\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12\x1c\n" +
@@ -832,7 +845,9 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"\x11l2tp_dscp_marking\x18\x1b \x01(\bR\x0fl2tpDscpMarking\x12L\n" +
 	"\x16l2tp_underlay_families\x18\x1c \x03(\x0e2\x16.osvbng.up.v1.IpFamilyR\x14l2tpUnderlayFamilies\x12\x1d\n" +
 	"\n" +
-	"vxlan_evpn\x18\x1d \x01(\bR\tvxlanEvpn\x1aA\n" +
+	"vxlan_evpn\x18\x1d \x01(\bR\tvxlanEvpn\x12\x1d\n" +
+	"\n" +
+	"ipoe_slaac\x18\x1e \x01(\bR\tipoeSlaac\x1aA\n" +
 	"\x13PluginVersionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*\xca\x01\n" +

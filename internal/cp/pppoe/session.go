@@ -17,6 +17,7 @@ import (
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 	"github.com/veesix-networks/osvbng/internal/cp/pipeline"
 	"github.com/veesix-networks/osvbng/internal/cp/ppp"
 )
@@ -421,6 +422,7 @@ func linkRA(d *ipv6Delivery, aaa *journalv1.AaaAddressing, slaacPrefix string) *
 	if slaacPrefix != "" {
 		ra.Prefixes = []*upv1.Ipv6RaPrefix{{Prefix: slaacPrefix, OnLink: false, Autonomous: true,
 			ValidLifetimeSeconds: d.v6.Valid, PreferredLifetimeSeconds: d.v6.Preferred}}
+		ra.MaxIntervalSeconds = dhcpv6.AdvertiseInterval(d.raInterval, d.v6.Preferred)
 	}
 	return ra
 }

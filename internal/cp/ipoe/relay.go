@@ -497,7 +497,7 @@ func (f *Frontend) upstream(fctx *pipeline.FrameContext) {
 					Profile: d.Profile, Hostname: ev.Hostname, AgentCircuitId: ev.AgentCircuitID, AgentRemoteId: ev.AgentRemoteID,
 				}}
 			}
-			if err := fctx.Commit(adm, bound, fill); err != nil {
+			if err := fctx.Commit(adm, f.slaacArm(fctx, key, tx.AC, adm, d, bound), fill); err != nil {
 				f.count("install-failures")
 				f.sample.Error("session install failed", "key", key, "err", err)
 				return

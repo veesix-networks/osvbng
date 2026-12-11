@@ -24,6 +24,14 @@ module osvbng-ipoe {
      the pipeline refuses a circuit with no profile rather than assuming
      one (rule 8a).";
   osvbng:version "0.9.2";
+  revision 2026-12-11 {
+    description
+      "ADR 0104 (rfc8273): an IPoE session takes a SLAAC prefix of its
+       own beside its DHCP leases, advertised to the one subscriber;
+       the counter slaac-prefixes-bound. A SLAAC source named by AAA
+       is no longer ignored on an IPoE circuit.";
+    reference "ADR 0104, research/ipoe-slaac.md";
+  }
   revision 2026-11-02 {
     description "Issue #316: the option-82 and DHCPv6 relay option formats' separator rule stated, text between two variables written only between two values that rendered.";
     reference "research/radius.md Template separators, rfc3046 3.1 and 3.2";
@@ -599,6 +607,10 @@ module osvbng-ipoe {
       leaf install-failures {
         type uint64;
         description "Sessions the core refused to install at the ACK or the Reply.";
+      }
+      leaf slaac-prefixes-bound {
+        type uint64;
+        description "SLAAC prefixes bound to a session at its install (rfc8273): a /64 of the subscriber's own from the Accept's Framed-IPv6-Prefix or Framed-IPv6-Pool, the local user's slaac leaves or the subscriber profile's slaac-pool, advertised to that subscriber alone.";
       }
       leaf inject-failures {
         type uint64;

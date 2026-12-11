@@ -145,6 +145,11 @@ type SrgCapabilities struct {
 	// by name. No Hello bit follows it: bng_srg answers it whenever
 	// bng_l2tp is loaded, so an LNS member without it is a broken build.
 	RaL2tpLink bool
+	// RaEtherLink: bng_srg_ra_config takes one IPoE subscriber of a
+	// circuit as a link with a prefix of its own (api 1.9; ADR 0104,
+	// rfc8273); Capabilities.ipoe_slaac follows it, and without it a
+	// SLAAC prefix on an IpoeSession is refused by name.
+	RaEtherLink bool
 }
 
 // PppoeCapabilities is bng_pppoe's own capability answer.
@@ -421,6 +426,7 @@ func querySrgCapabilities(ctx context.Context, conn api.Connection) (*SrgCapabil
 		MultiGroup:   reply.MultiGroup,
 		LocalAddress: reply.LocalAddress,
 		RaL2tpLink:   reply.RaL2tpLink,
+		RaEtherLink:  reply.RaEtherLink,
 	}, nil
 }
 

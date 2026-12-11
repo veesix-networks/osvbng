@@ -122,7 +122,7 @@ topology:
         - ../lib/dhcp-client.py:/lib/dhcp-client.py:ro
         # The scripted DHCPv6 and ND clients (tests/dhcp6client.robot,
         # tests/ndclient.robot) for suite 15, on the same device and on
-        # the dot1q devices 101 to 103 that suite 15's circuits match.
+        # the dot1q devices 101 to 104 that suite 15's circuits match.
         - ../lib/dhcp6-client.py:/lib/dhcp6-client.py:ro
         - ../lib/nd-client.py:/lib/nd-client.py:ro
       exec:
@@ -133,9 +133,11 @@ topology:
         - ip link add link eth1 name eth1.101 type vlan id 101
         - ip link add link eth1 name eth1.102 type vlan id 102
         - ip link add link eth1 name eth1.103 type vlan id 103
+        - ip link add link eth1 name eth1.104 type vlan id 104
         - ip link set eth1.101 up promisc on
         - ip link set eth1.102 up promisc on
         - ip link set eth1.103 up promisc on
+        - ip link set eth1.104 up promisc on
 
   links:
     - endpoints: [up1:eth1, subscribers:eth1]

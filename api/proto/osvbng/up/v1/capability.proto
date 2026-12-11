@@ -191,4 +191,11 @@ message Capabilities {
   // holds a tunnel with no remote. The CP places a terminator with
   // evpn set only on a member that advertises it.
   bool vxlan_evpn = 29;
+  // Contract v0.21 (ADR 0104): the UP advertises a prefix of its own
+  // to one IPoE subscriber (IpoeSession.slaac): a Router Advertisement
+  // to that subscriber alone (rfc8273), the prefix routed to the
+  // session and admitted as its source. The CP offers an IPoE session
+  // a SLAAC prefix only when every member of the circuit's group
+  // advertises it.
+  bool ipoe_slaac = 30;
 }

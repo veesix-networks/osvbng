@@ -693,6 +693,11 @@ func (d *Driver) Capabilities() *upv1.Capabilities {
 		// Contract v0.15 (ADR 0069 point 9): bng_srg's own answer, so a
 		// member whose plugin lacks it refuses the group by name.
 		caps.SrgLocalAddresses = p.LocalAddress
+		// Contract v0.21 (ADR 0104): a prefix of its own to one IPoE
+		// subscriber needs the RA to that subscriber alone (bng_srg)
+		// and the prefix routed to its session and admitted as its
+		// source (bng_ipoe's framed routes, in IPv6).
+		caps.IpoeSlaac = p.RaSender && p.RaEtherLink && d.caps.Ipoe != nil && d.caps.Ipoe.IPv6 && d.caps.Ipoe.FramedRoutes
 	}
 	if p := d.caps.Pppoe; p != nil {
 		caps.PluginVersions["bng_pppoe"] = fmt.Sprintf("%d.%d", p.APIVersion>>16, p.APIVersion&0xffff)

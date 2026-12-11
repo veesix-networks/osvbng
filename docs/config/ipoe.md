@@ -191,6 +191,30 @@ The addresses and prefixes a `SERVER` profile hands out come from the
 subscriber profile's `ipv6-pool` and `pd-pool`, see
 [Address pools](address-pools.md).
 
+### SLAAC
+
+A subscriber is given a /64 of its own for SLAAC (rfc8273) when the
+AAA reply names one (Framed-IPv6-Prefix shorter than /128, or
+Framed-IPv6-Pool), the local user does, or the subscriber profile has
+a `slaac-pool`. The session is started by DHCPv4 or DHCPv6 as usual and
+takes the prefix when it installs, under any mode. From then on the
+subscriber is sent its own Router Advertisement, addressed to its MAC
+alone: the circuit's RA with one prefix, the autonomous flag set and
+the on-link flag clear, with the profile's `preferred-lifetime` and
+`valid-lifetime`. Other subscribers of the circuit never see it. The
+prefix is routed to the session and any address the subscriber forms in
+it is accepted as its source.
+
+The prefix has no lease. It ends with the session, when its last DHCP
+lease is released or expires, and the subscriber is sent one last RA
+that withdraws it. The RA is repeated every `ra-interval`, or every
+third of `preferred-lifetime` if that is shorter, so the prefix never
+runs out while the session is up.
+
+The M and O flags stay set, so a CPE still asks DHCPv6 for an address
+or a delegated prefix when the profile offers them. A host that takes
+no DHCPv6 address uses the /64 and reads DNS from the RA.
+
 ### Circuit
 
 | Leaf | Type | Default | What it does |
@@ -323,7 +347,7 @@ sessions at the commit and leaves the other forwarding.
 
 | Path | What it holds |
 | --- | --- |
-| `/subscriber-management/ipoe/statistics/state/counters` | DHCPv4 OFFERs, ACKs, NAKs, RELEASEs and DECLINEs, the relayed OFFERs, ACKs and NAKs, renewals answered locally under `PROXY`, option 82 insertions and forward failures; the same for DHCPv6 (Advertises, Replies, the relayed ones, Releases, Declines, local answers, proxied arms retired, relay options inserted, forward failures); install, inject, grant and bind failures; sessions ended; IPv4 and IPv6 families ended on live sessions. |
+| `/subscriber-management/ipoe/statistics/state/counters` | DHCPv4 OFFERs, ACKs, NAKs, RELEASEs and DECLINEs, the relayed OFFERs, ACKs and NAKs, renewals answered locally under `PROXY`, option 82 insertions and forward failures; the same for DHCPv6 (Advertises, Replies, the relayed ones, Releases, Declines, local answers, proxied arms retired, relay options inserted, forward failures); install, inject, grant and bind failures; sessions ended; IPv4 and IPv6 families ended on live sessions; SLAAC prefixes bound. |
 | `/subscriber-management/ipoe/drops` | What the IPoE frontend dropped, by reason, with a count. |
 | `/subscriber-management/ipoe/profiles/profile[name=relay]/ipv4/servers/server` | Per upstream server: `last-reply-at`, and `forwarded`, `replies` and `timeouts` under `counters`. The same under `ipv6/servers`. |
 | `/subscriber-management/subscribers/subscriber[id=<id>]/state/dhcpv4` | The DHCPv4 facts the session was admitted with: the profile, option 61, the hostname (option 12), the vendor class (option 60), and the access node's agent circuit id and remote id. |
@@ -351,6 +375,8 @@ address     last-reply-at
 
 ## Limitations
 
+- A subscriber gets its SLAAC prefix once DHCPv4 or DHCPv6 has started
+  its session. A Router Solicitation alone starts none.
 - Under `RELAY` and `PROXY`, upstream servers have no priority and no
   dead detection.
 - The DHCPv6 relay sends unicast to the servers listed; there is no

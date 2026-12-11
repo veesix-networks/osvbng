@@ -15,14 +15,18 @@
       {"config": {"name": "homes6", "prefix": "2001:db8:2::/64"}},
       {"config": {"name": "tiny6", "prefix": "2001:db8:3::/126"}}
     ]},
-    "pd-pools": {"pd-pool": [{"config": {"name": "homes-pd", "prefix": "2001:db8:100::/40", "delegated-length": 56}}]},
+    "pd-pools": {"pd-pool": [
+      {"config": {"name": "homes-pd", "prefix": "2001:db8:100::/40", "delegated-length": 56}},
+      {"config": {"name": "homes-slaac", "prefix": "2001:db8:a000::/48", "delegated-length": 64}}
+    ]},
     "aaa": {
       "policies": {"policy": [{"config": {"name": "mac", "authentication-provider": "ACCEPT_ALL", "username-format": "$mac-address$"}}]}
     },
     "subscriber-profiles": {"subscriber-profile": [
       {"config": {"name": "homes", "aaa-policy": "mac", "service-profile": "basic", "ipv4-pool": ["homes"], "ipv6-pool": ["homes6"], "pd-pool": ["homes-pd"]}},
       {"config": {"name": "pd-only", "aaa-policy": "mac", "service-profile": "basic", "pd-pool": ["homes-pd"]}},
-      {"config": {"name": "tiny", "aaa-policy": "mac", "service-profile": "basic", "ipv6-pool": ["tiny6"]}}
+      {"config": {"name": "tiny", "aaa-policy": "mac", "service-profile": "basic", "ipv6-pool": ["tiny6"]}},
+      {"config": {"name": "slaac", "aaa-policy": "mac", "service-profile": "basic", "ipv4-pool": ["homes"], "slaac-pool": ["homes-slaac"]}}
     ]},
     "ipoe": {"profiles": {"profile": [
       {"config": {"name": "dual", "mode": "SERVER"},
@@ -46,6 +50,9 @@
       {"config": {"id": "ac-tiny", "punt-protocol": ["DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "tiny", "ipoe-profile": "v6-only"},
        "handover": {"config": {"parent-type": "PORT", "port": "access0"},
                     "tags": {"tag": [{"config": {"position": 1, "vid": 103, "tpid": "DOT1Q"}}]}}},
+      {"config": {"id": "ac-slaac", "punt-protocol": ["DHCPV4", "DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "slaac", "ipoe-profile": "dual"},
+       "handover": {"config": {"parent-type": "PORT", "port": "access0"},
+                    "tags": {"tag": [{"config": {"position": 1, "vid": 104, "tpid": "DOT1Q"}}]}}},
       {"config": {"id": "ac-any", "punt-protocol": ["DHCPV6"], "unnumbered-interface": "ci-lo0", "subscriber-profile": "homes", "ipoe-profile": "v6-only"},
        "handover": {"config": {"parent-type": "PORT", "port": "access0"},
                     "tags": {"tag": [{"config": {"position": 1, "vid": 200, "tpid": "DOT1Q"}}, {"config": {"position": 2, "any": true}}]}}}
