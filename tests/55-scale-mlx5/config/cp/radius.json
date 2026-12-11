@@ -40,6 +40,7 @@
       "subscriber-profile": [
         {"config": {"name": "homes-ipoe", "aaa-policy": "radius-ipoe"}},
         {"config": {"name": "homes-ipoe-nat", "aaa-policy": "radius-ipoe"}},
+        {"config": {"name": "homes-relay", "aaa-policy": "radius-ipoe"}},
         {"config": {"name": "homes-ppp", "aaa-policy": "radius-ppp"}}
       ]
     }
