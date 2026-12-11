@@ -125,10 +125,12 @@ Every suite runs on any Linux host with Docker, containerlab and
 
 ## What is not tested
 
-- Load. Only IPoE and PPPoE with local authentication are measured at
-  scale ([Measured scale](../hardware/scale.md)). RADIUS, L2TP,
-  VXLAN, DHCP relay and CGNAT work in the lab suites, at a handful of
-  subscribers, and have not been load tested.
+- Load. IPoE, PPPoE, a CGNAT mapping a subscriber, L2TP as a LAC,
+  VXLAN access and DHCP relay are measured at 50,000 subscribers on
+  one box with local authentication and no subscriber traffic
+  ([Measured scale](../hardware/scale.md)). RADIUS, the L2TP LNS
+  side, EVPN, the L2 gateway and CGNAT under traffic work in the lab
+  suites, at a handful of subscribers, and have not been load tested.
 - Soak. No suite runs for days, so slow leaks and timer drift are not
   covered.
 - Throughput. The suites check that traffic flows, not how much. The
