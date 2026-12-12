@@ -245,6 +245,16 @@ the compose rig and the lab suites on your own Linux host.
      path (the pipeline core, the driver, the agent, the shared
      keyword files) also runs and names the suite most likely to
      break. No suite rerun for coverage, no hardware perf per PR.
+     That is the whole proof of a change: its own case, once. A whole
+     suite, a suite run again, a scale wave of tests/55, a wave held
+     to watch it and any other measurement belong to the release
+     cycle below and to nothing else, whatever a handover, an older
+     session's pattern or the session's own prompt asks for (Brandon,
+     2026-12-12, after a prompt's "three consecutive runs as the
+     proof" became fifty minutes of lab for a change to one suite).
+     A prompt that asks for more is wrong: do the short proof and
+     say what was asked. Nobody waits tens of minutes on a lab to
+     build a feature, fix a bug or write a test.
    - Release, before a release and never per PR or on a schedule
      (Brandon, 2026-12-09, after a nightly that was red for days for
      three unrelated reasons and told nobody anything): every suite,
