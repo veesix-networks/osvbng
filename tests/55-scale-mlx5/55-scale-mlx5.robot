@@ -19,7 +19,9 @@ PPPoE again with every subscriber tunnelled to one of four L2TP LNSs
 (the box as a LAC, bngblaster the LNSs behind the core), and IPoE
 and PPPoE together inside a VXLAN tunnel (the subscribers container
 the access leaf, its underlay a VLAN of the same port), and IPoE
-relayed in both families to a Kea server behind the core. A wave
+relayed and then proxied in both families to a Kea server behind the
+core, and PPPoE with its DHCPv6 relayed and then proxied to the same
+server (ADR 0106). A wave
 holds when every session establishes within its window, the dataplane
 holds every one within the window again, none of its packets was
 handed from one worker to another by cgnat-in2out, the control plane
@@ -170,6 +172,33 @@ IPoE Subscribers Relayed To A DHCP Server Ramp Until A Wave Does Not Hold
     ...    itself.
     [Tags]    slow
     Ramp    relay
+
+IPoE Subscribers Proxied To A DHCP Server Ramp Until A Wave Does Not Hold
+    [Documentation]    The relay wave again on the circuit ac-ipoe-proxy,
+    ...    whose profile's mode is PROXY: the box a server toward the
+    ...    subscriber and a client of Kea, every lease the upstream's
+    ...    with the client's own lifetimes (client-lease 300 s) and the
+    ...    box's identifier on it. What the proxy's records and rewrites
+    ...    add to a relayed session.
+    [Tags]    slow
+    Ramp    proxy
+
+PPPoE Subscribers Whose DHCPv6 Is Relayed Ramp Until A Wave Does Not Hold
+    [Documentation]    ADR 0106: the PPPoE ramp on the circuit
+    ...    ac-pppoe-relay, whose profile's ipv6 mode is RELAY, so the
+    ...    link, its IPv4 address and its SLAAC prefix are the box's and
+    ...    the delegated prefix is Kea's, every DHCPv6 message of the
+    ...    session forwarded from the circuit's gateway and its reply
+    ...    found by its record and sent into the session. What the
+    ...    relay adds to a PPPoE session's setup, release and memory.
+    [Tags]    slow
+    Ramp    pppoe-relay
+
+PPPoE Subscribers Whose DHCPv6 Is Proxied Ramp Until A Wave Does Not Hold
+    [Documentation]    The same on the circuit ac-pppoe-proxy, the ipv6
+    ...    mode PROXY with a client lease of 300 s.
+    [Tags]    slow
+    Ramp    pppoe-proxy
 
 IPoE And PPPoE Subscribers Held Together
     [Documentation]    One wave of ${mixed} dual-stack subscribers, half
@@ -323,6 +352,16 @@ Wave
     Start BNG Blaster In Background    ${subscribers}    /waves/${protocol}-${count}.json
     ${complete} =    Run Keyword And Return Status
     ...    Wait For Sessions Established    ${subscribers}    ${count}    timeout=${window}s
+    # A PPPoE session is established when its NCPs are open, with or
+    # without a delegated prefix, which its client asks for after them.
+    # Where the prefix is an upstream server's the wave is full, and
+    # holds, only when every subscriber has one: nothing else here
+    # says the server was reached.
+    ${answered} =    Set Variable    ${True}
+    IF    '${protocol}' in ('pppoe-relay', 'pppoe-proxy')
+        ${answered} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    60s    1s
+        ...    Delegated Prefixes Should Number    ${count}
+    END
     ${full_at} =    Get Time    epoch
     # bngblaster's sessions are up when the control plane has answered
     # them; the user plane forwards for one when it has installed it,
@@ -334,6 +373,7 @@ Wave
     ${installed_at} =    Get Time    epoch
     ${seconds_to_installed} =    Evaluate    ${installed_at} - ${start} if ${installed} else None
     ${established} =    BNG Blaster Counter    ${subscribers}    sessions-established
+    ${delegated} =    BNG Blaster Counter    ${subscribers}    dhcpv6-sessions-established
     ${full} =    Memory Sample
     ${mappings} =    CGNAT Pool Field    ${up}    1    mappings
     ${heap} =    Execute VPP Command    ${up}    show memory main-heap
@@ -394,12 +434,12 @@ Wave
     # A NAT wave's subscribers each hold a mapping at full; every other
     # wave's hold none.
     ${mapped} =    Evaluate    int($mappings) == (int($count) if $protocol.endswith("-nat") else 0)
-    ${held} =    Evaluate    bool($complete and $installed and $released and $accounted and $mapped and $handed == 0 and $shed == 0)
+    ${held} =    Evaluate    bool($complete and $installed and $released and $accounted and $mapped and $answered and $handed == 0 and $shed == 0)
     ${starts} =    Evaluate    $acct[0] - $acct0[0]
     ${stops} =    Evaluate    $acct[1] - $acct0[1]
     ${result} =    Create Dictionary    protocol=${protocol}    count=${count}    rate=${rate}    aaa=${aaa}    outstanding=${outstanding}
     ...    accounting_starts=${starts}    accounting_stops=${stops}
-    ...    held=${held}    established=${established}    released=${released}    nat_mappings=${mappings}    nat_handoffs=${handed}    frames_shed=${shed}
+    ...    held=${held}    established=${established}    dhcpv6_established=${delegated}    released=${released}    nat_mappings=${mappings}    nat_handoffs=${handed}    frames_shed=${shed}
     ...    seconds_to_full=${seconds}    seconds_to_installed=${seconds_to_installed}    setup_rate_cps_avg=${setup_rate}
     ...    seconds_to_released=${seconds_to_released}
     ...    before=${before}    full=${full}    after=${after}
@@ -419,13 +459,13 @@ Wave Should Be In VPP
     END
     ${ipoe} =    Set Variable    0
     ${pppoe} =    Set Variable    0
-    IF    '${protocol}' != 'pppoe'
+    IF    not '${protocol}'.startswith('pppoe')
         ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions summary
         ${n} =    Get Regexp Matches    ${out}    (\\d+) session\\(s\\)    1
         Should Not Be Empty    ${n}    bng_ipoe did not answer: ${out}
         ${ipoe} =    Set Variable    ${n}[0]
     END
-    IF    '${protocol}' in ('pppoe', 'mixed', 'vxlan')
+    IF    '${protocol}' in ('pppoe', 'pppoe-relay', 'pppoe-proxy', 'mixed', 'vxlan')
         ${pppoe} =    PPPoE Sessions In VPP    ${up}
     END
     Should Be True    ${ipoe} + ${pppoe} == ${count}    ${ipoe} IPoE and ${pppoe} PPPoE sessions in VPP for ${count}
@@ -440,10 +480,10 @@ Wait For Release
     IF    '${protocol}' == 'l2tp'
         Wait Until Keyword Succeeds    ${window}    2s    No L2TP Sessions In VPP's Tunnels
     END
-    IF    '${protocol}' in ('pppoe', 'mixed', 'vxlan')
+    IF    '${protocol}' in ('pppoe', 'pppoe-relay', 'pppoe-proxy', 'mixed', 'vxlan')
         Wait For PPPoE Sessions Gone From VPP    ${up}    ${window}
     END
-    IF    '${protocol}' in ('ipoe', 'ipoe-nat', 'mixed', 'vxlan', 'relay')
+    IF    '${protocol}' in ('ipoe', 'ipoe-nat', 'mixed', 'vxlan', 'relay', 'proxy')
         Wait Until Keyword Succeeds    ${window}    2s    No IPoE Sessions In VPP
     END
     IF    '${protocol}' == 'ipoe-nat'
@@ -459,6 +499,11 @@ Frames Shed Toward The UP
     ${n} =    Get Regexp Matches    ${out}    reason: frame to the user plane dropped: send queue full\\s+count: (\\d+)    1
     IF    not $n    RETURN    ${0}
     RETURN    ${{ int($n[0]) }}
+
+Delegated Prefixes Should Number
+    [Arguments]    ${count}
+    ${n} =    BNG Blaster Counter    ${subscribers}    dhcpv6-sessions-established
+    Should Be Equal As Integers    ${n}    ${count}    ${n} of ${count} subscribers hold a delegated prefix
 
 No L2TP Sessions In VPP's Tunnels
     ${calls} =    L2TP Sessions Of Tunnels In VPP    ${up}
