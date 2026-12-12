@@ -331,14 +331,13 @@ The Staged Commit Shows Pending Dataplane Restart Until Acknowledged
     Should Contain    ${conf}    cpu { relative main-core 0 workers 1 }
     Should Contain    ${conf}    memory { main-heap-size 1024M default-hugepage-size 2M }
     # HLM-13: the 01 topology's cpuset is 2,12,14; main takes 2 and the
-    # worker the next CPU of the set, while the agent that launched
-    # this VPP runs on 2 alone (HLM-25).
+    # worker the next CPU of the set, and the agent that launched this
+    # VPP moves to the one CPU left, 14 (ADR 0102).
     ${main} =    VPP Thread CPU    ${up1}    vpp_main
     Should Be Equal    ${main}    2
     ${worker} =    VPP Thread CPU    ${up1}    vpp_wk_0
     Should Be Equal    ${worker}    12
-    ${agent} =    Process CPUs    ${up1}    osvbng-up
-    Should Be Equal    ${agent}    2
+    Wait Until Keyword Succeeds    30s    2s    Agent Threads Should Run On    ${up1}    14    0
     Wait For Sessions In VPP    ${up1}    ${session-count}
     # The action stops the dataplane alone (ADR 0049 point 4): FRR
     # keeps running and its routes return to the new VPP as after a

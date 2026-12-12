@@ -194,25 +194,36 @@ Releases End Their Sessions While Starts Are Offered Above The Rate
     ...    population is up the dataplane and the control plane hold
     ...    exactly it. One instance cannot do this: its session-stop for
     ...    a group releases the whole group in one burst, at no rate.
-    ...    The DHCPv4 policer is set to ${rate} packets a second for the
-    ...    case, half of what the starts send, so the starts are above
-    ...    the rate whatever the default is (20000 since ADR 0101, which
-    ...    a start rate of 5000 a second does not reach).
+    ...    The DHCPv4 policer is set to ${rate} packets a second once the
+    ...    first population is up, half of what the starts send, so the
+    ...    starts are above the rate whatever the default is (20000
+    ...    since ADR 0101, which a start rate of 5000 a second does not
+    ...    reach). The first population comes up unpoliced: its setup is
+    ...    the state the case needs, not what it measures.
+    ...    The wait for the second population is sized from the rate the
+    ...    policer leaves it, not from its start rate. Clients that were
+    ...    policed retry together, every 5 s (churn.json), and of each
+    ...    such burst the bucket passes ${rate}/5 frames, so setups
+    ...    settle at two bursts a retry: 80 a second at the default
+    ...    ${rate} of 1000, which is 250 s for 20000 subscribers. The
+    ...    wait this case had was 240 s there, for both populations,
+    ...    and runs at the defaults failed on nothing but that.
     [Tags]    slow
     ${burst} =    Evaluate    max(int(${rate} / 5), 1)
-    Execute VPP Command    ${up}    bng_punt policer protocol dhcpv4 rate ${rate} burst ${burst}
     ${half} =    Evaluate    int(${rate} / 2)
     Write Churn Config    leaving    0    true    ${half}
     Write Churn Config    arriving    1    false    ${rate}
-    ${window} =    Evaluate    int(${churn} / ${rate} * 6) + 120
+    ${up-window} =    Evaluate    int(${churn} / ${rate} * 6) + 120
+    ${window} =    Evaluate    int(${churn} / (2 * ${burst} / 5) * 1.5) + 120
     # The leaving population on its own socket and report, so the
     # shared keywords, which know one of each, drive the arriving one.
     Docker Exec    ${subscribers}    rm -f /tmp/leaving.json /tmp/leaving.sock
     ${rc}    ${out} =    Run And Return Rc And Output
     ...    docker exec -d ${subscribers} bngblaster -C /waves/churn-leaving.json -J /tmp/leaving.json -L /tmp/leaving.log -S /tmp/leaving.sock -b -f
     Should Be Equal As Integers    ${rc}    0    ${out}
-    Wait Until Keyword Succeeds    ${window}s    2s    Leaving Population Should Be Established
-    Wait Until Keyword Succeeds    ${window}s    2s    IPoE Sessions In VPP Should Number    ${churn}
+    Wait Until Keyword Succeeds    ${up-window}s    2s    Leaving Population Should Be Established
+    Wait Until Keyword Succeeds    ${up-window}s    2s    IPoE Sessions In VPP Should Number    ${churn}
+    Execute VPP Command    ${up}    bng_punt policer protocol dhcpv4 rate ${rate} burst ${burst}
     ${leaving} =    Docker Exec Should Succeed    ${subscribers}    pidof bngblaster
     Start BNG Blaster In Background    ${subscribers}    /waves/churn-arriving.json
     # One shell, so the stop and the start are the same instant.
