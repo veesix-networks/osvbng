@@ -74,6 +74,10 @@ case "${1:-}" in
     ip link set "$far" promisc off
     ethtool -K "$far" rxvlan on txvlan on rx-vlan-filter on 2>/dev/null || true
     ip link set "$far" up
+    # Port 0's VFs back as the node keeps them.
+    if systemctl cat osvbng-dut-vfs >/dev/null 2>&1; then
+      systemctl restart osvbng-dut-vfs
+    fi
     "$peer" unpatch "$port_pci"
     "$peer" release
     ;;
@@ -85,6 +89,10 @@ case "${1:-}" in
     # since the subscribers' MACs are not its own.
     "$peer" take "the far end of $(hostname)'s ConnectX-5 port 0"
     "$peer" patch "$port_pci"
+    # The SR-IOV device plugin offers no PF that has VFs, and the node
+    # gives every port some (osvbng-dut): port 0 has none while the
+    # suite holds it, as a PF handed whole to a UP would on a node.
+    echo 0 >"$pci/sriov_numvfs"
     ip link set "$2" type bridge vlan_filtering 0 mcast_snooping 0
     ip link set "$far" up
     ip link set "$far" promisc on

@@ -123,8 +123,10 @@ The Node Unit Makes Trusted VFs Without Spoof Checking On vfio-pci
         ${group} =    Host Should Succeed    ls /sys/bus/pci/devices/${vf}/iommu_group/devices
         Should Be Equal    ${group}    ${vf}    ${vf} shares its IOMMU group: ${group}
     END
-    ${noiommu} =    Host Should Succeed    cat /sys/module/vfio/parameters/enable_unsafe_noiommu_mode
-    Should Be Equal    ${noiommu}    N
+    # A kernel built without CONFIG_VFIO_NOIOMMU, as Debian 13's is, has
+    # no such mode and no parameter for it.
+    ${noiommu} =    Host Should Succeed    cat /sys/module/vfio/parameters/enable_unsafe_noiommu_mode 2>/dev/null || echo absent
+    Should Be True    '${noiommu}' in ('N', 'absent')    vfio's unsafe no-IOMMU mode is ${noiommu}
 
 The Device Plugin Hands The Unprivileged Pod One VF
     [Documentation]    DPP-7, DPP-10 (ADR 0052 point 2): the SR-IOV
@@ -758,6 +760,8 @@ Enter The PF Phase
     Run And Return Rc And Output    docker stop -t 15 ${up2}
     Host Should Succeed    ${hw} reset
     Host Should Succeed    ${hw} node ${CURDIR}/config/node/dpdk-ports-pf.conf
+    # The reset gave the peer back; ens2f1 is still in blaster's namespace.
+    Host Should Succeed    ${hw} patch
     Apply Device Plugin    ${CURDIR}/config/k3s/sriovdp-pf.yaml
     Install UP Release    ${CURDIR}/config/k3s/up-values.yaml
     # up1's uninstall can move the group to up2 just before up2 stops;

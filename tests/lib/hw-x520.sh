@@ -13,8 +13,9 @@
 #   hw-x520.sh node <conf>                 the node unit with a phase's config
 #   hw-x520.sh reset                       ens2f0 back on ixgbe as the node keeps
 #                                          it, the peer unpatched and released
-#   hw-x520.sh access-in <container>       the peer taken and patched, ens2f1
-#                                          into the container's netns
+#   hw-x520.sh patch                       the peer taken and patched
+#   hw-x520.sh access-in <container>       patch, then ens2f1 into the
+#                                          container's netns
 #   hw-x520.sh far <container> <cmd...>    a command in that netns
 #   hw-x520.sh far-down                    the far end of ens2f0 down on the
 #                                          peer; prints when, on its clock
@@ -81,9 +82,12 @@ case "${1:-}" in
     "$peer" unpatch "$pf0"
     "$peer" release
     ;;
-  access-in)
-    "$peer" take "the far end of $(hostname)'s X520 for $2"
+  patch)
+    "$peer" take "the far end of $(hostname)'s X520"
     "$peer" patch "$pf0"
+    ;;
+  access-in)
+    "$0" patch
     # blaster's raw socket sees the tags as sent: no receive VLAN strip
     # or filter on the ixgbe PF (its filter drops a VID nothing on the
     # host registered), promiscuous for the subscribers' MACs.
@@ -140,7 +144,7 @@ case "${1:-}" in
     echo "$vf" >/sys/bus/pci/drivers/vfio-pci/bind
     ;;
   *)
-    sed -n '13,28p' "$0" >&2
+    sed -n '13,27p' "$0" >&2
     exit 2
     ;;
 esac
