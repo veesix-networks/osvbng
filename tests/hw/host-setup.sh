@@ -30,6 +30,10 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl git make jq python3-venv \
   tcpdump lldpd ethtool pciutils numactl >/dev/null
+# The release cycle's run puts its result on the commit with gh
+# (hw.yml's status steps, scripts/release-gate.sh). Without it the
+# job fails at its first step, before any suite.
+apt-get install -y -qq gh >/dev/null
 # The Debian 13 guest of tests/56 and tests/57 (tests/lib/host-vm.sh):
 # the packages are Debian's, so the box they are installed on is a
 # guest under KVM whatever the host runs.
