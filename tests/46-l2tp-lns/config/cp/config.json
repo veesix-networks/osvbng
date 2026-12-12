@@ -239,6 +239,33 @@
         "subscriber-id": "$circuit$"
        }
       }
+     },
+     {
+      "config": {
+       "name": "lns-proxy",
+       "tunnel-profile": "lns",
+       "echo-interval": 2,
+       "echo-misses": 3
+      },
+      "ipv6": {
+       "config": {
+        "enabled": true,
+        "server-duid": "lab-bng",
+        "ra-interval": 6,
+        "dns-server": [
+         "2001:db8::53"
+        ],
+        "mode": "PROXY",
+        "dhcpv6-server": [
+         "2001:db8:ffff::47"
+        ],
+        "client-lease": 60,
+        "preferred-lifetime": 60,
+        "valid-lifetime": 120,
+        "renewal-time": 15,
+        "rebinding-time": 45
+       }
+      }
      }
     ]
    }
