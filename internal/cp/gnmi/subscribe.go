@@ -209,6 +209,11 @@ func (s *Server) serve(stream grpc.BidiStreamingServer[gpb.SubscribeRequest, gpb
 	default:
 		return status.Errorf(codes.InvalidArgument, "subscription mode %s", list.Mode)
 	}
+	for _, sub := range list.Subscription {
+		if isShow(list.Prefix, sub.Path) {
+			return s.serveShows(stream, list, ietf)
+		}
+	}
 	var wants []want
 	var all []config.Path
 	for _, sub := range list.Subscription {
@@ -290,9 +295,24 @@ func (s *Server) serve(stream grpc.BidiStreamingServer[gpb.SubscribeRequest, gpb
 			st.Heartbeat = hb
 		}
 	}
-	// A second SubscriptionList on this RPC is answered with an error
-	// message and the RPC stays open (CFG-26); the collector's EOF or
-	// error ends it.
+	recvErr := watchRequests(stream, stream.Send)
+	runErr := make(chan error, 1)
+	go func() { runErr <- st.Run(ctx, s.hub) }()
+	select {
+	case err := <-recvErr:
+		cancel()
+		<-runErr
+		return err
+	case err := <-runErr:
+		return err
+	}
+}
+
+// watchRequests reads the collector's further requests: a second
+// SubscriptionList on this RPC is answered with an error message and
+// the RPC stays open (CFG-26); the collector's EOF (nil) or error,
+// delivered once, ends it.
+func watchRequests(stream grpc.BidiStreamingServer[gpb.SubscribeRequest, gpb.SubscribeResponse], send func(*gpb.SubscribeResponse) error) <-chan error {
 	recvErr := make(chan error, 1)
 	go func() {
 		for {
@@ -306,27 +326,18 @@ func (s *Server) serve(stream grpc.BidiStreamingServer[gpb.SubscribeRequest, gpb
 				return
 			}
 			if req.GetSubscribe() != nil {
-				_ = stream.Send(&gpb.SubscribeResponse{Response: &gpb.SubscribeResponse_Error{Error: &gpb.Error{
+				_ = send(&gpb.SubscribeResponse{Response: &gpb.SubscribeResponse_Error{Error: &gpb.Error{
 					Code: uint32(codes.InvalidArgument), Message: "subscriptions are set once per RPC; open another Subscribe RPC",
 				}}})
 			}
 			if req.GetPoll() != nil {
-				_ = stream.Send(&gpb.SubscribeResponse{Response: &gpb.SubscribeResponse_Error{Error: &gpb.Error{
+				_ = send(&gpb.SubscribeResponse{Response: &gpb.SubscribeResponse_Error{Error: &gpb.Error{
 					Code: uint32(codes.Unimplemented), Message: "POLL is not supported",
 				}}})
 			}
 		}
 	}()
-	runErr := make(chan error, 1)
-	go func() { runErr <- st.Run(ctx, s.hub) }()
-	select {
-	case err := <-recvErr:
-		cancel()
-		<-runErr
-		return err
-	case err := <-runErr:
-		return err
-	}
+	return recvErr
 }
 
 // toPathOf reads a rendered gNMI path back into the datastore's form;
