@@ -72,7 +72,13 @@ func TestShowRoundTrip(t *testing.T) {
 		}
 	}()
 	var out string
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	// The waits of this test bound how long an association may take to
+	// come up or end, not what it does. Thirty seconds: the test takes
+	// a quarter of a second alone, and the five these waits had ran
+	// out once on the dev box behind a release cycle's last suites,
+	// where an association writes its epoch to the journal before its
+	// loop starts (run 48941184140).
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if out, err = s.Show(ctx, "ospf-neighbors", "up-1", "internet"); err == nil {
 			break
 		}
@@ -131,7 +137,7 @@ func TestShowRoundTrip(t *testing.T) {
 	st2.in <- &upv1.UpMessage{Kind: &upv1.UpMessage_Hello{Hello: &upv1.Hello{NodeId: "node-1", LogicalUpId: "up-1", StateEpoch: 1, Capabilities: advertising()}}}
 	errs := make(chan error, 1)
 	go func() { errs <- s.Associate(st2); close(st2.done) }()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		sctx, scancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		_, err := s.Show(sctx, "bgp-summary", "up-1", "")
 		scancel()
@@ -147,7 +153,7 @@ func TestShowRoundTrip(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "stream gone") {
 			t.Fatalf("association ended with %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("a failed show send did not end the association")
 	}
 }
