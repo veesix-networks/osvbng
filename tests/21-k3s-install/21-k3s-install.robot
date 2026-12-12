@@ -210,8 +210,9 @@ The UP Pod Is Guaranteed On An Exclusive Cpuset
     [Documentation]    HLM-12, HLM-13, HLM-25: three whole CPUs make the
     ...    pod Guaranteed, the static CPU manager gives it a set without
     ...    the reserved 0 and 1, VPP's main thread takes the set's first
-    ...    CPU through the rendered relative main-core, and the agent and
-    ...    FRR run on that CPU alone.
+    ...    CPU through the rendered relative main-core, FRR runs on that
+    ...    CPU alone, and the agent on the two this VPP, which has no
+    ...    workers, leaves spare (ADR 0102).
     ${up} =    UP Pod
     ${qos} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${up}    -o    jsonpath={.status.qosClass}
     Should Be Equal    ${qos}    Guaranteed
@@ -225,10 +226,11 @@ The UP Pod Is Guaranteed On An Exclusive Cpuset
     ${out} =    VPP In Pod    show threads
     ${main} =    Get Regexp Matches    ${out}    (?m)^\\d+\\s+vpp_main\\s.*?\\(\\d+\\)\\s+(\\d+)    1
     Should Be Equal    ${main}[0]    ${cpus}[0]
-    FOR    ${process}    IN    osvbng-up    zebra    bgpd    watchfrr
+    FOR    ${process}    IN    zebra    bgpd    watchfrr
         ${allowed} =    UP Pod Exec Should Succeed    grep Cpus_allowed_list /proc/$(pgrep -o -x ${process})/status | cut -f2
         Should Be Equal    ${allowed}    ${cpus}[0]    ${process} may run on ${allowed}
     END
+    Wait Until Keyword Succeeds    30s    2s    Agent Runs On The Spare CPUs    ${cpus}[1:]
 
 The Buffer Pool Is On The Pod's Hugepages
     [Documentation]    HLM-14: the chart requests 256 MiB of 2 MiB pages
@@ -484,6 +486,12 @@ The Charts Publish As OCI Artifacts
     Should Contain    ${out}    kind: DaemonSet
 
 *** Keywords ***
+Agent Runs On The Spare CPUs
+    [Arguments]    ${spare}
+    ${allowed} =    UP Pod Exec Should Succeed    grep Cpus_allowed_list /proc/$(pgrep -o -x osvbng-up)/status | cut -f2
+    ${on} =    Expand CPU List    ${allowed}
+    Should Be Equal    ${on}    ${spare}    the agent may run on ${allowed}
+
 TLS Get Should Answer
     [Arguments]    ${ip}    ${dir}    ${host}    ${password}
     ${tls} =    Run Process    docker    run    --rm    --network    container:${k3s}    -v    ${dir}:/tls:ro
