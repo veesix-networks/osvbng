@@ -303,9 +303,9 @@ func (in *Installer) modules() []string {
 // README): its CPUs kept from the host and hugepages reserved, on the
 // kernel command line through a GRUB drop-in, and the modules its
 // DPDK ports need. A port on vfio-pci also needs the IOMMU on, in
-// passthrough mode so the host's own drivers keep their speed
-// (tests/hw/host-setup.sh; intel_iommu is ignored where the IOMMU is
-// AMD's, which is on by default). The binding itself is the unit's,
+// passthrough mode so the host's own drivers keep their speed (as
+// osvbng-dut sets up a lab node; intel_iommu is ignored where the
+// IOMMU is AMD's, which is on by default). The binding itself is the unit's,
 // at every start (deploy/deb/bind-dpdk-ports.sh). A command line that
 // is not the booted one needs a reboot, which the summary says.
 func (in *Installer) prepare(ctx context.Context) error {

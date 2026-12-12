@@ -29,7 +29,10 @@
 # process and ends with it: when the process is gone the claim is stale
 # and the next taker has it, so a killed build or a cancelled job holds
 # nothing. A standing claim is a lab left up on purpose (`make lab-up`)
-# and holds until `make lab-down`, which is `release standing`.
+# and holds until `make lab-down`, which is `release standing`. A
+# third kind, `peer`, is written by the other node of a pair while a
+# hardware suite there drives this node's ports (tests/lib/peer.sh);
+# it is never stale, and is given back by that node.
 #
 # OSVBNG_HOST_WAIT is how many seconds `take` waits for a host that is
 # held before it fails, naming the holder. The default is none for a
@@ -122,6 +125,9 @@ take() {
       fi
       if [ "$(field kind)" = standing ]; then
         echo "host-claim: a standing lab is released by \`make lab-down suite=<its suite>\` in its checkout" >&2
+      fi
+      if [ "$(field kind)" = peer ]; then
+        echo "host-claim: the node it names drives this one's far ports for a hardware suite; its suite's reset gives it back (tests/lib/peer.sh)" >&2
       fi
       return 1
     fi

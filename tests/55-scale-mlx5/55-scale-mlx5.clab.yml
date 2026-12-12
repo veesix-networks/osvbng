@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # What stands around the box of tests/55-scale-mlx5: tests/49-box-compose's
-# shape (deploy/box's compose file on the mlx5 host, access0 the
+# shape (deploy/box's compose file on an osvbng-dut node, access0 the
 # ConnectX-5's port 0 through DPDK, bngblaster on the access bridge
-# beside port 1), with bngblaster's configurations written per wave by
+# beside the 10G port its far end comes back on), with bngblaster's configurations written per wave by
 # the suite into the waves directory. The core router is there for the
 # box's static routes; the waves carry no traffic.
 

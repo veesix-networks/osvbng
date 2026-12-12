@@ -6,9 +6,10 @@
 The scale characterisation of one box: how many subscribers it holds,
 how fast they come up, and what each costs in memory. v0 was fixed for
 DHCP and PPPoE storms on the rig, so this measures the new code on real
-hardware before it claims a number: deploy/box's compose file on the
-mlx5 host, access0 the ConnectX-5's port 0 through DPDK, bngblaster on
-the access bridge beside port 1 (tests/49-box-compose's shape), the
+hardware before it claims a number: deploy/box's compose file on an
+osvbng-dut node, access0 the ConnectX-5's port 0 through DPDK,
+bngblaster on the access bridge beside the 10G port its far end is
+patched back to by the peer node (tests/49-box-compose's shape), the
 product's defaults for every timer.
 
 IPoE (dual stack: DHCPv4, DHCPv6 IA_NA and IA_PD) and PPPoE (CHAP,
@@ -43,8 +44,8 @@ holds only when the server logged one Start and one Stop per
 subscriber, and each wave records the counts.
 
 Run by hand, never by a schedule: make lab suite=55-scale-mlx5
-ROBOT_ARGS="-v waves:5000_10000_20000_50000 -v rate:1000" on the
-mlx5 host, with -v aaa:radius for the RADIUS waves.
+ROBOT_ARGS="-v waves:5000_10000_20000_50000 -v rate:1000" on a
+nic-cx5 node, with -v aaa:radius for the RADIUS waves.
 
 *** Settings ***
 Library             OperatingSystem
@@ -558,7 +559,7 @@ Deploy Box
     # `down -v` skips a volume Compose did not create itself: one made
     # by hand under the project's name carried the control plane's
     # journal, and another suite's configuration with it, from run to
-    # run on the mlx5 host.
+    # run on the old mlx5 host.
     Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Host Should Succeed    ${hw} reset
     Create Directory    ${CURDIR}/waves
