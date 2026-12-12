@@ -376,16 +376,31 @@ A Carrier Loss Is The Port's Link Down Within The Poll
     ...    traffic resumes through the port. The lever is the far
     ...    port's speed (tests/lib/hw-mlx5.sh carrier): its admin state
     ...    does not move this card's carrier.
-    [Teardown]    Host Should Succeed    ${hw} carrier up
+    ...    The clock starts at the port's own carrier loss, which the
+    ...    pod's kernel sees on the port's netdev (an mlx5 port keeps
+    ...    it under DPDK), not at the lever. The port loses its carrier
+    ...    25 to 60 ms after the far port leaves 100G and the far port
+    ...    drops its own a second later (measured 2026-12-12, 55
+    ...    pulls). One run in about sixty the agent's line came 1.09 s
+    ...    after the lever, the far port's second; timed from the lever
+    ...    that cannot be told from a user plane that was slow.
+    [Teardown]    Run Keywords    Host Should Succeed    ${hw} carrier up
+    ...    AND    Docker Exec    ${up1}    pkill -x ip
     ${pod} =    UP Pod
     ${downs} =    Pod Log Count    ${up-ns}    ${pod}    ${port-link-down}
-    ${t0} =    Evaluate    time.time()    modules=time
+    Docker Exec Should Succeed    ${up1}    nohup ip -ts monitor link dev access0 > /tmp/carrier.mon 2>&1 &
+    Sleep    0.5s    the monitor is listening
     Host Should Succeed    ${hw} carrier down
     Wait Until Keyword Succeeds    10s    0.05s    Pod Log Count Exceeds    ${up-ns}    ${pod}    ${port-link-down}    ${downs}
     ${line} =    Pod Last Log Line    ${up-ns}    ${pod}    ${port-link-down}
     ${t1} =    Log Line Time    ${line}
+    ${seen} =    Docker Exec Should Succeed    ${up1}    cat /tmp/carrier.mon
+    ${lost} =    Get Regexp Matches    ${seen}    \\[([^\\]]+)\\][^\\n]*NO-CARRIER    1
+    Should Not Be Empty    ${lost}    the pod's kernel saw no carrier loss on access0: ${seen}
+    # The pod's clock is UTC, as the agent's log is.
+    ${t0} =    Evaluate    datetime.datetime.fromisoformat($lost[0] + '+00:00').timestamp()    modules=datetime
     ${lag} =    Evaluate    ${t1} - ${t0}
-    Log    up1's access0 down acted on ${lag} s after the far port left 100G    console=yes
+    Log    up1's access0 down acted on ${lag} s after the port lost its carrier    console=yes
     Should Be True    ${lag} < 0.5    the carrier loss took ${lag} s to act on
     VPP Hardware Should Show    ${up1}    access0    carrier down
     Wait For Port Link    ${cp}    up-lab-1    access0    down
