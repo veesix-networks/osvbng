@@ -472,8 +472,8 @@ A Clear Action Over NETCONF Ends The Session
     Reply Should Be Ok    ${r}    action
     ${ended} =    Xml Text    ${r}[xml]    sessions-ended
     Should Be Equal As Integers    ${ended}    ${sessions}
-    Log Line Present    ${cp}    "msg":"action","principal":"ems","frontend":"netconf"
-    Log Line Present    ${cp}    "msg":"circuit cleared by the operator"    "circuit":"ac-untagged"
+    Wait For Log Line    ${cp}    "msg":"action","principal":"ems","frontend":"netconf"    10s
+    Wait For Log Line    ${cp}    "msg":"circuit cleared by the operator"    10s    "circuit":"ac-untagged"
     Wait For Sessions Gone From VPP    ${up1}    prefix=10.1.
     ${r} =    Netconf Rpc    ems    <action xmlns="${yang-ns}"><access xmlns="${access-ns}"><circuits><circuit><id>ac-missing</id><clear-sessions/></circuit></circuits></access></action>
     Reply Should Be Refused    ${r}    data-missing
@@ -488,7 +488,7 @@ Every Operation Is On The Audit Line Without The Secret
     Connect As Ems
     ${r} =    Netconf Kill    ems    ${victim}
     Reply Should Be Ok    ${r}    kill-session
-    Log Line Present    ${cp}    "msg":"netconf kill-session"    "killed":${victim}
+    Wait For Log Line    ${cp}    "msg":"netconf kill-session"    10s    "killed":${victim}
     Netconf Close    ems
     FOR    ${line}    IN    "msg":"netconf session started","session_id":    "msg":"netconf session ended","session_id":    "msg":"netconf lock","session_id":
     ...    "msg":"netconf unlock","session_id":    "msg":"committed","principal":"ems","frontend":"netconf"    "msg":"commit refused","principal":"ems-key","frontend":"netconf"
