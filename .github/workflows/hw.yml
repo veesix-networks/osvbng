@@ -104,6 +104,7 @@ jobs:
       # end, then fails naming it, and takes nothing from under it. The
       # claim is the job's and ends with it, however it ends.
       - name: Take the host
+        id: claim
         run: scripts/host-claim.sh take "hw run $GITHUB_RUN_ID" || [ $? = 3 ]
       # No cache, as in ci.yml: the runner keeps its own, and restoring
       # the action's stalls the box's disk for minutes.
@@ -138,10 +139,13 @@ jobs:
           retention-days: 14
       # A cancelled or timed-out job skips Robot's suite teardown, and
       # a lab left up keeps VPP's workers polling at 100 percent CPU.
-      # The host is dedicated to these runs, so every lab on it is
-      # ours to destroy.
+      # Every lab on the host is this job's to destroy only while the
+      # job holds the host: one that ended before it took the claim, or
+      # was refused it, has no lab of its own there, and the labs that
+      # stand are their holder's (a job that failed at an earlier step
+      # destroyed a session's standing lab under its running case).
       - name: Teardown
-        if: always()
+        if: always() && steps.claim.outcome == 'success'
         run: |
           sudo containerlab destroy --all --cleanup || true
           # tests/23 rebinds the X520; give it back to ixgbe.
