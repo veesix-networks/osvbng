@@ -256,9 +256,13 @@ the compose rig and the lab suites on your own Linux host.
      (scripts/release-gate.sh). main requires `release-gate` of every
      pull request: an ordinary one gets it at once, the Release PR
      only from the cycle, so a release cannot merge without it, and
-     release.yml checks again before it publishes. A commit that
-     reaches main moves the Release PR and the cycle is run again on
-     what will be released. A failure in the cycle is fixed where it
+     release.yml checks again before it publishes. `make
+     release-cycle` merges main into the Release PR's branch first:
+     release-please moves that branch only for a commit that reaches
+     the changelog, so a test or ci fix would otherwise be missing
+     from what the cycle runs. A commit that reaches main after the
+     cycle started is not in what was tested, and the cycle is run
+     again. A failure in the cycle is fixed where it
      is found, in its own PR, before the release; never merge the
      Release PR with `--admin` past a gate that is not green.
 
