@@ -138,8 +138,9 @@ The Pod Is Unprivileged With The Chart's Five Capabilities And Its Port's Verbs 
     ...    five and not SYS_MODULE, SYS_RAWIO or SYS_PTRACE, which a
     ...    privileged one would. Of /dev/infiniband it sees uverbs0,
     ...    which is 0000:12:00.0's on the host, and not uverbs1, port
-    ...    1's, or a virtual function's; nothing but the device plugin
-    ...    put it there.
+    ...    1's, or a virtual function's, and of the rest only the port's
+    ...    own umad device and rdma_cm; nothing but the device plugin
+    ...    put them there.
     ${pod} =    UP Pod
     ${ctx} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${pod}    -o    jsonpath={.spec.containers[0].securityContext}
     Should Not Contain    ${ctx}    privileged
@@ -159,7 +160,20 @@ The Pod Is Unprivileged With The Chart's Five Capabilities And Its Port's Verbs 
     Should Be Equal    ${device}    ${port-pci}
     Host Should Succeed    test -c /dev/infiniband/uverbs1
     ${devices} =    Docker Exec Should Succeed    ${up1}    ls /dev/infiniband
-    Should Be Equal    ${devices.strip()}    uverbs0
+    @{devices} =    Split String    ${devices}
+    # Beside the verbs device the plugin hands over the port's own umad
+    # device and the shared rdma_cm when the node has ib_umad and
+    # rdma_ucm loaded, as Debian 13 does.
+    ${verbs} =    Evaluate    [d for d in $devices if d.startswith('uverbs')]
+    Should Be Equal    ${verbs}    ${{['uverbs0']}}    the pod holds verbs devices ${devices}
+    FOR    ${dev}    IN    @{devices}
+        IF    $dev.startswith('umad')
+            ${of} =    Host Should Succeed    cat /sys/class/infiniband_mad/${dev}/ibdev
+            Should Be Equal    ${of}    ${ibdev}    the pod holds ${dev}, ${of}'s
+        ELSE IF    not $dev.startswith('uverbs')
+            Should Be Equal    ${dev}    rdma_cm    the pod holds /dev/infiniband/${dev}
+        END
+    END
     ${volumes} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${pod}    -o    jsonpath={.spec.volumes}
     Should Not Contain    ${volumes}    /dev/infiniband
 
