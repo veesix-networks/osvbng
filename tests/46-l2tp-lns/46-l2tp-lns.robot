@@ -1223,7 +1223,57 @@ DHCPv6 Inside A Session Is Relayed To Kea And Its Reply Binds The Session
     ...    Docker Exec Should Succeed    ${lac1}    ping -6 -c 3 -i 0.3 -W 2 -I ${address} ${core-ip6}
     [Teardown]    Put The Dual Profile Back
 
+DHCPv6 Inside A Session Is Proxied To Kea And Its Renewal Is Answered From The Record
+    [Documentation]    ADR 0106, research/ppp-dhcpv6-relay.md PPR-1,
+    ...    PPR-8 (ADR 0040 point 10): tg-lac is put on the l2tp profile
+    ...    lns-proxy, whose ipv6 mode is PROXY toward kea-dhcp6 with a
+    ...    client lease of 60 s and T1 at 15 s against Kea's 180 s and
+    ...    60 s. A new session's dhcp6c is bound from Kea's pools through
+    ...    the proxy and the session holds both. Its client renews at our
+    ...    T1, well before Kea's: that Renew is answered by the control
+    ...    plane from the lease record, no RENEW reaches Kea, and the
+    ...    address still forwards. The l2tp profile is put back whatever
+    ...    the outcome.
+    [Tags]    slow
+    Quiet The LACs
+    ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/profile-proxy.json
+    Wait For New Audit Clean    ${cp}    ${audits}
+    Start xl2tpd    ${lac1}
+    LAC Places A Call    ${lac1}    plain
+    ${ours}    ${sub} =    Wait Until Keyword Succeeds    45s    1s
+    ...    Only Session Is    ${lac1}    ${lac1-ip}    plain
+    Wait For pppd Log    ${lac1}    plain    remote LL address fe80::
+    ${before} =    L2TP Counters    ${cp}
+    Start dhcp6c    ${lac1}
+    ${address}    ${prefix} =    Wait For dhcp6c Bound    ${lac1}    ${kea-na-pool}
+    Should Match Regexp    ${prefix}    ${kea-pd-pattern}    dhcp6c was delegated ${prefix}, not a prefix of Kea's
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Session Should Hold The Binding    ${sub}    ${address}    ${prefix}
+    L2TP Counter Delta Should Reach    ${cp}    ${before}    dhcpv6-relayed-replies    1
+    L2TP Counter Delta Should Be    ${cp}    ${before}    ${dhcp6-replies}    0
+    ${line} =    Last Log Line    ${cp}    "msg":"dhcpv6 over ppp relayed reply"    "mode":"PROXY"
+    Should Contain    ${line}    "ipv6":"${address}"    no proxied Reply bound ${address}: ${line}
+    ${kea-renews} =    Kea Renews
+    # Our T1 is 15 s and Kea's 60 s: a Renew inside 30 s is ours.
+    Wait Until Keyword Succeeds    30s    1s    dhcp6c Should Have Sent More Than    ${lac1}    renew    0
+    Wait Until Keyword Succeeds    10s    1s
+    ...    L2TP Counter Delta Should Reach    ${cp}    ${before}    dhcpv6-proxy-answered-locally    1
+    ${after} =    Kea Renews
+    Should Be Equal As Integers    ${after}    ${kea-renews}    a proxied renewal before Kea's T1 reached Kea
+    Wait Until Keyword Succeeds    15s    2s
+    ...    Docker Exec Should Succeed    ${lac1}    ping -6 -c 3 -i 0.3 -W 2 -I ${address} ${core-ip6}
+    [Teardown]    Put The Dual Profile Back
+
 *** Keywords ***
+Kea Renews
+    [Documentation]    How many RENEW messages kea-dhcp6 has logged
+    ...    receiving (its packets logger at debug 55). A case that reads
+    ...    it has the only session on Kea's link.
+    ${rc}    ${n} =    Run And Return Rc And Output
+    ...    docker logs ${kea} 2>&1 | grep -c 'DHCP6_PACKET_RECEIVED.*RENEW'
+    RETURN    ${n}
+
 Deploy L2TP LNS Lab
     [Documentation]    The deploy plus one idempotent step: the host's
     ...    kernel modules for lac2's data path, loaded when they are
