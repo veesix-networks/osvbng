@@ -952,7 +952,12 @@ Kea6 Lease
     [Documentation]    The IPv6 lease file row for an address or a
     ...    delegated prefix's address, from whichever server holds it;
     ...    its user context carries the relay-info of every level the
-    ...    Relay-forward had (store-extended-info).
+    ...    Relay-forward had (store-extended-info). The servers keep no
+    ...    lease that ended (hold-reclaimed-time 0): Kea gives a
+    ...    returning DUID and IAID its released or reclaimed lease back
+    ...    and writes that row without the relay-info (alloc_engine.cc
+    ...    updateLeaseData), which a case here met whenever its client
+    ...    had held a lease in an earlier case.
     [Arguments]    ${address}
     ${rc}    ${row} =    Run And Return Rc And Output
     ...    (docker exec ${kea1} cat ${kea-leases6}; docker exec ${kea2} cat ${kea-leases6}) 2>/dev/null | grep -i '^${address},' | tail -1
