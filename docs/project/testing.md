@@ -128,7 +128,8 @@ Every suite runs on any Linux host with Docker, containerlab and
 ## What is not tested
 
 - Load. IPoE, PPPoE, a CGNAT mapping a subscriber, L2TP as a LAC,
-  VXLAN access and DHCP relay are measured at 50,000 subscribers on
+  VXLAN access, DHCP relay and proxy, and DHCPv6 relayed or proxied
+  from a PPPoE session are measured at 50,000 subscribers on
   one box with local authentication and no subscriber traffic
   ([Measured scale](../hardware/scale.md)). RADIUS, the L2TP LNS
   side, EVPN, the L2 gateway and CGNAT under traffic work in the lab

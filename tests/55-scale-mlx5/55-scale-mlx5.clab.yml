@@ -76,6 +76,10 @@ topology:
     # wave measures the box and not the server's disk. Each subnet is
     # chosen by the relay's address (the group's gateways, giaddr
     # 10.1.1.1 and the link-address 2001:db8:1::1).
+    # It delegates /60s, a million of them: a PPPoE client whose link
+    # goes down sends no Release and a relay is not the client (ADR
+    # 0106), so a relayed PPPoE wave's prefixes stay leased at the
+    # server for their lifetime while the next waves ask for theirs.
     kea:
       kind: linux
       image: osvbng-kea:local

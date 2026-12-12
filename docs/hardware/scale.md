@@ -5,7 +5,8 @@ each costs in memory, measured by
 [tests/55-scale-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/55-scale-mlx5).
 These are the only load figures osvbng publishes. They cover IPoE and
 PPPoE, a CGNAT mapping a subscriber, PPPoE tunnelled to an L2TP LNS,
-subscribers inside a VXLAN tunnel and DHCP relay, all with local
+subscribers inside a VXLAN tunnel, DHCP relay and proxy, and DHCPv6
+relayed or proxied from inside a PPPoE session, all with local
 authentication and no subscriber traffic; nothing else has been load
 tested (see [What is not tested](../project/testing.md#what-is-not-tested)).
 
@@ -74,6 +75,24 @@ ports. The relay wave's server is Kea with its leases in memory; a
 relayed release is slower because the server's answer to a DHCPv6
 Release gives way to the releases themselves and the client asks
 again.
+
+Three more waves against the same server, measured 2026-12-12, one to
+three readings each and not the three whole runs of the table above:
+
+| Wave | Held by the dataplane after | Setups a second | Gone from the dataplane after the stop |
+| --- | --- | --- | --- |
+| IPoE 50,000 proxied to a DHCP server, both families | 50 s | 960 | 16 s |
+| PPPoE 50,000, DHCPv6 relayed to a DHCP server | 57 to 61 s | 1,070 to 1,110 | 11 s |
+| PPPoE 50,000, DHCPv6 proxied to a DHCP server | 50 to 60 s | 1,110 to 1,130 | 11 to 12 s |
+
+A PPPoE wave here is full when every subscriber also holds its
+delegated prefix from the server. Each of the three was then held for
+four minutes at 50,000. The proxied waves' client lease is 300 s, so
+every subscriber renewed once in the hold; the box answered each
+renewal itself and dropped none. A PPPoE client whose link goes down
+sends no DHCPv6 Release and a relay does not send one for it, so its
+prefix stays leased at the server until the lease runs out: size the
+server's pools for subscribers that reconnect.
 
 ## Memory
 
