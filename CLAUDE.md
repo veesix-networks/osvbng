@@ -582,9 +582,18 @@ The phased plan and endgoal matrix live in
 `context/design/initial-plan-and-endgoal.md` (M0 walking skeleton, M1
 dual-stack IPoE plus PPPoE online, M2 shippable for a greenfield small ISP,
 M3 standalone CGNAT and wholesale/transports, M4 distribution). Repo layout
-is ADR 0004 (monorepo). Maintainers work the queue in
-`../osvbng-internal/todo.md` in order unless Brandon redirects;
-contributors pick from the issues.
+is ADR 0004 (monorepo).
+
+**The work is M2, proven together** (Brandon, 2026-12-12, after weeks
+of sessions moving between features with no proof that the whole
+worked). `context/design/m2-acceptance.md` is M2's definition of done
+as fourteen cases run by one suite on an installed pair; its red rows,
+in order, are the queue, and `../osvbng-internal/todo.md` lists
+nothing ahead of them. A session takes the top red row and ends with
+it green and merged. Scale, packaging, more transports and more
+protocol methods wait until Brandon opens them; a gap found on the way
+is written in the document's "Found on the way", not built.
+Contributors pick from the issues.
 
 osvbng was wound down on 2026-08-16 (ADR 0017) and reopened on 2026-10-16
 (ADR 0018): the management plane is now M1-critical and lands before
