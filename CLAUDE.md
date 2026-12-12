@@ -265,6 +265,17 @@ the compose rig and the lab suites on your own Linux host.
      again. A failure in the cycle is fixed where it
      is found, in its own PR, before the release; never merge the
      Release PR with `--admin` past a gate that is not green.
+   - **Releasing is Brandon's decision alone** (Brandon, 2026-12-12,
+     after sessions kept starting, rerunning and gating work on a
+     1.1.0 nobody had asked for). No session merges the Release PR,
+     runs `make release-cycle`, dispatches nightly.yml or hw.yml for
+     a release, or writes a release into a handover or a prompt as a
+     next step, unless Brandon asks for that in the session. Finished
+     work merges to main as it is done and accumulates in the Release
+     PR, so it goes out together in the release he calls; no merge
+     is held back waiting for a release. This is the repo's answer to
+     "released where the repo says so": the repo says only when he
+     does.
 
 ## Design memory - context/ is the workflow, READ IT FIRST
 
@@ -308,7 +319,8 @@ Discord. Wording is corrected in the release PR's CHANGELOG diff, never
 on main; a merged title is corrected with `BEGIN_COMMIT_OVERRIDE` in its
 PR body and a dispatch of release-please. Read the proposed version
 before merging (`Release-As: X.Y.Z` in a commit footer corrects it).
-The session that cuts a release first lands `release-notes/<version>.md`
+A release is cut only when Brandon says so (feature lifecycle, point
+6). The session he asks to cut one first lands `release-notes/<version>.md`
 by a `docs` PR: one short line per change an operator can see; the
 docs site's Changelog page shows those notes in place of the generated
 entries (docs/hooks/changelog.py). Merging the release PR tags the version, announces it on
@@ -415,7 +427,8 @@ Consequences that bind every design:
   open PRs and merge them in this repo.** This differs from v0, where
   Brandon does all git operations. Still always work through the PR flow
   (branch, push, PR, squash merge with the PR title as the commit); announce
-  what was merged. Brandon can revoke or scope this at any time.
+  what was merged. Brandon can revoke or scope this at any time. The
+  Release PR is outside it: only Brandon decides when it merges.
 
 ## Build and CI
 
