@@ -2,10 +2,10 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# The release cycle (ADR 0063 point 5) on the dev box, a self-hosted
-# runner of osvbng alone (label vbng-lab, tests/hw/runner-setup.sh): VPP
-# and the images built on the host from the checked-out commit, every
-# suite under tests/ but the hardware hosts' own, the coverage ratchet
+# The release cycle (ADR 0063 point 5) on a lab node, a self-hosted
+# runner of osvbng alone (label vbng-lab, deployed by osvbng-dut; ADR
+# 0107): VPP and the images built on the node from the checked-out
+# commit, every suite under tests/ but the NICs' own, the coverage ratchet
 # over every suite's lab profile, and the baseline bump opened as a PR.
 #
 # It runs when someone starts it, and a release cannot be published

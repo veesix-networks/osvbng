@@ -248,10 +248,10 @@ the compose rig and the lab suites on your own Linux host.
    - Release, before a release and never per PR or on a schedule
      (Brandon, 2026-12-09, after a nightly that was red for days for
      three unrelated reasons and told nobody anything): every suite,
-     the full coverage column, and each hardware host's own suites.
+     the full coverage column, and each NIC's own suites.
      `make release-cycle` starts it on the Release PR's branch
-     (nightly.yml on the dev box runner, hw.yml on the two hardware
-     hosts). Each run puts its result on the Release PR's last commit
+     (nightly.yml on the lab runner, hw.yml on the nodes by NIC
+     label). Each run puts its result on the Release PR's last commit
      and the status `release-gate` is green when all three passed
      (scripts/release-gate.sh). main requires `release-gate` of every
      pull request: an ordinary one gets it at once, the Release PR
@@ -492,9 +492,9 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
   CP, Redis and one UP under Docker Compose, the UP on the host's
   network with its DPDK port named by PCI address
   (`OSVBNG_DPDK_PORTS=access0:0000:01:00.0`). Not the rig above: this is
-  what an operator runs, and tests/49-box-compose proves it on hw-mlx5
-  (a ConnectX port and a kernel interface; a vfio-pci port under
-  compose waits for the X520 host).
+  what an operator runs, and tests/49-box-compose proves it on a
+  nic-cx5 node (a ConnectX port and a kernel interface; a vfio-pci port
+  under compose is not proven yet).
 - `make tools`: install buf, protoc plugins and the dead-code tools
   (pinned versions; generated code is byte-tied to the protoc plugins,
   so never bump casually).
@@ -525,39 +525,43 @@ org's free minutes in a month). Every workflow in osvbng, osvbng-context
 and osvbng-vpp names a self-hosted runner in `runs-on`; `ubuntu-latest`
 or any other hosted label never merges (`make runner-check`). The PR
 gate (ci.yml: lint, drift, build, unit tests, dead code, the DCO
-sign-off, with cancel-in-progress and a hard timeout) runs on the dev
-box's `vbng-ci` runner, one registered per repository
-(`tests/hw/runner-setup.sh vbng-ci <repo>`); a runner takes one job at
-a time, so PRs of one repo queue. A pull request from someone without
+sign-off, with cancel-in-progress and a hard timeout) runs on the lab
+nodes' `vbng-ci` runners, registered per repository by osvbng-dut; a
+runner takes one job at a time, so PRs of one repo queue, and the dev
+box runs no CI (ADR 0107). A pull request from someone without
 write access waits for a maintainer's approval before any workflow
 runs. Run `make ci` locally before pushing all the same. Heavy testing (robot/containerlab
 suites, dataplane, the coverage ratchet, anything long-running) stays
-off the PR gate, on the nightly and the hardware hosts. Never compile
+off the PR gate, on the nightly and the hardware legs. Never compile
 tools from source in CI (prebuilt binaries only). The runners are
 never org runners: the org's Default group admits public
 repositories.
 
-**Our own runners carry the release cycle** (ADR 0053, ADR 0063,
-`context/design/test-hosts.md`: the hosts by role, NICs, cabling,
-gotchas; their addresses and logins are the maintainers', in
-osvbng-internal). Three self-hosted runners on this repo only:
-`vbng-lab` (the dev box, every suite and the ratchet in
-`.github/workflows/nightly.yml`, which keeps its name and runs only by
-dispatch: the release cycle on the Release PR's branch, or named
-suites; and `release.yml` on a `v*` tag),
-`hw-x520` (the X520 host, an X520 loop with SR-IOV VFs) and `hw-mlx5`
-(the mlx5 host, a ConnectX-5 and two NUMA nodes).
-`.github/workflows/hw.yml` runs each hardware host's suites
-(`HW_SUITES_X520`, `HW_SUITES_MLX5`) on a PR labelled `hw` (only a
-writer can add it) and by workflow_dispatch with a host and suites
-(`both` and `all` are the release cycle's), and its perf job (`make vpp-perf` and the debug build
-with four workers) on a `v*` tag and by dispatch; each run builds VPP
-and the images on the host from its commit and destroys every lab
-afterwards, whatever the outcome. A suite that proves something only
-real NICs can joins the lists of the hosts whose NICs it needs:
-tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is the
-X520's alone and the nightly skips it. A new host is tests/hw/host-setup.sh,
-tests/hw/runner-setup.sh with its label and a row in test-hosts.md.
+**Our own runners carry the release cycle** (ADR 0053, ADR 0063, ADR
+0107, `context/design/test-hosts.md`: the nodes, NICs, cabling,
+gotchas; their addresses are the maintainers', in osvbng-internal).
+The lab is generic Debian 13 nodes deployed by Ansible from
+veesix-networks/osvbng-dut, whose inventory says what each node
+carries and which runners it holds. Runners are labelled by what a
+node carries, not by its name: `vbng-lab` (every suite and the
+ratchet in `.github/workflows/nightly.yml`, which keeps its name and
+runs only by dispatch: the release cycle on the Release PR's branch,
+or named suites; and `release.yml` on a `v*` tag), `vbng-hw` with
+`nic-x520`, `nic-cx5` or `nic-x710` (the NICs) and `numa2`.
+`.github/workflows/hw.yml` runs each NIC's suites (`HW_SUITES_X520`,
+`HW_SUITES_CX5`) on a PR labelled `hw` (only a writer can add it) and
+by workflow_dispatch with a NIC and suites (`both` and `all` are the
+release cycle's), one leg at a time, and its perf job (`make
+vpp-perf` and the debug build with four workers) on a `v*` tag and by
+dispatch; each run builds VPP and the images on its node from its
+commit and destroys every lab afterwards, whatever the outcome. Every
+cable crosses the two nodes, so a hardware suite drives the peer node
+too: it patches the far end of the suite's port back to this node and
+moves its carrier, over `ssh peer` (tests/lib/peer.sh). A suite that
+proves something only real NICs can joins the list of the NIC it
+needs: tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is
+the X520's and the nightly skips it. A new node is a Debian 13
+install, an entry in osvbng-dut's inventory and one playbook run.
 
 **One holder of a test host at a time** (Brandon, 2026-12-09, after a
 day in which a build retagged the image under a running suite, a suite
@@ -574,7 +578,9 @@ measurement is done. A workflow's job takes the host once for all its
 steps and waits up to thirty minutes for it, then fails naming the
 holder: nothing is destroyed to make room, and a job that failed that
 way says why. `scripts/host-claim.sh show` says who holds a host. Never
-remove the claim file by hand to get past it.
+remove the claim file by hand to get past it. A hardware suite also
+holds the peer node while it patches the far end there, as a claim of
+kind `peer` that the suite's reset gives back (tests/lib/peer.sh).
 
 ## The plan
 

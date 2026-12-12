@@ -5,10 +5,13 @@
 *** Comments ***
 The DPDK ports on real hardware (ADR 0052 and its amendment of
 2026-11-10, research/dataplane-port.md DPP-7, DPP-8, DPP-10, DPP-11,
-DPP-14, DPP-18, DPP-20 to DPP-22; issue #344), on the X520 host's X520
-(ixgbe PFs, ixgbevf VFs, context design/test-hosts.md), run by hw.yml
-on the hw-x520 runner. ens2f0 and ens2f1 are looped by a DAC: ens2f0
-is the UPs', ens2f1 sits in blaster's namespace.
+DPP-14, DPP-18, DPP-20 to DPP-22; issue #344), on the X520 of an
+osvbng-dut node (ixgbe PFs, ixgbevf VFs; ADR 0107, context
+design/test-hosts.md), run by hw.yml on a nic-x520 runner. ens2f0 is
+the UPs', cabled to the peer node's 10G port 0; the peer patches that
+port to its 10G port 1, cabled back to ens2f1, which sits in blaster's
+namespace (tests/lib/peer.sh). The far end of ens2f0's carrier is the
+peer's port.
 
 The VF phase: the node unit makes ens2f0's 63 VFs trusted with spoof
 checking off and binds them to vfio-pci; the SR-IOV device plugin hands
@@ -360,10 +363,10 @@ Switchover Back To up1 Moves The Sessions Back
 
 A Carrier Loss Is Each VF's Link Down Within The Poll
     [Documentation]    DPP-18 (TR-459 R-117): the far port goes down,
-    ...    the DAC's carrier with it, and up2 logs and reports its VF's
+    ...    the wire's carrier with it, and up2 logs and reports its VF's
     ...    access0 down within VPP's 100 ms poll (the VF reads the PF's
     ...    link); it comes back the same way.
-    [Teardown]    Host Should Succeed    ${hw} far-up ${subscribers}
+    [Teardown]    Host Should Succeed    ${hw} far-up
     ${downs} =    Count Log Lines    ${up2}    "msg":"port link"    "up":false
     ${t0} =    Set Far Link And Time    down
     Wait Until Keyword Succeeds    10s    0.05s    Port Link Lines Exceed    false    ${downs}
@@ -420,13 +423,13 @@ A PF Reset Without Carrier Is Recovered Once The Carrier Returns
     [Documentation]    DPP-18, osvbng-vpp patch 0004 (ADR 0052 amendment of
     ...    2026-11-10 point 10): the case a carrier loss with transmit
     ...    pending makes, forced: the PF resets (its MTU back to the
-    ...    maximum) while the DAC has no carrier, so the restart VPP makes
+    ...    maximum) while the wire has no carrier, so the restart VPP makes
     ...    at the event can fail (the VF's reset handshake times out
     ...    against a PF still resetting) and is tried again every second
     ...    until it succeeds. Both members' access0 come back once the
     ...    carrier does, multicast passes and the traffic resumes.
     [Teardown]    Run Keywords
-    ...    Host Should Succeed    ${hw} far-up ${subscribers}    AND
+    ...    Host Should Succeed    ${hw} far-up    AND
     ...    PF Back To Its Maximum MTU
     PF Starts The Case At MTU    9000
     ${a0} =    Port Restarts In VPP    ${up1}
@@ -460,7 +463,7 @@ A Carrier Lost Just After A PF Reset's Restart Is Reported Down
     ...    sets the interface's link down itself, so both members report
     ...    the loss, and the return.
     [Teardown]    Run Keywords
-    ...    Host Should Succeed    ${hw} far-up ${subscribers}    AND
+    ...    Host Should Succeed    ${hw} far-up    AND
     ...    PF Back To Its Maximum MTU
     PF Starts The Case At MTU    max
     ${a0} =    Port Restarts In VPP    ${up1}
@@ -605,7 +608,7 @@ Subscribers Come Online Through The PF
 A Carrier Loss Is The PF's Link Down
     [Documentation]    DPP-18: the far port goes down and up1 reports
     ...    the PF's access0 down, then up when it returns.
-    [Teardown]    Host Should Succeed    ${hw} far-up ${subscribers}
+    [Teardown]    Host Should Succeed    ${hw} far-up
     Set Far Link And Time    down
     Wait For Port Link    ${cp}    up-lab-1    access0    down
     Set Far Link And Time    up
@@ -614,7 +617,7 @@ A Carrier Loss Is The PF's Link Down
 *** Keywords ***
 Send Frames
     [Documentation]    Raw frames out of ens2f1 in blaster's namespace,
-    ...    over the DAC to ens2f0 (tests/lib/raw-frames.py).
+    ...    through the peer node to ens2f0 (tests/lib/raw-frames.py).
     [Arguments]    ${dst}    ${tags}    ${count}
     Host Should Succeed    ${hw} send ${subscribers} ${dst} ${probe-src} ${tags} ${count}
 
@@ -707,22 +710,15 @@ Port Link Lines Exceed
     Should Be True    ${n} > ${previous}
 
 Set Far Link And Time
-    [Documentation]    The far port's admin state, which drops or
-    ...    raises the link's carrier; returns the time it was set. A
-    ...    raise returns once the far port's carrier has held for a
-    ...    second and is made again when it does not come: one raise in
-    ...    forty leaves this host's port to port link down for good with
-    ...    both ends on the kernel's driver (tests/lib/hw-x520.sh
-    ...    far-up, the nightly of 2026-11-27), which is the host's fault
-    ...    and not what any case here proves.
+    [Documentation]    The admin state of ens2f0's far port, on the
+    ...    peer node, which drops or raises the wire's carrier; returns
+    ...    the time it was set, on the peer's clock (both nodes keep
+    ...    time by NTP; the ssh to the peer would add its own latency to
+    ...    a time taken here). A raise returns once the far port's
+    ...    carrier has held for a second (tests/lib/peer.sh link).
     [Arguments]    ${state}
-    ${t0} =    Evaluate    time.time()    modules=time
-    IF    '${state}' == 'up'
-        ${raises} =    Host Should Succeed    ${hw} far-up ${subscribers}
-        Log    the far port's carrier held after ${raises} raise(s)    console=yes
-    ELSE
-        Host Should Succeed    ${hw} far ${subscribers} ip link set ens2f1 ${state}
-    END
+    ${t0} =    Host Should Succeed    ${hw} far-${state}
+    ${t0} =    Convert To Number    ${t0}
     RETURN    ${t0}
 
 Interface Should Exist
@@ -778,7 +774,7 @@ Enter The PF Phase
 Deploy Hardware Lab
     ${standing} =    Lab Is Standing    ${lab-file}
     IF    ${standing}    RETURN
-    # The X520 as host-setup.sh leaves it before anything, whatever a
+    # The X520 as osvbng-dut keeps it before anything, whatever a
     # cancelled run left behind, then the VF phase's node unit.
     Host Should Succeed    ${hw} reset
     Host Should Succeed    ${hw} node ${CURDIR}/config/node/dpdk-ports-vf.conf

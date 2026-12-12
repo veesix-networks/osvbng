@@ -3,21 +3,26 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Host plumbing for tests/44-hw-mlx5 on the mlx5 host's ConnectX-5 (context
-# design/test-hosts.md): port 0 (enp1s0np0, 0000:01:00.0) is up1's,
-# port 1 (enp2s0np1, 0000:02:00.0) is the far end of the one trunk that
-# joins them and a port of the access bridge. Run as root by the
-# suite's keywords.
+# Host plumbing for the ConnectX-5 suites (tests/44-hw-mlx5,
+# 49-box-compose, 55-scale-mlx5) on an osvbng-dut node (ADR 0107,
+# context design/test-hosts.md): port 0 (ens1f0np0, 0000:12:00.0) is
+# up1's, cabled to the peer node's port 0. The peer patches that port
+# to its 10G port 1, whose cable comes back to this node's 10G port 1
+# (0000:37:00.1, the far port), a port of the access bridge
+# (tests/lib/peer.sh). Run as root by the suites' keywords.
 #
-#   hw-mlx5.sh reset                  both ports as host-setup.sh left them
-#   hw-mlx5.sh segment <bridge>       the far port into the access bridge,
-#                                     both ports held at 100G
+#   hw-mlx5.sh reset                  both ports as the node keeps them,
+#                                     the peer unpatched and released
+#   hw-mlx5.sh segment <bridge>       the peer taken and patched, the far
+#                                     port into the access bridge, port 0
+#                                     and its far end held at 100G
+#   hw-mlx5.sh far-netdev             the far port's name on this node
 #   hw-mlx5.sh port-in <container>    port 0's netdev into the k3s node's netns
 #   hw-mlx5.sh send <dst> <src> <tags> <count>
 #                                     raw frames out of the far port
 #   hw-mlx5.sh send-held <dst> <src> <tags> <count>
 #                                     the same while up1's VPP is stopped
-#   hw-mlx5.sh carrier <down|up>      port 0's carrier, from the far port
+#   hw-mlx5.sh carrier <down|up>      port 0's carrier, from its far end
 #
 # Nothing here binds a driver: an mlx5 port stays on mlx5_core (ADR
 # 0052 amendment of 2026-11-30 point 2, MLX-1).
@@ -25,31 +30,13 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-port=enp1s0np0
-pci=/sys/bus/pci/devices/0000:01:00.0
-far=enp2s0np1
-
-carrier_of() {
-  cat "/sys/class/net/$1/carrier" 2>/dev/null || echo 0
-}
-
-# The far port's carrier held for a second: the link trains for about
-# four seconds after a speed change and the first LOWER_UP is not
-# always the last.
-wait_far_carrier() {
-  local held=0
-  for i in $(seq 1 200); do
-    if [ "$(carrier_of "$far")" = 1 ]; then
-      held=$((held + 1))
-    else
-      held=0
-    fi
-    [ "$held" -ge 10 ] && return 0
-    sleep 0.1
-  done
-  echo "hw-mlx5: $far has no carrier" >&2
-  return 1
-}
+peer=$here/peer.sh
+port=ens1f0np0
+port_pci=0000:12:00.0
+pci=/sys/bus/pci/devices/$port_pci
+# The 10G card differs between the nodes (an X520 on one, an X710 on
+# the other), and so does its port's name.
+far=$(ls /sys/bus/pci/devices/0000:37:00.1/net)
 
 case "${1:-}" in
   reset)
@@ -85,32 +72,35 @@ case "${1:-}" in
     ethtool -s "$port" autoneg on
     ip link set "$far" nomaster
     ip link set "$far" promisc off
+    ethtool -K "$far" rxvlan on txvlan on rx-vlan-filter on 2>/dev/null || true
     ip link set "$far" up
-    ethtool -s "$far" autoneg on
-    ethtool -K "$far" rxvlan on txvlan on rx-vlan-filter on
-    # The far port is kept admin down between runs (its laser stays on:
-    # the firmware's KEEP_ETH_LINK_UP).
-    ip link set "$far" down
+    "$peer" unpatch "$port_pci"
+    "$peer" release
     ;;
   segment)
-    # The access segment: blaster and up2 reach up1 through the bridge
-    # and the trunk. The bridge passes both tag stacks and IPv6
-    # multicast untouched, so no VLAN filtering and no snooping; the
-    # far port neither strips nor filters a tag and is promiscuous,
-    # since a mlx5 PF drops what misses its steering table and the
-    # subscribers' MACs are not its own.
+    # The access segment: blaster and up2 reach up1 through the bridge,
+    # the far port and the peer. The bridge passes both tag stacks and
+    # IPv6 multicast untouched, so no VLAN filtering and no snooping;
+    # the far port neither strips nor filters a tag and is promiscuous,
+    # since the subscribers' MACs are not its own.
+    "$peer" take "the far end of $(hostname)'s ConnectX-5 port 0"
+    "$peer" patch "$port_pci"
     ip link set "$2" type bridge vlan_filtering 0 mcast_snooping 0
     ip link set "$far" up
     ip link set "$far" promisc on
-    ethtool -K "$far" rxvlan off txvlan off rx-vlan-filter off
+    ethtool -K "$far" rxvlan off txvlan off rx-vlan-filter off 2>/dev/null || true
     ip link set "$far" master "$2"
-    # Both ports advertise 100G alone. With its full advertisement port
-    # 0 follows whatever speed the far port is forced to within five
-    # seconds, and the carrier loss of the link event case would end by
-    # itself (measured 2026-11-30: 40G, 10G and 1G were all followed).
+    # Both ends of port 0's cable advertise 100G alone. With its full
+    # advertisement port 0 follows whatever speed its far end is forced
+    # to within five seconds, and the carrier loss of the link event
+    # case would end by itself (measured 2026-11-30: 40G, 10G and 1G
+    # were all followed).
     ethtool -s "$port" speed 100000 autoneg on
-    ethtool -s "$far" speed 100000 autoneg on
-    wait_far_carrier
+    "$peer" ethtool "$port_pci" speed 100000 autoneg on
+    "$peer" link "$port_pci" up >/dev/null
+    ;;
+  far-netdev)
+    echo "$far"
     ;;
   port-in)
     # The k3s node is a container with a namespace of its own, and the
@@ -148,19 +138,19 @@ case "${1:-}" in
     sleep 0.2
     ;;
   carrier)
-    # The lever, measured 2026-11-30. The far port's admin state, a
-    # devlink reload of it and its unbind from mlx5_core all leave port
-    # 0's carrier up (the firmware keeps the link, KEEP_ETH_LINK_UP),
+    # The lever, measured 2026-11-30. A ConnectX port's admin state, a
+    # devlink reload and its unbind from mlx5_core all leave the far
+    # end's carrier up (the firmware keeps the link, KEEP_ETH_LINK_UP),
     # and mstlink --port_state DN is refused for the same reason. A
     # speed port 0 does not advertise does drop it, within 40 ms of the
-    # call, and it stays down until the far port is back at 100G.
+    # call, and it stays down until the far end is back at 100G.
     case "$2" in
       down)
-        ethtool -s "$far" speed 40000 autoneg off
+        "$peer" ethtool "$port_pci" speed 40000 autoneg off
         ;;
       up)
-        ethtool -s "$far" speed 100000 autoneg on
-        wait_far_carrier
+        "$peer" ethtool "$port_pci" speed 100000 autoneg on
+        "$peer" link "$port_pci" up >/dev/null
         ;;
       *)
         echo "hw-mlx5: carrier down or up" >&2
@@ -169,7 +159,7 @@ case "${1:-}" in
     esac
     ;;
   *)
-    sed -n '11,20p' "$0" >&2
+    sed -n '14,26p' "$0" >&2
     exit 2
     ;;
 esac

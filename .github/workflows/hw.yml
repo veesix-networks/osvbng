@@ -2,21 +2,22 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Lab suites on the hardware test hosts (#361, ADR 0053, context
-# design/test-hosts.md). Self-hosted runners on osvbng only, so no
-# Actions minutes are spent and no other repository reaches the hosts.
+# Lab suites on the lab's nodes by the NICs they carry (#361, ADR 0053,
+# ADR 0107, context design/test-hosts.md). Self-hosted runners on
+# osvbng only, so no Actions minutes are spent and no other repository
+# reaches the nodes.
 # A PR runs only when labelled hw: the label is the approval, since
 # only a writer can add it and the Free plan offers no required
 # reviewers on a private repo; workflow_dispatch runs named suites on a
-# named host. Nothing runs on a schedule (Brandon, 2026-12-09): the
-# hosts' own suites are part of the cycle a release must pass, started
-# on the Release PR's branch with `make release-cycle` (host `both`,
-# suites `all`), and each host puts its result on that commit as the
-# status `release-cycle/<host>`, which release.yml's gate reads. Each
-# host builds VPP and the lab
-# images itself from the checked-out tree (build volumes persist on
-# the host), so every run tests exactly the commit it names. The perf
-# job (ADR 0063 point 6) measures the release binary on both hosts on
+# named NIC. Nothing runs on a schedule (Brandon, 2026-12-09): the
+# NICs' own suites are part of the cycle a release must pass, started
+# on the Release PR's branch with `make release-cycle` (nic `both`,
+# suites `all`), and each NIC's leg puts its result on that commit as
+# the status `release-cycle/<nic>`, which release.yml's gate reads.
+# Each leg builds VPP and the lab images on its node from the
+# checked-out tree (build volumes persist on the node), so every run
+# tests exactly the commit it names. The perf job (ADR 0063 point 6)
+# measures the release binary on both NICs' nodes on
 # a release tag and by dispatch, never per plugin PR: the Clocks/Packet
 # rig and the debug build with four workers, the logs as artifacts for
 # the release's as-built records.
@@ -30,12 +31,12 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      host:
-        description: Host label, or both
+      nic:
+        description: NIC label, or both
         type: choice
-        options: [hw-x520, hw-mlx5, both]
+        options: [nic-x520, nic-cx5, both]
       suites:
-        description: Suites, space separated; all is the host's own list and sets the release status; empty runs none
+        description: Suites, space separated; all is the NIC's own list and sets the release status; empty runs none
         type: string
         default: 22-dpdk-vdev
       perf:
@@ -43,13 +44,16 @@ on:
         type: boolean
         default: false
 
-# The suites each host runs unless dispatch names others. A suite joins
-# when it proves something only real NICs can, on the hosts whose NICs
-# it names: 23-hw-x520 is the X520's alone, 44-hw-mlx5 the ConnectX-5's,
-# and 49-box-compose (the box under compose) runs on the ConnectX-5.
+# The suites each NIC's leg runs unless dispatch names others. A suite
+# joins when it proves something only real NICs can, on the NIC it
+# names: 23-hw-x520 and 57-host-packages-x520 the X520's, 44-hw-mlx5
+# and 49-box-compose (the box under compose) the ConnectX-5's.
+# 22-dpdk-vdev needs no NIC, only a node's hugepages and CPUs, and runs
+# once. Every cable crosses the two nodes, so a leg drives the peer
+# node as well (tests/lib/peer.sh) and the legs run one at a time.
 env:
   HW_SUITES_X520: 22-dpdk-vdev 23-hw-x520 57-host-packages-x520
-  HW_SUITES_MLX5: 22-dpdk-vdev 44-hw-mlx5 49-box-compose
+  HW_SUITES_CX5: 44-hw-mlx5 49-box-compose
 
 concurrency:
   group: hw-${{ github.ref }}
@@ -58,7 +62,7 @@ concurrency:
 jobs:
   suites:
     # A PR runs when hw is added and on each push while it carries hw;
-    # adding any other label does not rerun the hosts. A tag runs the
+    # adding any other label does not rerun the nodes. A tag runs the
     # perf job alone: the suites passed on the release's commit before
     # it was tagged (release.yml's gate).
     if: >-
@@ -68,24 +72,25 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.suites != '')
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.host != 'both' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
-    runs-on: [self-hosted, vbng-hw, "${{ matrix.host }}"]
+        nic: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.nic != 'both' && format('["{0}"]', inputs.nic) || '["nic-x520","nic-cx5"]') }}
+    runs-on: [self-hosted, vbng-hw, "${{ matrix.nic }}"]
     timeout-minutes: 240
     permissions:
       contents: read
       statuses: write
     env:
       GH_TOKEN: ${{ github.token }}
-      # The host's own list by dispatch is the release's hardware run
+      # The NIC's own list by dispatch is the release's hardware run
       # and sets the status release.yml's gate reads.
       WHOLE: ${{ github.event_name == 'workflow_dispatch' && inputs.suites == 'all' }}
     steps:
       - name: Status pending
         if: env.WHOLE == 'true'
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context="release-cycle/${{ matrix.host }}" \
-            -f description="the host's suites, running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context="release-cycle/${{ matrix.nic }}" \
+            -f description="the NIC's suites, running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
       # The suites run containerlab and tcpdump under sudo and leave
       # root-owned files in the workspace, which checkout cannot clean.
       - name: Reclaim workspace
@@ -120,9 +125,9 @@ jobs:
         env:
           SUITES: ${{ github.event_name == 'workflow_dispatch' && inputs.suites || '' }}
         run: |
-          case "${{ matrix.host }}" in
-            hw-x520) default=$HW_SUITES_X520 ;;
-            hw-mlx5) default=$HW_SUITES_MLX5 ;;
+          case "${{ matrix.nic }}" in
+            nic-x520) default=$HW_SUITES_X520 ;;
+            nic-cx5) default=$HW_SUITES_CX5 ;;
           esac
           [ "$SUITES" = all ] && SUITES=
           rc=0
@@ -134,7 +139,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hw-${{ matrix.host }}-logs
+          name: hw-${{ matrix.nic }}-logs
           path: tests/out/
           retention-days: 14
       # A cancelled or timed-out job skips Robot's suite teardown, and
@@ -148,15 +153,17 @@ jobs:
         if: always() && steps.claim.outcome == 'success'
         run: |
           sudo containerlab destroy --all --cleanup || true
-          # tests/23 rebinds the X520; give it back to ixgbe.
-          if [ "${{ matrix.host }}" = hw-x520 ]; then
+          # tests/23 rebinds the X520; give it back to ixgbe. Either
+          # reset also unpatches the peer node and gives it back.
+          if [ "${{ matrix.nic }}" = nic-x520 ]; then
             sudo tests/lib/hw-x520.sh reset || true
           fi
           # tests/44 moves the ConnectX-5's port 0 into its k3s node and
           # from there into up1's pod (it is back once the lab is gone,
-          # under the pod's name for it), narrows both ports to 100G and
-          # bridges port 1; give the card its names and the bridge back.
-          if [ "${{ matrix.host }}" = hw-mlx5 ]; then
+          # under the pod's name for it), narrows it to 100G and bridges
+          # the 10G port its far end comes back on; give the card its
+          # names and the bridge back.
+          if [ "${{ matrix.nic }}" = nic-cx5 ]; then
             sudo tests/lib/hw-mlx5.sh reset || true
             sudo ip link del osvbng-acc 2>/dev/null || true
           fi
@@ -167,15 +174,15 @@ jobs:
         run: |
           state=failure
           [ "$RESULT" = success ] && state=success
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context="release-cycle/${{ matrix.host }}" \
-            -f description="the host's suites: $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context="release-cycle/${{ matrix.nic }}" \
+            -f description="the NIC's suites: $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
           scripts/release-gate.sh "$GITHUB_SHA"
 
   # The release's numbers (ADR 0063 point 6): the perf rig on the
   # release build and the debug build's assertions under four workers,
-  # on both hosts, from the tagged commit. A runner takes one job at a
-  # time, so the suites job and this one never share a host's build
-  # volume at once.
+  # on both NICs' nodes, from the tagged commit. A runner takes one job
+  # at a time, so the suites job and this one never share a node's
+  # build volume at once.
   perf:
     if: >-
       startsWith(github.ref, 'refs/tags/v') ||
@@ -183,8 +190,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.host != 'both' && format('["{0}"]', inputs.host) || '["hw-x520","hw-mlx5"]') }}
-    runs-on: [self-hosted, vbng-hw, "${{ matrix.host }}"]
+        nic: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.nic != 'both' && format('["{0}"]', inputs.nic) || '["nic-x520","nic-cx5"]') }}
+    runs-on: [self-hosted, vbng-hw, "${{ matrix.nic }}"]
     timeout-minutes: 240
     steps:
       - name: Reclaim workspace
@@ -205,24 +212,24 @@ jobs:
       - name: Perf rig on the release build
         run: |
           mkdir -p perf-out
-          make vpp-perf 2>&1 | tee perf-out/${{ matrix.host }}-release.log
+          make vpp-perf 2>&1 | tee perf-out/${{ matrix.nic }}-release.log
       # bng_l2tp's rows on real cores (ADR 0079 point 16; design/l2tp.md
       # "The measurement"): both underlays on the main thread, where the
       # budget's rows are read, then with four workers for the handoff.
       - name: L2TP scenarios on the release build
         run: |
           for s in l2tp l2tp6; do
-            PERF_SCENARIO=$s-baseline.sh make vpp-perf 2>&1 | tee perf-out/${{ matrix.host }}-$s.log
-            PERF_SCENARIO=$s-baseline.sh WORKERS=4 make vpp-perf 2>&1 | tee perf-out/${{ matrix.host }}-$s-workers.log
+            PERF_SCENARIO=$s-baseline.sh make vpp-perf 2>&1 | tee perf-out/${{ matrix.nic }}-$s.log
+            PERF_SCENARIO=$s-baseline.sh WORKERS=4 make vpp-perf 2>&1 | tee perf-out/${{ matrix.nic }}-$s-workers.log
           done
       - name: Debug build with four workers
         run: |
           VPP_DEV_BUILD=debug make vpp-dev
-          VPP_BUILD_DIR=build-vpp_debug-native WORKERS=4 make vpp-perf 2>&1 | tee perf-out/${{ matrix.host }}-debug.log
+          VPP_BUILD_DIR=build-vpp_debug-native WORKERS=4 make vpp-perf 2>&1 | tee perf-out/${{ matrix.nic }}-debug.log
       - name: Perf logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: perf-${{ matrix.host }}
+          name: perf-${{ matrix.nic }}
           path: perf-out/
           retention-days: 90

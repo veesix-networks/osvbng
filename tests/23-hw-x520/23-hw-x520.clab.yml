@@ -2,10 +2,12 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# The DPDK ports on real hardware (ADR 0052, issue #344): the iperf
-# host's X520 (context design/test-hosts.md), its two ports looped by a
-# DAC. ens2f0 is the UPs' (its VFs, then the whole PF), ens2f1 the
-# subscribers': the suite moves it into blaster's namespace after the
+# The DPDK ports on real hardware (ADR 0052, issue #344): the X520 of
+# an osvbng-dut node (ADR 0107, context design/test-hosts.md). ens2f0
+# is the UPs' (its VFs, then the whole PF); its cable goes to the peer
+# node, which patches it back over the spare link to ens2f1, the
+# subscribers' (tests/lib/peer.sh). The suite moves ens2f1 into
+# blaster's namespace after the
 # deploy, since a VF's MAC filter would drop the frames for blaster's
 # many subscriber MACs. The core role is af_packet over veths to the
 # FRR core (ADR 0052 amendment of 2026-11-10, point 3).

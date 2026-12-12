@@ -24,7 +24,7 @@ dead-check:
 # whole tree, lab profiles from .cover/lab/ merged when present, every
 # package checked against coverage-baseline.txt, which only moves up.
 # cover-update rewrites the baseline from the run and refuses to lower it.
-# Not in `ci` since ADR 0063: the nightly on the dev box runner checks
+# Not in `ci` since ADR 0063: the nightly on the lab runner checks
 # both columns after every suite and opens the bump as a PR.
 cover-check:
 	./scripts/cover.sh
@@ -173,7 +173,7 @@ lab-all:
 	./scripts/lab-all.sh $(SKIP)
 
 # Starts the release cycle on the Release PR's branch, or on ref=<ref>:
-# every suite on the dev box and each hardware host's own, whose
+# every suite on the lab runner and each NIC's own, whose
 # results gate the release (scripts/release-cycle.sh).
 release-cycle:
 	./scripts/release-cycle.sh $(ref)
