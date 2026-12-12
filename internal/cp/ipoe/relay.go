@@ -185,7 +185,7 @@ func (f *Frontend) relay(fctx *pipeline.FrameContext, m *dhcpv4.Message, d Deliv
 			for _, s := range d.Servers {
 				tx.Servers = append(tx.Servers, s.String())
 			}
-			timedOut, err := f.tx.begin(context.Background(), tx, d.TransactionTimeout, d.TransactionTimeout)
+			timedOut, err := f.tx.begin(context.Background(), tx, recordLife(d.TransactionTimeout), d.TransactionTimeout)
 			if err != nil {
 				// Redis away: no forward, the client retransmits (the
 				// stance of the lock, ADR 0016).
@@ -400,6 +400,12 @@ func (f *Frontend) upstream(fctx *pipeline.FrameContext) {
 		if reason != "" {
 			f.drop("refused: " + reason)
 			f.sample.Warn("dhcpv4 reply refused", "ac", tx.AC, "reason", reason)
+			return
+		}
+		// The record outlives its timeout to be read as timed out
+		// (recordLife); a reply does not.
+		if tx.late(now, d.TransactionTimeout) {
+			f.drop("reply after the transaction's timeout")
 			return
 		}
 		// 2. Counters per server (DH4-64).

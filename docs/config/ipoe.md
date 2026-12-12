@@ -24,9 +24,11 @@ offers, and the per-server counters say who answers. The upstream's
 pool must be the prefix the group advertises, or a prefix routed to the
 group; nothing checks this. The control plane punts DHCP replies on
 every uplink of the instance a relaying circuit lives in, without
-configuration. A request in flight is held in Redis for
-`transaction-timeout`; a control plane failover loses it and the client
-retransmits.
+configuration. A request in flight is held in Redis and a server's
+reply is taken within `transaction-timeout` of it; a control plane
+failover loses it and the client retransmits. A server that does not
+answer within the timeout is counted in its `timeouts` when the
+client's next request arrives.
 
 ### LDRA and option 82
 

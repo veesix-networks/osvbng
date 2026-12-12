@@ -430,14 +430,29 @@ func TestReplyForAForeignGiaddrOrUnknownTransactionIsDropped(t *testing.T) {
 	if len(l.inj.frames) != 0 || c["relay dropped: reply for a foreign giaddr"] != 1 || c["reply for an unknown transaction"] != 1 {
 		t.Fatalf("frames %d, counters %v", len(l.inj.frames), c)
 	}
-	// The transaction expires with its timeout: a reply after it is
-	// unknown.
+	// A reply after the transaction's timeout is dropped though the
+	// record still stands (it outlives the timeout to be read as timed
+	// out, recordLife); once the record is gone the reply is unknown.
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
-	l.redisSrv.FastForward(11 * time.Second)
+	l.pass(11 * time.Second)
 	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
-	if len(l.toClient(t, 0)) != 0 || l.fe.counted()["reply for an unknown transaction"] != 2 {
+	if len(l.toClient(t, 0)) != 0 || l.fe.counted()["reply after the transaction's timeout"] != 1 {
 		t.Fatalf("a late reply was relayed: %v", l.fe.counted())
 	}
+	l.pass(20 * time.Second)
+	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
+	if len(l.toClient(t, 0)) != 0 || l.fe.counted()["reply for an unknown transaction"] != 2 {
+		t.Fatalf("a reply for a record that ended was relayed: %v", l.fe.counted())
+	}
+}
+
+// pass moves the lab's clock and Redis's together. A case that moved
+// one alone could not see a record that ends before it is read: the
+// per-server timeouts and the proxy's answer to a silent upstream both
+// read the previous record after its timeout.
+func (l *lab) pass(d time.Duration) {
+	l.now = l.now.Add(d)
+	l.redisSrv.FastForward(d)
 }
 
 // DH4-51, DH4-52, DH4-53, DH4-54, DH4-59: the relayed exchange end to
@@ -1145,7 +1160,7 @@ func TestPerServerCountersAndTimeouts(t *testing.T) {
 	l := relayRig(t)
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
 	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
-	l.now = t0.Add(11 * time.Second)
+	l.pass(11 * time.Second)
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
 	s1, s2 := l.fe.server("10.100.9.1"), l.fe.server("10.100.9.2")
 	if s1.forwarded != 2 || s2.forwarded != 2 || s1.replies != 1 || !s1.lastReply.Equal(t0) || s2.timeouts != 1 || s1.timeouts != 0 {
@@ -1162,7 +1177,7 @@ func TestRelayServersState(t *testing.T) {
 	l := relayRig(t)
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
 	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
-	l.now = t0.Add(11 * time.Second)
+	l.pass(11 * time.Second)
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
 	tree, err := l.state(t, ipoeRoot)
 	if err != nil {

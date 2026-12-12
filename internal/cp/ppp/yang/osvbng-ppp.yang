@@ -213,7 +213,7 @@ module osvbng-ppp {
       osvbng:help "How long a forwarded DHCPv6 message waits for the servers' Relay-replies";
       description
         "A forwarded message's record, which matches the servers'
-         Relay-replies to the session, lives this long; a reply after it
+         Relay-replies to the session, is open this long; a reply after it
          is dropped and counted and the client retransmits.";
     }
     leaf remote-id {
