@@ -72,6 +72,15 @@ if ! id "$RUNNER_USER" >/dev/null 2>&1; then
 fi
 echo "$RUNNER_USER ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/$RUNNER_USER
 chmod 0440 /etc/sudoers.d/$RUNNER_USER
+# Ubuntu's daily unattended upgrade ends in needrestart, which restarts
+# every service using a library it replaced. That stopped the dev box's
+# runner 47 minutes into a release cycle on 2026-12-12: the job was
+# cancelled, its teardown skipped and its lab left up. A runner is
+# restarted by hand, between jobs.
+mkdir -p /etc/needrestart/conf.d
+cat >/etc/needrestart/conf.d/50-actions-runner.conf <<'EOF'
+$nrconf{override_rc}{qr(^actions\.runner\.)} = 0;
+EOF
 home=$(getent passwd "$RUNNER_USER" | cut -d: -f6)
 
 # Submodule URLs are git@github.com:veesix-networks/<repo>.git; each
