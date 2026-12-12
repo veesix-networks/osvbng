@@ -175,8 +175,10 @@ To install without questions, give the answers as a file:
 
 The release's qcow2 is Debian 13's own cloud image with every package
 of the bundle installed in it by the same installer
-(`osvbng install --packages-only`), and nothing else done: no node
-settings, nothing of osvbng started.
+(`osvbng install --packages-only`) and Debian's generic kernel in
+place of the cloud kernel, which lacks the drivers of most real NICs
+(the Intel i40e, iavf and ice among them), and nothing else done: no
+node settings, nothing of osvbng started.
 
 Log in on its console, serial or screen, as `osvbng` with the password
 `osvbng`. The first login makes you change it. That login does not

@@ -59,6 +59,20 @@ The Image Holds The Release's Packages And Nothing Runs
     ${status} =    In The Guest Should Succeed    osvbng update status
     Should Contain    ${status}    last update: none
 
+The Image Boots Debian's Generic Kernel With The NICs' Drivers
+    [Documentation]    The cloud kernel Debian's image boots has no
+    ...    driver for most real NICs, and the installer refuses a port
+    ...    on none (osvbng #621): the image runs the generic kernel,
+    ...    alone, with the drivers of every NIC family the installer
+    ...    takes.
+    ${kernel} =    In The Guest Should Succeed    uname -r
+    Should Not Contain    ${kernel}    cloud
+    ${cloud} =    In The Guest Should Succeed    ls /boot | grep -c cloud || true
+    Should Be Equal As Integers    ${cloud}    0
+    FOR    ${module}    IN    mlx5_core    ixgbe    ixgbevf    i40e    iavf    ice    vfio-pci
+        In The Guest Should Succeed    modinfo -n ${module}
+    END
+
 The Image Carries Nothing Of The Guest It Was Built In
     [Documentation]    What the build copied in is gone, the only key
     ...    that logs in is this boot's, and the identity is this
