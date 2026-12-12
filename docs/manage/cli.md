@@ -154,9 +154,10 @@ osvbng: /nosuch names nothing in the schema
 
 `osvbng-show:` reads a show from one user plane, passed through as its
 dataplane or routing stack answers it rather than from the YANG model.
-The shows are `bgp-summary`, `bgp-neighbors`, `ospf-neighbors` and
-`ospfv3-neighbors` (the routing stack's, with an optional
-`network-instance` key; none is the default instance), and `srg`,
+The shows are `bgp-summary`, `bgp-neighbors`, `ospf-neighbors`,
+`ospfv3-neighbors` and `ldp-neighbors` (the routing stack's, with an
+optional `network-instance` key; none is the default instance, the
+only one LDP runs in), and `srg`,
 `pppoe-sessions`, `pppoe-groups`, `errors` and `punt` (the
 dataplane's):
 

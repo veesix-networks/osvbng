@@ -422,6 +422,7 @@ osvbng show 'osvbng-show:/bgp-summary[user-plane=up-1]'
 osvbng show 'osvbng-show:/bgp-neighbors[user-plane=up-1]'
 osvbng show 'osvbng-show:/ospf-neighbors[user-plane=up-1]'
 osvbng show 'osvbng-show:/ospfv3-neighbors[user-plane=up-1]'
+osvbng show 'osvbng-show:/ldp-neighbors[user-plane=up-1]'
 osvbng show 'osvbng-show:/bgp-summary[user-plane=up-1][network-instance=business]'
 ```
 

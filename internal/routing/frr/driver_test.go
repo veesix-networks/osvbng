@@ -503,6 +503,8 @@ func TestShow(t *testing.T) {
 		{upv1.RoutingShowQuery_KIND_BGP_NEIGHBORS, "internet", "show bgp vrf internet neighbors json"},
 		{upv1.RoutingShowQuery_KIND_OSPF_NEIGHBORS, "default", "show ip ospf neighbor json"},
 		{upv1.RoutingShowQuery_KIND_OSPFV3_NEIGHBORS, "default", "show ipv6 ospf6 neighbor json"},
+		{upv1.RoutingShowQuery_KIND_LDP_NEIGHBORS, "", "show mpls ldp neighbor json"},
+		{upv1.RoutingShowQuery_KIND_LDP_NEIGHBORS, "default", "show mpls ldp neighbor json"},
 	}
 	for _, c := range cases {
 		f.answers["vtysh "+c.cmd] = `{"ok":true}`
@@ -523,6 +525,9 @@ func TestShow(t *testing.T) {
 	}
 	if _, err := d.Show(ctx, &upv1.RoutingShowQuery{Kind: upv1.RoutingShowQuery_KIND_BGP_SUMMARY, InstanceId: "nowhere"}); err == nil {
 		t.Fatal("an unknown instance was answered")
+	}
+	if _, err := d.Show(ctx, &upv1.RoutingShowQuery{Kind: upv1.RoutingShowQuery_KIND_LDP_NEIGHBORS, InstanceId: "internet"}); err == nil {
+		t.Fatal("an ldp show in a vrf was answered")
 	}
 	if _, err := d.Show(ctx, &upv1.RoutingShowQuery{}); err == nil {
 		t.Fatal("no kind was answered")
