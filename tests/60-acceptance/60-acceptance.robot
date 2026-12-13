@@ -696,7 +696,175 @@ ACC-12 The Lost Box Returns As Backup And A Switchover Back Keeps Every Subscrib
         Verify No Session Flaps    ${subscribers}
     END
 
+ACC-13 The Box That Leads Is Updated With Subscribers Online And Rolled Back
+    [Documentation]    One box of the pair is moved to the next release
+    ...    and back with `osvbng update`, by the documented procedure
+    ...    (docs/deploy/packages.md, Update), both subscribers online
+    ...    throughout. The box is the one that leads, holding the CP
+    ...    that leads and the group's active member, so the update
+    ...    moves everything a pair can move. The operator first moves
+    ...    the group to the other box's member, then puts 0.0.2's
+    ...    bundle on the box (the same dataplane packages: the image
+    ...    came with 0.0.1), reads the plan and applies it. The apply
+    ...    restarts the box's CP and its agent, under a VPP that is the
+    ...    same process after. The CP gives the lead up as it stops
+    ...    (ADR 0090 point 3) and either box's may hold it after: the
+    ...    restarted one asks first and usually has it back. The tool
+    ...    learns the CP is healthy from its unit and not from gNMI,
+    ...    which a follower does not serve and this pair's listener
+    ...    refuses without a credential (ADR 0108). After the apply the
+    ...    box runs 0.0.2, one CP leads with all three votes and the
+    ...    other follows at zero lag, both user planes are converged,
+    ...    the box's BACKUP, and the pair's and the northbound's
+    ...    settings in cp.env and up.env are what they were. The
+    ...    rollback is made on a CP that follows, the lead handed to the
+    ...    other box first where the update left it here, so the case
+    ...    updates the box in both roles; it puts 0.0.1 back with the
+    ...    same held and the lead unmoved. Then the
+    ...    group goes back to up-a, where the other cases read it. After
+    ...    every step each subscriber's flows move both ways for IPv4,
+    ...    IPv6 and the delegated prefix; neither renegotiated, each
+    ...    one's accounting session is the one it had, and RADIUS saw
+    ...    no Accounting-On. Both boxes are left on 0.0.1. The release
+    ...    that does not start and an update of the dataplane packages
+    ...    are tests/56's and nobody's yet.
+    [Tags]    slow
+    ${box} =    One Box Should Hold The Lead And The Group
+    ${other} =    Set Variable    ${peer-of}[${box}]
+    # bngblaster afresh, so its flap counter and both admissions are
+    # this run's.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    ${running}    Stop BNG Blaster    ${subscribers}
+    Start BNG Blaster In Background    ${subscribers}
+    ${ipoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ipoe
+    ${pppoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    pppoe
+    ${mac} =    Session Info Field    ${subscribers}    ${ipoe}    mac
+    ${users} =    Evaluate    {$ipoe: $mac, $pppoe: 'user1'}
+    ${accounting} =    Evaluate    {}
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    dhcpv6-state    Bound
+        Wait Until Keyword Succeeds    60s    2s    Session Flows Should Move    ${id}    @{all-flows}
+        ${acct} =    Wait Until Keyword Succeeds    30s    2s    Open Accounting Session    ${users}[${id}]
+        Evaluate    $accounting.__setitem__($id, $acct)
+    END
+    ${on} =    Radius Event Count    ${radius}    Accounting-On
+    Release On Box Should Be    ${box}    0.0.1
+    ${settings} =    On Box Should Succeed    ${box}    sha256sum /etc/osvbng/cp.env /etc/osvbng/up.env
+    FOR    ${file}    IN    second.bundle    second.bundle.sig
+        Put On Box    ${box}    ${bundles}/${file}
+    END
+    # The documented procedure: the group away from the box first.
+    Move The Group To    ${other}
+    Both Subscribers Should Be Forwarded By    up-${other}
+    # The dry run, which changes nothing.
+    ${vpp} =    On Box Should Succeed    ${box}    pgrep -o -x vpp_main
+    ${cp} =    On Box Should Succeed    ${box}    pgrep -x osvbng-cp
+    ${agent} =    On Box Should Succeed    ${box}    pgrep -x osvbng-up
+    ${plan} =    On Box Should Succeed    ${box}    osvbng update plan /root/second.bundle
+    Should Contain    ${plan}    osvbng 0.0.2 over 0.0.1
+    Should Contain    ${plan}    restarts the agent: VPP keeps forwarding
+    Should Contain    ${plan}    restarts the control plane
+    Should Not Contain    ${plan}    restarts the user plane
+    Release On Box Should Be    ${box}    0.0.1
+    Roles From The Metrics
+    Should Be Equal    ${LEADER}    ${box}    the plan moved the lead
+    # The update.
+    ${out} =    On Box Should Succeed    ${box}    osvbng update apply /root/second.bundle
+    Should Contain    ${out}    osvbng 0.0.2 is installed and healthy
+    Release On Box Should Be    ${box}    0.0.2
+    ${now} =    On Box Should Succeed    ${box}    pgrep -o -x vpp_main
+    Should Be Equal    ${now}    ${vpp}    box ${box}'s VPP restarted under the update
+    ${now} =    On Box Should Succeed    ${box}    pgrep -x osvbng-cp
+    Should Not Be Equal    ${now}    ${cp}    box ${box}'s control plane was not restarted
+    ${now} =    On Box Should Succeed    ${box}    pgrep -x osvbng-up
+    Should Not Be Equal    ${now}    ${agent}    box ${box}'s agent was not restarted
+    ${status} =    On Box Should Succeed    ${box}    osvbng update status
+    Should Match Regexp    ${status}    last update: 0\\.0\\.1 to 0\\.0\\.2, completed
+    Should Contain    ${status}    rollback: to osvbng 0.0.1
+    ${kept} =    On Box Should Succeed    ${box}    sha256sum /etc/osvbng/cp.env /etc/osvbng/up.env
+    Should Be Equal    ${kept}    ${settings}    the update changed box ${box}'s cp.env or up.env
+    # One CP leads, whichever asked first after the stop.
+    The Pair Should Be Whole With Backup    ${box}
+    Log    box ${LEADER} leads after box ${box}'s update    console=yes
+    Both Subscribers Should Be Forwarded By    up-${other}
+    # The rollback, from the bundle the box kept, on a CP that follows.
+    IF    '${LEADER}' == '${box}'
+        Hand The Lead To    ${other}
+        The Pair Should Be Whole With Backup    ${box}
+    END
+    ${out} =    On Box Should Succeed    ${box}    osvbng update rollback
+    Should Contain    ${out}    osvbng 0.0.1 is installed and healthy
+    Release On Box Should Be    ${box}    0.0.1
+    ${now} =    On Box Should Succeed    ${box}    pgrep -o -x vpp_main
+    Should Be Equal    ${now}    ${vpp}    box ${box}'s VPP restarted under the rollback
+    ${kept} =    On Box Should Succeed    ${box}    sha256sum /etc/osvbng/cp.env /etc/osvbng/up.env
+    Should Be Equal    ${kept}    ${settings}    the rollback changed box ${box}'s cp.env or up.env
+    The Pair Should Be Whole With Backup    ${box}
+    Should Be Equal    ${LEADER}    ${other}    the lead moved under the rollback of a follower
+    Both Subscribers Should Be Forwarded By    up-${other}
+    # The group where ACC-3 to ACC-10 read it: back on the box that was
+    # updated when that is box A, left on box A when it is the other.
+    IF    '${other}' != 'a'
+        Move The Group To    a
+        Both Subscribers Should Be Forwarded By    up-a
+    END
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        ${acct} =    Open Accounting Session    ${users}[${id}]
+        Should Be Equal    ${acct}    ${accounting}[${id}]    ${users}[${id}]'s accounting session changed across the update
+    END
+    Radius Event Count Should Be    ${radius}    Accounting-On    ${on}
+    Verify No Session Flaps    ${subscribers}
+    FOR    ${each}    IN    @{boxes}
+        Release On Box Should Be    ${each}    0.0.1
+    END
+
 *** Keywords ***
+Release On Box Should Be
+    [Documentation]    dpkg on the box holds the release's own three
+    ...    packages at the version, the units run, and the two programs
+    ...    that run are the installed files, not ones since replaced.
+    [Arguments]    ${box}    ${version}
+    ${held} =    On Box Should Succeed    ${box}    dpkg-query -W osvbng osvbng-cp osvbng-up | awk '{print $2}' | sort -u
+    Should Be Equal    ${held}    ${version}    box ${box}'s packages
+    Box Units Should Be Active    ${box}
+    FOR    ${program}    IN    osvbng-cp    osvbng-up
+        ${exe} =    On Box Should Succeed    ${box}    readlink /proc/$(pgrep -x ${program})/exe
+        Should Be Equal    ${exe}    /usr/bin/${program}    box ${box}'s ${program} runs a replaced file
+    END
+
+The Pair Should Be Whole With Backup
+    [Documentation]    One CP leads with all three votes (a voter is
+    ...    silent for a lease's duration after its start) and the other
+    ...    follows it at zero lag; both user planes are converged, the
+    ...    box's the group's backup and the other member active.
+    [Arguments]    ${box}
+    Wait Until Keyword Succeeds    30s    1s    Roles From The Metrics
+    Wait Until Keyword Succeeds    ${LEASE_DURATION + 30}s    1s    Votes Should Be    ${LEADER}    3
+    Wait Until Keyword Succeeds    60s    1s    Follower Lag Should Be Zero
+    FOR    ${up}    IN    @{boxes}
+        Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${up}
+    END
+    Wait Until Keyword Succeeds    60s    2s    Member State Should Be    up-${box}    BACKUP
+    Member State Should Be    up-${peer-of}[${box}]    ACTIVE
+
+Both Subscribers Should Be Forwarded By
+    [Documentation]    Each of bngblaster's two sessions is established,
+    ...    never renegotiated, its flows move both ways for IPv4, IPv6
+    ...    and the delegated prefix, and the leader lists it with the
+    ...    address bngblaster holds as forwarded by the member.
+    [Arguments]    ${member}
+    FOR    ${type}    ${circuit}    IN    ipoe    ac-ipoe    pppoe    ac-pppoe
+        ${id} =    Session Of Type    ${type}
+        Wait Until Keyword Succeeds    30s    2s    Session Flows Should Move    ${id}    @{all-flows}
+        Session State Should Be    ${subscribers}    ${id}    Established
+        ${v4} =    Session Info Field    ${subscribers}    ${id}    ipv4-address
+        ${mac} =    Session Info Field    ${subscribers}    ${id}    mac
+        ${user} =    Set Variable If    '${type}' == 'ipoe'    ${mac}    user1
+        Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ${circuit}    ${user}    ${v4}    member=${member}
+    END
+    Verify No Session Flaps    ${subscribers}
+
 One Box Should Hold The Lead And The Group
     [Documentation]    Both boxes on, and the box of the group's active
     ...    member leading: where the other box's CP leads it is stopped
