@@ -17,7 +17,8 @@
 #                                          takes them
 #   acceptance-rig.sh mgmt                 the PF of L4 in osvbng-acc-mgmt
 #                                          on both nodes, the bridge's
-#                                          traffic accepted
+#                                          traffic accepted, node A's
+#                                          station address on it
 #   acceptance-rig.sh machinery <prefix> <sessions>
 #                                          the L1 and L3 functions into
 #                                          bngblaster's and the core's
@@ -159,6 +160,9 @@ box-a-devices)
   ;;
 mgmt)
   MGMT=$mgmt BRIDGE=$bridge in_bridge "$mgmt" "$bridge"
+  # Node A is the pair's management station (ACC-10): gnmic, the EMS
+  # and the metrics scrape reach both boxes from this address.
+  ip addr replace 172.30.60.1/24 dev "$bridge"
   on_b <<EOF
 set -e
 in_bridge $mgmt $bridge
