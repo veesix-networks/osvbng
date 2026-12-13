@@ -497,13 +497,20 @@ func (f *Frontend) upstream(fctx *pipeline.FrameContext) {
 			if adm.Evidence.CircuitID != "" || adm.Evidence.RemoteID != "" {
 				ev.AgentCircuitID, ev.AgentRemoteID, ev.Hostname = adm.Evidence.CircuitID, adm.Evidence.RemoteID, adm.Evidence.Hostname
 			}
+			var drew uint32
 			fill := func(sc *journalv1.SessionContext) {
 				sc.AccessProtocol = "IPOE"
 				sc.Evidence = &journalv1.SessionContext_Dhcpv4{Dhcpv4: &journalv1.Dhcpv4Evidence{
 					Profile: d.Profile, Hostname: ev.Hostname, AgentCircuitId: ev.AgentCircuitID, AgentRemoteId: ev.AgentRemoteID,
 				}}
+				// The router is the server's to name (rfc2132 3.5), and
+				// the proxy rewrites none of it: the session can hold a
+				// BFD session only when the one the client will use is
+				// an address of this circuit's interface (bfd.go).
+				drew = f.bfdIdentity(sc, d.ownGateway(m.Router))
 			}
 			if err := fctx.Commit(adm, f.slaacArm(fctx, key, tx.AC, adm, d, bound), fill); err != nil {
+				f.bfdUnclaim(fctx, key, drew)
 				f.count("install-failures")
 				f.sample.Error("session install failed", "key", key, "err", err)
 				return
