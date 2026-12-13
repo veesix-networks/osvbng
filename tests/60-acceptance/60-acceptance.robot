@@ -966,7 +966,7 @@ Leader Should Hold The Storm
     ${wrong} =    Evaluate    [r for r in $rows if r.get('status') != 'ESTABLISHED' or r.get('forwarding-member') != $member or r.get('resilience-group') != 'srg-1']
     Should Be Empty    ${wrong}    not established on ${member}: ${wrong}
     FOR    ${type}    ${circuit}    IN    ipoe    ac-ipoe    pppoe    ac-pppoe
-        ${listed} =    Evaluate    sorted(r.get('ipv4-address', '') for r in $rows if r.get('circuit', '').startswith($circuit))
+        ${listed} =    Evaluate    sorted([r.get('ipv4-address', '') for r in $rows if r.get('circuit', '').startswith($circuit)])
         ${want} =    Evaluate    sorted($held[$type])
         Should Be Equal    ${listed}    ${want}    the leader's subscribers on ${circuit}
     END
@@ -992,7 +992,7 @@ Every Subscriber Should Have One Accounting Session Counting
     Length Should Be    ${open}    ${count}    the sessions with a Start and no Stop: ${open}
     Length Should Be    ${users}    ${count}    the users with an open session: ${users}
     ${counting} =    Evaluate    {r['id'] for r in $records if r['status'] == 'Interim-Update' and r['time'] >= ${since} and r['in_packets'] > 0 and r['out_packets'] > 0 and r['in_octets'] > 0 and r['out_octets'] > 0}
-    ${silent} =    Evaluate    sorted($open[i] for i in $open if i not in $counting)
+    ${silent} =    Evaluate    sorted([$open[i] for i in $open if i not in $counting])
     Should Be Empty    ${silent}    no Interim-Update counting both ways since ${since} for ${silent}
 
 Release On Box Should Be
