@@ -626,8 +626,8 @@ ACC-12 The Lost Box Returns As Backup And A Switchover Back Keeps Every Subscrib
     ...    read it; which CP leads it leaves alone, since every reader
     ...    asks the metrics.
     [Tags]    slow
-    ${lost} =    A Box Should Be Off With Subscribers Online
-    ${keep} =    Set Variable    ${peer-of}[${lost}]
+    ${back} =    A Box Should Be Off With Subscribers Online
+    ${keep} =    Set Variable    ${peer-of}[${back}]
     ${ipoe} =    Session Of Type    ipoe
     ${pppoe} =    Session Of Type    pppoe
     ${mac} =    Session Info Field    ${subscribers}    ${ipoe}    mac
@@ -652,16 +652,16 @@ ACC-12 The Lost Box Returns As Backup And A Switchover Back Keeps Every Subscrib
     # Its CP follows: one leader, the one that led, and the returned
     # voter granting again after its lease's duration of silence.
     Wait Until Keyword Succeeds    120s    2s    Roles From The Metrics
-    Should Be Equal    ${LEADER}    ${keep}    box ${lost}'s CP took the lead on its return
+    Should Be Equal    ${LEADER}    ${keep}    box ${back}'s CP took the lead on its return
     Wait Until Keyword Succeeds    ${LEASE_DURATION + 30}s    1s    Votes Should Be    ${keep}    3
     Wait Until Keyword Succeeds    60s    1s    Follower Lag Should Be Zero
     # Its user plane is the group's backup, and was never anything else.
-    Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${lost}
-    Wait Until Keyword Succeeds    60s    2s    Member State Should Be    up-${lost}    BACKUP
+    Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${back}
+    Wait Until Keyword Succeeds    60s    2s    Member State Should Be    up-${back}    BACKUP
     Member State Should Be    up-${keep}    ACTIVE
-    ${announced} =    On Box Should Succeed    ${lost}    journalctl -b -u osvbng-up -o cat --no-pager | grep -c '"msg":"srg announced' || true
-    Should Be Equal As Integers    ${announced}    0    box ${lost}'s user plane announced the group on its return
-    Wait For Core BGP Peer Established    ${core}    ${uplink}[${lost}]
+    ${announced} =    On Box Should Succeed    ${back}    journalctl -b -u osvbng-up -o cat --no-pager | grep -c '"msg":"srg announced' || true
+    Should Be Equal As Integers    ${announced}    0    box ${back}'s user plane announced the group on its return
+    Wait For Core BGP Peer Established    ${core}    ${uplink}[${back}]
     FOR    ${pool}    IN    @{pools}
         Core Path Count Should Be    ${core}    ${pool}    1
         Core Best Path Should Be From    ${core}    ${pool}    ${uplink}[${keep}]
@@ -672,15 +672,15 @@ ACC-12 The Lost Box Returns As Backup And A Switchover Back Keeps Every Subscrib
     END
     Verify No Session Flaps    ${subscribers}
     # The switchover back, an operator's commit.
-    Move The Group To    ${lost}
+    Move The Group To    ${back}
     FOR    ${pool}    IN    @{pools}
         Wait Until Keyword Succeeds    60s    2s    Core Path Count Should Be    ${core}    ${pool}    1
-        Core Best Path Should Be From    ${core}    ${pool}    ${uplink}[${lost}]
+        Core Best Path Should Be From    ${core}    ${pool}    ${uplink}[${back}]
     END
     FOR    ${id}    IN    ${ipoe}    ${pppoe}
         Wait Until Keyword Succeeds    30s    2s    Session Flows Should Move    ${id}    @{all-flows}
         Session State Should Be    ${subscribers}    ${id}    Established
-        Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ${circuits}[${id}]    ${users}[${id}]    ${addresses}[${id}]    member=up-${lost}
+        Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ${circuits}[${id}]    ${users}[${id}]    ${addresses}[${id}]    member=up-${back}
         ${acct} =    Open Accounting Session    ${users}[${id}]
         Should Be Equal    ${acct}    ${accounting}[${id}]    ${users}[${id}]'s accounting session changed across the return
     END
@@ -688,7 +688,7 @@ ACC-12 The Lost Box Returns As Backup And A Switchover Back Keeps Every Subscrib
     Verify No Session Flaps    ${subscribers}
     # The group where ACC-3 to ACC-10 read it. Box A was the one lost
     # unless a run before this one left the group on up-b.
-    IF    '${lost}' != 'a'
+    IF    '${back}' != 'a'
         Move The Group To    a
         FOR    ${id}    IN    ${ipoe}    ${pppoe}
             Wait Until Keyword Succeeds    30s    2s    Session Flows Should Move    ${id}    @{all-flows}
@@ -725,17 +725,18 @@ A Box Should Be Off With Subscribers Online
     ...    holding the lead and the group, both subscribers online on
     ...    it and in the follower's journal, its power lost, the other
     ...    CP leading and the group active on its member.
-    ${lost} =    Set Variable    ${EMPTY}
+    # Robot's names ignore case: a local named as ${LOST} would be it.
+    ${back} =    Set Variable    ${EMPTY}
     FOR    ${box}    IN    @{boxes}
         ${off} =    Box Is Off    ${box}
         IF    ${off}
-            ${lost} =    Set Variable    ${box}
+            ${back} =    Set Variable    ${box}
         END
     END
-    Set Suite Variable    ${LOST}    ${lost}
+    Set Suite Variable    ${LOST}    ${back}
     ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
-    IF    '${lost}' == ''
-        ${lost} =    One Box Should Hold The Lead And The Group
+    IF    '${back}' == ''
+        ${back} =    One Box Should Hold The Lead And The Group
         IF    ${running}    Stop BNG Blaster    ${subscribers}
         ${running} =    Set Variable    ${False}
     END
@@ -748,14 +749,14 @@ A Box Should Be Off With Subscribers Online
     END
     IF    '${LOST}' == ''
         Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
-        Power Off Box    ${lost}
-        Set Suite Variable    ${LOST}    ${lost}
+        Power Off Box    ${back}
+        Set Suite Variable    ${LOST}    ${back}
     END
     # ACC-11's bounds: the lease, then ADR 0046 point 11's hold.
     Wait Until Keyword Succeeds    ${{ $LEASE_DURATION + 2 * $RETRY_PERIOD + 3 }}s    1s    Roles From The Metrics
-    Should Be Equal    ${LEADER}    ${peer-of}[${lost}]
-    Wait Until Keyword Succeeds    30s    1s    Member State Should Be    up-${peer-of}[${lost}]    ACTIVE
-    RETURN    ${lost}
+    Should Be Equal    ${LEADER}    ${peer-of}[${back}]
+    Wait Until Keyword Succeeds    30s    1s    Member State Should Be    up-${peer-of}[${back}]    ACTIVE
+    RETURN    ${back}
 
 Move The Group To
     [Documentation]    The operator's switchover (TR-459 4.5.47.2): the
