@@ -15,6 +15,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/resolver/manual"
+
+	"github.com/veesix-networks/osvbng/internal/contract"
 )
 
 // ReconnectCap bounds the connection's own retry while the CP is away:
@@ -41,6 +43,10 @@ const ReconnectCap = 4 * time.Second
 // the attempt in flight is the one that lands, and the connection's
 // cap bounds how late it can be. Retry's backoff then paces streams
 // the CP refused or ended, not a CP that is away.
+//
+// A CP whose host died says nothing, so the connection carries the
+// contract's keepalive: it is closed when the CP stops answering, and
+// the next address is tried like any dropped connection's.
 func Dial(addresses string) (*grpc.ClientConn, error) {
 	var addrs []resolver.Address
 	for _, a := range strings.Split(addresses, ",") {
@@ -59,6 +65,7 @@ func Dial(addresses string) (*grpc.ClientConn, error) {
 		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"pick_first":{}}]}`),
 		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: bo, MinConnectTimeout: 5 * time.Second}),
+		grpc.WithKeepaliveParams(contract.Keepalive),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil { // covskip: the target and the service config are fixed strings NewClient accepts, and the addresses are opaque to it until the first RPC
 		return nil, fmt.Errorf("dial %s: %w", addresses, err)
