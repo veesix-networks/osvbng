@@ -30,6 +30,8 @@ Library             Process
 Library             Collections
 Resource            ../common.robot
 Resource            ../frr.robot
+Resource            ../bngblaster.robot
+Resource            ../osvbng.robot
 
 Suite Setup         Deploy Rig
 Suite Teardown      Destroy Rig
@@ -39,6 +41,8 @@ ${lab-name}         osvbng-acceptance
 ${lab-file}         ${CURDIR}/60-acceptance.clab.yml
 ${core}             clab-${lab-name}-core
 ${prefix}           clab-${lab-name}-
+${subscribers}      clab-${lab-name}-subscribers
+${radius}           clab-${lab-name}-freeradius
 ${rig}              ${CURDIR}/../lib/acceptance-rig.sh
 ${vm}               ${CURDIR}/../lib/host-vm.sh
 ${work}             /tmp/vbng-lab/acceptance
@@ -138,6 +142,71 @@ ACC-3 The Core Learns The Pools Over BGP From The Active Box Only
         Wait Until Keyword Succeeds    30s    2s    Box Should Route    ${box}    2001:db8:fff9::/64
     END
 
+ACC-4 An IPoE Subscriber Comes Online On QinQ, Dual Stack, Authorised By RADIUS
+    [Documentation]    bngblaster's IPoE subscriber on outer 100, inner 7
+    ...    of L1 (circuit ac-ipoe): RADIUS accepts it by its MAC, the
+    ...    policy's username format, before any address is given; it
+    ...    then holds a DHCPv4 lease from homes, an IA_NA from homes6
+    ...    and an IA_PD from homes-pd, rapid commit, from box A, whose
+    ...    member is active. The leader shows it established on its
+    ...    circuit and forwarded by up-a, and its IPv4, IPv6 and
+    ...    delegated-prefix flows move both ways through the core.
+    FreeRADIUS Ready    ${radius}
+    # bngblaster runs both subscribers, so the IPoE case starts it and
+    # the PPPoE case reads its other session; a rerun on the standing
+    # rig starts it again, so both admissions are this run's.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    ${running}    Stop BNG Blaster    ${subscribers}
+    Start BNG Blaster In Background    ${subscribers}
+    ${id} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ipoe
+    Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+    Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    dhcpv6-state    Bound
+    ${mac} =    Session Info Field    ${subscribers}    ${id}    mac
+    Log Line Present    ${radius}    User-Name = "${mac}"
+    RADIUS Should Accept And Reject None
+    ${v4} =    Session Info Field    ${subscribers}    ${id}    ipv4-address
+    Should Match Regexp    ${v4}    ^10\\.1\\.2\\.\\d+$    the IPv4 lease ${v4} is not from homes
+    ${na} =    Session Info Field    ${subscribers}    ${id}    ipv6-prefix
+    Prefix Should Be Within    ${na}    128    2001:db8:2::/64
+    ${pd} =    Session Info Field    ${subscribers}    ${id}    ipv6-delegated-prefix
+    Prefix Should Be Within    ${pd}    56    2001:db8:200::/40
+    Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ac-ipoe    ${mac}    ${v4}
+    Wait Until Keyword Succeeds    60s    2s    Session Flows Should Move    ${id}
+    ...    downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
+    ...    downstream-ipv6-rx-packets    upstream-ipv6-rx-packets
+    ...    downstream-ipv6pd-rx-packets    upstream-ipv6pd-rx-packets
+
+ACC-5 A PPPoE Subscriber Comes Online On QinQ, Dual Stack, By CHAP Against RADIUS
+    [Documentation]    bngblaster's PPPoE subscriber on outer 200, inner
+    ...    7 of L1 (circuit ac-pppoe): CHAP as user1, accepted by
+    ...    RADIUS; IPCP gives it an address from homes, IPv6CP opens and
+    ...    the link's RA the SLAAC prefix from ppp-slaac, and DHCPv6 in
+    ...    the session an IA_PD from homes-pd (bngblaster 0.9.30's PPPoE
+    ...    client asks IA_PD alone). The leader shows it established on
+    ...    its circuit and forwarded by up-a, and its flows move both
+    ...    ways through the core. Runs after ACC-4, which starts
+    ...    bngblaster with both subscribers.
+    ${id} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    pppoe
+    Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+    Session Info Field Should Match    ${subscribers}    ${id}    ipcp-state    Opened
+    Session Info Field Should Match    ${subscribers}    ${id}    ip6cp-state    Opened
+    Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    dhcpv6-state    Bound
+    FOR    ${attr}    IN    User-Name \= "user1"    CHAP-Password = 0x    Framed-Protocol = PPP
+        Log Line Present    ${radius}    ${attr}
+    END
+    RADIUS Should Accept And Reject None
+    ${v4} =    Session Info Field    ${subscribers}    ${id}    ipv4-address
+    Should Match Regexp    ${v4}    ^10\\.1\\.2\\.\\d+$    the IPCP address ${v4} is not from homes
+    ${slaac} =    Session Info Field    ${subscribers}    ${id}    ipv6-prefix
+    Prefix Should Be Within    ${slaac}    64    2001:db8:3::/48
+    ${pd} =    Session Info Field    ${subscribers}    ${id}    ipv6-delegated-prefix
+    Prefix Should Be Within    ${pd}    56    2001:db8:200::/40
+    Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ac-pppoe    user1    ${v4}
+    Wait Until Keyword Succeeds    60s    2s    Session Flows Should Move    ${id}
+    ...    downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
+    ...    downstream-ipv6-rx-packets    upstream-ipv6-rx-packets
+    ...    downstream-ipv6pd-rx-packets    upstream-ipv6pd-rx-packets
+
 *** Keywords ***
 Deploy Rig
     ${standing} =    Lab Is Standing    ${lab-file}
@@ -166,7 +235,8 @@ Deploy Rig
     Create Host Bridge    ${bridge}
     Deploy Topology    ${lab-file}    fresh_cp=${False}
     Rig Should Succeed    mgmt
-    Rig Should Succeed    machinery    ${prefix}
+    ${blaster} =    Evaluate    json.load(open('${CURDIR}/config/subscribers/config.json'))    modules=json
+    Rig Should Succeed    machinery    ${prefix}    ${blaster}[sessions][count]
     # Box A here, box B on node B from the same image.
     ${devices} =    Rig Should Succeed    box-a-devices
     ${result} =    Run Process    ${vm}    up    ${work}/box-a
@@ -342,6 +412,67 @@ Member State Should Be
     ${state} =    State On Leader
     ...    /access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=${up}]/state/operational-state
     Should Be Equal    ${state}    ${expected}    ${up} is ${state}
+
+Session Of Type
+    [Documentation]    The id of bngblaster's session of one access type
+    ...    (ipoe, pppoe): the configuration has one of each, and which
+    ...    id each gets is bngblaster's.
+    [Arguments]    ${type}
+    FOR    ${id}    IN RANGE    1    3
+        ${t} =    Session Info Field    ${subscribers}    ${id}    type
+        IF    '${t}' == '${type}'    RETURN    ${id}
+    END
+    Fail    no ${type} session in bngblaster
+
+RADIUS Should Accept And Reject None
+    [Documentation]    The leader's counters for the rig's one RADIUS
+    ...    server (`osvbng show radius`): Accepts given, none refused.
+    ...    The AAA policies have no fallback, so a subscriber online on
+    ...    them was accepted by this server.
+    Roles From The Metrics
+    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show radius
+    ${rows} =    Evaluate    (lambda ls: [dict(zip(re.split(r' {2,}', ls[0].strip()), re.split(r' {2,}', l.strip()))) for l in ls[1:] if l.strip()])($out.splitlines())    modules=re
+    Length Should Be    ${rows}    1    ${out}
+    Should Be True    int($rows[0]['counters/access-accepts']) > 0    ${out}
+    # The view prints a counter that is zero as -.
+    Should Be Equal    ${rows}[0][counters/access-rejects]    -    ${out}
+
+Prefix Should Be Within
+    [Documentation]    bngblaster's address or prefix is of the length
+    ...    and inside the pool's prefix.
+    [Arguments]    ${prefix}    ${length}    ${pool}
+    ${net} =    Evaluate    ipaddress.ip_network($prefix, strict=False)    modules=ipaddress
+    ${ok} =    Evaluate    $net.prefixlen == int($length) and $net.subnet_of(ipaddress.ip_network($pool))    modules=ipaddress
+    Should Be True    ${ok}    ${prefix} is not a /${length} of ${pool}
+
+Subscriber On The Leader Should Be
+    [Documentation]    The leader's `osvbng show subscribers` holds the
+    ...    subscriber on its circuit, established, with bngblaster's
+    ...    address, forwarded by box A's member, the group's active.
+    [Arguments]    ${circuit}    ${username}    ${ipv4}
+    # The leader as the metrics name it now: a case run alone has no
+    # ACC-2 before it to have set it.
+    Roles From The Metrics
+    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show subscribers
+    ${rows} =    Evaluate    (lambda ls: [dict(zip(re.split(r' {2,}', ls[0].strip()), re.split(r' {2,}', l.strip()))) for l in ls[1:] if l.strip()])($out.splitlines())    modules=re
+    ${mine} =    Evaluate    [r for r in $rows if r.get('circuit', '').startswith($circuit)]
+    Length Should Be    ${mine}    1    the subscribers on ${circuit}: ${out}
+    ${row} =    Set Variable    ${mine}[0]
+    Should Be Equal    ${row}[status]    ESTABLISHED    ${out}
+    Should Be Equal    ${row}[username]    ${username}    ${out}
+    Should Be Equal    ${row}[ipv4-address]    ${ipv4}    ${out}
+    Should Be Equal    ${row}[forwarding-member]    up-a    ${out}
+    Should Be Equal    ${row}[resilience-group]    srg-1    ${out}
+
+Session Flows Should Move
+    [Documentation]    Each named session-traffic counter of the session
+    ...    grows over two seconds: forwarding now, both ways.
+    [Arguments]    ${id}    @{fields}
+    ${before} =    Session Traffic    ${subscribers}    ${id}
+    Sleep    2s
+    ${after} =    Session Traffic    ${subscribers}    ${id}
+    ${still} =    Evaluate    [f for f in $fields if $after.get(f, 0) <= $before.get(f, 0)]
+    Should Be Empty    ${still}    session ${id}: nothing on ${still}: ${after}
 
 Box Should Route
     [Documentation]    The prefix in VPP's FIB on the box, learned from
