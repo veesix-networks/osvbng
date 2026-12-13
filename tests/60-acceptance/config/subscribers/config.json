@@ -5,12 +5,19 @@
     ],
     "access": [
       {"interface": "eth1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
-       "outer-vlan-min": 100, "outer-vlan-max": 100, "inner-vlan-min": 7, "inner-vlan-max": 7},
+       "outer-vlan-min": 100, "outer-vlan-max": 100, "inner-vlan-min": 7, "inner-vlan-max": 7,
+       "stream-group-id": 1},
       {"interface": "eth1", "network-interface": "eth2", "type": "pppoe", "vlan-mode": "1:1",
        "outer-vlan-min": 200, "outer-vlan-max": 200, "inner-vlan-min": 7, "inner-vlan-max": 7,
-       "authentication-protocol": "CHAP"}
+       "authentication-protocol": "CHAP", "stream-group-id": 1}
     ]
   },
+  "streams": [
+    {"name": "up", "stream-group-id": 1, "type": "ipv4", "direction": "upstream",
+     "pps": 2000, "length": 1000, "network-interface": "eth2", "autostart": false},
+    {"name": "down", "stream-group-id": 1, "type": "ipv4", "direction": "downstream",
+     "pps": 2000, "length": 1000, "network-interface": "eth2", "autostart": false}
+  ],
   "sessions": {"count": 2},
   "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},
   "dhcp": {"enable": true, "retry": 30, "access-line": true},

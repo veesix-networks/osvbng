@@ -58,6 +58,9 @@ ${witness}          172.30.60.2
 @{boxes}            a    b
 # The pools the group's active member advertises (ACC-3).
 @{pools}            10.1.2.0/24    100.64.0.0/29    2001:db8:2::/64    2001:db8:200::/40    2001:db8:3::/48
+# The rates every Accept carries, in bit/s (ACC-7).
+${radius-up}        4000000
+${radius-down}      6000000
 
 *** Test Cases ***
 ACC-1 Both Boxes Install From The Release's Image And Come Up Healthy
@@ -252,7 +255,45 @@ ACC-6 Accounting Starts, Updates And Stops Both Subscribers At RADIUS
         Wait Until Keyword Succeeds    30s    2s    Stop Should Close    ${accounting}[${id}]
     END
 
+ACC-7 Both Subscribers Are Shaped From RADIUS And The Rates Hold At The Receiver
+    [Documentation]    Both Accepts carry Veesix-Upstream-Rate 4000 and
+    ...    Veesix-Downstream-Rate 6000 (config/freeradius/authorize; ADR
+    ...    0060 point 7), each overriding for that session the rate of
+    ...    the service profile `home`: its 20 Mbit/s upstream policer
+    ...    and its 50 Mbit/s shaped downstream. Each session's streams
+    ...    offer 16 Mbit/s of IPv4 each way (config/subscribers, not
+    ...    started with bngblaster so no other case carries them), above
+    ...    RADIUS's rates and below the profile's, so a rate at the
+    ...    receiver is RADIUS's or nothing enforced it: the upstream
+    ...    arrives at 4 Mbit/s at the network side, the policer metering
+    ...    the IP packet (TR-178 R-305), and the downstream at 6 Mbit/s
+    ...    at the subscriber, the shaper charging the frame as it leaves
+    ...    (TR-178 R-319), so the IP rate sits a few percent under it,
+    ...    within the ten percent of rx-bps-l3 (32 and 33's measure).
+    # ACC-6 ends both subscribers; a run after it starts them again.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    not ${running}    Start BNG Blaster In Background    ${subscribers}
+    FOR    ${type}    IN    ipoe    pppoe
+        ${id} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ${type}
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+        ${flows} =    Session Stream Flow Ids    ${subscribers}    ${id}
+        Start Session Streams    ${subscribers}    ${id}
+        Rate Should Be    ${flows}[up]    ${radius-up}
+        Rate Should Be    ${flows}[down]    ${radius-down}
+        Stop Session Streams    ${subscribers}    ${id}
+    END
+
 *** Keywords ***
+Rate Should Be
+    [Documentation]    The flow's IP rate at bngblaster's receiver within
+    ...    ten percent of the rate, waited for: a stream takes a few of
+    ...    bngblaster's report intervals to settle.
+    [Arguments]    ${flow}    ${bps}
+    ${low} =    Evaluate    int(${bps} * 0.9)
+    ${high} =    Evaluate    int(${bps} * 1.1)
+    Run Keyword And Continue On Failure    Wait For Stream Flow Rate Within    ${subscribers}    ${flow}    ${low}    ${high}
+
+
 Open Accounting Session
     [Documentation]    The Acct-Session-Id of the user's one session with
     ...    a Start and no Stop: what a standing rig's earlier runs left
