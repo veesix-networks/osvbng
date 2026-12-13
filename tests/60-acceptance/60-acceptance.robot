@@ -91,6 +91,11 @@ ${RETRY_PERIOD}     ${2}
 # The box ACC-11 powered off, for the readers that would ask it; empty
 # while both boxes run.
 ${LOST}             ${EMPTY}
+${group}            /access/resilience-groups/resilience-group[name=srg-1]
+# A dual-stack session's session-traffic counters, both ways.
+@{all-flows}        downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
+...                 downstream-ipv6-rx-packets    upstream-ipv6-rx-packets
+...                 downstream-ipv6pd-rx-packets    upstream-ipv6pd-rx-packets
 
 *** Test Cases ***
 ACC-1 Both Boxes Install From The Release's Image And Come Up Healthy
@@ -524,19 +529,8 @@ ACC-11 The Box That Leads Loses Power And Every Subscriber Stays Online
     ...    functions; ACC-12 starts it, and so does a rerun of this
     ...    case, which needs both boxes.
     [Tags]    slow
-    Both Boxes Should Be On
-    Set Suite Variable    ${LOST}    ${EMPTY}
-    Wait Until Keyword Succeeds    180s    2s    Roles From The Metrics
-    ${lose} =    Wait Until Keyword Succeeds    120s    2s    Box Of The Active Member
+    ${lose} =    One Box Should Hold The Lead And The Group
     ${keep} =    Set Variable    ${peer-of}[${lose}]
-    Wait Until Keyword Succeeds    120s    2s    Member State Should Be    up-${keep}    BACKUP
-    IF    '${LEADER}' != '${lose}'    Hand The Lead To    ${lose}
-    # A voter is silent for a lease's duration after its start.
-    Wait Until Keyword Succeeds    ${LEASE_DURATION + 30}s    1s    Votes Should Be    ${lose}    3
-    Wait Until Keyword Succeeds    60s    1s    Follower Lag Should Be Zero
-    FOR    ${box}    IN    @{boxes}
-        Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${box}
-    END
     # bngblaster afresh, so its flap counter and both admissions are
     # this run's.
     ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
@@ -606,7 +600,176 @@ ACC-11 The Box That Leads Loses Power And Every Subscriber Stays Online
     END
     Verify No Session Flaps    ${subscribers}
 
+ACC-12 The Lost Box Returns As Backup And A Switchover Back Keeps Every Subscriber
+    [Documentation]    The box ACC-11 lost gets its power back. The case
+    ...    starts from a box that is off with both subscribers online
+    ...    on the other; run alone on a rig whose boxes both run, it
+    ...    loses the box that leads itself first, as ACC-11 does. The
+    ...    box is started on its disk. Its CP finds the lead held and
+    ...    follows at zero lag, the leader holding all three votes
+    ...    again (ADR 0090). Its user plane, whose mirror last held the
+    ...    group active, associates with the CP on the other box,
+    ...    converges and reports the group BACKUP without having
+    ...    announced it (ADR 0046 points 2 and 10: the promotion is not
+    ...    reverted, and the CP's sync reaches a booting member before
+    ...    its VPP does), so the core's one path to every pool stays
+    ...    the surviving box's and neither subscriber renegotiates or
+    ...    stops forwarding. Then the operator moves the group back by
+    ...    committing `active-member`, the 4.5.47.2 switchover: the
+    ...    returned member is ACTIVE and the other BACKUP, the core's
+    ...    one path to every pool is the returned box's, each
+    ...    subscriber's flows move both ways for IPv4, IPv6 and the
+    ...    delegated prefix, the leader lists both as forwarded by the
+    ...    returned member, neither renegotiated, and each one's
+    ...    accounting session is the one it had, with no Accounting-On.
+    ...    The case leaves the group on up-a, where the other cases
+    ...    read it; which CP leads it leaves alone, since every reader
+    ...    asks the metrics.
+    [Tags]    slow
+    ${back} =    A Box Should Be Off With Subscribers Online
+    ${keep} =    Set Variable    ${peer-of}[${back}]
+    ${ipoe} =    Session Of Type    ipoe
+    ${pppoe} =    Session Of Type    pppoe
+    ${mac} =    Session Info Field    ${subscribers}    ${ipoe}    mac
+    ${users} =    Evaluate    {$ipoe: $mac, $pppoe: 'user1'}
+    ${circuits} =    Evaluate    {$ipoe: 'ac-ipoe', $pppoe: 'ac-pppoe'}
+    ${accounting} =    Evaluate    {}
+    ${addresses} =    Evaluate    {}
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Session State Should Be    ${subscribers}    ${id}    Established
+        ${v4} =    Session Info Field    ${subscribers}    ${id}    ipv4-address
+        Evaluate    $addresses.__setitem__($id, $v4)
+        Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ${circuits}[${id}]    ${users}[${id}]    ${v4}    member=up-${keep}
+        Wait Until Keyword Succeeds    60s    2s    Session Flows Should Move    ${id}    @{all-flows}
+        ${acct} =    Open Accounting Session    ${users}[${id}]
+        Evaluate    $accounting.__setitem__($id, $acct)
+    END
+    Verify No Session Flaps    ${subscribers}
+    ${on} =    Radius Event Count    ${radius}    Accounting-On
+    # The power, back.
+    Both Boxes Should Be On
+    Set Suite Variable    ${LOST}    ${EMPTY}
+    # Its CP follows: one leader, the one that led, and the returned
+    # voter granting again after its lease's duration of silence.
+    Wait Until Keyword Succeeds    120s    2s    Roles From The Metrics
+    Should Be Equal    ${LEADER}    ${keep}    box ${back}'s CP took the lead on its return
+    Wait Until Keyword Succeeds    ${LEASE_DURATION + 30}s    1s    Votes Should Be    ${keep}    3
+    Wait Until Keyword Succeeds    60s    1s    Follower Lag Should Be Zero
+    # Its user plane is the group's backup, and was never anything else.
+    Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${back}
+    Wait Until Keyword Succeeds    60s    2s    Member State Should Be    up-${back}    BACKUP
+    Member State Should Be    up-${keep}    ACTIVE
+    ${announced} =    On Box Should Succeed    ${back}    journalctl -b -u osvbng-up -o cat --no-pager | grep -c '"msg":"srg announced' || true
+    Should Be Equal As Integers    ${announced}    0    box ${back}'s user plane announced the group on its return
+    Wait For Core BGP Peer Established    ${core}    ${uplink}[${back}]
+    FOR    ${pool}    IN    @{pools}
+        Core Path Count Should Be    ${core}    ${pool}    1
+        Core Best Path Should Be From    ${core}    ${pool}    ${uplink}[${keep}]
+    END
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Session State Should Be    ${subscribers}    ${id}    Established
+        Session Flows Should Move    ${id}    @{all-flows}
+    END
+    Verify No Session Flaps    ${subscribers}
+    # The switchover back, an operator's commit.
+    Move The Group To    ${back}
+    FOR    ${pool}    IN    @{pools}
+        Wait Until Keyword Succeeds    60s    2s    Core Path Count Should Be    ${core}    ${pool}    1
+        Core Best Path Should Be From    ${core}    ${pool}    ${uplink}[${back}]
+    END
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    30s    2s    Session Flows Should Move    ${id}    @{all-flows}
+        Session State Should Be    ${subscribers}    ${id}    Established
+        Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ${circuits}[${id}]    ${users}[${id}]    ${addresses}[${id}]    member=up-${back}
+        ${acct} =    Open Accounting Session    ${users}[${id}]
+        Should Be Equal    ${acct}    ${accounting}[${id}]    ${users}[${id}]'s accounting session changed across the return
+    END
+    Radius Event Count Should Be    ${radius}    Accounting-On    ${on}
+    Verify No Session Flaps    ${subscribers}
+    # The group where ACC-3 to ACC-10 read it. Box A was the one lost
+    # unless a run before this one left the group on up-b.
+    IF    '${back}' != 'a'
+        Move The Group To    a
+        FOR    ${id}    IN    ${ipoe}    ${pppoe}
+            Wait Until Keyword Succeeds    30s    2s    Session Flows Should Move    ${id}    @{all-flows}
+        END
+        Verify No Session Flaps    ${subscribers}
+    END
+
 *** Keywords ***
+One Box Should Hold The Lead And The Group
+    [Documentation]    Both boxes on, and the box of the group's active
+    ...    member leading: where the other box's CP leads it is stopped
+    ...    gracefully first so the lead moves (m2-acceptance.md, "the
+    ...    box that leads"). Both CPs voting, the follower at zero lag
+    ...    and both user planes converged before it returns the box.
+    Both Boxes Should Be On
+    Set Suite Variable    ${LOST}    ${EMPTY}
+    Wait Until Keyword Succeeds    180s    2s    Roles From The Metrics
+    ${box} =    Wait Until Keyword Succeeds    120s    2s    Box Of The Active Member
+    Wait Until Keyword Succeeds    120s    2s    Member State Should Be    up-${peer-of}[${box}]    BACKUP
+    IF    '${LEADER}' != '${box}'    Hand The Lead To    ${box}
+    # A voter is silent for a lease's duration after its start.
+    Wait Until Keyword Succeeds    ${LEASE_DURATION + 30}s    1s    Votes Should Be    ${box}    3
+    Wait Until Keyword Succeeds    60s    1s    Follower Lag Should Be Zero
+    FOR    ${up}    IN    @{boxes}
+        Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${up}
+    END
+    RETURN    ${box}
+
+A Box Should Be Off With Subscribers Online
+    [Documentation]    ACC-12's start, returned as the box that is off.
+    ...    A box ACC-11 left off is taken as it is, bngblaster started
+    ...    where a run since stopped it. With both boxes running the
+    ...    loss is made here, ACC-11's without its readings: one box
+    ...    holding the lead and the group, both subscribers online on
+    ...    it and in the follower's journal, its power lost, the other
+    ...    CP leading and the group active on its member.
+    # Robot's names ignore case: a local named as ${LOST} would be it.
+    ${back} =    Set Variable    ${EMPTY}
+    FOR    ${box}    IN    @{boxes}
+        ${off} =    Box Is Off    ${box}
+        IF    ${off}
+            ${back} =    Set Variable    ${box}
+        END
+    END
+    Set Suite Variable    ${LOST}    ${back}
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    '${back}' == ''
+        ${back} =    One Box Should Hold The Lead And The Group
+        IF    ${running}    Stop BNG Blaster    ${subscribers}
+        ${running} =    Set Variable    ${False}
+    END
+    IF    not ${running}    Start BNG Blaster In Background    ${subscribers}
+    FOR    ${type}    IN    ipoe    pppoe
+        ${id} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ${type}
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    dhcpv6-state    Bound
+        Wait Until Keyword Succeeds    60s    2s    Session Flows Should Move    ${id}    @{all-flows}
+    END
+    IF    '${LOST}' == ''
+        Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
+        Power Off Box    ${back}
+        Set Suite Variable    ${LOST}    ${back}
+    END
+    # ACC-11's bounds: the lease, then ADR 0046 point 11's hold.
+    Wait Until Keyword Succeeds    ${{ $LEASE_DURATION + 2 * $RETRY_PERIOD + 3 }}s    1s    Roles From The Metrics
+    Should Be Equal    ${LEADER}    ${peer-of}[${back}]
+    Wait Until Keyword Succeeds    30s    1s    Member State Should Be    up-${peer-of}[${back}]    ACTIVE
+    RETURN    ${back}
+
+Move The Group To
+    [Documentation]    The operator's switchover (TR-459 4.5.47.2): the
+    ...    group's `active-member` committed on the leader to the box's
+    ...    member, which becomes ACTIVE and the other BACKUP.
+    [Arguments]    ${box}
+    Roles From The Metrics
+    On Box Should Succeed    ${LEADER}    ${cli} configure
+    On Box Should Succeed    ${LEADER}    ${cli} set "${group}/config/active-member" up-${box}
+    On Box Should Succeed    ${LEADER}    ${cli} commit -m "the group back to up-${box}"
+    Wait Until Keyword Succeeds    30s    1s    Member State Should Be    up-${box}    ACTIVE
+    Wait Until Keyword Succeeds    30s    1s    Member State Should Be    up-${peer-of}[${box}]    BACKUP
+
 Both Boxes Should Be On
     [Documentation]    A box a run before left without power (ACC-11
     ...    does) is started on its disk and waited for as ACC-1 waits
