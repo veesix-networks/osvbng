@@ -205,4 +205,10 @@ message Capabilities {
   // starts a session from a Router Solicitation only when every member
   // of the circuit's group advertises it and ipoe_slaac.
   bool ipoe_rs_trigger = 31;
+  // Contract v0.23 (ADR 0109): the UP runs IpoeSession.bfd, reports a
+  // change of its state with SessionEvent BFD_STATE and carries its
+  // status and counters in the session's statistics. The CP admits a
+  // session whose group has a member that does not advertise it
+  // without BFD.
+  bool ipoe_bfd = 32;
 }
