@@ -22,6 +22,7 @@ import (
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	leasev1 "github.com/veesix-networks/osvbng/gen/lease/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 	"github.com/veesix-networks/osvbng/internal/cp"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa/httpaaa"
@@ -556,7 +557,7 @@ func main() {
 	if err != nil {
 		fatal("cpri listen", err)
 	}
-	cg := grpc.NewServer()
+	cg := grpc.NewServer(contract.ServerKeepalive())
 	cpriSrv.Register(cg)
 	go func() {
 		// A server stopped before its goroutine reached Serve answers
@@ -594,7 +595,7 @@ func main() {
 	// Stop returns only once every association handler has ended: an
 	// association's end writes its last-seen instant, and the journal
 	// closes after the stop (seen as a pebble panic at a test's close).
-	g := grpc.NewServer(grpc.WaitForHandlers(true))
+	g := grpc.NewServer(grpc.WaitForHandlers(true), contract.ServerKeepalive())
 	srv.Register(g)
 	go func() {
 		if err := g.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) { // covskip: as above
