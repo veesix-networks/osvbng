@@ -7,13 +7,11 @@
 # of 13-routing-policy. zebra and staticd are always started.
 bgpd=yes
 ospfd=yes
-bfdd=yes
 
 vtysh_enable=yes
 zebra_options="  -A 127.0.0.1 -s 90000000"
 bgpd_options="   -A 127.0.0.1"
 ospfd_options="  -A 127.0.0.1"
-bfdd_options="   -A 127.0.0.1"
 staticd=yes
 staticd_options=" -A 127.0.0.1"
 # LDP for the label switched core of tests/25 (ADR 0057); idle on a
@@ -24,3 +22,7 @@ ldpd_options="   -A 127.0.0.1"
 # 0059); idle on a router whose frr.conf has no `router ospf6`.
 ospf6d=yes
 ospf6d_options=" -A ::1"
+# BFD for the boxes' BGP sessions of tests/60 (ADR 0038 point 11); idle
+# on a router whose frr.conf asks no neighbor for it.
+bfdd=yes
+bfdd_options="   -A 127.0.0.1"
