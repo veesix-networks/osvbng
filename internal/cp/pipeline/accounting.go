@@ -609,6 +609,9 @@ func (p *Pipeline) OnSessionStats(ev bus.Event) {
 	// The entry's counters moved (or a member's last seen did); the
 	// tree is told once the lock is released, on every exit below.
 	defer p.changed(id)
+	// The report's BFD status (bfd.go; ADR 0109 point 9), ahead of the
+	// accounting cases because a fold in flight returns from them.
+	s.keepBfd(member, r.GetCounters().GetBfd(), v.placementFor(s.sc).isActive(member))
 	var w journalWrites
 	if member == s.sc.GetAccountingMember() && reset(s.sc, prev, r) {
 		// A reset on the contributing member, folded on its first
@@ -736,14 +739,26 @@ func (p *Pipeline) foldInto(sc *journalv1.SessionContext, c *acctClocks, member 
 		base = nil
 	}
 	sc.AccountingPreviousMember = old
-	sc.AccountingPreviousMark = proto.Clone(c.last[old]).(*upv1.SessionCounters)
+	sc.AccountingPreviousMark = markOf(c.last[old])
 	sc.AccountingPreviousMarkDataplaneEpoch = c.epochs[old]
 	sc.AccountingMember = member
-	sc.AccountingMemberBase = proto.Clone(base).(*upv1.SessionCounters)
+	sc.AccountingMemberBase = markOf(base)
 	sc.AccountingMemberDataplaneEpoch = c.epochs[member]
 	c.foldFrom, c.foldTo, c.foldBase, c.foldBaseEpoch = "", "", nil, 0
 	c.lastAt, c.movedAt, c.lastPackets = now, now, packets(c.last[member])
 	p.counts["baseline-folds"]++
+}
+
+// markOf is a member's report as a fold journals it: a copy without
+// the BFD status, which is that member's state at one instant and no
+// baseline of anything (ADR 0109 point 4: nothing of a running BFD
+// session is kept by the control plane).
+func markOf(c *upv1.SessionCounters) *upv1.SessionCounters {
+	out := proto.Clone(c).(*upv1.SessionCounters)
+	if out != nil {
+		out.Bfd = nil
+	}
+	return out
 }
 
 // tickAccounting is the timer's accounting work: the Accounting-On

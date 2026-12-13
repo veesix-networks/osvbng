@@ -101,6 +101,10 @@ var sources = []source{
 		leaves: gauges("requested-state", "operational-state", "condition")},
 	{path: "/subscriber-management/statistics/sessions/session-count", labels: []string{"status", "access_protocol", "resilience_group", "user_plane"}, prefix: "osvbng_subscriber_sessions",
 		leaves: []leaf{{path: "count"}}},
+	// ADR 0109 point 9: the sessions BFD is enabled for by the state of
+	// their BFD session, a closed set of six.
+	{path: "/subscriber-management/statistics/bfd-sessions/bfd-session-count", labels: []string{"bfd_state"}, prefix: "osvbng_subscriber_bfd_sessions",
+		leaves: []leaf{{path: "count"}}},
 	{path: "/subscriber-management/statistics", prefix: "osvbng_subscriber_management"},
 	drops("/subscriber-management", "osvbng_subscriber_management"),
 	{path: "/subscriber-management/ipoe/statistics", prefix: "osvbng_ipoe"},
@@ -133,7 +137,7 @@ var prefixes = []string{
 // list are not here and never will be.
 var allowed = map[string]bool{
 	"component": true, "user-plane": true, "port": true, "resilience-group": true, "member": true,
-	"session-count": true, "drop": true, "profile": true, "server-group": true, "server": true,
+	"session-count": true, "bfd-session-count": true, "drop": true, "profile": true, "server-group": true, "server": true,
 	"policy": true, "ipv4-pool": true, "ipv6-pool": true, "pd-pool": true,
 }
 

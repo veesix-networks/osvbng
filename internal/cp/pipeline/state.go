@@ -212,6 +212,9 @@ func (sp stateProvider) Provide(_ context.Context, prefix config.Path, v *config
 	// The placement is the running configuration's, rendered once per
 	// generation; fetched before the lock as every handler does.
 	pv := p.view()
+	// What the user planes advertised, for the bfd block's reason
+	// (bfd.go): the store's lock is never taken under the core's.
+	caps := p.capabilitiesByUP(pv)
 	var refs []recordRef
 	if id := SubscriberOf(prefix); id != "" {
 		if r, ok := p.ref(id); ok {
@@ -226,7 +229,7 @@ func (sp stateProvider) Provide(_ context.Context, prefix config.Path, v *config
 		// outside it: the JSON work of the merge is the reader's, not
 		// the punt path's (OS-35).
 		p.mu.Lock()
-		obj, ok := p.entry(r, pv)
+		obj, ok := p.entry(r, pv, caps)
 		p.mu.Unlock()
 		if !ok { // covskip: the entry left between the snapshot and its turn, a race no test can time; entry's own stale branches are tested directly
 			continue
@@ -238,12 +241,14 @@ func (sp stateProvider) Provide(_ context.Context, prefix config.Path, v *config
 
 // entry renders one entry's state as the record says it now. Caller
 // holds p.mu.
-func (p *Pipeline) entry(r recordRef, pv *profilesView) (map[string]any, bool) {
+func (p *Pipeline) entry(r recordRef, pv *profilesView, caps map[string][]*upv1.Capabilities) (map[string]any, bool) {
 	if s := p.sessions[r.id]; s != nil {
-		obj := p.contextLeaves(s.sc, pv, "ESTABLISHED", pv.placementFor(s.sc).forwarding())
+		forwarding := pv.placementFor(s.sc).forwarding()
+		obj := p.contextLeaves(s.sc, pv, "ESTABLISHED", forwarding)
 		countersBlock(obj, s.sc, &s.acct)
 		qosBlock(obj, pv.services[s.sc.GetServiceProfile()], s.sc.GetAaaRates().GetDownstreamBps(), &s.acct, s.sc.GetAccountingMember())
 		natBlock(obj, p.natMappingOf(r.id), &s.acct, s.sc.GetAccountingMember())
+		p.bfdBlock(obj, s, pv, forwarding, caps)
 		return obj, true
 	}
 	if r.acctID != "" {
@@ -324,6 +329,13 @@ func countersBlock(obj map[string]any, sc *journalv1.SessionContext, c *acctCloc
 	}
 	if at := c.collectedAt[member]; at != 0 {
 		block["collected-at"] = at
+	}
+	// The member's own count as it stands, operational and never
+	// accounted (ADR 0109 point 9): the packets are in the totals above
+	// already. Zero is absent: a user plane that does not count the
+	// reflection reports none, and the two cannot be told apart.
+	if n := last.GetProbeReflectedPackets(); n != 0 {
+		block["probe-reflected-packets"] = n
 	}
 	obj["counters"] = block
 }
@@ -486,8 +498,17 @@ func (sp statisticsProvider) Provide(_ context.Context, prefix config.Path, v *c
 			errs = append(errs, v.Merge(at, map[string]any{"status": c.status, "access-protocol": c.protocol, "resilience-group": c.group, "user-plane": c.member, "count": n}))
 		}
 	}
+	if prefix.HasPrefix(bfdSessionsPath) || bfdSessionsPath.HasPrefix(prefix) {
+		for state, n := range sp.p.bfdSessionCounts() {
+			at := append(append(config.Path(nil), bfdSessionsPath...), config.Elem{Name: "bfd-session-count", Keys: map[string]string{"bfd-state": state}}, config.Elem{Name: "state"})
+			errs = append(errs, v.Merge(at, map[string]any{"bfd-state": state, "count": n}))
+		}
+	}
 	return errors.Join(errs...)
 }
+
+// bfdSessionsPath is the BFD counts' wrapper (bfd.go bfdSessionCounts).
+var bfdSessionsPath = config.MustParsePath("/subscriber-management/statistics/bfd-sessions")
 
 // sessionsPath is the counts list's wrapper (ADR 0044 point 9;
 // design/operational-state.md "The session counts in the model").
