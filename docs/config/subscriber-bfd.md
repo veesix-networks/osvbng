@@ -80,7 +80,18 @@ defaults above. The HTTP AAA reply's `bfd` field (true or false) does
 the same.
 
 In a CoA-Request, Veesix-BFD turns BFD on or off for a session that is
-up. See [AAA](aaa.md).
+up, at once. It cannot hand the choice back to the profile. See
+[AAA](aaa.md).
+
+A change to the profile's `bfd` container reaches a session that is
+already up at that session's next DHCP renewal, as a rate change does.
+A new interval is then negotiated on the running BFD session, which
+stays Up.
+
+A subscriber whose session ended and comes back is given the
+discriminator it had, for as long as the control plane runs. A gateway
+that still names the old one after an AdminDown, as FRR's bfdd does,
+comes Up again after its renew.
 
 ### When a session gets none
 
