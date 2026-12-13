@@ -39,8 +39,12 @@ type fakeAPI struct {
 	// Sessions bng_ipoe holds, the circuits its filter runs on, and
 	// the counters its dump answers.
 	ipoeSessions []ipoeDetail
-	ipoeIfs      []uint32
-	ipoeCounters []ipoeCounters
+	// The groups bng_ipoe holds backup, for adoption, and its BFD
+	// event channel.
+	ipoeBackupGroups []string
+	bfdEvents        chan ipoeBfdEvent
+	ipoeIfs          []uint32
+	ipoeCounters     []ipoeCounters
 	// bng_ipoe's index of a session, one per circuit and client MAC
 	// (what a change in place keeps), and the addresses each index is
 	// held under now, which is how a test stages its counters.
@@ -302,12 +306,40 @@ func (f *fakeAPI) IpoeSessionAdd(_ context.Context, s *ipoeDetail) (uint32, erro
 	if s.IPv6 != "" || s.DelegatedPrefix != "" || s.LinkLocal != "" {
 		v6 = fmt.Sprintf(" ip6=%s pd=%s ll=%s", s.IPv6, s.DelegatedPrefix, s.LinkLocal)
 	}
-	if err := f.record("ipoe add client=%s local=%s if=%d tags=%d/%d/%x ip=%s table=%d%s%s%s%s%s",
+	if err := f.record("ipoe add client=%s local=%s if=%d tags=%d/%d/%x ip=%s table=%d%s%s%s%s%s%s",
 		s.ClientMAC, s.LocalMAC, s.EncapSwIfIndex, s.Outer, s.Inner, s.TPID, s.IPv4, s.TableID, v6, mssText(s.MSS4, s.MSS6), framedText(s.FramedRoutes),
-		policerText(s.UpPolicer, s.DownPolicer), schedulerText(s.DownScheduler)); err != nil {
+		policerText(s.UpPolicer, s.DownPolicer), schedulerText(s.DownScheduler), bfdText(s)); err != nil {
 		return 0, err
 	}
 	return f.ipoeIndex(s), nil
+}
+
+// bfdText is the BFD suffix of an add's record with the group its gate
+// goes by, empty for a session without BFD, so the records of every
+// other session read as before.
+func bfdText(s *ipoeDetail) string {
+	if !s.Bfd.Enabled {
+		return ""
+	}
+	return fmt.Sprintf(" bfd=%d@%s %d/%d/%d group=%s", s.Bfd.Discriminator, s.Bfd.LocalAddress,
+		s.Bfd.DesiredMinTxMs, s.Bfd.RequiredMinRxMs, s.Bfd.DetectMult, s.Group)
+}
+
+func (f *fakeAPI) IpoeSetGroupBackup(_ context.Context, group string, backup bool) error {
+	return f.record("ipoe gate %s backup=%v", group, backup)
+}
+
+func (f *fakeAPI) IpoeGroupDump(context.Context) ([]string, error) {
+	return f.ipoeBackupGroups, f.dump("ipoe_groups")
+}
+
+// WatchIpoeBfd hands out the channel a test feeds, or the failure it
+// staged.
+func (f *fakeAPI) WatchIpoeBfd(context.Context) (<-chan ipoeBfdEvent, error) {
+	if f.watchErr != nil {
+		return nil, f.watchErr
+	}
+	return f.bfdEvents, nil
 }
 
 // ipoeIndex is bng_ipoe's index of a session: one per circuit and

@@ -218,6 +218,9 @@ type Driver struct {
 	// l2tpGated is bng_l2tp's half of the same gate (gateL2tpGroup),
 	// written under groupMu.
 	l2tpGated map[string]bool
+	// ipoeGated is bng_ipoe's gate of its sessions' BFD (bfd.go
+	// gateIpoeGroup; ADR 0109 point 4), written under groupMu.
+	ipoeGated map[string]bool
 
 	// What bng_l2tp holds for this VPP life (l2tp.go): the entities, the
 	// handles the punt path resolves, adoption's orphans. Reset with
@@ -458,6 +461,7 @@ func (d *Driver) Run(ctx context.Context) error {
 	d.groupMu.Lock()
 	d.gated = nil
 	d.l2tpGated = nil
+	d.ipoeGated = nil
 	d.groupMu.Unlock()
 	// And bng_l2tp's handles: they are the last life's indices, and a
 	// punt resolved through one would name the wrong entity.
@@ -486,6 +490,9 @@ func (d *Driver) Run(ctx context.Context) error {
 	// the attachment lives (the watch ends with ctx).
 	if client != nil && d.PuntCapabilities().Pppoe != nil {
 		d.watchKeepalives(ctx, client)
+	}
+	if client != nil && d.ipoeBfd() {
+		d.watchIpoeBfd(ctx, client)
 	}
 	if srg := d.PuntCapabilities().Srg; client != nil && srg != nil && srg.NdProbe {
 		d.watchUnreachable(ctx, client)
@@ -707,6 +714,9 @@ func (d *Driver) Capabilities() *upv1.Capabilities {
 		// such a session.
 		caps.IpoeRsTrigger = caps.IpoeSlaac && p.RsPunt && p.NdProbe && d.caps.Supports(protoNDRS)
 	}
+	// Contract v0.23 (ADR 0109): a BFD session per IPoE subscriber is
+	// bng_ipoe's own, with the per-group gate it is held by.
+	caps.IpoeBfd = d.caps.Ipoe != nil && d.caps.Ipoe.Bfd && d.caps.Ipoe.GroupGate
 	if p := d.caps.Pppoe; p != nil {
 		caps.PluginVersions["bng_pppoe"] = fmt.Sprintf("%d.%d", p.APIVersion>>16, p.APIVersion&0xffff)
 		caps.AccessTechnologies = append(caps.AccessTechnologies, upv1.AccessTechnology_ACCESS_TECHNOLOGY_PPPOE)

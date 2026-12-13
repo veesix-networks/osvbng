@@ -339,6 +339,14 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 		if err != nil {
 			return rep, fmt.Errorf("adopt: %w", err)
 		}
+		// And the gate of their BFD sessions as the plugin holds it
+		// (bfd.go): BFD runs through an agent restart because nothing
+		// here recreates a session or moves a gate that stands.
+		if d.ipoeBfd() {
+			if err := d.adoptIpoeGates(ctx, api); err != nil {
+				return rep, err
+			}
+		}
 		for _, s := range sessions {
 			acID, ok := d.circuits.ACID(s.EncapSwIfIndex)
 			if !ok {
@@ -352,7 +360,12 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 				LinkLocal: s.LinkLocal, MAC: strings.ToLower(s.ClientMAC),
 				LocalMAC: strings.ToLower(s.LocalMAC), Outer: s.Outer, Inner: s.Inner, TPID: s.TPID,
 				MSS4: s.MSS4, MSS6: s.MSS6, FramedRoutes: s.FramedRoutes,
-				UpPolicer: s.UpPolicer, DownPolicer: s.DownPolicer, DownScheduler: s.DownScheduler})
+				UpPolicer: s.UpPolicer, DownPolicer: s.DownPolicer, DownScheduler: s.DownScheduler,
+				// The group and the BFD session as the plugin holds them
+				// (bng_ipoe 1.10): compared with the mirror's, so a
+				// session adopted under another group's gate or with
+				// other timers is re-added and one that matches is not.
+				Srg: s.Group, Bfd: s.Bfd})
 			rep.Sessions++
 		}
 	}

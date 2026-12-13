@@ -122,6 +122,7 @@ func ipoeDetailOf(s *ipoeSess) *ipoeDetail {
 		IPv6: s.IPv6, DelegatedPrefix: s.DelegatedPrefix, LinkLocal: s.LinkLocal,
 		TableID: s.TableID, MSS4: s.MSS4, MSS6: s.MSS6, FramedRoutes: s.FramedRoutes,
 		UpPolicer: s.UpPolicer, DownPolicer: s.DownPolicer, DownScheduler: s.DownScheduler,
+		Group: s.Srg, Bfd: s.Bfd,
 	}
 }
 

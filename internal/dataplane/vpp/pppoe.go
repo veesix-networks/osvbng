@@ -546,6 +546,9 @@ func (d *Driver) gateGroup(ctx context.Context, api apiClient, id string, backup
 	if err := d.gateL2tpGroup(ctx, api, id, backup); err != nil {
 		return err
 	}
+	if err := d.gateIpoeGroup(ctx, api, id, backup); err != nil {
+		return err
+	}
 	if d.PuntCapabilities().Pppoe == nil {
 		return nil
 	}
