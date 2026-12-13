@@ -3,10 +3,13 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Sets the status `release-gate` on a commit from the three statuses of
+# Sets the status `release-gate` on a commit from the four statuses of
 # the release cycle: every suite on the lab runner (`release-cycle`,
-# nightly.yml) and each NIC's own on the nodes that carry it
-# (`release-cycle/nic-x520`, `release-cycle/nic-cx5`, hw.yml; ADR 0107). It is success when all three are,
+# nightly.yml), each NIC's own on the nodes that carry it
+# (`release-cycle/nic-x520`, `release-cycle/nic-cx5`, hw.yml; ADR 0107)
+# and the acceptance suite on the installed pair
+# (`release-cycle/acceptance`, hw.yml; context design/m2-acceptance.md).
+# It is success when all four are,
 # failure when one failed, pending otherwise. Each run of the cycle
 # calls it as its last step, so the gate follows whichever ends last.
 #
@@ -29,7 +32,7 @@ repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 statuses=$(gh api "repos/$repo/commits/$sha/status" -q '.statuses[] | "\(.context) \(.state)"')
 state=success
 summary=
-for context in release-cycle release-cycle/nic-x520 release-cycle/nic-cx5; do
+for context in release-cycle release-cycle/nic-x520 release-cycle/nic-cx5 release-cycle/acceptance; do
   s=$(awk -v c="$context" '$1 == c {print $2; exit}' <<<"$statuses")
   s=${s:-not run}
   summary="$summary${summary:+, }${context#release-cycle/} $s"
