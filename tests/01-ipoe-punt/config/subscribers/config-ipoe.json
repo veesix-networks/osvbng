@@ -18,7 +18,8 @@
         "outer-vlan-min": 100,
         "outer-vlan-max": 100,
         "inner-vlan-min": 7,
-        "inner-vlan-max": 7
+        "inner-vlan-max": 7,
+        "stream-group-id": 1
       }
     ]
   },
@@ -30,6 +31,9 @@
     "ipv6-pps": 10,
     "ipv6pd-pps": 10
   },
+  "streams": [
+    {"name": "full-size", "stream-group-id": 1, "type": "ipv4", "direction": "both", "pps": 5, "length": 1500}
+  ],
   "dhcp": {
     "enable": true,
     "retry": 30,

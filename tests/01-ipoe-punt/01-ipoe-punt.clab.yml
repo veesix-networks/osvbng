@@ -142,8 +142,11 @@ topology:
         - ip link set eth1.105 up promisc on
 
   links:
+    # The access network carries a QinQ subscriber's full-size frame,
+    # 1500 bytes of IP and two tags, as a real one does; the UP sizes
+    # its own end (the port's mtu and room for two tags).
     - endpoints: [up1:eth1, subscribers:eth1]
-      mtu: 1500
+      mtu: 1600
     - endpoints: [up1:eth2, core:eth1]
       mtu: 1500
     - endpoints: [core:eth2, subscribers:eth2]
