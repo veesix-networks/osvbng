@@ -560,7 +560,7 @@ commit and destroys every lab afterwards, whatever the outcome. Its
 `acceptance` job is tests/60-acceptance (m2-acceptance.md), the whole
 suite on the node with the X520 with the other node as box B, after
 the NIC legs and never beside one; alone it is a dispatch with
-`acceptance` set and `suites` empty, and every run of it sets
+`acceptance` set and `suites` none, and every run of it sets
 `release-cycle/acceptance` on its commit. Every
 cable crosses the two nodes, so a hardware suite drives the peer node
 too: it patches the far end of the suite's port back to this node and

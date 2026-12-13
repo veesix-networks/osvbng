@@ -38,7 +38,7 @@ on:
         type: choice
         options: [nic-x520, nic-cx5, both]
       suites:
-        description: Suites, space separated; all is the NIC's own list and sets the release status; empty runs none
+        description: Suites, space separated; all is the NIC's own list and sets the release status; none runs no NIC leg
         type: string
         default: 22-dpdk-vdev
       acceptance:
@@ -75,7 +75,7 @@ jobs:
       (github.event_name == 'pull_request' &&
        contains(github.event.pull_request.labels.*.name, 'hw') &&
        (github.event.action == 'synchronize' || github.event.label.name == 'hw')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.suites != '')
+      (github.event_name == 'workflow_dispatch' && inputs.suites != '' && inputs.suites != 'none')
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -194,7 +194,8 @@ jobs:
   # suites and this leg queue for it. The suite has no partial form
   # here, so every run sets the status `release-cycle/acceptance`,
   # the fourth that scripts/release-gate.sh and release.yml's gate
-  # read. By dispatch alone: `acceptance` set and `suites` empty.
+  # read. By dispatch alone: `acceptance` set and `suites` none (an
+  # empty `suites` is given its default by the dispatch).
   acceptance:
     needs: suites
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.acceptance }}
