@@ -7,11 +7,13 @@
 # of 13-routing-policy. zebra and staticd are always started.
 bgpd=yes
 ospfd=yes
+bfdd=yes
 
 vtysh_enable=yes
 zebra_options="  -A 127.0.0.1 -s 90000000"
 bgpd_options="   -A 127.0.0.1"
 ospfd_options="  -A 127.0.0.1"
+bfdd_options="   -A 127.0.0.1"
 staticd=yes
 staticd_options=" -A 127.0.0.1"
 # LDP for the label switched core of tests/25 (ADR 0057); idle on a

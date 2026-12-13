@@ -27,12 +27,12 @@
             {"config": {"afi-safi": "IPV6_UNICAST"}}
           ]},
           "neighbors": {"neighbor": [
-            {"config": {"address": "10.100.0.1", "user-plane": "up-a", "remote-as": 65000, "description": "the core router"},
+            {"config": {"address": "10.100.0.1", "user-plane": "up-a", "remote-as": 65000, "bfd": true, "description": "the core router"},
              "address-families": {"address-family": [
                {"config": {"afi-safi": "IPV4_UNICAST", "import-policy": "from-core", "export-policy": "to-core"}},
                {"config": {"afi-safi": "IPV6_UNICAST", "import-policy": "from-core", "export-policy": "nh6-a"}}
              ]}},
-            {"config": {"address": "10.100.0.1", "user-plane": "up-b", "remote-as": 65000, "description": "the core router"},
+            {"config": {"address": "10.100.0.1", "user-plane": "up-b", "remote-as": 65000, "bfd": true, "description": "the core router"},
              "address-families": {"address-family": [
                {"config": {"afi-safi": "IPV4_UNICAST", "import-policy": "from-core", "export-policy": "to-core"}},
                {"config": {"afi-safi": "IPV6_UNICAST", "import-policy": "from-core", "export-policy": "nh6-b"}}
