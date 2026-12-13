@@ -18,9 +18,12 @@
 #   acceptance-rig.sh mgmt                 the PF of L4 in osvbng-acc-mgmt
 #                                          on both nodes, the bridge's
 #                                          traffic accepted
-#   acceptance-rig.sh machinery <prefix>   the L1 and L3 functions into
+#   acceptance-rig.sh machinery <prefix> <sessions>
+#                                          the L1 and L3 functions into
 #                                          bngblaster's and the core's
-#                                          namespaces, the management
+#                                          namespaces, bngblaster's
+#                                          subscriber MACs in its
+#                                          function's filter, the management
 #                                          addresses of the witness and
 #                                          RADIUS (<prefix> names the
 #                                          containers: clab-<lab>-)
@@ -173,6 +176,22 @@ machinery)
   }
   move "$access" "${prefix}subscribers"
   move "$core" "${prefix}core"
+  # Box A's access function is on the same ConnectX-5 as bngblaster's,
+  # and the e-switch forwards a unicast frame between two functions of
+  # one port by the receiver's MAC filter: a destination no function
+  # holds leaves by the wire, promiscuous or not. So box A's OFFER,
+  # Reply and PADO to a subscriber's MAC never reached bngblaster until
+  # each subscriber's MAC was in its function's filter, as a box holds
+  # its group's virtual MAC in its own. bngblaster 0.9.30 gives session
+  # i the MAC 02:00:<mac-modifier, 0>:<i, three bytes>
+  # (bbl_sessions_init); <sessions> is its config's sessions.count.
+  pid=$(docker inspect -f '{{.State.Pid}}' "${prefix}subscribers")
+  for ((i = 1; i <= $3; i++)); do
+    mac=$(printf '02:00:00:%02x:%02x:%02x' $((i >> 16 & 255)) $((i >> 8 & 255)) $((i & 255)))
+    # add refuses a MAC already there (dev_uc_add_excl), a rerun's case
+    nsenter -t "$pid" -n bridge fdb add "$mac" dev eth1 self permanent 2>/dev/null ||
+      nsenter -t "$pid" -n bridge fdb show dev eth1 | grep -q "^$mac "
+  done
   for c in witness:172.30.60.2 freeradius:172.30.60.3; do
     pid=$(docker inspect -f '{{.State.Pid}}' "$prefix${c%%:*}")
     nsenter -t "$pid" -n ip addr replace "${c#*:}/24" dev eth1
