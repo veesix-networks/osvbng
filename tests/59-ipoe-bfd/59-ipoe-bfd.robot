@@ -18,7 +18,9 @@ does not show (the Ethernet source, the TTL, the UDP source port) and
 sends the probe a gateway sends itself.
 
 The service profile `basic` has BFD turned on by the suite's first
-commit; a case that changes the profile puts it back. Packet-level
+commit; a case that changes the profile puts it back, and renews the
+gateway's lease with each change, since a profile change reaches an
+installed session at its next renewal. Packet-level
 reception checks (rfc5880 6.8.6, one case per discard) are the plugin's
 own (osvbng-vpp perf/ipoe-bfd-check.sh); this suite proves the feature
 from the gateway and from the control plane.
@@ -166,11 +168,11 @@ A Timer Change Is A Poll Sequence And The Session Stays Up
     ...    member runs a Poll Sequence (rfc5880 6.8.3) and the gateway
     ...    sees the new intervals with the session never leaving Up.
     ${downs} =    Gateway Session Downs
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/slower.json
+    Profile Becomes    slower
     Wait Until Keyword Succeeds    20s    1s    Gateway Peer Field Should Be    remote-receive-interval    2000
     Gateway Peer Field Should Be    remote-transmit-interval    2000
     Gateway Peer Should Be    up
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/bfd-on.json
+    Profile Becomes    bfd-on
     Wait Until Keyword Succeeds    20s    1s    Gateway Peer Field Should Be    remote-receive-interval    1000
     Gateway Session Downs Should Be    ${downs}
 
@@ -236,6 +238,7 @@ A Blackhole Takes Both Ends Down After The Detection Time And Recovery Brings Th
     ...    the link back the gateway's Down starts the handshake again
     ...    and both ends are Up.
     [Tags]    slow
+    [Teardown]    Blackhole The Gateway    off
     Blackhole The Gateway    on
     Wait Until Keyword Succeeds    8s    1s    Gateway Peer Should Be    down
     Wait Until Keyword Succeeds    8s    1s    BFD Leaf Should Be    state    DOWN
@@ -253,7 +256,8 @@ Clear-Binding Ends The Session When BFD Leaves Up
     ...    by its detection time, counted as a clear-binding. With the
     ...    link back the gateway takes its lease again and BFD is Up.
     [Tags]    slow
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/clear-binding.json
+    [Teardown]    Run Keywords    Blackhole The Gateway    off    AND    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/report.json
+    Profile Becomes    clear-binding
     Wait Until Keyword Succeeds    15s    1s    BFD Leaf Should Be    state    UP
     Blackhole The Gateway    on
     Wait Until Keyword Succeeds    10s    1s    Subscriber Should Be Gone
@@ -273,7 +277,7 @@ A Profile Without BFD Answers None And Still Reflects The Probe
     ...    Down by its own detection time, and the probe to the
     ...    gateway's own address is still reflected. Turned on again,
     ...    the session comes Up.
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/bfd-off.json
+    Profile Becomes    bfd-off
     Wait Until Keyword Succeeds    15s    1s    Subscriber Should Show No BFD
     Wait Until Keyword Succeeds    10s    1s    Gateway Peer Should Be    down
     ${frames} =    Capture    3
@@ -282,7 +286,7 @@ A Profile Without BFD Answers None And Still Reflects The Probe
     ${out} =    Docker Exec Should Succeed    ${gateway}    ${tool} probe --iface ${iface} --gw-mac ${vmac} --addr ${lease}[address] --count 3
     ${r} =    Evaluate    json.loads($out)    modules=json
     Should Be Equal As Integers    ${r}[returned]    3    ${r}
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/bfd-on.json
+    Profile Becomes    bfd-on
     Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
     Wait Until Keyword Succeeds    30s    1s    BFD Leaf Should Be    state    UP
 
@@ -375,8 +379,19 @@ Blackhole The Gateway
         Docker Exec Should Succeed    ${gateway}
         ...    tc qdisc replace dev eth1 clsact && tc filter add dev eth1 ingress matchall action drop && tc filter add dev eth1 egress matchall action drop
     ELSE
-        Docker Exec Should Succeed    ${gateway}    tc qdisc del dev eth1 clsact
+        # Lifted whether or not it was on: a case's teardown calls this.
+        Docker Exec    ${gateway}    tc qdisc del dev eth1 clsact
     END
+
+Profile Becomes
+    [Documentation]    One of the suite's overlays of the service profile
+    ...    committed, and the gateway's lease renewed: a profile change
+    ...    reaches an installed session when the session is next
+    ...    asserted, which a renewal does (a CoA does it at once; ADR
+    ...    0045 point 8).
+    [Arguments]    ${overlay}
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/${overlay}.json
+    Gateway Renews
 
 Probes Reflected
     [Documentation]    The member's count of the probes it reflected for
