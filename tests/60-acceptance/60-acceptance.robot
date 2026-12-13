@@ -230,12 +230,13 @@ ACC-6 Accounting Starts, Updates And Stops Both Subscribers At RADIUS
     ${ipoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ipoe
     ${pppoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    pppoe
     ${mac} =    Session Info Field    ${subscribers}    ${ipoe}    mac
-    &{users} =    Create Dictionary    ${ipoe}=${mac}    ${pppoe}=user1
-    &{accounting} =    Create Dictionary
+    # Keyed by bngblaster's session id, an integer.
+    ${users} =    Evaluate    {$ipoe: $mac, $pppoe: 'user1'}
+    ${accounting} =    Evaluate    {}
     FOR    ${id}    IN    ${ipoe}    ${pppoe}
         Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
         ${acct} =    Wait Until Keyword Succeeds    30s    2s    Open Accounting Session    ${users}[${id}]
-        Set To Dictionary    ${accounting}    ${id}=${acct}
+        Evaluate    $accounting.__setitem__($id, $acct)
         ${class} =    Radius Detail Last For    ${radius}    ${acct}    Start    Class
         Should Start With    ${class}    0x    ${users}[${id}]'s Start carries no Class
         Wait Until Keyword Succeeds    66s    2s    Interim Should Count Both Ways    ${acct}
