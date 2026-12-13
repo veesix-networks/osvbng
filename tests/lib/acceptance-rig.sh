@@ -34,8 +34,9 @@
 #                                          and box B's functions
 #   acceptance-rig.sh down                 box B's guest gone, both nodes'
 #                                          functions and L4 back as
-#                                          osvbng-dut keeps them, node B
-#                                          given back
+#                                          osvbng-dut keeps them, both
+#                                          work directories removed,
+#                                          node B given back
 #
 # Like cards sit in like slots, so a PCI address names a port on both
 # nodes (osvbng-dut inventory/lab).
@@ -218,11 +219,17 @@ EOF
   ;;
 down)
   sudo -u "$user" ssh peer "bash $remote/host-vm.sh down $remote/box-b" 2>/dev/null || true
+  # The nodes' /tmp is tmpfs: the image and the bundles left there hold
+  # memory until the next run.
   on_b <<EOF || true
 reset_node $access $core
 ip link del $bridge 2>/dev/null || true
+rm -rf $remote
 EOF
   MGMT=$mgmt BRIDGE=$bridge reset_node "$access" "$core"
+  # Node A's work directory is the same path, box A's guest already
+  # down by the caller.
+  rm -rf "$remote"
   "$here/peer.sh" release
   ;;
 *)

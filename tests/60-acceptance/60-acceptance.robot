@@ -49,6 +49,8 @@ ${work}             /tmp/vbng-lab/acceptance
 ${bundles}          ${work}/bundles
 ${image}            ${work}/osvbng.qcow2
 ${bridge}           osvbng-acc-mgmt
+# One detail file for both CPs (config/freeradius/detail).
+${RADIUS_DETAIL}    /var/log/freeradius/radacct/detail-*
 ${witness}          172.30.60.2
 &{address}          a=172.30.60.11    b=172.30.60.12
 &{uplink}           a=10.100.0.11    b=10.100.0.12
@@ -207,7 +209,87 @@ ACC-5 A PPPoE Subscriber Comes Online On QinQ, Dual Stack, By CHAP Against RADIU
     ...    downstream-ipv6-rx-packets    upstream-ipv6-rx-packets
     ...    downstream-ipv6pd-rx-packets    upstream-ipv6pd-rx-packets
 
+ACC-6 Accounting Starts, Updates And Stops Both Subscribers At RADIUS
+    [Documentation]    The leader accounts both subscribers to the rig's
+    ...    RADIUS server (rfc2866, rfc2869 2.1): each online session has
+    ...    a Start under its own Acct-Session-Id with the Accept's Class;
+    ...    within the service profile's interval of 60 s plus 10 percent
+    ...    an Interim-Update with nonzero packets and octets both ways,
+    ...    the session time, the address bngblaster holds and its
+    ...    delegated prefix (RAD-54: an interim carries every attribute
+    ...    of a Stop); and once bngblaster releases both, one Stop each
+    ...    with User-Request and counters no lower than the last
+    ...    interim's. The detail file is one for both CPs (config/
+    ...    freeradius/detail), so the sessions are found by their user
+    ...    name: the IPoE one's MAC, the policy's format, and user1.
+    [Tags]    slow
+    # ACC-4 leaves both online; this case ends them, so a rerun of it
+    # alone starts them again.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    not ${running}    Start BNG Blaster In Background    ${subscribers}
+    ${ipoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ipoe
+    ${pppoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    pppoe
+    ${mac} =    Session Info Field    ${subscribers}    ${ipoe}    mac
+    # Keyed by bngblaster's session id, an integer.
+    ${users} =    Evaluate    {$ipoe: $mac, $pppoe: 'user1'}
+    ${accounting} =    Evaluate    {}
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+        ${acct} =    Wait Until Keyword Succeeds    30s    2s    Open Accounting Session    ${users}[${id}]
+        Evaluate    $accounting.__setitem__($id, $acct)
+        ${class} =    Radius Detail Last For    ${radius}    ${acct}    Start    Class
+        Should Start With    ${class}    0x    ${users}[${id}]'s Start carries no Class
+        Wait Until Keyword Succeeds    66s    2s    Interim Should Count Both Ways    ${acct}
+        ${v4} =    Session Info Field    ${subscribers}    ${id}    ipv4-address
+        ${pd} =    Session Info Field    ${subscribers}    ${id}    ipv6-delegated-prefix
+        ${framed} =    Radius Detail Last For    ${radius}    ${acct}    Interim-Update    Framed-IP-Address
+        Should Be Equal    ${framed}    ${v4}    ${acct}'s interim names ${framed}, bngblaster holds ${v4}
+        ${delegated} =    Radius Detail Last For    ${radius}    ${acct}    Interim-Update    Delegated-IPv6-Prefix
+        Should Be Equal    ${delegated}    ${pd}    ${acct}'s interim names ${delegated}, bngblaster holds ${pd}
+    END
+    Stop BNG Blaster    ${subscribers}
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    30s    2s    Stop Should Close    ${accounting}[${id}]
+    END
+
 *** Keywords ***
+Open Accounting Session
+    [Documentation]    The Acct-Session-Id of the user's one session with
+    ...    a Start and no Stop: what a standing rig's earlier runs left
+    ...    has its Stop.
+    [Arguments]    ${user}
+    ${records} =    Radius Records    ${radius}
+    ${open} =    Evaluate    sorted({r['id'] for r in $records if r['user'] == $user and r['status'] == 'Start'} - {r['id'] for r in $records if r['status'] == 'Stop'})
+    Length Should Be    ${open}    1    ${user}'s sessions with a Start and no Stop: ${open}
+    RETURN    ${open}[0]
+
+Interim Should Count Both Ways
+    [Arguments]    ${acct}
+    ${records} =    Radius Records    ${radius}
+    ${interims} =    Evaluate    [r for r in $records if r['id'] == $acct and r['status'] == 'Interim-Update']
+    Should Not Be Empty    ${interims}    no Interim-Update for ${acct} yet
+    ${last} =    Set Variable    ${interims}[-1]
+    FOR    ${k}    IN    in_packets    out_packets    in_octets    out_octets    session_time
+        Should Be True    ${last}[${k}] > 0    ${acct}'s last interim has ${k} 0: ${last}
+    END
+
+Stop Should Close
+    [Documentation]    One Stop event for the session, User-Request, its
+    ...    counters at least the last interim's (rfc2866 5.10; a
+    ...    retransmission is the same event, Radius Event Count).
+    [Arguments]    ${acct}
+    ${records} =    Radius Records    ${radius}
+    ${stops} =    Evaluate    [r for r in $records if r['id'] == $acct and r['status'] == 'Stop']
+    Should Not Be Empty    ${stops}    no Stop for ${acct} yet
+    ${events} =    Evaluate    len({r['event'] for r in $stops})
+    Should Be Equal As Integers    ${events}    1    ${acct} has ${events} Stop events
+    ${stop} =    Set Variable    ${stops}[-1]
+    Should Be Equal    ${stop}[cause]    User-Request    ${acct}: ${stop}
+    ${interim} =    Evaluate    [r for r in $records if r['id'] == $acct and r['status'] == 'Interim-Update'][-1]
+    FOR    ${k}    IN    in_packets    out_packets    in_octets    out_octets    session_time
+        Should Be True    ${stop}[${k}] >= ${interim}[${k}]    ${acct}'s Stop has ${k} below the last interim's: ${stop} after ${interim}
+    END
+
 Deploy Rig
     ${standing} =    Lab Is Standing    ${lab-file}
     IF    ${standing}
