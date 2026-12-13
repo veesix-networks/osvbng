@@ -32,6 +32,7 @@ Resource            ../common.robot
 Resource            ../frr.robot
 Resource            ../bngblaster.robot
 Resource            ../osvbng.robot
+Resource            ../netconf.robot
 
 Suite Setup         Deploy Rig
 Suite Teardown      Destroy Rig
@@ -70,6 +71,19 @@ ${coa-up}           2000000
 ${coa-down}         3000000
 ${freeradius}       ${radius}
 ${coa-secret}       coasecret
+# The northbound an operator turns on (ACC-1's Pair Settings, read by
+# ACC-10): node A is the management station on L4, ${nms} what it holds
+# (the CA, the EMS's key, each box's host key), ${northbound} what a
+# box holds. The CP has one gNMI listener, so the box's own CLI goes
+# through TLS with a token as the station does with a password.
+${nms}              ${work}/northbound
+${northbound}       /etc/osvbng/northbound
+${cli}              osvbng -ca ${northbound}/ca.pem -server-name osvbng-cp -token-file ${northbound}/cli-token
+${nms-user}         nms
+${nms-password}     nms-password
+${ems-user}         ems
+${description}      /system/config/description
+${system-filter}    <system xmlns="urn:v6n:osvbng:system"/>
 
 *** Test Cases ***
 ACC-1 Both Boxes Install From The Release's Image And Come Up Healthy
@@ -82,6 +96,7 @@ ACC-1 Both Boxes Install From The Release's Image And Come Up Healthy
     ...    themselves, the user plane's unit has bound the Intel
     ...    function to vfio-pci (the ConnectX one stays on mlx5_core),
     ...    and VPP holds both ports by their roles with their links up.
+    Northbound Material
     FOR    ${box}    IN    @{boxes}
         ${out} =    On Box Should Succeed    ${box}    osvbng install --answers /root/answers.json
         Should Contain    ${out}    [5/5] start the services ok
@@ -114,12 +129,12 @@ ACC-2 The Two Boxes Run As A Pair With The Witness Voting
     ...    member active and box B's backup.
     Wait Until Keyword Succeeds    120s    2s    Roles From The Metrics
     Wait Until Keyword Succeeds    30s    2s    Votes Should Be    ${LEADER}    3
-    ${replica} =    On Box Should Succeed    ${LEADER}    osvbng show replica
+    ${replica} =    On Box Should Succeed    ${LEADER}    ${cli} show replica
     Should Contain    ${replica}    role: LEADER
     Should Contain    ${replica}    follower[name=${address}[${FOLLOWER}]]
-    On Box Should Succeed    ${LEADER}    osvbng configure
-    On Box Should Succeed    ${LEADER}    osvbng set / "$(cat /root/config.json)"
-    On Box Should Succeed    ${LEADER}    osvbng commit -m "the acceptance rig's configuration"
+    On Box Should Succeed    ${LEADER}    ${cli} configure
+    On Box Should Succeed    ${LEADER}    ${cli} set / "$(cat /root/config.json)"
+    On Box Should Succeed    ${LEADER}    ${cli} commit -m "the acceptance rig's configuration"
     Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
     FOR    ${box}    IN    @{boxes}
         Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${box}
@@ -405,10 +420,92 @@ ACC-9 A CoA Changes A Live Subscriber's Rate And A Disconnect Ends One
     Session Flows Should Move    ${ipoe}    downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
     Stop BNG Blaster    ${subscribers}
 
+ACC-10 The Pair Is Operated From A Management Station And Its Own CLI
+    [Documentation]    The northbound ACC-1 turned on, used as an ISP
+    ...    uses it, with both subscribers online. Node A is the station
+    ...    on L4. Show: the leader's CLI lists both subscribers
+    ...    established on their circuits, and a gNMI Get of the
+    ...    subscribers tree from the station, over TLS with its password
+    ...    user, holds the same two by name and address. Metrics: a
+    ...    scrape of each box from the station says which CP leads, and
+    ...    the leader's counts two established sessions. Configuration:
+    ...    one harmless leaf, the system description, is committed to
+    ...    the leader three times and read back each time through
+    ...    another frontend, so the three are one datastore: a gNMI Set
+    ...    read by NETCONF get-config (the EMS, its key against the host
+    ...    key the box made), a NETCONF edit-config and commit read by
+    ...    the CLI in the applied state, a CLI configure, set and commit
+    ...    read by a gNMI Get. Then the leaf is deleted, the follower's
+    ...    journal is at zero lag, and neither subscriber renegotiated
+    ...    or stopped forwarding. Client certificates, Subscribe and
+    ...    NETCONF notifications are 26, 28 and 35's alone.
+    [Teardown]    Remove The Description
+    # ACC-9 ends both subscribers; a run after it starts them again.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    not ${running}    Start BNG Blaster In Background    ${subscribers}
+    ${ipoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ipoe
+    ${pppoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    pppoe
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+    END
+    ${mac} =    Session Info Field    ${subscribers}    ${ipoe}    mac
+    ${ipoe_v4} =    Session Info Field    ${subscribers}    ${ipoe}    ipv4-address
+    ${pppoe_v4} =    Session Info Field    ${subscribers}    ${pppoe}    ipv4-address
+    Roles From The Metrics
+    # Show, by the CLI on the box and by gNMI from the station.
+    Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ac-ipoe    ${mac}    ${ipoe_v4}
+    Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ac-pppoe    user1    ${pppoe_v4}
+    ${out} =    Station gnmic    ${LEADER}    get    --type    state    --path    /subscriber-management/subscribers
+    ${tree} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]['subscriber']    modules=json
+    # A leaf another module augments in carries its module's name.
+    ${seen} =    Evaluate    sorted((s['username'], s['ipv4-address'], s['status']) for s in ({k.split(':')[-1]: v for k, v in e['state'].items()} for e in $tree))
+    ${want} =    Evaluate    sorted([($mac, $ipoe_v4, 'ESTABLISHED'), ('user1', $pppoe_v4, 'ESTABLISHED')])
+    Should Be Equal    ${seen}    ${want}    the station's Get of the subscribers tree
+    # Metrics, scraped from the station.
+    ${leading} =    Box Metrics    ${LEADER}
+    ${following} =    Box Metrics    ${FOLLOWER}
+    Should Contain    ${following.splitlines()}    osvbng_cp_leader 0    the follower's scrape
+    ${sessions} =    Metric Sum    ${leading}    osvbng_subscriber_sessions    status="ESTABLISHED"
+    Should Be Equal As Numbers    ${sessions}    2    the leader's scrape counts ${sessions} established sessions
+    # One leaf by each frontend, read back through another.
+    Station gnmic    ${LEADER}    set    --update-path    ${description}    --update-value    acc-10-gnmi
+    ${hostkey} =    Hostkey B64    ${nms}/host_key-${LEADER}.pub
+    Netconf Connect    ems    ${address}[${LEADER}]    830    ${ems-user}    key_filename=${nms}/ems_key    hostkey_b64=${hostkey}
+    ${value} =    Running Leaf Over Netconf    ems    ${system-filter}    description
+    Should Be Equal    ${value}    acc-10-gnmi    NETCONF reads '${value}' after the gNMI Set
+    ${r} =    Netconf Edit Config    ems    candidate    <system xmlns="urn:v6n:osvbng:system"><config><description>acc-10-netconf</description></config></system>
+    Reply Should Be Ok    ${r}    edit-config
+    ${r} =    Netconf Commit    ems    message=acc-10 by netconf
+    Reply Should Be Ok    ${r}    commit
+    Wait Until Keyword Succeeds    30s    1s    Applied Description Should Be    acc-10-netconf
+    On Box Should Succeed    ${LEADER}    ${cli} configure
+    On Box Should Succeed    ${LEADER}    ${cli} set ${description} acc-10-cli
+    On Box Should Succeed    ${LEADER}    ${cli} commit -m "acc-10 by the cli"
+    ${value} =    Description Over gNMI
+    Should Be Equal    ${value}    acc-10-cli    gNMI reads '${value}' after the CLI's commit
+    # The configuration as ACC-2 committed it, and nobody disturbed.
+    Station gnmic    ${LEADER}    set    --delete    ${description}
+    ${r} =    Netconf Get Config    ems    running    ${system-filter}
+    Reply Should Be Ok    ${r}    get-config
+    Should Not Contain    ${r}[xml]    <description>    the description is still in running
+    Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
+    Verify No Session Flaps    ${subscribers}
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Session State Should Be    ${subscribers}    ${id}    Established
+        Session Flows Should Move    ${id}    downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
+    END
+
 *** Keywords ***
+Applied Description Should Be
+    [Documentation]    The leader's CLI shows the description in the
+    ...    system's state, the configuration as applied.
+    [Arguments]    ${expected}
+    ${value} =    State On Leader    /system/state/description
+    Should Be Equal    ${value}    ${expected}    the CLI shows '${value}'
+
 Leader Should Hold No Subscriber On
     [Arguments]    ${circuit}
-    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show subscribers
+    ${out} =    On Box Should Succeed    ${LEADER}    ${cli} show subscribers
     ${rows} =    Show Rows    ${out}
     ${mine} =    Evaluate    [r for r in $rows if r.get('circuit', '').startswith($circuit)]
     Should Be Empty    ${mine}    the leader still holds a subscriber on ${circuit}: ${out}
@@ -426,7 +523,7 @@ Leader NAT Blocks
     ...    subscribers`, then its nat counters.
     [Arguments]    ${v4}
     Roles From The Metrics
-    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show subscribers
+    ${out} =    On Box Should Succeed    ${LEADER}    ${cli} show subscribers
     ${rows} =    Show Rows    ${out}
     ${mine} =    Evaluate    [r['id'] for r in $rows if r.get('ipv4-address') == $v4]
     Length Should Be    ${mine}    1    the sessions with ${v4}: ${out}
@@ -652,19 +749,67 @@ Pair Settings
     ...    listeners on the box's management address, the other box's
     ...    CP and the witness its voters, the configuration in its
     ...    journal; the user plane dials its own CP, then the other's.
+    ...    And the northbound a management station needs, as
+    ...    docs/manage/gnmi.md and netconf.md tell an operator: gNMI on
+    ...    every address with the certificate and the credentials file
+    ...    in place of the plaintext loopback listener, NETCONF on the
+    ...    management address with a host key generated on the box once
+    ...    and the EMS's authorized key, the metrics on the management
+    ...    address for the station's scrape.
     [Arguments]    ${box}
     ${me} =    Set Variable    ${address}[${box}]
     ${other} =    Set Variable    ${address}[${peer-of}[${box}]]
+    Put On Box    ${box}    ${nms}/box.tgz
+    On Box Should Succeed    ${box}
+    ...    rm -rf ${northbound} && mkdir -p ${northbound} && tar -xzf /root/box.tgz -C ${northbound} && chmod 600 ${northbound}/server.key ${northbound}/users ${northbound}/cli-token && ssh-keygen -q -t ed25519 -N '' -f ${northbound}/host_key
+    ${host-key} =    On Box Should Succeed    ${box}    cat ${northbound}/host_key.pub
+    Create File    ${nms}/host_key-${box}.pub    ${host-key}\n
     ${pair} =    Catenate    -lease=pair -config-store=journal -replica-name=${me}
     ...    -lease-voters=${other}:9504,${witness}:9504 -lease-vote-listen=${me}:9504 -ship-listen=${me}:9503
+    ...    -netconf-listen=${me}:830 -netconf-host-key=${northbound}/host_key -netconf-authorized-keys-dir=${northbound}/keys
+    ...    -metrics-listen=${me}:9502
+    ${gnmi} =    Catenate    -gnmi-listen=:9339 -gnmi-cert=${northbound}/server.pem -gnmi-key=${northbound}/server.key
+    ...    -gnmi-users=${northbound}/users
     On Box Should Succeed    ${box}
-    ...    sed -i -e 's|-listen=127.0.0.1:9500|-listen=${me}:9500|' -e 's|-cpri-listen=127.0.0.1:9501|-cpri-listen=${me}:9501|' -e 's|^\\(OSVBNG_CP_ARGS=".*\\)"$|\\1 ${pair}"|' /etc/osvbng/cp.env
+    ...    sed -i -e 's|-listen=127.0.0.1:9500|-listen=${me}:9500|' -e 's|-cpri-listen=127.0.0.1:9501|-cpri-listen=${me}:9501|' -e 's|-gnmi-listen=127.0.0.1:9339 -gnmi-insecure-loopback|${gnmi}|' -e 's|^\\(OSVBNG_CP_ARGS=".*\\)"$|\\1 ${pair}"|' /etc/osvbng/cp.env
     On Box Should Succeed    ${box}
     ...    sed -i -e 's|^OSVBNG_CP=.*|OSVBNG_CP=${me}:9500,${other}:9500|' -e 's|^OSVBNG_CPRI=.*|OSVBNG_CPRI=${me}:9501,${other}:9501|' /etc/osvbng/up.env
     ${env} =    On Box Should Succeed    ${box}    cat /etc/osvbng/cp.env /etc/osvbng/up.env
     Should Contain    ${env}    -lease=pair
     Should Contain    ${env}    -listen=${me}:9500
+    Should Contain    ${env}    -gnmi-listen=:9339 -gnmi-cert=
+    Should Not Contain    ${env}    -gnmi-insecure-loopback
     Should Contain    ${env}    OSVBNG_CP=${me}:9500,${other}:9500
+
+Northbound Material
+    [Documentation]    What the operator makes once for the pair, on the
+    ...    station (throwaway, under the rig's work directory): a CA and
+    ...    the CPs' certificate for both management addresses and the
+    ...    loopback the box's CLI dials (lib/lab-certs.sh), the
+    ...    credentials file with the station's password user and the
+    ...    CLI's token, and the EMS's SSH key. box.tgz is the part a box
+    ...    holds; the CA's key and the EMS's stay on the station. Each
+    ...    box's host key is made on the box (Pair Settings).
+    Host Should Succeed    rm -rf ${nms} && mkdir -p ${nms}/box/keys
+    Host Should Succeed    ${CURDIR}/../lib/lab-certs.sh ${nms}/tls ${address}[a] ${address}[b] 127.0.0.1
+    Host Should Succeed    ssh-keygen -q -t ed25519 -N '' -f ${nms}/ems_key
+    Host Should Succeed    cp ${nms}/tls/ca.pem ${nms}/tls/server.pem ${nms}/tls/server.key ${nms}/box/ && cp ${nms}/ems_key.pub ${nms}/box/keys/${ems-user}
+    Create File    ${nms}/box/users    ${nms-user}:${nms-password}\ntoken:cli-token-value:cli\n
+    Create File    ${nms}/box/cli-token    cli-token-value\n
+    Host Should Succeed    tar -czf ${nms}/box.tgz -C ${nms}/box .
+
+Put On Box
+    [Documentation]    A file of node A into the box's /root: box B's by
+    ...    way of node B's work directory.
+    [Arguments]    ${box}    ${file}
+    IF    '${box}' == 'a'
+        ${result} =    Run Process    ${vm}    put    ${work}/box-a    ${file}    /root/    stderr=STDOUT
+    ELSE
+        Rig Should Succeed    put-b    ${file}    ${work}
+        ${name} =    Evaluate    os.path.basename($file)    modules=os
+        ${result} =    Run Process    ${rig}    box-b    put    ${work}/box-b    ${work}/${name}    /root/    stderr=STDOUT
+    END
+    Should Be Equal As Integers    ${result.rc}    0    box ${box}: ${result.stdout}
 
 Box Units Should Be Active
     [Arguments]    ${box}
@@ -679,9 +824,39 @@ VPP Should Hold Ports Up
     Should Match Regexp    ${hardware}    core0\\s+\\d+\\s+up\\s    box ${box}: ${hardware}
 
 Box Metrics
+    [Documentation]    One scrape of the box's CP from the station, over
+    ...    L4, as its Prometheus would (Pair Settings puts the listener
+    ...    on the management address).
     [Arguments]    ${box}
-    ${out} =    On Box Should Succeed    ${box}    curl -fsS http://127.0.0.1:9502/metrics
+    ${out} =    Host Should Succeed    curl -fsS --max-time 5 http://${address}[${box}]:9502/metrics
     RETURN    ${out}
+
+Station gnmic
+    [Documentation]    gnmic on the station against the box's gNMI
+    ...    listener over L4: TLS verified against the pair's CA, the
+    ...    station's password user. Returns what it printed; fails when
+    ...    the CP refuses.
+    [Arguments]    ${box}    @{args}
+    ${result} =    Run Process    docker    run    --rm    --network    host    -v    ${nms}/tls/ca.pem:/ca.pem:ro
+    ...    ghcr.io/openconfig/gnmic:0.49.0    --timeout    10s    -a    ${address}[${box}]:9339
+    ...    --tls-ca    /ca.pem    --tls-server-name    osvbng-cp    -u    ${nms-user}    -p    ${nms-password}
+    ...    -e    json_ietf    @{args}
+    Should Be Equal As Integers    ${result.rc}    0    gnmic ${args} on box ${box}: ${result.stdout} ${result.stderr}
+    RETURN    ${result.stdout}
+
+Description Over gNMI
+    [Documentation]    The running configuration's system description as
+    ...    a gNMI Get of type CONFIG from the station reads it.
+    ${out} =    Station gnmic    ${LEADER}    get    --type    config    --path    ${description}
+    ${value} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]    modules=json
+    RETURN    ${value}
+
+Remove The Description
+    [Documentation]    ACC-10's teardown: the leaf gone whatever the case
+    ...    reached, so a later case and a rerun find the configuration
+    ...    ACC-2 committed; the EMS's session closed.
+    Run Keyword And Ignore Error    Station gnmic    ${LEADER}    set    --delete    ${description}
+    Netconf Close All
 
 Roles From The Metrics
     [Documentation]    Exactly one CP reports itself the leader (the
@@ -709,7 +884,7 @@ Votes Should Be
 
 State On Leader
     [Arguments]    ${path}
-    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show "${path}"
+    ${out} =    On Box Should Succeed    ${LEADER}    ${cli} show "${path}"
     RETURN    ${out}
 
 Follower Lag Should Be Zero
@@ -749,7 +924,7 @@ RADIUS Should Accept And Reject None
     ...    The AAA policies have no fallback, so a subscriber online on
     ...    them was accepted by this server.
     Roles From The Metrics
-    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show radius
+    ${out} =    On Box Should Succeed    ${LEADER}    ${cli} show radius
     ${rows} =    Evaluate    (lambda ls: [dict(zip(re.split(r' {2,}', ls[0].strip()), re.split(r' {2,}', l.strip()))) for l in ls[1:] if l.strip()])($out.splitlines())    modules=re
     Length Should Be    ${rows}    1    ${out}
     Should Be True    int($rows[0]['counters/access-accepts']) > 0    ${out}
@@ -772,7 +947,7 @@ Subscriber On The Leader Should Be
     # The leader as the metrics name it now: a case run alone has no
     # ACC-2 before it to have set it.
     Roles From The Metrics
-    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show subscribers
+    ${out} =    On Box Should Succeed    ${LEADER}    ${cli} show subscribers
     ${rows} =    Evaluate    (lambda ls: [dict(zip(re.split(r' {2,}', ls[0].strip()), re.split(r' {2,}', l.strip()))) for l in ls[1:] if l.strip()])($out.splitlines())    modules=re
     ${mine} =    Evaluate    [r for r in $rows if r.get('circuit', '').startswith($circuit)]
     Length Should Be    ${mine}    1    the subscribers on ${circuit}: ${out}
