@@ -12,10 +12,10 @@
   },
   "sessions": {"count": 120, "start-rate": 1000, "stop-rate": 1000},
   "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},
-  "dhcp": {"enable": true, "timeout": 5, "retry": 600, "access-line": true},
-  "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": true, "timeout": 5, "retry": 600},
+  "dhcp": {"enable": true, "timeout": 5, "retry": 255, "access-line": true},
+  "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": true, "timeout": 5, "retry": 255},
   "ipoe": {"ipv6": true},
-  "pppoe": {"reconnect": true, "discovery-timeout": 5, "discovery-retry": 600, "host-uniq": true},
+  "pppoe": {"reconnect": true, "discovery-timeout": 5, "discovery-retry": 255, "host-uniq": true},
   "ppp": {
     "authentication": {"username": "storm{session-global}", "password": "secret", "timeout": 10, "retry": 10},
     "lcp": {"conf-request-timeout": 5, "conf-request-retry": 10, "keepalive-interval": 10, "keepalive-retry": 3},
