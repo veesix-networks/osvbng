@@ -52,13 +52,26 @@ if grep -q 'host\.robot' "$suite"/*.robot 2>/dev/null; then
   tests/lib/host-vm.sh down /tmp/vbng-lab/host-packages/vm || true
 fi
 
+# tests/60-acceptance's boxes are guests, box B's on the peer node, and
+# its real ports' functions are given back on both nodes after the
+# containers holding some of them are gone (tests/lib/acceptance-rig.sh).
+rig=
+if grep -q 'acceptance-rig\.sh' "$suite"/*.robot 2>/dev/null; then
+  rig=tests/lib/acceptance-rig.sh
+  tests/lib/host-vm.sh down /tmp/vbng-lab/acceptance/box-a || true
+fi
+
 sudo containerlab destroy -t "$topology" --cleanup || true
-python3 - "$topology" <<'PY' | while read -r bridge; do sudo ip link del "$bridge" 2>/dev/null || true; echo "bridge $bridge deleted"; done
-import sys, yaml
-with open(sys.argv[1]) as f:
-    topo = yaml.safe_load(f)
-for name, node in (topo.get("topology", {}).get("nodes") or {}).items():
-    if (node or {}).get("kind") == "bridge":
-        print(name)
-PY
+if [ -n "$rig" ]; then
+  # Root, as the suite runs it; sudo from root would name root as the
+  # user who reaches the peer, and only the node's own user can.
+  if [ "$(id -u)" = 0 ]; then "$rig" down; else sudo -E "$rig" down; fi
+fi
+# The bridge nodes, read with awk: the lab nodes' python3 has no
+# PyYAML, and the bridges stayed. A node is a four-space key under
+# topology.nodes, its kind six spaces in (every topology here).
+awk '/^  nodes:/ {n = 1; next} n && /^  [a-z]/ {n = 0}
+  n && /^    [^ #][^:]*:[ ]*$/ {sub(/^ +/, ""); sub(/:.*/, ""); node = $0}
+  n && /^      kind: bridge/ {print node}' "$topology" |
+  while read -r bridge; do sudo ip link del "$bridge" 2>/dev/null || true; echo "bridge $bridge deleted"; done
 echo "lab $(basename "$suite") down"

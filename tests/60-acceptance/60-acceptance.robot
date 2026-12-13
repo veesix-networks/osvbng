@@ -1,0 +1,351 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+*** Comments ***
+M2 proven together (context design/m2-acceptance.md): one ISP's day on
+the compact HA pair an ISP would install. Each case is a row of that
+document, ACC-1 onwards, and the cases run in its order on one
+configuration (config/cp/config.json), committed once.
+
+The rig is the document's "The rig" (ADR 0107 and its amendment of
+2026-12-12): two boxes, each the release's qcow2 built from this
+checkout under KVM, box A on node A (osvbng-dut-2) beside the
+machinery in the topology beside this file, box B on node B
+(osvbng-dut-1), driven and held over `ssh peer`
+(tests/lib/acceptance-rig.sh). Each box's access0 and core0 are
+virtual functions of real ports given whole to the guest and run
+under DPDK: a ConnectX-5 function on L1, an X520 or X710 function on
+L3. The boxes' management network is L4, bridged on both nodes: the
+CPs' votes and journal, each UP's SCi and CPRi to the other box's CP,
+the witness and RADIUS.
+
+The suite needs both nodes and runs on node A, by hand (`make lab-up
+suite=60-acceptance`, then `make lab-case`), not in a workflow.
+
+*** Settings ***
+Library             OperatingSystem
+Library             String
+Library             Process
+Library             Collections
+Resource            ../common.robot
+Resource            ../frr.robot
+
+Suite Setup         Deploy Rig
+Suite Teardown      Destroy Rig
+
+*** Variables ***
+${lab-name}         osvbng-acceptance
+${lab-file}         ${CURDIR}/60-acceptance.clab.yml
+${core}             clab-${lab-name}-core
+${prefix}           clab-${lab-name}-
+${rig}              ${CURDIR}/../lib/acceptance-rig.sh
+${vm}               ${CURDIR}/../lib/host-vm.sh
+${work}             /tmp/vbng-lab/acceptance
+${bundles}          ${work}/bundles
+${image}            ${work}/osvbng.qcow2
+${bridge}           osvbng-acc-mgmt
+${witness}          172.30.60.2
+&{address}          a=172.30.60.11    b=172.30.60.12
+&{uplink}           a=10.100.0.11    b=10.100.0.12
+&{peer-of}          a=b    b=a
+@{boxes}            a    b
+# The pools the group's active member advertises (ACC-3).
+@{pools}            10.1.2.0/24    100.64.0.0/29    2001:db8:2::/64    2001:db8:200::/40    2001:db8:3::/48
+
+*** Test Cases ***
+ACC-1 Both Boxes Install From The Release's Image And Come Up Healthy
+    [Documentation]    The operator's route on each box: the release's
+    ...    qcow2 booted with the box's two functions passed through,
+    ...    `osvbng install` with the node's settings and no bundle (the
+    ...    image keeps the one it was made from), the pair's settings
+    ...    in the packages' own files (cp.env, up.env), and the reboot
+    ...    the installer asks for. After it both units run by
+    ...    themselves, the user plane's unit has bound the Intel
+    ...    function to vfio-pci (the ConnectX one stays on mlx5_core),
+    ...    and VPP holds both ports by their roles with their links up.
+    FOR    ${box}    IN    @{boxes}
+        ${out} =    On Box Should Succeed    ${box}    osvbng install --answers /root/answers.json
+        Should Contain    ${out}    [5/5] start the services ok
+        Should Contain    ${out}    Reboot this host
+        Pair Settings    ${box}
+    END
+    FOR    ${box}    IN    @{boxes}
+        On Box    ${box}    systemctl reboot
+    END
+    Sleep    5s    the guests go down before SSH is asked again
+    FOR    ${box}    IN    @{boxes}
+        Wait For Box    ${box}    300
+        ${cmdline} =    On Box Should Succeed    ${box}    cat /proc/cmdline
+        Should Contain    ${cmdline}    intel_iommu=on iommu=pt
+        Wait Until Keyword Succeeds    120s    2s    Box Units Should Be Active    ${box}
+        ${driver} =    On Box Should Succeed    ${box}    basename $(readlink /sys/bus/pci/devices/0000:00:04.0/driver)
+        Should Be Equal    ${driver}    vfio-pci
+        ${driver} =    On Box Should Succeed    ${box}    basename $(readlink /sys/bus/pci/devices/0000:00:03.0/driver)
+        Should Be Equal    ${driver}    mlx5_core
+        Wait Until Keyword Succeeds    90s    2s    VPP Should Hold Ports Up    ${box}
+    END
+
+ACC-2 The Two Boxes Run As A Pair With The Witness Voting
+    [Documentation]    ADR 0090 on the installed pair: one CP holds the
+    ...    lease from all three voters and serves, the other follows it
+    ...    over L4 at zero lag; the configuration is committed once,
+    ...    on the leader with its own command, and reaches the
+    ...    follower's journal; both user planes associate with the
+    ...    leader and converge, one resilience group with box A's
+    ...    member active and box B's backup.
+    Wait Until Keyword Succeeds    120s    2s    Roles From The Metrics
+    Wait Until Keyword Succeeds    30s    2s    Votes Should Be    ${LEADER}    3
+    ${replica} =    On Box Should Succeed    ${LEADER}    osvbng show replica
+    Should Contain    ${replica}    role: LEADER
+    Should Contain    ${replica}    follower[name=${address}[${FOLLOWER}]]
+    On Box Should Succeed    ${LEADER}    osvbng configure
+    On Box Should Succeed    ${LEADER}    osvbng set / "$(cat /root/config.json)"
+    On Box Should Succeed    ${LEADER}    osvbng commit -m "the acceptance rig's configuration"
+    Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
+    FOR    ${box}    IN    @{boxes}
+        Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${box}
+    END
+    Wait Until Keyword Succeeds    60s    2s    Member State Should Be    up-a    ACTIVE
+    Wait Until Keyword Succeeds    60s    2s    Member State Should Be    up-b    BACKUP
+
+ACC-3 The Core Learns The Pools Over BGP From The Active Box Only
+    [Documentation]    Both boxes peer with the core over eBGP on L3
+    ...    from their uplinks; the core holds every pool, which carries
+    ...    the subscribers' addresses and prefixes (a subscriber's own
+    ...    routes reach the core under its pool, research/
+    ...    framed-route.md), once, from box A, whose member is active,
+    ...    with box A's uplink as the next hop; box B, the backup,
+    ...    advertises none, and both boxes learn the core's network.
+    ...    The configuration gives each eBGP session an import and an
+    ...    export policy: FRR follows rfc8212 and exchanges nothing on
+    ...    an eBGP session without them.
+    FOR    ${box}    IN    @{boxes}
+        Wait For Core BGP Peer Established    ${core}    ${uplink}[${box}]
+    END
+    FOR    ${pool}    IN    @{pools}
+        Wait Until Keyword Succeeds    60s    2s    Core Path Count Should Be    ${core}    ${pool}    1
+        Core Best Path Should Be From    ${core}    ${pool}    ${uplink}[a]
+    END
+    Core Route Should Be Via    ${core}    10.1.2.0/24    ${uplink}[a]
+    # The core installs an IPv6 route learned on the shared link by the
+    # sender's link-local next hop: box A's on its uplink.
+    ${link-local} =    On Box Should Succeed    a
+    ...    ip netns exec dataplane ip -6 -o addr show dev ci-core-a scope link | awk '{print $4}' | cut -d/ -f1
+    Core Route Should Be Via    ${core}    2001:db8:2::/64    ${link-local}
+    FOR    ${box}    IN    @{boxes}
+        Wait Until Keyword Succeeds    30s    2s    Box Should Route    ${box}    10.100.9.0/24
+        Wait Until Keyword Succeeds    30s    2s    Box Should Route    ${box}    2001:db8:fff9::/64
+    END
+
+*** Keywords ***
+Deploy Rig
+    ${standing} =    Lab Is Standing    ${lab-file}
+    IF    ${standing}
+        ${a} =    Box Is Running    a
+        ${b} =    Box Is Running    b
+        IF    ${a} and ${b}    RETURN
+    END
+    # Whatever a run before left, in the order its teardown gives it
+    # back: the guests and the containers first, since they hold
+    # functions the reset makes again.
+    Run And Return Rc And Output    ${vm} down ${work}/box-a
+    Run And Return Rc And Output    ${CLAB_BIN} destroy -t ${lab-file} --cleanup
+    Rig Should Succeed    down
+    Host Should Succeed    mkdir -p ${work} && rm -rf ${work}/box-a ${work}/witness && mkdir -p ${work}/witness/data
+    Rig Should Succeed    take
+    # The release built from this checkout as release.yml builds it,
+    # then its image; the witness is the same release's osvbng-cp.
+    ${result} =    Run Process    ${CURDIR}/../lib/host-bundles.sh    ${bundles}    stderr=STDOUT    timeout=30min
+    Should Be Equal As Integers    ${result.rc}    0    the releases did not build: ${result.stdout}
+    ${result} =    Run Process    ${CURDIR}/../../deploy/image/build.sh
+    ...    ${bundles}/first.bundle    ${bundles}/osvbng    ${image}    ${bundles}/test.pub    stderr=STDOUT    timeout=30min
+    Should Be Equal As Integers    ${result.rc}    0    the image did not build: ${result.stdout}
+    Host Should Succeed    dpkg-deb -x ${bundles}/debs/0.0.1/osvbng-cp_0.0.1_amd64.deb ${work}/witness
+    Rig Should Succeed    functions
+    Create Host Bridge    ${bridge}
+    Deploy Topology    ${lab-file}    fresh_cp=${False}
+    Rig Should Succeed    mgmt
+    Rig Should Succeed    machinery    ${prefix}
+    # Box A here, box B on node B from the same image.
+    ${devices} =    Rig Should Succeed    box-a-devices
+    ${result} =    Run Process    ${vm}    up    ${work}/box-a
+    ...    env:OSVBNG_VM_BASE=${image}    env:OSVBNG_VM_PASSTHROUGH=${devices}
+    ...    env:OSVBNG_VM_MGMT=${bridge} ${address}[a]/24    env:OSVBNG_VM_NAME=bng-a
+    ...    stderr=STDOUT    timeout=10min
+    Should Be Equal As Integers    ${result.rc}    0    box A did not start: ${result.stdout}
+    FOR    ${file}    IN    ${image}    ${vm}    ${CURDIR}/config/box-b/answers.json    ${CURDIR}/config/cp/config.json
+        Rig Should Succeed    put-b    ${file}    ${work}
+    END
+    ${result} =    Run Process    ${rig}    box-b    up    ${work}/box-b
+    ...    env:OSVBNG_VM_BASE=${work}/osvbng.qcow2    env:OSVBNG_VM_MGMT=${bridge} ${address}[b]/24
+    ...    env:OSVBNG_VM_NAME=bng-b    stderr=STDOUT    timeout=10min
+    Should Be Equal As Integers    ${result.rc}    0    box B did not start: ${result.stdout}
+    FOR    ${box}    IN    @{boxes}
+        Wait For Box    ${box}    300
+    END
+    ${result} =    Run Process    ${vm}    put    ${work}/box-a
+    ...    ${CURDIR}/config/box-a/answers.json    ${CURDIR}/config/cp/config.json    /root/    stderr=STDOUT
+    Should Be Equal As Integers    ${result.rc}    0    ${result.stdout}
+    ${result} =    Run Process    ${rig}    box-b    put    ${work}/box-b
+    ...    ${work}/answers.json    ${work}/config.json    /root/    stderr=STDOUT
+    Should Be Equal As Integers    ${result.rc}    0    ${result.stdout}
+
+Destroy Rig
+    FOR    ${box}    IN    @{boxes}
+        Run Keyword And Ignore Error    Capture Box Logs    ${box}
+    END
+    Destroy Topology    ${lab-file}
+    ${keep} =    Lab Is Kept
+    IF    ${keep}    RETURN
+    Run And Return Rc And Output    ${vm} down ${work}/box-a
+    Run And Return Rc And Output    ${rig} down
+    Delete Host Bridge    ${bridge}
+
+Rig Should Succeed
+    [Arguments]    @{args}
+    ${result} =    Run Process    ${rig}    @{args}    stderr=STDOUT    timeout=10min
+    Should Be Equal As Integers    ${result.rc}    0    acceptance-rig.sh ${args}: ${result.stdout}
+    RETURN    ${result.stdout.strip()}
+
+Host Should Succeed
+    [Arguments]    ${command}
+    ${rc}    ${out} =    Run And Return Rc And Output    ${command}
+    Should Be Equal As Integers    ${rc}    0    ${command}: ${out}
+    RETURN    ${out}
+
+On Box
+    [Documentation]    A shell command as root in a box, over SSH: box
+    ...    A's from this node's loopback, box B's from node B's.
+    [Arguments]    ${box}    ${command}
+    IF    '${box}' == 'a'
+        ${result} =    Run Process    ${vm}    ssh    ${work}/box-a    ${command}    stderr=STDOUT
+    ELSE
+        ${result} =    Run Process    ${rig}    box-b    ssh    ${work}/box-b    ${command}    stderr=STDOUT
+    END
+    RETURN    ${result.rc}    ${result.stdout}
+
+On Box Should Succeed
+    [Arguments]    ${box}    ${command}
+    ${rc}    ${out} =    On Box    ${box}    ${command}
+    Should Be Equal As Integers    ${rc}    0    box ${box}: ${command}: ${out}
+    RETURN    ${out.strip()}
+
+Wait For Box
+    [Arguments]    ${box}    ${seconds}
+    IF    '${box}' == 'a'
+        ${result} =    Run Process    ${vm}    wait    ${work}/box-a    ${seconds}    stderr=STDOUT
+    ELSE
+        ${result} =    Run Process    ${rig}    box-b    wait    ${work}/box-b    ${seconds}    stderr=STDOUT
+    END
+    Should Be Equal As Integers    ${result.rc}    0    box ${box}: ${result.stdout}
+
+Box Is Running
+    [Arguments]    ${box}
+    IF    '${box}' == 'a'
+        ${result} =    Run Process    ${vm}    running    ${work}/box-a
+    ELSE
+        ${result} =    Run Process    ${rig}    box-b    running    ${work}/box-b
+    END
+    RETURN    ${{ $result.rc == 0 }}
+
+Capture Box Logs
+    [Arguments]    ${box}
+    Create Directory    ${TEST_LOG_DIR}
+    FOR    ${unit}    IN    osvbng-cp    osvbng-up
+        ${rc}    ${out} =    On Box    ${box}    journalctl -u ${unit} -o cat --no-pager
+        Create File    ${TEST_LOG_DIR}/${lab-name}-box-${box}-${unit}.log    ${out}
+    END
+
+Pair Settings
+    [Documentation]    ADR 0090's flags on the control plane the
+    ...    installer set up (deploy/box/pair.yml's, on a host): its
+    ...    listeners on the box's management address, the other box's
+    ...    CP and the witness its voters, the configuration in its
+    ...    journal; the user plane dials its own CP, then the other's.
+    [Arguments]    ${box}
+    ${me} =    Set Variable    ${address}[${box}]
+    ${other} =    Set Variable    ${address}[${peer-of}[${box}]]
+    ${pair} =    Catenate    -lease=pair -config-store=journal -replica-name=${me}
+    ...    -lease-voters=${other}:9504,${witness}:9504 -lease-vote-listen=${me}:9504 -ship-listen=${me}:9503
+    On Box Should Succeed    ${box}
+    ...    sed -i -e 's|-listen=127.0.0.1:9500|-listen=${me}:9500|' -e 's|-cpri-listen=127.0.0.1:9501|-cpri-listen=${me}:9501|' -e 's|^\\(OSVBNG_CP_ARGS=".*\\)"$|\\1 ${pair}"|' /etc/osvbng/cp.env
+    On Box Should Succeed    ${box}
+    ...    sed -i -e 's|^OSVBNG_CP=.*|OSVBNG_CP=${me}:9500,${other}:9500|' -e 's|^OSVBNG_CPRI=.*|OSVBNG_CPRI=${me}:9501,${other}:9501|' /etc/osvbng/up.env
+    ${env} =    On Box Should Succeed    ${box}    cat /etc/osvbng/cp.env /etc/osvbng/up.env
+    Should Contain    ${env}    -lease=pair
+    Should Contain    ${env}    -listen=${me}:9500
+    Should Contain    ${env}    OSVBNG_CP=${me}:9500,${other}:9500
+
+Box Units Should Be Active
+    [Arguments]    ${box}
+    ${out} =    On Box Should Succeed    ${box}    systemctl is-active osvbng-cp osvbng-up redis-server
+    Should Be Equal    ${out.split()}    ${{ ['active', 'active', 'active'] }}    box ${box}: ${out}
+    On Box Should Succeed    ${box}    pgrep -x vpp_main
+
+VPP Should Hold Ports Up
+    [Arguments]    ${box}
+    ${hardware} =    On Box Should Succeed    ${box}    vppctl -s /run/vpp/cli.sock show hardware-interfaces
+    Should Match Regexp    ${hardware}    access0\\s+\\d+\\s+up\\s    box ${box}: ${hardware}
+    Should Match Regexp    ${hardware}    core0\\s+\\d+\\s+up\\s    box ${box}: ${hardware}
+
+Box Metrics
+    [Arguments]    ${box}
+    ${out} =    On Box Should Succeed    ${box}    curl -fsS http://127.0.0.1:9502/metrics
+    RETURN    ${out}
+
+Roles From The Metrics
+    [Documentation]    Exactly one CP reports itself the leader (the
+    ...    sample line, not the metric's HELP text).
+    ${a} =    Box Metrics    a
+    ${b} =    Box Metrics    b
+    ${la} =    Evaluate    'osvbng_cp_leader 1' in $a.splitlines()
+    ${lb} =    Evaluate    'osvbng_cp_leader 1' in $b.splitlines()
+    Should Be True    ${la} != ${lb}    box A leads ${la}, box B leads ${lb}
+    IF    ${la}
+        Set Suite Variable    ${LEADER}    a
+        Set Suite Variable    ${FOLLOWER}    b
+    ELSE
+        Set Suite Variable    ${LEADER}    b
+        Set Suite Variable    ${FOLLOWER}    a
+    END
+
+Votes Should Be
+    [Documentation]    The grants of the CP's last lease round (ADR
+    ...    0090 point 8): three is the witness's vote with both CPs'.
+    [Arguments]    ${box}    ${n}
+    ${metrics} =    Box Metrics    ${box}
+    ${lines} =    Evaluate    $metrics.splitlines()
+    List Should Contain Value    ${lines}    osvbng_cp_lease_votes ${n}    box ${box}'s last round
+
+State On Leader
+    [Arguments]    ${path}
+    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show "${path}"
+    RETURN    ${out}
+
+Follower Lag Should Be Zero
+    ${lag} =    State On Leader    /system/state/replica/followers/follower[name=${address}[${FOLLOWER}]]/state/lag
+    Should Be Equal    ${lag}    0
+
+User Plane Should Be Converged
+    [Documentation]    Associated with the leader, and what it applied is
+    ...    what its mirror holds (UPS-15).
+    [Arguments]    ${up}
+    ${associated} =    State On Leader    /user-planes/user-plane[name=${up}]/state/associated
+    Should Be Equal    ${associated}    true
+    ${applied} =    State On Leader    /user-planes/user-plane[name=${up}]/state/applied-generation
+    ${mirror} =    State On Leader    /user-planes/user-plane[name=${up}]/state/mirror-generation
+    Should Be Equal    ${applied}    ${mirror}    ${up}: applied ${applied}, mirror holds ${mirror}
+
+Member State Should Be
+    [Arguments]    ${up}    ${expected}
+    ${state} =    State On Leader
+    ...    /access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=${up}]/state/operational-state
+    Should Be Equal    ${state}    ${expected}    ${up} is ${state}
+
+Box Should Route
+    [Documentation]    The prefix in VPP's FIB on the box, learned from
+    ...    the core over BGP and mirrored from the dataplane's FRR.
+    [Arguments]    ${box}    ${prefix}
+    ${fib} =    On Box Should Succeed    ${box}    vppctl -s /run/vpp/cli.sock show ip${{ '6' if ':' in $prefix else '' }} fib ${prefix}
+    Should Contain    ${fib}    ${prefix}    box ${box}: ${fib}
