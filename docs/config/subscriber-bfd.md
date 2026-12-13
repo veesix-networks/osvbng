@@ -177,6 +177,25 @@ the sessions BFD is enabled for by state (`UP`, `INIT`, `DOWN`,
 `ADMIN_DOWN`, `NOT_REPORTED`, `NOT_INSTALLED`), which Prometheus reads
 as `osvbng_subscriber_bfd_sessions{bfd_state=...}`.
 
+## On the gateway
+
+What a gateway's BFD client needs to come Up with osvbng:
+
+- It speaks first, from its leased address to the router address its
+  lease named, on UDP 3784 with TTL 255.
+- It receives osvbng's packets below its firewall, or its firewall
+  lets them in. A gateway's inbound policy is usually drop, nothing
+  opens UDP 3784 by default, and connection tracking does not match
+  the replies to the gateway's own packets, since each end of a BFD
+  session sends from its own source port (rfc5881 section 4). A client
+  that cannot hear osvbng sees a BNG that never answers. An RDK-B
+  gateway did exactly this until its client read BFD off the interface
+  ahead of the firewall.
+- On AdminDown it asks for its lease again. osvbng has ended the
+  session, and the renewal is what brings it back; with that, a cleared
+  subscriber was online again in about four seconds and its BFD session
+  Up in under seven.
+
 ## On a resilience group
 
 The BFD session belongs to the group. Every member holds it with the
