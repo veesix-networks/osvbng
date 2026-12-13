@@ -20,13 +20,20 @@
 # passed on its last commit, and cannot merge before (Brandon,
 # 2026-12-09: no scheduled full run; the full cycle before a release).
 #
-#   scripts/release-gate.sh <sha>
+#   scripts/release-gate.sh <sha> [<context> <state>]
+#
+# A leg names the status it has just set: GitHub's read of a commit's
+# statuses straight after a write can miss it (seen once on
+# 2026-12-13, a first `pending` read back as absent), and the leg that
+# ends last would leave the gate pending on a cycle that passed.
 #
 # Needs GH_TOKEN with statuses: write and GITHUB_REPOSITORY.
 
 set -euo pipefail
 
-sha=${1:?usage: release-gate.sh <sha>}
+sha=${1:?usage: release-gate.sh <sha> [<context> <state>]}
+own=${2:-}
+own_state=${3:-}
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 
 statuses=$(gh api "repos/$repo/commits/$sha/status" -q '.statuses[] | "\(.context) \(.state)"')
@@ -34,6 +41,7 @@ state=success
 summary=
 for context in release-cycle release-cycle/nic-x520 release-cycle/nic-cx5 release-cycle/acceptance; do
   s=$(awk -v c="$context" '$1 == c {print $2; exit}' <<<"$statuses")
+  [ "$context" = "$own" ] && s=$own_state
   s=${s:-not run}
   summary="$summary${summary:+, }${context#release-cycle/} $s"
   case "$s" in
