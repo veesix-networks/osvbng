@@ -5,7 +5,9 @@
 package ipoe
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"net"
 
@@ -114,17 +116,26 @@ func (f *Frontend) bfdIdentity(sc *journalv1.SessionContext, gateway net.IP) uin
 // drawDiscriminator draws a discriminator for a session by rfc5880
 // 6.8.1's bfd.LocalDiscr: "It MUST be unique across all BFD sessions
 // on this system, and nonzero. It SHOULD be set to a random (but still
-// unique) value to improve security." Random is the kernel's source,
-// since the session is unauthenticated and section 9 leans on the
-// discriminator being hard to guess; the system is the shard, the
+// unique) value to improve security." The system is the shard, the
 // value being the same on every member; a zero or a collision draws
 // again.
+//
+// The draw is a keyed hash of the subscriber's key (keyedDiscriminator),
+// so a subscriber whose session ended and is admitted again is given
+// the value it had. tests/59 found why that matters: a gateway told
+// AdminDown keeps the discriminator it learned (FRR's bfdd does, and
+// rfc5880 6.8.1 has it forget only when a Detection Time expires, which
+// no timer runs for once it is Down), so its packets after the renew
+// name the old value in Your Discriminator, and a session with a new
+// one discards every one of them (6.8.6) and never comes Up. To anyone
+// without the key the value is as hard to guess as a random one, which
+// is what section 9 leans on for an unauthenticated session.
 func (f *Frontend) drawDiscriminator(key string) uint32 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.rebuildDiscriminatorsLocked()
-	for {
-		d := f.discriminator()
+	for attempt := uint32(0); ; attempt++ {
+		d := f.discriminator(key, attempt)
 		if d == 0 {
 			continue
 		}
@@ -180,11 +191,24 @@ func (f *Frontend) bfdUnclaim(fctx *pipeline.FrameContext, key string, drew uint
 	f.releaseDiscriminator(drew, key)
 }
 
-// randomDiscriminator reads 32 bits from the kernel's random source.
-func randomDiscriminator() uint32 {
-	var b [4]byte
-	if _, err := rand.Read(b[:]); err != nil { // covskip: the kernel's random source does not fail
+// keyedDiscriminator is the source outside a test: 32 bits of
+// HMAC-SHA256 over the subscriber's key and the attempt, under a secret
+// read from the kernel's random source when this control plane started.
+// The same key draws the same value for as long as this control plane
+// runs; one that restarts or takes over reads the discriminators of
+// the sessions on record from their records, and gives a subscriber
+// admitted anew a value under its own secret.
+func keyedDiscriminator() func(key string, attempt uint32) uint32 {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil { // covskip: the kernel's random source does not fail
 		panic(err)
 	}
-	return binary.BigEndian.Uint32(b[:])
+	return func(key string, attempt uint32) uint32 {
+		mac := hmac.New(sha256.New, secret)
+		mac.Write([]byte(key))
+		var n [4]byte
+		binary.BigEndian.PutUint32(n[:], attempt)
+		mac.Write(n[:])
+		return binary.BigEndian.Uint32(mac.Sum(nil))
+	}
 }

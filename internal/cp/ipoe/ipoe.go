@@ -64,10 +64,11 @@ type Frontend struct {
 	view    *deliveryView
 	// The BFD discriminators in use, each with the subscriber key that
 	// holds it (bfd.go; ADR 0109 point 4): nil until the first draw
-	// derives it from the core's records. discriminator is the random
-	// source, the kernel's outside a test.
+	// derives it from the core's records. discriminator is the source
+	// of a subscriber's value at an attempt (bfd.go keyedDiscriminator
+	// outside a test).
 	discriminators map[uint32]string
-	discriminator  func() uint32
+	discriminator  func(key string, attempt uint32) uint32
 }
 
 // relayServer is what the relay saw of one upstream server, both
@@ -82,7 +83,7 @@ type relayServer struct {
 // request's transaction until the servers answer (the same Redis and
 // shard as the lock; a replica reads the same records).
 func New(log *slog.Logger, ds *config.Datastore, redisAddr, shard string) *Frontend {
-	return &Frontend{log: log, sample: logging.NewSampler(log), ds: ds, now: time.Now, counts: map[string]uint64{}, drops: map[string]uint64{}, servers: map[string]*relayServer{}, discriminator: randomDiscriminator,
+	return &Frontend{log: log, sample: logging.NewSampler(log), ds: ds, now: time.Now, counts: map[string]uint64{}, drops: map[string]uint64{}, servers: map[string]*relayServer{}, discriminator: keyedDiscriminator(),
 		tx: newTxStore(redisAddr, shard, "dhcp4tx"), tx6: newTxStore(redisAddr, shard, "dhcp6tx")}
 }
 

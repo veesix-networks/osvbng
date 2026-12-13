@@ -38,7 +38,7 @@ func (l *lab) renew(t *testing.T, acID string, m net.HardwareAddr, ip net.IP) {
 // draws pins the frontend's random source to a sequence.
 func (l *lab) draws(t *testing.T, seq ...uint32) {
 	t.Helper()
-	l.fe.discriminator = func() uint32 {
+	l.fe.discriminator = func(string, uint32) uint32 {
 		if len(seq) == 0 {
 			t.Fatal("more discriminators drawn than the test gave")
 		}
@@ -228,9 +228,40 @@ func TestBfdDiscriminatorIsNonzeroUniqueStableAndReleased(t *testing.T) {
 	if got := second.lastSession(t).GetBfd().GetLocalDiscriminator(); got != 42 {
 		t.Fatalf("the ended session's discriminator was not free: %d", got)
 	}
-	// The source outside a test is the kernel's.
-	if a, b, c := randomDiscriminator(), randomDiscriminator(), randomDiscriminator(); a == b && b == c {
-		t.Fatalf("three equal draws from the kernel: %d", a)
+	// The source outside a test: the same subscriber draws the same
+	// value again (a gateway told AdminDown keeps naming it, tests/59),
+	// another attempt and another subscriber draw others, and another
+	// control plane's secret gives another value.
+	draw, other := keyedDiscriminator(), keyedDiscriminator()
+	a := draw("ac-1/02:00:00:00:00:07", 0)
+	if a != draw("ac-1/02:00:00:00:00:07", 0) {
+		t.Fatal("one subscriber drew two values")
+	}
+	if a == draw("ac-1/02:00:00:00:00:07", 1) || a == draw("ac-1/02:00:00:00:00:08", 0) || a == other("ac-1/02:00:00:00:00:07", 0) {
+		t.Fatalf("a value drawn twice where it should differ: %d", a)
+	}
+}
+
+// A subscriber whose session ended and is admitted again holds the
+// discriminator it had (tests/59: a gateway told AdminDown names the
+// old value in every packet after its renew).
+func TestBfdDiscriminatorIsTheSubscribersAgainAfterItsSessionEnded(t *testing.T) {
+	l := rig(t)
+	if err := commit(t, l.ds, bfdOn); err != nil {
+		t.Fatal(err)
+	}
+	l.fe.SetCore(l.p)
+	l.store.bfd = map[string]bool{"up1": true}
+	l.fe.discriminator = keyedDiscriminator()
+	ip := l.online4(t, "ac-1", mac(7))
+	first := l.lastSession(t).GetBfd().GetLocalDiscriminator()
+	l.punt(t, "ac-1", clientFrame{msgType: dhcpv4.TypeRelease, mac: mac(7), ciaddr: ip, serverID: serverIP})
+	if installed(l, "ac-1/"+mac(7).String()) {
+		t.Fatal("the release did not end the session")
+	}
+	l.online4(t, "ac-1", mac(7))
+	if again := l.lastSession(t).GetBfd().GetLocalDiscriminator(); first == 0 || again != first {
+		t.Fatalf("the subscriber came back with discriminator %d, had %d", again, first)
 	}
 }
 
