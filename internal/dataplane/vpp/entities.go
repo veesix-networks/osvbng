@@ -1321,6 +1321,11 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	}
 	want.Index = idx
 	d.circuits.putSession(want)
+	// A BFD session that this add made, or made anew (another
+	// discriminator or address restarts it in the plugin), starts Down.
+	if want.Bfd.Enabled && (prev == nil || prev.Bfd.Discriminator != want.Bfd.Discriminator || prev.Bfd.LocalAddress != want.Bfd.LocalAddress) {
+		d.reportBfdInstalled(want)
+	}
 	// The session is a listener of its circuit's RA (ADR 0041 point 2):
 	// the add sends the subscriber its unicast RA at once and keeps
 	// the circuit advertising. bng_srg counts listeners, so a change

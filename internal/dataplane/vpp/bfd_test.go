@@ -197,6 +197,19 @@ func TestIpoeBfdStateChangesBecomeSessionEvents(t *testing.T) {
 	if err := d.ApplyEntity("ipoe_session", "sess-1", bfdSession("sess-1", "10.1.1.10", bfdOf(9, 1000))); err != nil {
 		t.Fatal(err)
 	}
+	// The install is reported at once, Down and waiting for the gateway
+	// (rfc5880 6.8.1), with no call; a re-assert reports nothing.
+	if len(got) != 1 || got[0].GetBfd().GetState() != upv1.BfdStatus_STATE_DOWN || got[0].GetBfd().GetPreviousState() != upv1.BfdStatus_STATE_UNSPECIFIED ||
+		got[0].GetBfd().GetLocalDiscriminator() != 9 || got[0].GetBfd().GetRemoteDiscriminator() != 0 {
+		t.Fatalf("install event %v", got)
+	}
+	if err := d.ApplyEntity("ipoe_session", "sess-1", bfdSession("sess-1", "10.1.1.10", bfdOf(9, 1000))); err != nil || len(got) != 1 {
+		t.Fatalf("a re-assert reported: %v %v", err, got)
+	}
+	got = nil
+	// The rest of the status is read from the session at the change.
+	api.ipoeCounters = []ipoeCounters{{ipoeKey: ipoeKey{SwIfIndex: 101, IPv4: "10.1.1.10"},
+		Bfd: bfdHeld{Enabled: true, State: 1, LocalDiscr: 9, RemoteDiscr: 77, DetectMult: 3, RemoteDetectMult: 5, DownCount: 1}}}
 	api.bfdEvents = make(chan ipoeBfdEvent, 4)
 	d.watchIpoeBfd(context.Background(), api)
 	// Up to Down by the detection time (rfc5880 6.8.4: Diag 1).
@@ -212,14 +225,22 @@ func TestIpoeBfdStateChangesBecomeSessionEvents(t *testing.T) {
 		e.GetDetail() != "bfd Up to Down, diagnostic 1" ||
 		st.GetState() != upv1.BfdStatus_STATE_DOWN || st.GetPreviousState() != upv1.BfdStatus_STATE_UP ||
 		st.GetRemoteState() != upv1.BfdStatus_STATE_UP || st.GetLocalDiagnostic() != 1 ||
-		st.GetLocalDiscriminator() != 9 || st.GetDetectMultiplier() != 3 || st.GetLastChangeNs() == 0 {
+		st.GetLocalDiscriminator() != 9 || st.GetDetectMultiplier() != 3 || st.GetLastChangeNs() == 0 ||
+		st.GetRemoteDiscriminator() != 77 || st.GetRemoteDetectMultiplier() != 5 || st.GetDownCount() != 1 {
 		t.Fatalf("event %v", e)
 	}
+	// A read that fails leaves the event with what the plugin said.
+	api.failDump = "ipoe_counters"
+	d.onIpoeBfd(ipoeBfdEvent{ipoeKey: ipoeKey{SwIfIndex: 101, IPv4: "10.1.1.10"}, State: 3, PreviousState: 2, RemoteState: 3})
+	if last := got[len(got)-1].GetBfd(); last.GetState() != upv1.BfdStatus_STATE_UP || last.GetLocalDiscriminator() != 9 || last.GetRemoteDiscriminator() != 0 {
+		t.Fatalf("event without a read %v", last)
+	}
+	api.failDump = ""
 	// No agent hook: counted, nothing else; a watch the plugin refuses
 	// is logged and the epoch goes on without events.
 	d.cfg.OnSessionEvent = nil
 	d.onIpoeBfd(ipoeBfdEvent{ipoeKey: ipoeKey{SwIfIndex: 101, IPv4: "10.1.1.10"}, State: 2, PreviousState: 1})
-	if d.Stats().EventsForwarded != 2 {
+	if d.Stats().EventsForwarded != 3 {
 		t.Fatalf("stats %+v", d.Stats())
 	}
 	api.watchErr = errors.New("no events here")

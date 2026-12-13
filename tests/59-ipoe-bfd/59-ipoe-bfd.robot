@@ -108,8 +108,7 @@ The Session Comes Up With The Negotiated Intervals
     Should Be Equal As Integers    ${peer}[remote-receive-interval]    1000
     Should Be Equal As Integers    ${peer}[remote-transmit-interval]    1000
     Should Be Equal As Integers    ${peer}[remote-detect-multiplier]    3
-    # The rest of the status rides the session's statistics report.
-    Wait Until Keyword Succeeds    90s    2s    BFD Leaf Should Be    remote-state    UP
+    BFD Leaf Should Be    remote-state    UP
     BFD Leaf Should Be    local-discriminator    ${peer}[remote-id]
     BFD Leaf Should Be    remote-discriminator    ${peer}[id]
     BFD Leaf Should Be    transmit-interval    1000000
@@ -151,13 +150,15 @@ A Probe To The Gateway's Own Address Is Reflected With TTL 254 And Draws No Redi
     ...    the same session, and no ICMP redirect is sent for it. The
     ...    member counts each one for the session.
     ${lease} =    Lease
+    ${before} =    Probes Reflected    ${up1}
     ${out} =    Docker Exec Should Succeed    ${gateway}    ${tool} probe --iface ${iface} --gw-mac ${vmac} --addr ${lease}[address] --count 5
     ${r} =    Evaluate    json.loads($out)    modules=json
     Should Be Equal As Integers    ${r}[returned]    5    ${r}
     Should Be Equal    ${r}[ttls]    ${{ [254] }}    ${r}
     Should Be Equal As Integers    ${r}[redirects]    0    ${r}
-    ${shown} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
-    Should Match Regexp    ${shown}    (?i)probe[^\\n]*\\b5\\b    the member's session shows no five reflected probes: ${shown}
+    ${after} =    Probes Reflected    ${up1}
+    Should Be Equal As Integers    ${{ $after - $before }}    5    the member counted ${{ $after - $before }} of 5 reflected probes
+    Gateway Peer Should Be    up
 
 A Timer Change Is A Poll Sequence And The Session Stays Up
     [Documentation]    The profile's intervals move to 2000 ms on the
@@ -331,7 +332,7 @@ Gateway Speaks BFD
 Gateway Peer
     [Documentation]    bfdd's view of its one peer.
     ${out} =    Docker Exec Should Succeed    ${gateway}    vtysh -c "show bfd peers json"
-    ${peers} =    Evaluate    [p for p in json.loads($out) if p.get('peer') == $router]    modules=json
+    ${peers} =    Evaluate    [p for p in json.loads($out[$out.index('['):]) if p.get('peer') == $router]    modules=json
     Length Should Be    ${peers}    1    bfdd's peers: ${out}
     RETURN    ${peers}[0]
 
@@ -349,7 +350,7 @@ Gateway Session Downs
     [Documentation]    How often bfdd's session left Up (its
     ...    session-down counter).
     ${out} =    Docker Exec Should Succeed    ${gateway}    vtysh -c "show bfd peers counters json"
-    ${peers} =    Evaluate    [p for p in json.loads($out) if p.get('peer') == $router]    modules=json
+    ${peers} =    Evaluate    [p for p in json.loads($out[$out.index('['):]) if p.get('peer') == $router]    modules=json
     Length Should Be    ${peers}    1    bfdd's counters: ${out}
     RETURN    ${peers}[0][session-down]
 
@@ -376,6 +377,14 @@ Blackhole The Gateway
     ELSE
         Docker Exec Should Succeed    ${gateway}    tc qdisc del dev eth1 clsact
     END
+
+Probes Reflected
+    [Documentation]    The member's count of the probes it reflected for
+    ...    the one session (`show bng_ipoe sessions`).
+    [Arguments]    ${up}
+    ${shown} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    ${m} =    Should Match Regexp    ${shown}    probes reflected (\\d+)
+    RETURN    ${{ int($m[1]) }}
 
 BFD Leaf
     [Documentation]    One leaf of the subscriber's bfd state as the
