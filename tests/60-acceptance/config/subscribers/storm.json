@@ -1,0 +1,29 @@
+{
+  "interfaces": {
+    "network": [
+      {"interface": "eth2", "address": "10.100.9.2/24", "gateway": "10.100.9.1", "address-ipv6": "2001:db8:fff9::2/64", "gateway-ipv6": "2001:db8:fff9::1"}
+    ],
+    "access": [
+      {"interface": "eth1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "N:1",
+       "outer-vlan": 100, "inner-vlan": 7},
+      {"interface": "eth1", "network-interface": "eth2", "type": "pppoe", "vlan-mode": "N:1",
+       "outer-vlan": 200, "inner-vlan": 7, "authentication-protocol": "CHAP"}
+    ]
+  },
+  "sessions": {"count": 120, "start-rate": 1000, "stop-rate": 1000},
+  "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},
+  "dhcp": {"enable": true, "timeout": 5, "retry": 600, "access-line": true},
+  "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": true, "timeout": 5, "retry": 600},
+  "ipoe": {"ipv6": true},
+  "pppoe": {"reconnect": true, "discovery-timeout": 5, "discovery-retry": 600, "host-uniq": true},
+  "ppp": {
+    "authentication": {"username": "storm{session-global}", "password": "secret", "timeout": 10, "retry": 10},
+    "lcp": {"conf-request-timeout": 5, "conf-request-retry": 10, "keepalive-interval": 10, "keepalive-retry": 3},
+    "ipcp": {"enable": true},
+    "ip6cp": {"enable": true}
+  },
+  "access-line": {
+    "agent-circuit-id": "eth 0/1/{session-global}:{outer-vlan}",
+    "agent-remote-id": "DEV-{session-global}"
+  }
+}

@@ -191,6 +191,14 @@ machinery)
   # its group's virtual MAC in its own. bngblaster 0.9.30 gives session
   # i the MAC 02:00:<mac-modifier, 0>:<i, three bytes>
   # (bbl_sessions_init); <sessions> is its config's sessions.count.
+  # The function's filter holds 128 unicast addresses. The kernel takes
+  # any number and drops what does not fit, saying so only in its log
+  # ("mdev UC list size (N) > (128) max vport list size"), so a count
+  # the filter cannot hold is refused here.
+  if (($3 > 127)); then
+    echo "bngblaster's function holds 127 subscriber MACs, not $3" >&2
+    exit 1
+  fi
   pid=$(docker inspect -f '{{.State.Pid}}' "${prefix}subscribers")
   for ((i = 1; i <= $3; i++)); do
     mac=$(printf '02:00:00:%02x:%02x:%02x' $((i >> 16 & 255)) $((i >> 8 & 255)) $((i & 255)))

@@ -819,7 +819,182 @@ ACC-13 The Box That Leads Is Updated With Subscribers Online And Rolled Back
         Release On Box Should Be    ${each}    0.0.1
     END
 
+ACC-14 The Whole Site Loses Power And Every Subscriber Is Back Online After The Storm
+    [Documentation]    The outage a pair does not ride through: the site
+    ...    goes dark, both boxes and the access network with them, and
+    ...    when the power returns every subscriber dials at once
+    ...    (Brandon, 2026-12-13). The storm is 120 subscribers of the
+    ...    case's own (config/subscribers/storm.json): 60 IPoE on ac-ipoe
+    ...    and 60 PPPoE on ac-pppoe, dual stack, authorised by RADIUS,
+    ...    all started in the same second. The count is the rig's:
+    ...    bngblaster's function holds 127 subscriber MACs (lib/
+    ...    acceptance-rig.sh machinery) and the pool homes 241
+    ...    addresses; the wave at scale is tests/19's. With all 120
+    ...    online and in both journals, bngblaster is killed with no
+    ...    release sent and both boxes lose power in the same moment.
+    ...    Both are powered on together and bngblaster is started at
+    ...    once, so every subscriber is already retrying while the
+    ...    boxes boot. It is a pair's cold start: no CP leads anywhere,
+    ...    both journals still hold every session, each voter is silent
+    ...    for a lease's duration (ADR 0090), and each user plane boots
+    ...    from its mirror with no CP to ask (ADR 0046 point 10). After
+    ...    it every subscriber is back online: all 120 established in
+    ...    bngblaster with every family, each one's flows moving both
+    ...    ways for IPv4, IPv6 and the delegated prefix; the leader
+    ...    lists exactly those 120, established, with bngblaster's
+    ...    addresses, forwarded by up-a, and holds nothing of before the
+    ...    outage; RADIUS refused nobody, and each subscriber has one
+    ...    open accounting session with an Interim-Update after the
+    ...    return that counts both ways; one CP leads with three votes
+    ...    and the other follows at zero lag; up-a is the group's active
+    ...    member as it was and up-b its backup, and the core holds one
+    ...    path to every pool, box A's. The case then ends its
+    ...    subscribers, so the rig is left as the other cases find it.
+    [Tags]    slow
+    ${storm} =    Evaluate    json.load(open('${CURDIR}/config/subscribers/storm.json'))['sessions']['count']    modules=json
+    Rig Should Succeed    machinery    ${prefix}    ${storm}
+    # The pair whole, the group where the other cases read it.
+    Both Boxes Should Be On
+    Set Suite Variable    ${LOST}    ${EMPTY}
+    Wait Until Keyword Succeeds    180s    2s    Roles From The Metrics
+    ${active} =    Wait Until Keyword Succeeds    120s    2s    Box Of The Active Member
+    IF    '${active}' != 'a'    Move The Group To    a
+    The Pair Should Be Whole With Backup    b
+    # The site's subscribers, online before the outage.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    ${running}    Stop BNG Blaster    ${subscribers}
+    Wait Until Keyword Succeeds    60s    2s    Leader Should Hold No Subscriber
+    Start BNG Blaster In Background    ${subscribers}    /config/storm.json
+    Wait For Sessions Established    ${subscribers}    ${storm}    120s
+    ${held} =    Wait Until Keyword Succeeds    60s    2s    Every Storm Session Should Hold Every Family    ${storm}
+    Wait Until Keyword Succeeds    60s    2s    Leader Should Hold The Storm    ${held}    up-a
+    Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
+    # The site, dark: no subscriber says goodbye, no box shuts down.
+    Docker Exec    ${subscribers}    kill -KILL $(pidof bngblaster)
+    Power Both Boxes    power-off
+    FOR    ${box}    IN    @{boxes}
+        ${off} =    Box Is Off    ${box}
+        Should Be True    ${off}    box ${box} still runs
+    END
+    # The power, back, and every subscriber dialling from that moment.
+    Power Both Boxes    power-on
+    ${on} =    Evaluate    time.time()    modules=time
+    Start BNG Blaster In Background    ${subscribers}    /config/storm.json
+    Wait Until Keyword Succeeds    300s    2s    Roles From The Metrics
+    ${led} =    Evaluate    round(time.time() - ${on}, 1)    modules=time
+    Log    box ${LEADER} led ${led} s after the power returned    console=yes
+    Wait For Sessions Established    ${subscribers}    ${storm}    300s
+    ${online} =    Evaluate    time.time()    modules=time
+    Log    all ${storm} subscribers were online ${{ round($online - $on, 1) }} s after the power returned    console=yes
+    ${held} =    Wait Until Keyword Succeeds    60s    2s    Every Storm Session Should Hold Every Family    ${storm}
+    Wait Until Keyword Succeeds    60s    2s    Every Session Flow Moves    ${subscribers}    ${storm}
+    ${flapped} =    Sessions Flapped    ${subscribers}
+    # The pair, whole again, the group where the outage found it.
+    FOR    ${box}    IN    @{boxes}
+        Wait For Box    ${box}    300
+        Wait Until Keyword Succeeds    120s    2s    Box Units Should Be Active    ${box}
+        Wait Until Keyword Succeeds    90s    2s    VPP Should Hold Ports Up    ${box}
+    END
+    The Pair Should Be Whole With Backup    b
+    FOR    ${pool}    IN    @{pools}
+        Wait Until Keyword Succeeds    60s    2s    Core Path Count Should Be    ${core}    ${pool}    1
+        Core Best Path Should Be From    ${core}    ${pool}    ${uplink}[a]
+    END
+    # What the leader holds: these subscribers and nothing of before.
+    Wait Until Keyword Succeeds    60s    2s    Leader Should Hold The Storm    ${held}    up-a
+    ${metrics} =    Box Metrics    ${LEADER}
+    ${sessions} =    Metric Sum    ${metrics}    osvbng_subscriber_sessions    status="ESTABLISHED"
+    Should Be Equal As Numbers    ${sessions}    ${storm}    the leader's scrape counts ${sessions} established sessions
+    RADIUS Should Accept And Reject None
+    # Accounting for every one of them: the profile's interval of 60 s
+    # plus 10 percent from the last admission, and the scrape's margin.
+    Wait Until Keyword Succeeds    80s    2s    Every Subscriber Should Have One Accounting Session Counting    ${storm}    ${online}
+    # Nobody dropped once online.
+    Sessions Established Should Be    ${subscribers}    ${storm}
+    Sessions Flapped Should Be    ${subscribers}    ${flapped}
+    Every Session Flow Moves    ${subscribers}    ${storm}
+    # The rig as the other cases find it: no subscriber held.
+    Stop BNG Blaster    ${subscribers}    120s
+    Wait Until Keyword Succeeds    60s    2s    Leader Should Hold No Subscriber
+
 *** Keywords ***
+Power Both Boxes
+    [Documentation]    Both boxes' power lost or returned in the same
+    ...    moment (lib/host-vm.sh power-off, power-on): box B's command
+    ...    is on its way over `ssh peer` while box A's runs here.
+    [Arguments]    ${action}
+    ${b} =    Start Process    ${rig}    box-b    ${action}    ${work}/box-b    stderr=STDOUT
+    ${a} =    Run Process    ${vm}    ${action}    ${work}/box-a    stderr=STDOUT
+    ${b} =    Wait For Process    ${b}    timeout=60s    on_timeout=kill
+    Should Be Equal As Integers    ${a.rc}    0    box a ${action}: ${a.stdout}
+    Should Be Equal As Integers    ${b.rc}    0    box b ${action}: ${b.stdout}
+
+Every Storm Session Should Hold Every Family
+    [Documentation]    Each of bngblaster's sessions is established with
+    ...    all it asked for: an IPoE one its DHCPv4 lease, IA_NA and
+    ...    IA_PD, a PPPoE one IPCP and IPv6CP opened, the link's SLAAC
+    ...    prefix and its IA_PD; half are of each type. Returns each
+    ...    type's IPv4 addresses, as the leader should list them.
+    [Arguments]    ${count}
+    ${held} =    Evaluate    {'ipoe': [], 'pppoe': []}
+    FOR    ${id}    IN RANGE    1    ${count} + 1
+        ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-info session-id ${id}
+        Should Be Equal As Integers    ${rc}    0    session-info failed: ${out}
+        ${s} =    Evaluate    json.loads($out)['session-info']    modules=json
+        ${want} =    Evaluate    {'session-state': 'Established', 'dhcpv6-state': 'Bound'} | ({'ipcp-state': 'Opened', 'ip6cp-state': 'Opened'} if $s['type'] == 'pppoe' else {})
+        ${wrong} =    Evaluate    {k: $s.get(k) for k in $want if $s.get(k) != $want[k]}
+        Should Be Empty    ${wrong}    session ${id} (${s}[type]): ${wrong}
+        ${missing} =    Evaluate    [k for k in ('ipv4-address', 'ipv6-prefix', 'ipv6-delegated-prefix') if not $s.get(k)]
+        Should Be Empty    ${missing}    session ${id} (${s}[type]) holds no ${missing}
+        Evaluate    $held[$s['type']].append($s['ipv4-address'])
+    END
+    ${half} =    Evaluate    ${count} // 2
+    Length Should Be    ${held}[ipoe]    ${half}    bngblaster's IPoE sessions
+    Length Should Be    ${held}[pppoe]    ${half}    bngblaster's PPPoE sessions
+    RETURN    ${held}
+
+Leader Should Hold The Storm
+    [Documentation]    The leader's `osvbng show subscribers` is exactly
+    ...    bngblaster's sessions: every row established and forwarded by
+    ...    the member, and each circuit's addresses the ones bngblaster
+    ...    holds there, so a session of before the outage that the
+    ...    leader still held would be a row too many.
+    [Arguments]    ${held}    ${member}
+    Roles From The Metrics
+    ${out} =    On Box Should Succeed    ${LEADER}    ${cli} show subscribers
+    ${rows} =    Show Rows    ${out}
+    ${wrong} =    Evaluate    [r for r in $rows if r.get('status') != 'ESTABLISHED' or r.get('forwarding-member') != $member or r.get('resilience-group') != 'srg-1']
+    Should Be Empty    ${wrong}    not established on ${member}: ${wrong}
+    FOR    ${type}    ${circuit}    IN    ipoe    ac-ipoe    pppoe    ac-pppoe
+        ${listed} =    Evaluate    sorted(r.get('ipv4-address', '') for r in $rows if r.get('circuit', '').startswith($circuit))
+        ${want} =    Evaluate    sorted($held[$type])
+        Should Be Equal    ${listed}    ${want}    the leader's subscribers on ${circuit}
+    END
+    Length Should Be    ${rows}    ${{ len($held['ipoe']) + len($held['pppoe']) }}    the leader's subscribers
+
+Leader Should Hold No Subscriber
+    Roles From The Metrics
+    FOR    ${circuit}    IN    ac-ipoe    ac-pppoe
+        Leader Should Hold No Subscriber On    ${circuit}
+    END
+
+Every Subscriber Should Have One Accounting Session Counting
+    [Documentation]    RADIUS holds one session with a Start and no Stop
+    ...    for each of the subscribers, each under its own user name, so
+    ...    whatever the outage cut short was closed; and each has an
+    ...    Interim-Update the server received after the instant
+    ...    (seconds) that counts packets and octets both ways.
+    [Arguments]    ${count}    ${since}
+    ${records} =    Radius Records    ${radius}
+    ${stopped} =    Evaluate    {r['id'] for r in $records if r['status'] == 'Stop'}
+    ${open} =    Evaluate    {r['id']: r['user'] for r in $records if r['status'] == 'Start' and r['id'] not in $stopped}
+    ${users} =    Evaluate    sorted(set($open.values()))
+    Length Should Be    ${open}    ${count}    the sessions with a Start and no Stop: ${open}
+    Length Should Be    ${users}    ${count}    the users with an open session: ${users}
+    ${counting} =    Evaluate    {r['id'] for r in $records if r['status'] == 'Interim-Update' and r['time'] >= ${since} and r['in_packets'] > 0 and r['out_packets'] > 0 and r['in_octets'] > 0 and r['out_octets'] > 0}
+    ${silent} =    Evaluate    sorted($open[i] for i in $open if i not in $counting)
+    Should Be Empty    ${silent}    no Interim-Update counting both ways since ${since} for ${silent}
+
 Release On Box Should Be
     [Documentation]    dpkg on the box holds the release's own three
     ...    packages at the version, the units run, and the two programs
