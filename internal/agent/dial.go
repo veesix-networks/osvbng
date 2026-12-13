@@ -19,13 +19,6 @@ import (
 	"github.com/veesix-networks/osvbng/internal/contract"
 )
 
-// ReconnectCap bounds the connection's own retry while the CP is away:
-// the first attempt a second after a failure (ADR 0010: the agents
-// retry every second), then grpc's growth, never longer than this
-// between attempts. grpc's default cap is 120 s, which is longer than
-// the CP's takeover and the labs' fault window together.
-const ReconnectCap = 4 * time.Second
-
 // Dial opens a client connection to the CP at one of the addresses,
 // comma separated and tried in order (ADR 0055 point 7, CPT-17): the
 // replica that leads is the one that listens, so a refused connection
@@ -59,7 +52,7 @@ func Dial(addresses string) (*grpc.ClientConn, error) {
 	r := manual.NewBuilderWithScheme("osvbng-cp")
 	r.InitialState(resolver.State{Addresses: addrs})
 	bo := backoff.DefaultConfig
-	bo.BaseDelay, bo.MaxDelay = time.Second, ReconnectCap
+	bo.BaseDelay, bo.MaxDelay = time.Second, contract.ReconnectCap
 	conn, err := grpc.NewClient("osvbng-cp:///cp",
 		grpc.WithResolvers(r),
 		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"pick_first":{}}]}`),

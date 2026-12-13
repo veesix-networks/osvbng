@@ -140,7 +140,7 @@ func TestAgentFindsAReturnedCPWithinTheReconnectCap(t *testing.T) {
 	_, srv2 := serve(lis2)
 	back := time.Now()
 	waitFor(t, "the re-association", func() bool { return srv2.Associated("up-lab-1") })
-	if took := time.Since(back); took > ReconnectCap+2*time.Second {
+	if took := time.Since(back); took > contract.ReconnectCap+2*time.Second {
 		t.Fatalf("re-associated %s after the CP returned", took)
 	}
 }
@@ -226,7 +226,7 @@ func TestAgentLeavesASilentCPForTheNextAddress(t *testing.T) {
 	relay.silence()
 	gone := time.Now()
 	waitFor(t, "the association with the second address", func() bool { return second.Associated("up-lab-1") })
-	if took, most := time.Since(gone), contract.Keepalive.Time+contract.Keepalive.Timeout+ReconnectCap+2*time.Second; took > most {
+	if took, most := time.Since(gone), contract.Keepalive.Time+contract.Keepalive.Timeout+contract.ReconnectCap+2*time.Second; took > most {
 		t.Fatalf("left the silent CP after %s, want within %s", took, most)
 	}
 }

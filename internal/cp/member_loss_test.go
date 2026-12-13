@@ -478,3 +478,66 @@ func TestASilentUpIsJudgedAtItsAssociation(t *testing.T) {
 		t.Fatalf("the full sync within the window carried %v", ids)
 	}
 }
+
+// ADR 0046 amendment of 2026-12-13: a CP that starts on a journal (a
+// restart, or the takeover of a shipped one) declares for itself the
+// loss of a UP the journal last saw that does not associate within
+// the start hold, since an association it never held never ends
+// (tests/60-acceptance ACC-11: the active member died with the box of
+// the CP that led). A UP back within the hold is not lost, and a CP
+// with no UP in its journal declares nothing.
+func TestUpAbsentAfterAStartIsLost(t *testing.T) {
+	j := newJournal(t)
+	first, err := NewServer(slog.Default(), "shard-test", j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, up := range []string{"up-1", "up-2"} {
+		ended, cancel := script(t, 0, errAgentGone, hello(up, 1))
+		if err := first.Associate(ended); !errors.Is(err, errAgentGone) {
+			t.Fatalf("%s: %v", up, err)
+		}
+		cancel()
+	}
+
+	s, err := NewServer(slog.Default(), "shard-test", j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.StartReconnect = 100 * time.Millisecond
+	s.HeartbeatInterval = 50 * time.Millisecond
+	s.HeartbeatMisses = 2
+	got := lostOnly(t, s)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go s.WatchFaults(ctx)
+	back, cancelBack := script(t, 0, nil, hello("up-2", 1))
+	defer cancelBack()
+	go s.Associate(back)
+	select {
+	case ul := <-got:
+		if ul.GetLogicalUp() != "up-1" || ul.GetReason() != eventsv1.UpLost_REASON_ASSOCIATION {
+			t.Fatalf("lost %+v", ul)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a UP that never associated after the start was not lost")
+	}
+	select {
+	case ul := <-got:
+		t.Fatalf("a second loss: %+v", ul)
+	case <-time.After(400 * time.Millisecond):
+	}
+
+	fresh, err := NewServer(slog.Default(), "shard-test", newJournal(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh.StartReconnect, fresh.HeartbeatInterval = time.Millisecond, time.Millisecond
+	none := lostOnly(t, fresh)
+	go fresh.WatchFaults(ctx)
+	select {
+	case ul := <-none:
+		t.Fatalf("a CP with no UP in its journal lost %+v", ul)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
