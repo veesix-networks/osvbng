@@ -1,0 +1,11 @@
+# The PPPoE subscriber by CHAP, every IPoE subscriber (grouped and
+# ungrouped) by its remote-id with the policy's password template
+# (rfc2865 4.1). Every Accept carries a Class the accounting repeats
+# until a CoA replaces it (rfc5176 3.6 Note 3); the addresses come
+# from the subscriber profiles' pools.
+user1	Cleartext-Password := "test"
+	Class := "accept-class",
+	Session-Timeout := 86400
+DEFAULT	Cleartext-Password := "secret"
+	Class := "accept-class",
+	Session-Timeout := 86400

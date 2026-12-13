@@ -8,7 +8,8 @@
 # ones listed at the end and the exit code theirs. The hardware hosts'
 # own suites are skipped here (tests/23 and tests/57 need the X520,
 # tests/44, tests/49 and tests/55 the ConnectX-5; tests/55 runs by
-# hand only);
+# hand only), and tests/60-acceptance, which holds both nodes and runs
+# by hand on node A (context design/m2-acceptance.md);
 # the arguments name more to skip. Run by the nightly after make
 # vpp-build and tests/build-images.sh; by hand: make lab-all
 # SKIP="21-k3s-install".
@@ -16,7 +17,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-skip=" 23-hw-x520 44-hw-mlx5 49-box-compose 55-scale-mlx5 57-host-packages-x520 $* "
+skip=" 23-hw-x520 44-hw-mlx5 49-box-compose 55-scale-mlx5 57-host-packages-x520 60-acceptance $* "
 failed=()
 for dir in tests/[0-9][0-9]-*/; do
   suite=$(basename "$dir")

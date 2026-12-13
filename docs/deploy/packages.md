@@ -188,6 +188,22 @@ the user once you are in, or give the virtual machine a cloud-init
 drive, which the image reads on its first boot as Debian's does
 (hostname, users, SSH keys).
 
+A NIC port given to the virtual machine is a physical or virtual
+function passed through from the hypervisor (vfio-pci there). For an
+Intel virtual function, set its physical function on the hypervisor
+to its largest MTU and all-multicast, and the function trusted with
+spoof checking off:
+
+```
+ip link set <pf> mtu <its maxmtu> allmulticast on
+ip link set <pf> vf <n> trust on spoofchk off
+```
+
+Otherwise an 82599 (X520) turns the function's receive off when the
+virtual machine asks for a frame above the physical function's (the
+hypervisor's log says `VF max_frame ... out of range`), and the port
+sends and hears nothing.
+
 Then, on the virtual machine:
 
 ```

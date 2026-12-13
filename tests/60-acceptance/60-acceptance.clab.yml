@@ -1,0 +1,75 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The M2 acceptance rig's machinery, on node A (context design/
+# m2-acceptance.md, "The rig"). The two boxes are guests under KVM,
+# one per node, not containers. Two of the links are functions of real
+# ports that tests/lib/acceptance-rig.sh moves in after the deploy and
+# renames eth1: bngblaster's access side (ConnectX-5 port 0, VF 0, the
+# L1 segment both boxes' access ports are on) and the core router's
+# uplink (10G port 0, VF 0, the L3 segment of both boxes' uplinks).
+# The witness's and RADIUS's management addresses are set from the
+# node by the same script (neither image has ip). osvbng-acc-mgmt is
+# the management network: the bridge holds node A's
+# 10G port 1, whose cable (L4) reaches the same bridge on node B.
+
+name: osvbng-acceptance
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    # The pair's third voter (ADR 0090 point 5): the release's own
+    # osvbng-cp, taken from the bundle's package the boxes install
+    # (/tmp/vbng-lab/acceptance/witness, the suite's setup).
+    witness:
+      kind: linux
+      image: debian:13
+      image-pull-policy: Never
+      binds:
+        - /tmp/vbng-lab/acceptance/witness:/witness
+      cmd: /witness/usr/bin/osvbng-cp -lease-witness :9504 -data /witness/data -log-level debug
+
+    freeradius:
+      kind: linux
+      image: freeradius/freeradius-server:3.2.7
+      cmd: -X
+      binds:
+        - config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
+        - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
+        - config/freeradius/dictionary:/etc/freeradius/dictionary:ro
+        - config/freeradius/detail:/etc/freeradius/mods-available/detail:ro
+
+    osvbng-acc-mgmt:
+      kind: bridge
+
+  links:
+    - endpoints: [subscribers:eth2, core:eth2]
+      mtu: 1500
+    - endpoints: [witness:eth1, osvbng-acc-mgmt:acc-mgmt-wit]
+      mtu: 1500
+    - endpoints: [freeradius:eth1, osvbng-acc-mgmt:acc-mgmt-rad]
+      mtu: 1500
