@@ -173,7 +173,8 @@ lab-all:
 	./scripts/lab-all.sh $(SKIP)
 
 # Starts the release cycle on the Release PR's branch, or on ref=<ref>:
-# every suite on the lab runner and each NIC's own, whose
-# results gate the release (scripts/release-cycle.sh).
+# every suite on the lab runner, each NIC's own and the acceptance
+# suite on the installed pair, whose results gate the release
+# (scripts/release-cycle.sh).
 release-cycle:
 	./scripts/release-cycle.sh $(ref)

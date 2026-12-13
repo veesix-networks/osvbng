@@ -4,10 +4,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Starts the release cycle on the Release PR's branch: every suite on
-# the lab runner and each NIC's own on the nodes that carry it. Their
+# the lab runner, each NIC's own on the nodes that carry it, and the
+# acceptance suite on the installed pair after them. Their
 # results land on the Release PR's last commit as `release-cycle`,
-# `release-cycle/nic-x520` and `release-cycle/nic-cx5`, and
-# `release-gate` follows them
+# `release-cycle/nic-x520`, `release-cycle/nic-cx5` and
+# `release-cycle/acceptance`, and `release-gate` follows them
 # (scripts/release-gate.sh); the Release PR merges when it is green. The
 # branch is brought up to main first. A commit that reaches main
 # afterwards is not in what was tested: the cycle is run again.
@@ -43,5 +44,5 @@ if [ -z "$ref" ]; then
   fi
 fi
 gh workflow run nightly.yml -R "$repo" --ref "$ref"
-gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites=all
+gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites=all -f acceptance=true
 echo "release cycle started on $ref: gh run list -R $repo --branch $ref"

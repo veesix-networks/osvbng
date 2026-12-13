@@ -248,11 +248,13 @@ the compose rig and the lab suites on your own Linux host.
    - Release, before a release and never per PR or on a schedule
      (Brandon, 2026-12-09, after a nightly that was red for days for
      three unrelated reasons and told nobody anything): every suite,
-     the full coverage column, and each NIC's own suites.
+     the full coverage column, each NIC's own suites, and
+     tests/60-acceptance whole, slow cases included.
      `make release-cycle` starts it on the Release PR's branch
      (nightly.yml on the lab runner, hw.yml on the nodes by NIC
-     label). Each run puts its result on the Release PR's last commit
-     and the status `release-gate` is green when all three passed
+     label, then hw.yml's `acceptance` leg on both nodes). Each run
+     puts its result on the Release PR's last commit
+     and the status `release-gate` is green when all four passed
      (scripts/release-gate.sh). main requires `release-gate` of every
      pull request: an ordinary one gets it at once, the Release PR
      only from the cycle, so a release cannot merge without it, and
@@ -554,7 +556,12 @@ by workflow_dispatch with a NIC and suites (`both` and `all` are the
 release cycle's), one leg at a time, and its perf job (`make
 vpp-perf` and the debug build with four workers) on a `v*` tag and by
 dispatch; each run builds VPP and the images on its node from its
-commit and destroys every lab afterwards, whatever the outcome. Every
+commit and destroys every lab afterwards, whatever the outcome. Its
+`acceptance` job is tests/60-acceptance (m2-acceptance.md), the whole
+suite on the node with the X520 with the other node as box B, after
+the NIC legs and never beside one; alone it is a dispatch with
+`acceptance` set and `suites` none, and every run of it sets
+`release-cycle/acceptance` on its commit. Every
 cable crosses the two nodes, so a hardware suite drives the peer node
 too: it patches the far end of the suite's port back to this node and
 moves its carrier, over `ssh peer` (tests/lib/peer.sh). A suite that
