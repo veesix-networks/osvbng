@@ -12,6 +12,14 @@ After=network-online.target redis-server.service
 Wants=network-online.target redis-server.service
 
 [Service]
+# The control plane says when it is ready (ADR 0108): following, with
+# its vote served, or leading with its configuration applied. Until
+# then the unit is activating, which is what `osvbng update` and
+# `osvbng install` wait on. No start timeout: a leader replaying a
+# large journal is not ready yet, and must not be killed for it.
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=infinity
 EnvironmentFile=/etc/osvbng/cp.env
 ExecStart=/usr/bin/osvbng-cp $OSVBNG_CP_ARGS
 StateDirectory=osvbng-cp

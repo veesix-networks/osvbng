@@ -47,8 +47,6 @@ func (b *box) Run(_ context.Context, _ time.Duration, name string, args ...strin
 		return []byte(b.uid + "\n"), nil
 	case "ip":
 		return []byte(b.route), nil
-	case "osvbng":
-		return []byte("converged true\n"), nil
 	case "dpkg-query":
 		if b.held[args[len(args)-1]] {
 			return []byte("installed"), nil

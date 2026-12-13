@@ -315,10 +315,19 @@ restarts the control plane: the user plane keeps forwarding, new sessions wait f
 
 `apply` installs the packages that changed, restarts what the plan
 named, and waits up to a minute for each to be healthy: the control
-plane answering with its configuration converged, the agent attached
-to the dataplane, and, for an update that promised not to touch it,
-VPP still the same process. If any of that fails it puts the previous
-release back by itself and says so.
+plane's unit active, the agent attached to the dataplane, and, for an
+update that promised not to touch it, VPP still the same process. If
+any of that fails it puts the previous release back by itself and
+says so.
+
+The control plane tells systemd when it is ready, and
+`osvbng-cp.service` is active only from then: a control plane that
+leads is ready once its configuration is applied, one that follows on
+a [pair](pair.md) once it votes and receives the leader's journal.
+Until then `systemctl status osvbng-cp` shows it activating, and
+`systemctl start osvbng-cp` waits. So an update works the same on a
+box whose control plane follows, and on one whose gNMI listener asks
+for a credential.
 
 An update that changes `osvbng-dataplane`, VPP or FRR restarts the
 user plane, and forwarding stops while it does. `plan` says so, and
@@ -329,7 +338,9 @@ osvbng update apply --restart-dataplane osvbng-<version>-debian13-amd64.bundle
 ```
 
 On a member of a resilience group, move the group to the other member
-first, update, and move it back.
+first, update, and move it back. On a pair the update restarts this
+box's control plane: if it led, the other box's takes the lead as it
+stops.
 
 `apply` keeps your files under `/etc`. `plan` lists the packaged files
 that were changed on the host since they were installed.

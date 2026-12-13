@@ -36,7 +36,7 @@ func TestABundleThatCannotBeKeptIsRolledBack(t *testing.T) {
 	r := newRig(t, v10)
 	r.seed(v10)
 	path := r.bundle(v11, 1, false)
-	r.h.on = map[string]func(){"osvbng show#1": func() { os.Remove(path + ".sig") }}
+	r.h.on = map[string]func(){"systemctl is-active#1": func() { os.Remove(path + ".sig") }}
 	err := r.u.Apply(ctx, path, false)
 	if err == nil || !strings.Contains(err.Error(), "keeping the bundle for rollback") {
 		t.Fatalf("err %v", err)

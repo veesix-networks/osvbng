@@ -14,10 +14,13 @@ import (
 	"time"
 )
 
-// Health is read from outside the daemons (ADR 0098 point 6): neither
-// gives a host tool a readiness answer of its own yet, so the control
-// plane is asked over its management plane and the user plane is
-// judged by its processes and the agent's log.
+// Health is read from outside the daemons (ADR 0098 point 6). The
+// control plane tells systemd when it is ready, following or leading
+// with its configuration applied, so its unit's state is the answer
+// (ADR 0108): its management plane is not asked, since a follower
+// serves none and a listener with credentials refuses a tool that
+// has none. The agent gives no readiness answer of its own yet, so
+// the user plane is judged by its processes and the agent's log.
 const (
 	unitCP = "osvbng-cp.service"
 	unitUP = "osvbng-up.service"
@@ -65,8 +68,17 @@ func (u *Updater) vppPID(ctx context.Context) string { return u.pid(ctx, "-o", "
 func (u *Updater) restartAndCheck(ctx context.Context, r Restart) error {
 	if r.CP {
 		u.say("restarting the control plane")
-		if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "restart", unitCP); err != nil {
-			return fmt.Errorf("restarting %s: %w: %s", unitCP, err, strings.TrimSpace(string(out)))
+		// Stopped, then started without waiting: the unit is activating
+		// until the control plane says it is ready, and the wait below
+		// is the one with this update's bound. A restart in one command
+		// would either wait for that with no bound of ours or, with
+		// --no-block, leave a moment where the unit still reads active
+		// from the process being replaced.
+		if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "stop", unitCP); err != nil {
+			return fmt.Errorf("stopping %s: %w: %s", unitCP, err, strings.TrimSpace(string(out)))
+		}
+		if out, err := u.Sys.Run(ctx, queryTimeout, "systemctl", "start", "--no-block", unitCP); err != nil {
+			return fmt.Errorf("starting %s: %w: %s", unitCP, err, strings.TrimSpace(string(out)))
 		}
 		if err := u.wait(ctx, "the control plane", u.cpHealthy); err != nil {
 			return err
@@ -117,18 +129,14 @@ func (u *Updater) WaitControlPlane(ctx context.Context) error {
 // stop marks a health error that waiting cannot cure.
 type stop struct{ error }
 
-// cpHealthy is the unit active and the datastore converged, asked
-// through the CLI this update installed.
+// cpHealthy is the unit active: the control plane has said it is
+// ready (osvbng-cp.service is Type=notify), which a follower says once
+// it votes and a leader once its datastore has converged. A control
+// plane that exits at once, or leads and does not converge, leaves
+// the unit activating.
 func (u *Updater) cpHealthy(ctx context.Context) error {
 	if out, err := u.Sys.Run(ctx, queryTimeout, "systemctl", "is-active", unitCP); err != nil {
-		return fmt.Errorf("%s is %s", unitCP, strings.TrimSpace(string(out)))
-	}
-	out, err := u.Sys.Run(ctx, queryTimeout, "osvbng", "show", "/system/state/converged")
-	if err != nil {
-		return fmt.Errorf("the control plane does not answer: %s", strings.TrimSpace(string(out)))
-	}
-	if !strings.Contains(string(out), "true") {
-		return errors.New("the control plane has not converged")
+		return fmt.Errorf("%s is %s, not ready", unitCP, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
