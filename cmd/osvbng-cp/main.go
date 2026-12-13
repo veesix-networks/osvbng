@@ -57,6 +57,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/kube"
 	"github.com/veesix-networks/osvbng/internal/logging"
 	"github.com/veesix-networks/osvbng/internal/profiling"
+	"github.com/veesix-networks/osvbng/internal/sdnotify"
 )
 
 var version = "dev"
@@ -235,6 +236,17 @@ func main() {
 		}()
 		log.Info("osvbng-cp following", "version", version, "lease", replica.Name(*configInstance, *shardID), "replica", *replicaName,
 			"metrics", listenerAddr(following))
+		// A replica that follows another is as ready as it gets: its
+		// vote is served and its journal arrives. The host's tools read
+		// the unit, not gNMI, which a follower does not serve (ADR
+		// 0108). One that finds the Lease free leads instead, and says
+		// so below once it has converged.
+		go func() {
+			following := func() bool { return cand.State().Following() }
+			if err := sdnotify.ReadyWhen(shipCtx, following, 200*time.Millisecond, "following"); err != nil && shipCtx.Err() == nil {
+				log.Warn("telling the service manager", "err", err)
+			}
+		}()
 		err = cand.Acquire(ctx)
 		stopShipping()
 		<-shipped
@@ -604,6 +616,14 @@ func main() {
 	}()
 	log.Info("osvbng-cp serving", "version", version, "listen", lis.Addr().String(),
 		"cpri", cpriLis.Addr().String(), "gnmi", *gnmiListen, "metrics", listenerAddr(scrape), "ship", shipAddr, "shard", *shardID)
+	// A leader is ready once every component has applied the running
+	// configuration: what `osvbng update` waits for before it keeps a
+	// release (ADR 0108).
+	go func() {
+		if err := sdnotify.ReadyWhen(ctx, cfg.Converged, 200*time.Millisecond, "leading"); err != nil && ctx.Err() == nil {
+			log.Warn("telling the service manager", "err", err)
+		}
+	}()
 
 	// Shutdown in reverse: SCi and CPRi stop accepting, then the
 	// components stop in reverse registration order.

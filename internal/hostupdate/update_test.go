@@ -28,16 +28,17 @@ type host struct {
 	installed map[string]string
 	agentPID  int
 	vppPID    int
-	cpActive  bool
-	converged bool
-	log       string // the agent's journal
-	calls     []string
+	// cpActive is the control plane's unit active: started and ready,
+	// as a Type=notify unit is once its process said so.
+	cpActive bool
+	log      string // the agent's journal
+	calls    []string
 
 	// fail names commands that fail ("dpkg --install", "systemctl
 	// restart osvbng-cp.service", ...), by prefix of the call.
 	fail map[string]bool
-	// unhealthyVersion is an osvbng-cp version that never converges
-	// and an osvbng-up version that never attaches.
+	// unhealthyVersion is an osvbng-cp version that never says it is
+	// ready, so its unit stays activating, and an osvbng-up version that never attaches.
 	unhealthyVersion string
 	// vppDiesOnAgentRestart makes an agent respawn take VPP with it.
 	vppDiesOnAgentRestart bool
@@ -106,9 +107,8 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 		return []byte("Setting up\n"), nil
 	case call == "systemctl mask vpp.service frr.service", call == "systemctl daemon-reload":
 		return nil, nil
-	case call == "systemctl restart "+unitCP, call == "systemctl start "+unitCP:
-		h.cpActive = true
-		h.converged = h.installed[pkgCP] != h.unhealthyVersion
+	case call == "systemctl start --no-block "+unitCP, call == "systemctl start "+unitCP:
+		h.cpActive = h.installed[pkgCP] != h.unhealthyVersion
 		return nil, nil
 	case call == "systemctl stop "+unitCP:
 		h.cpActive = false
@@ -121,9 +121,7 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 		if h.cpActive {
 			return []byte("active\n"), nil
 		}
-		return []byte("failed\n"), errors.New("exit status 3")
-	case name == "osvbng":
-		return []byte(fmt.Sprintf("converged %v\n", h.converged)), nil
+		return []byte("activating\n"), errors.New("exit status 3")
 	case call == "systemctl restart "+unitUP:
 		h.agentPID += 10
 		h.vppPID += 10
@@ -200,7 +198,7 @@ func newRig(t *testing.T, r release) *rig {
 	}
 	key, _ := bundle.ParsePublicKey(pub)
 	dir := t.TempDir()
-	h := &host{t: t, agentPID: 100, vppPID: 200, cpActive: true, converged: true, fail: map[string]bool{},
+	h := &host{t: t, agentPID: 100, vppPID: 200, cpActive: true, fail: map[string]bool{},
 		installed: map[string]string{pkgCLI: r.osvbng, pkgCP: r.osvbng, pkgUP: r.osvbng,
 			"osvbng-dataplane": r.dataplane, "vpp": r.vpp}}
 	out := &bytes.Buffer{}
@@ -376,11 +374,11 @@ func TestAnUnhealthyControlPlaneRollsBackByItself(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "rolled back to osvbng 1.0.0") {
 		t.Fatalf("err %v", err)
 	}
-	if r.h.installed[pkgCP] != "1.0.0" || r.h.installed[pkgUP] != "1.0.0" || !r.h.converged {
-		t.Fatalf("installed %v, converged %v", r.h.installed, r.h.converged)
+	if r.h.installed[pkgCP] != "1.0.0" || r.h.installed[pkgUP] != "1.0.0" || !r.h.cpActive {
+		t.Fatalf("installed %v, control plane active %v", r.h.installed, r.h.cpActive)
 	}
 	j, _ := r.u.ReadJournal()
-	if j.Phase != phaseRolledBack || !strings.Contains(j.Reason, "not converged") {
+	if j.Phase != phaseRolledBack || !strings.Contains(j.Reason, unitCP+" is activating, not ready") {
 		t.Fatalf("journal %+v", j)
 	}
 	if r.h.called(filepath.Join(r.u.StateDir, "staging", "post")) {
@@ -443,7 +441,8 @@ func TestEachFailingCommandIsReportedAndRolledBack(t *testing.T) {
 	}{
 		{"dpkg --install", v11, "dpkg"},
 		{"systemctl daemon-reload", v11, "daemon-reload"},
-		{"systemctl restart " + unitCP, v11, "restarting " + unitCP},
+		{"systemctl stop " + unitCP, v11, "stopping " + unitCP},
+		{"systemctl start --no-block " + unitCP, v11, "starting " + unitCP},
 		{"pkill", v11, "stopping the agent"},
 		{"systemctl mask", v12, "masking"},
 		{"systemctl restart " + unitUP, v12, "restarting " + unitUP},
@@ -730,7 +729,6 @@ func TestEachUnhealthyOutcomeIsNamed(t *testing.T) {
 		want   string
 	}{
 		"the unit not active":       {v11, func(h *host) { h.fail["systemctl is-active"] = true }, unitCP + " is"},
-		"the CP not answering":      {v11, func(h *host) { h.fail["osvbng show"] = true }, "does not answer"},
 		"the agent ignoring TERM":   {v11, func(h *host) { h.agentStuck = true }, "new agent has not started"},
 		"VPP not back after a stop": {v12, func(h *host) { h.vppStaysDown = true }, "VPP is not running"},
 	} {
@@ -757,8 +755,8 @@ func TestAStateDirectoryThatFailsMidUpdate(t *testing.T) {
 	}{
 		"the journal before the install":  {"dpkg --verify#1", "journal.json.tmp"},
 		"the journal after the install":   {"dpkg --install#1", "journal.json.tmp"},
-		"the journal at the commit":       {"osvbng show#1", "journal.json.tmp"},
-		"the bundle kept for rollback":    {"osvbng show#1", "previous.bundle"},
+		"the journal at the commit":       {"systemctl is-active#1", "journal.json.tmp"},
+		"the bundle kept for rollback":    {"systemctl is-active#1", "previous.bundle"},
 		"the journal after the rollback":  {"dpkg --install#2", "journal.json.tmp"},
 		"the bundle to roll back to gone": {"dpkg --install#1", "current.bundle.sig"},
 	} {

@@ -454,3 +454,22 @@ func TestJournalStoreShipsToTheFollower(t *testing.T) {
 		t.Fatalf("follower's generations %+v %v", got, err)
 	}
 }
+
+// What the service manager is told (ADR 0108): a replica follows only
+// while another is known to hold the Lease.
+func TestFollowingNeedsAnotherHolder(t *testing.T) {
+	for name, c := range map[string]struct {
+		st   State
+		want bool
+	}{
+		"no holder known yet":     {State{Name: "a"}, false},
+		"its own first round":     {State{Name: "a", Holder: "a"}, false},
+		"leading":                 {State{Name: "a", Holder: "a", Leading: true}, false},
+		"another holds the Lease": {State{Name: "a", Holder: "b"}, true},
+		"leading, a stale holder": {State{Name: "a", Holder: "b", Leading: true}, false},
+	} {
+		if got := c.st.Following(); got != c.want {
+			t.Errorf("%s: Following() = %v", name, got)
+		}
+	}
+}
