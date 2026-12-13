@@ -706,16 +706,21 @@ ACC-13 The Box That Leads Is Updated With Subscribers Online And Rolled Back
     ...    the group to the other box's member, then puts 0.0.2's
     ...    bundle on the box (the same dataplane packages: the image
     ...    came with 0.0.1), reads the plan and applies it. The apply
-    ...    restarts the box's CP, whose graceful stop hands the lead to
-    ...    the other box (ADR 0090 point 3), and its agent under a VPP
-    ...    that is the same process after. The updated CP follows, which
-    ...    the tool learns from its unit and not from gNMI: a follower
-    ...    serves none, and this pair's listener asks for a credential
-    ...    (ADR 0108). After the apply the box runs 0.0.2, its CP
-    ...    follows at zero lag with all three votes on the leader, its
-    ...    user plane is converged and BACKUP, and the pair's and the
-    ...    northbound's settings in cp.env and up.env are what they
-    ...    were. The rollback puts 0.0.1 back the same way. Then the
+    ...    restarts the box's CP and its agent, under a VPP that is the
+    ...    same process after. The CP gives the lead up as it stops
+    ...    (ADR 0090 point 3) and either box's may hold it after: the
+    ...    restarted one asks first and usually has it back. The tool
+    ...    learns the CP is healthy from its unit and not from gNMI,
+    ...    which a follower does not serve and this pair's listener
+    ...    refuses without a credential (ADR 0108). After the apply the
+    ...    box runs 0.0.2, one CP leads with all three votes and the
+    ...    other follows at zero lag, both user planes are converged,
+    ...    the box's BACKUP, and the pair's and the northbound's
+    ...    settings in cp.env and up.env are what they were. The
+    ...    rollback is made on a CP that follows, the lead handed to the
+    ...    other box first where the update left it here, so the case
+    ...    updates the box in both roles; it puts 0.0.1 back with the
+    ...    same held and the lead unmoved. Then the
     ...    group goes back to up-a, where the other cases read it. After
     ...    every step each subscriber's flows move both ways for IPv4,
     ...    IPv6 and the delegated prefix; neither renegotiated, each
@@ -779,12 +784,15 @@ ACC-13 The Box That Leads Is Updated With Subscribers Online And Rolled Back
     Should Contain    ${status}    rollback: to osvbng 0.0.1
     ${kept} =    On Box Should Succeed    ${box}    sha256sum /etc/osvbng/cp.env /etc/osvbng/up.env
     Should Be Equal    ${kept}    ${settings}    the update changed box ${box}'s cp.env or up.env
-    # Its CP stopped gracefully, so the other box leads, and it follows.
-    Wait Until Keyword Succeeds    30s    1s    Roles From The Metrics
-    Should Be Equal    ${LEADER}    ${other}    box ${box} leads after its update
-    The Box Should Follow As Backup    ${box}
+    # One CP leads, whichever asked first after the stop.
+    The Pair Should Be Whole With Backup    ${box}
+    Log    box ${LEADER} leads after box ${box}'s update    console=yes
     Both Subscribers Should Be Forwarded By    up-${other}
-    # The rollback, from the bundle the box kept.
+    # The rollback, from the bundle the box kept, on a CP that follows.
+    IF    '${LEADER}' == '${box}'
+        Hand The Lead To    ${other}
+        The Pair Should Be Whole With Backup    ${box}
+    END
     ${out} =    On Box Should Succeed    ${box}    osvbng update rollback
     Should Contain    ${out}    osvbng 0.0.1 is installed and healthy
     Release On Box Should Be    ${box}    0.0.1
@@ -792,9 +800,8 @@ ACC-13 The Box That Leads Is Updated With Subscribers Online And Rolled Back
     Should Be Equal    ${now}    ${vpp}    box ${box}'s VPP restarted under the rollback
     ${kept} =    On Box Should Succeed    ${box}    sha256sum /etc/osvbng/cp.env /etc/osvbng/up.env
     Should Be Equal    ${kept}    ${settings}    the rollback changed box ${box}'s cp.env or up.env
-    Roles From The Metrics
+    The Pair Should Be Whole With Backup    ${box}
     Should Be Equal    ${LEADER}    ${other}    the lead moved under the rollback of a follower
-    The Box Should Follow As Backup    ${box}
     Both Subscribers Should Be Forwarded By    up-${other}
     # The group where ACC-3 to ACC-10 read it: back on the box that was
     # updated when that is box A, left on box A when it is the other.
@@ -826,16 +833,18 @@ Release On Box Should Be
         Should Be Equal    ${exe}    /usr/bin/${program}    box ${box}'s ${program} runs a replaced file
     END
 
-The Box Should Follow As Backup
-    [Documentation]    The box's CP follows the one that leads, at zero
-    ...    lag and voting (a voter is silent for a lease's duration
-    ...    after its start), and its user plane is converged and the
-    ...    group's backup, the other member active.
+The Pair Should Be Whole With Backup
+    [Documentation]    One CP leads with all three votes (a voter is
+    ...    silent for a lease's duration after its start) and the other
+    ...    follows it at zero lag; both user planes are converged, the
+    ...    box's the group's backup and the other member active.
     [Arguments]    ${box}
-    Should Be Equal    ${FOLLOWER}    ${box}
+    Wait Until Keyword Succeeds    30s    1s    Roles From The Metrics
     Wait Until Keyword Succeeds    ${LEASE_DURATION + 30}s    1s    Votes Should Be    ${LEADER}    3
     Wait Until Keyword Succeeds    60s    1s    Follower Lag Should Be Zero
-    Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${box}
+    FOR    ${up}    IN    @{boxes}
+        Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${up}
+    END
     Wait Until Keyword Succeeds    60s    2s    Member State Should Be    up-${box}    BACKUP
     Member State Should Be    up-${peer-of}[${box}]    ACTIVE
 
