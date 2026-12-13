@@ -15,6 +15,13 @@
 #   host-vm.sh up <dir> [<access bridge> <core bridge>]
 #   host-vm.sh running <dir>            exit 0 when the guest's QEMU runs
 #   host-vm.sh halt <dir>               power the guest off, keep its disk
+#   host-vm.sh power-off <dir>          the guest's power lost: QEMU killed
+#                                       where it stands, everything of the
+#                                       guest's kept
+#   host-vm.sh power-on <dir>           a guest that lost power or was
+#                                       halted, started again on its disk
+#   host-vm.sh is-off <dir>             exit 0 when the guest has a disk
+#                                       and no QEMU
 #   host-vm.sh wait <dir> [seconds]     until SSH answers and cloud-init is done
 #   host-vm.sh ssh <dir> <command>      as root in the guest
 #   host-vm.sh put <dir> <file>... <guest dir>
@@ -53,7 +60,7 @@ TAP_ACCESS=osvbng-vm-acc
 TAP_CORE=osvbng-vm-core
 TAP_MGMT=osvbng-vm-mgmt
 
-cmd=${1:?usage: host-vm.sh up|running|wait|ssh|put|password|down <dir> ...}
+cmd=${1:?usage: host-vm.sh up|running|halt|power-off|power-on|is-off|wait|ssh|put|password|down <dir> ...}
 dir=${2:?usage: host-vm.sh $cmd <dir> ...}
 shift 2
 
@@ -77,6 +84,17 @@ image() {
     mv "$file.part" "$file"
   fi
   echo "$file"
+}
+
+# QEMU as `up` composed it, one argument a line in qemu.args, so
+# power-on starts the same machine: the taps and the functions on
+# vfio-pci outlive a QEMU, and the seed's instance id is the one the
+# disk has seen, so cloud-init does nothing a second time.
+start() {
+  local args
+  mapfile -t args <"$dir/qemu.args"
+  sudo qemu-system-x86_64 "${args[@]}"
+  sudo chown "$(id -u)" "$dir/console.sock" "$dir/serial.log"
 }
 
 down() {
@@ -177,15 +195,32 @@ EOF
     done
   fi
   ports+=("${mgmt[@]}")
-  sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6144 -display none -daemonize \
+  printf '%s\n' -enable-kvm -cpu host -smp 4 -m 6144 -display none -daemonize \
     "${machine[@]}" \
     -pidfile "$dir/qemu.pid" \
-    -chardev "socket,id=con,path=$dir/console.sock,server=on,wait=off,logfile=$dir/serial.log" \
+    -chardev "socket,id=con,path=$dir/console.sock,server=on,wait=off,logfile=$dir/serial.log,logappend=on" \
     -serial chardev:con \
     -drive "file=$dir/disk.qcow2,if=virtio" -drive "file=$dir/seed.iso,media=cdrom" \
     -netdev "user,id=mgmt,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" -device virtio-net-pci,netdev=mgmt,mac=52:54:00:56:00:10 \
-    "${ports[@]}"
-  sudo chown "$(id -u)" "$dir/console.sock" "$dir/serial.log"
+    "${ports[@]}" >"$dir/qemu.args"
+  start
+  ;;
+power-off)
+  # What a power failure is to the guest: no shutdown, no flush, its
+  # units killed with it (tests/60-acceptance ACC-11). SIGKILL, since
+  # QEMU answers SIGTERM by stopping in order.
+  running || { echo "the guest is not running" >&2; exit 1; }
+  sudo kill -9 "$(sudo cat "$dir/qemu.pid")"
+  for _ in $(seq 1 20); do running || exit 0; sleep 0.5; done
+  echo "the guest's QEMU did not die" >&2
+  exit 1
+  ;;
+power-on)
+  running && { echo "the guest is running" >&2; exit 1; }
+  start
+  ;;
+is-off)
+  [ -f "$dir/disk.qcow2" ] && ! running
   ;;
 halt)
   # A clean power off from inside, so the disk is whole; <dir> stays.

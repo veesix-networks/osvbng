@@ -84,6 +84,13 @@ ${nms-password}     nms-password
 ${ems-user}         ems
 ${description}      /system/config/description
 ${system-filter}    <system xmlns="urn:v6n:osvbng:system"/>
+# The CPs' lease timings, osvbng-cp's defaults (Pair Settings sets
+# none): the bound on a takeover after the leader dies (ACC-11).
+${LEASE_DURATION}   ${15}
+${RETRY_PERIOD}     ${2}
+# The box ACC-11 powered off, for the readers that would ask it; empty
+# while both boxes run.
+${LOST}             ${EMPTY}
 
 *** Test Cases ***
 ACC-1 Both Boxes Install From The Release's Image And Come Up Healthy
@@ -495,7 +502,181 @@ ACC-10 The Pair Is Operated From A Management Station And Its Own CLI
         Session Flows Should Move    ${id}    downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
     END
 
+ACC-11 The Box That Leads Loses Power And Every Subscriber Stays Online
+    [Documentation]    The box that leads is the one a small ISP can
+    ...    least afford to lose: its CP holds the lease and its user
+    ...    plane is the group's active member. The case finds the active
+    ...    member's box and, where the other box's CP leads, has that CP
+    ...    stopped gracefully first, as an operator moves the lead (ADR
+    ...    0090 point 3), so one box holds both. With both subscribers
+    ...    online and forwarding, that box loses power: its QEMU is
+    ...    killed where it stands, CP, user plane and VPP with it. Then
+    ...    the other CP holds the lease on its own vote and the
+    ...    witness's within the lease's duration and two retries, the
+    ...    group is active on the other box's member and the core's one
+    ...    path to every pool is that box's, neither subscriber
+    ...    renegotiated, each one's flows move both ways again for IPv4,
+    ...    IPv6 and the delegated prefix, the new leader lists both as
+    ...    forwarded by its own member, and each one's accounting
+    ...    session goes on: an Interim-Update timed after the loss that
+    ...    counts both ways, no second Start, no Stop and no
+    ...    Accounting-On. The box stays off with its disk and its
+    ...    functions; ACC-12 starts it, and so does a rerun of this
+    ...    case, which needs both boxes.
+    [Tags]    slow
+    Both Boxes Should Be On
+    Set Suite Variable    ${LOST}    ${EMPTY}
+    Wait Until Keyword Succeeds    180s    2s    Roles From The Metrics
+    ${lose} =    Wait Until Keyword Succeeds    120s    2s    Box Of The Active Member
+    ${keep} =    Set Variable    ${peer-of}[${lose}]
+    Wait Until Keyword Succeeds    120s    2s    Member State Should Be    up-${keep}    BACKUP
+    IF    '${LEADER}' != '${lose}'    Hand The Lead To    ${lose}
+    # A voter is silent for a lease's duration after its start.
+    Wait Until Keyword Succeeds    ${LEASE_DURATION + 30}s    1s    Votes Should Be    ${lose}    3
+    Wait Until Keyword Succeeds    60s    1s    Follower Lag Should Be Zero
+    FOR    ${box}    IN    @{boxes}
+        Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${box}
+    END
+    # bngblaster afresh, so its flap counter and both admissions are
+    # this run's.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    ${running}    Stop BNG Blaster    ${subscribers}
+    Start BNG Blaster In Background    ${subscribers}
+    ${ipoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ipoe
+    ${pppoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    pppoe
+    ${mac} =    Session Info Field    ${subscribers}    ${ipoe}    mac
+    ${users} =    Evaluate    {$ipoe: $mac, $pppoe: 'user1'}
+    ${circuits} =    Evaluate    {$ipoe: 'ac-ipoe', $pppoe: 'ac-pppoe'}
+    ${accounting} =    Evaluate    {}
+    ${addresses} =    Evaluate    {}
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    dhcpv6-state    Bound
+        ${v4} =    Session Info Field    ${subscribers}    ${id}    ipv4-address
+        Evaluate    $addresses.__setitem__($id, $v4)
+        Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ${circuits}[${id}]    ${users}[${id}]    ${v4}    member=up-${lose}
+        Wait Until Keyword Succeeds    60s    2s    Session Flows Should Move    ${id}
+        ...    downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
+        ...    downstream-ipv6-rx-packets    upstream-ipv6-rx-packets
+        ...    downstream-ipv6pd-rx-packets    upstream-ipv6pd-rx-packets
+        ${acct} =    Wait Until Keyword Succeeds    30s    2s    Open Accounting Session    ${users}[${id}]
+        Evaluate    $accounting.__setitem__($id, $acct)
+    END
+    # The sessions in the follower's journal before its leader is gone.
+    Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
+    ${on} =    Radius Event Count    ${radius}    Accounting-On
+    # The power, lost.
+    Power Off Box    ${lose}
+    ${off} =    Evaluate    time.time()    modules=time
+    Set Suite Variable    ${LOST}    ${lose}
+    # tests/50's bound on a dead leader's lease, and the scrape's second.
+    Wait Until Keyword Succeeds    ${{ $LEASE_DURATION + 2 * $RETRY_PERIOD + 3 }}s    1s    Roles From The Metrics
+    ${took} =    Evaluate    round(time.time() - ${off}, 1)    modules=time
+    Log    box ${keep} led ${took} s after box ${lose} lost power    console=yes
+    Should Be Equal    ${LEADER}    ${keep}
+    Votes Should Be    ${keep}    2
+    # The group, on the member that is left, and the core following it.
+    Wait Until Keyword Succeeds    30s    1s    Member State Should Be    up-${keep}    ACTIVE
+    ${moved} =    Evaluate    round(time.time() - ${off}, 1)    modules=time
+    Log    up-${keep} was active ${moved} s after box ${lose} lost power    console=yes
+    FOR    ${pool}    IN    @{pools}
+        Wait Until Keyword Succeeds    60s    2s    Core Path Count Should Be    ${core}    ${pool}    1
+        Core Best Path Should Be From    ${core}    ${pool}    ${uplink}[${keep}]
+    END
+    # Every subscriber, online and forwarding.
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    60s    2s    Session Flows Should Move    ${id}
+        ...    downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
+        ...    downstream-ipv6-rx-packets    upstream-ipv6-rx-packets
+        ...    downstream-ipv6pd-rx-packets    upstream-ipv6pd-rx-packets
+        Session State Should Be    ${subscribers}    ${id}    Established
+        Wait Until Keyword Succeeds    30s    2s    Subscriber On The Leader Should Be    ${circuits}[${id}]    ${users}[${id}]    ${addresses}[${id}]    member=up-${keep}
+    END
+    Verify No Session Flaps    ${subscribers}
+    # Accounting, continued by the CP that leads now: the profile's
+    # interval of 60 s plus 10 percent, from wherever the cadence stood.
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    80s    2s    Interim Should Count Both Ways    ${accounting}[${id}]    since=${off}
+        ${acct} =    Open Accounting Session    ${users}[${id}]
+        Should Be Equal    ${acct}    ${accounting}[${id}]    ${users}[${id}]'s accounting session changed across the loss
+    END
+    Radius Event Count Should Be    ${radius}    Accounting-On    ${on}
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Session State Should Be    ${subscribers}    ${id}    Established
+    END
+    Verify No Session Flaps    ${subscribers}
+
 *** Keywords ***
+Both Boxes Should Be On
+    [Documentation]    A box a run before left without power (ACC-11
+    ...    does) is started on its disk and waited for as ACC-1 waits
+    ...    after its reboot: its units and VPP's ports.
+    FOR    ${box}    IN    @{boxes}
+        ${running} =    Box Is Running    ${box}
+        IF    ${running}    CONTINUE
+        IF    '${box}' == 'a'
+            ${result} =    Run Process    ${vm}    power-on    ${work}/box-a    stderr=STDOUT
+        ELSE
+            ${result} =    Run Process    ${rig}    box-b    power-on    ${work}/box-b    stderr=STDOUT
+        END
+        Should Be Equal As Integers    ${result.rc}    0    box ${box} did not start: ${result.stdout}
+        Wait For Box    ${box}    300
+        Wait Until Keyword Succeeds    120s    2s    Box Units Should Be Active    ${box}
+        Wait Until Keyword Succeeds    90s    2s    VPP Should Hold Ports Up    ${box}
+    END
+
+Power Off Box
+    [Documentation]    The box's power, lost: its QEMU killed on its node
+    ...    (lib/host-vm.sh power-off), the guest's disk, taps and
+    ...    functions left as they are.
+    [Arguments]    ${box}
+    IF    '${box}' == 'a'
+        ${result} =    Run Process    ${vm}    power-off    ${work}/box-a    stderr=STDOUT
+    ELSE
+        ${result} =    Run Process    ${rig}    box-b    power-off    ${work}/box-b    stderr=STDOUT
+    END
+    Should Be Equal As Integers    ${result.rc}    0    box ${box}: ${result.stdout}
+
+Box Is Off
+    [Arguments]    ${box}
+    IF    '${box}' == 'a'
+        ${result} =    Run Process    ${vm}    is-off    ${work}/box-a
+    ELSE
+        ${result} =    Run Process    ${rig}    box-b    is-off    ${work}/box-b
+    END
+    RETURN    ${{ $result.rc == 0 }}
+
+Box Of The Active Member
+    [Documentation]    The box whose user plane the leader shows ACTIVE
+    ...    for the group.
+    FOR    ${box}    IN    @{boxes}
+        ${active} =    Run Keyword And Return Status    Member State Should Be    up-${box}    ACTIVE
+        IF    ${active}    RETURN    ${box}
+    END
+    Fail    the leader shows no member of srg-1 ACTIVE
+
+Hand The Lead To
+    [Documentation]    The operator's way to move the lead: the leading
+    ...    CP stopped, which releases its grants on every voter so the
+    ...    other acquires at its next attempt (ADR 0090 point 3, tests/50
+    ...    "A Graceful Stop Hands Over At Once"), then started again to
+    ...    follow.
+    [Arguments]    ${box}
+    ${other} =    Set Variable    ${peer-of}[${box}]
+    On Box Should Succeed    ${other}    systemctl stop osvbng-cp
+    TRY
+        Wait Until Keyword Succeeds    ${LEASE_DURATION}s    1s    Box Should Lead    ${box}
+    FINALLY
+        On Box Should Succeed    ${other}    systemctl start osvbng-cp
+    END
+    Wait Until Keyword Succeeds    120s    2s    Roles From The Metrics
+    Should Be Equal    ${LEADER}    ${box}    the lead did not move to box ${box}
+
+Box Should Lead
+    [Arguments]    ${box}
+    ${metrics} =    Box Metrics    ${box}
+    Should Contain    ${metrics.splitlines()}    osvbng_cp_leader 1    box ${box} does not lead
+
 Applied Description Should Be
     [Documentation]    The leader's CLI shows the description in the
     ...    system's state, the configuration as applied.
@@ -598,10 +779,13 @@ Open Accounting Session
     RETURN    ${open}[0]
 
 Interim Should Count Both Ways
-    [Arguments]    ${acct}
+    [Documentation]    The session's last Interim-Update counts packets,
+    ...    octets and time; with since, an interim the server received
+    ...    after that instant (seconds).
+    [Arguments]    ${acct}    ${since}=0
     ${records} =    Radius Records    ${radius}
-    ${interims} =    Evaluate    [r for r in $records if r['id'] == $acct and r['status'] == 'Interim-Update']
-    Should Not Be Empty    ${interims}    no Interim-Update for ${acct} yet
+    ${interims} =    Evaluate    [r for r in $records if r['id'] == $acct and r['status'] == 'Interim-Update' and r['time'] >= ${since}]
+    Should Not Be Empty    ${interims}    no Interim-Update for ${acct} since ${since}
     ${last} =    Set Variable    ${interims}[-1]
     FOR    ${k}    IN    in_packets    out_packets    in_octets    out_octets    session_time
         Should Be True    ${last}[${k}] > 0    ${acct}'s last interim has ${k} 0: ${last}
@@ -627,9 +811,17 @@ Stop Should Close
 Deploy Rig
     ${standing} =    Lab Is Standing    ${lab-file}
     IF    ${standing}
-        ${a} =    Box Is Running    a
-        ${b} =    Box Is Running    b
-        IF    ${a} and ${b}    RETURN
+        # A box ACC-11 left without power is the rig's own state, kept
+        # for ACC-12; a box with no disk is a rig to build again.
+        ${held} =    Evaluate    0
+        FOR    ${box}    IN    @{boxes}
+            ${running} =    Box Is Running    ${box}
+            ${off} =    Box Is Off    ${box}
+            IF    ${running} or ${off}
+                ${held} =    Evaluate    ${held} + 1
+            END
+        END
+        IF    ${held} == 2    RETURN
     END
     # Whatever a run before left, in the order its teardown gives it
     # back: the guests and the containers first, since they hold
@@ -860,9 +1052,12 @@ Remove The Description
 
 Roles From The Metrics
     [Documentation]    Exactly one CP reports itself the leader (the
-    ...    sample line, not the metric's HELP text).
-    ${a} =    Box Metrics    a
-    ${b} =    Box Metrics    b
+    ...    sample line, not the metric's HELP text). The box ACC-11
+    ...    powered off is not asked and leads nothing.
+    ${a} =    Run Keyword If    '${LOST}' != 'a'    Box Metrics    a
+    ${b} =    Run Keyword If    '${LOST}' != 'b'    Box Metrics    b
+    ${a} =    Set Variable If    $a is None    ${EMPTY}    ${a}
+    ${b} =    Set Variable If    $b is None    ${EMPTY}    ${b}
     ${la} =    Evaluate    'osvbng_cp_leader 1' in $a.splitlines()
     ${lb} =    Evaluate    'osvbng_cp_leader 1' in $b.splitlines()
     Should Be True    ${la} != ${lb}    box A leads ${la}, box B leads ${lb}
@@ -942,8 +1137,9 @@ Prefix Should Be Within
 Subscriber On The Leader Should Be
     [Documentation]    The leader's `osvbng show subscribers` holds the
     ...    subscriber on its circuit, established, with bngblaster's
-    ...    address, forwarded by box A's member, the group's active.
-    [Arguments]    ${circuit}    ${username}    ${ipv4}
+    ...    address, forwarded by the member named: box A's, the
+    ...    group's active, until a case moves the group.
+    [Arguments]    ${circuit}    ${username}    ${ipv4}    ${member}=up-a
     # The leader as the metrics name it now: a case run alone has no
     # ACC-2 before it to have set it.
     Roles From The Metrics
@@ -955,7 +1151,7 @@ Subscriber On The Leader Should Be
     Should Be Equal    ${row}[status]    ESTABLISHED    ${out}
     Should Be Equal    ${row}[username]    ${username}    ${out}
     Should Be Equal    ${row}[ipv4-address]    ${ipv4}    ${out}
-    Should Be Equal    ${row}[forwarding-member]    up-a    ${out}
+    Should Be Equal    ${row}[forwarding-member]    ${member}    ${out}
     Should Be Equal    ${row}[resilience-group]    srg-1    ${out}
 
 Session Flows Should Move
