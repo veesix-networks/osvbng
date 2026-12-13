@@ -175,25 +175,25 @@ the compose rig and the lab suites on your own Linux host.
    existing paths that are not are tracked (osvbng-vpp plugin guide,
    "Binapi is idempotent").
 
-13. **Subagents are sized to the work, and the default is none**
-   (Brandon, 2026-12-05, after vbng #593: four readers and three
-   builders, about two million tokens, for one branch in a decap,
-   one small node and a function that mirrored 150 lines of the
-   pppoe frontend; two readers reported the same fact). The session
-   reads and builds inline. A subagent is spawned only when the
-   work does not fit one context: an issue of dozens of ledger rows
-   across several packages, or reading that would fill the session
-   with file dumps. Before spawning, size the issue from its own
-   text and a few greps (the files it names, their length, the
-   ledger rows), and say in one line what each agent is for and
-   roughly what it costs. One agent per question that cannot be
-   answered by a grep, never one per area by habit; never two
-   agents over the same files. The one standing exception is the
-   reviewer told only to find defects in new protocol code, briefed
-   on the diff alone. A pattern recorded in a session handover
-   for a large issue is not a template for the next one, and a
-   skill that fans out (`/research`, `/implement-spec`) is used
-   only where this rule allows it.
+13. **No subagent unless Brandon asks for one in the session**
+   (Brandon, 2026-12-13, after #649: a research agent and two
+   implementers, about 1.46 million tokens, spawned on the session's
+   own reading of "does not fit one context"; and 2026-12-05, after
+   vbng #593: four readers and three builders, about two million
+   tokens, for one branch in a decap, one small node and a function
+   that mirrored 150 lines of the pppoe frontend). The session reads
+   and builds inline, however large the issue: a feature that spans
+   repositories is done one repository at a time, with a WIP commit
+   between them. A session that judges an agent worth its cost says
+   so in one line, with what the agent is for and roughly what it
+   costs, and waits for his answer; it never spawns first. That
+   covers every kind: a reader, an implementer, a reviewer, and the
+   skills that start one (`/research`, `/implement-spec`), which are
+   run only when he invokes them or says to. When he does ask: one
+   agent per question that cannot be answered by a grep, never one
+   per area by habit, never two over the same files, and a pattern
+   recorded in a session handover is not a template for the next
+   session.
 
 ## Feature lifecycle (ADR 0024)
 
@@ -617,7 +617,10 @@ note from primary sources as a background agent; `/implement <issue>`
 runs one issue from its note to the squash merge; `/implement-spec
 <issue>` fans an issue's ledger rows out to implementer subagents on
 one integration branch; `/handoff` rewrites a maintainer's handoff.md and
-todo.md in osvbng-internal. A skill never relaxes a rule in this file.
+todo.md in osvbng-internal. A skill never relaxes a rule in this file:
+`/research` and `/implement-spec` start agents, so a session runs
+them only when Brandon invokes them or says to (rule 13), and writes
+a research note inline otherwise.
 
 ## Open decisions queue (each needs an ADR before the related work starts)
 
