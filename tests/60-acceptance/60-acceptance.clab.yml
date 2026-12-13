@@ -28,6 +28,8 @@ topology:
       image-pull-policy: Never
       binds:
         - config/subscribers/config.json:/config/config.json:ro
+        # ACC-14's 120 subscribers; every other case runs the two above.
+        - config/subscribers/storm.json:/config/storm.json:ro
 
     core:
       kind: linux
