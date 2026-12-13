@@ -108,6 +108,12 @@ const (
 	// records the per-user quota event and changes nothing. The detail
 	// is the pool id.
 	SessionEvent_TYPE_NAT_SESSION_LIMIT SessionEvent_Type = 4
+	// Contract v0.23 (ADR 0109): the state of the session's BFD session
+	// changed on the member whose group is active; `bfd` is the status
+	// after the change. A fact, not a verdict: the CP ends a session
+	// for it only where its service profile says so, and only when
+	// the session left Up. A backup member raises none.
+	SessionEvent_TYPE_BFD_STATE SessionEvent_Type = 5
 )
 
 // Enum value maps for SessionEvent_Type.
@@ -118,6 +124,7 @@ var (
 		2: "TYPE_QUOTA_EXHAUSTED",
 		3: "TYPE_NAT_PORTS_EXHAUSTED",
 		4: "TYPE_NAT_SESSION_LIMIT",
+		5: "TYPE_BFD_STATE",
 	}
 	SessionEvent_Type_value = map[string]int32{
 		"TYPE_UNSPECIFIED":         0,
@@ -125,6 +132,7 @@ var (
 		"TYPE_QUOTA_EXHAUSTED":     2,
 		"TYPE_NAT_PORTS_EXHAUSTED": 3,
 		"TYPE_NAT_SESSION_LIMIT":   4,
+		"TYPE_BFD_STATE":           5,
 	}
 )
 
@@ -153,6 +161,62 @@ func (x SessionEvent_Type) Number() protoreflect.EnumNumber {
 // Deprecated: Use SessionEvent_Type.Descriptor instead.
 func (SessionEvent_Type) EnumDescriptor() ([]byte, []int) {
 	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{8, 0}
+}
+
+type BfdStatus_State int32
+
+const (
+	// rfc5880's numbers moved up by one: zero is "not reported".
+	BfdStatus_STATE_UNSPECIFIED BfdStatus_State = 0
+	BfdStatus_STATE_ADMIN_DOWN  BfdStatus_State = 1
+	BfdStatus_STATE_DOWN        BfdStatus_State = 2
+	BfdStatus_STATE_INIT        BfdStatus_State = 3
+	BfdStatus_STATE_UP          BfdStatus_State = 4
+)
+
+// Enum value maps for BfdStatus_State.
+var (
+	BfdStatus_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_ADMIN_DOWN",
+		2: "STATE_DOWN",
+		3: "STATE_INIT",
+		4: "STATE_UP",
+	}
+	BfdStatus_State_value = map[string]int32{
+		"STATE_UNSPECIFIED": 0,
+		"STATE_ADMIN_DOWN":  1,
+		"STATE_DOWN":        2,
+		"STATE_INIT":        3,
+		"STATE_UP":          4,
+	}
+)
+
+func (x BfdStatus_State) Enum() *BfdStatus_State {
+	p := new(BfdStatus_State)
+	*p = x
+	return p
+}
+
+func (x BfdStatus_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (BfdStatus_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_osvbng_up_v1_reports_proto_enumTypes[2].Descriptor()
+}
+
+func (BfdStatus_State) Type() protoreflect.EnumType {
+	return &file_osvbng_up_v1_reports_proto_enumTypes[2]
+}
+
+func (x BfdStatus_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use BfdStatus_State.Descriptor instead.
+func (BfdStatus_State) EnumDescriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{9, 0}
 }
 
 // Counters are cumulative since session install. rx = received from the
@@ -186,12 +250,24 @@ type SessionCounters struct {
 	// ethertype, Ethernet header and tags as received, which no IP
 	// family names; zero for every other session. Accounted beside the
 	// IP counters (L2GW-7).
-	L2RxPackets   uint64 `protobuf:"varint,13,opt,name=l2_rx_packets,json=l2RxPackets,proto3" json:"l2_rx_packets,omitempty"`
-	L2RxBytes     uint64 `protobuf:"varint,14,opt,name=l2_rx_bytes,json=l2RxBytes,proto3" json:"l2_rx_bytes,omitempty"`
-	L2TxPackets   uint64 `protobuf:"varint,15,opt,name=l2_tx_packets,json=l2TxPackets,proto3" json:"l2_tx_packets,omitempty"`
-	L2TxBytes     uint64 `protobuf:"varint,16,opt,name=l2_tx_bytes,json=l2TxBytes,proto3" json:"l2_tx_bytes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	L2RxPackets uint64 `protobuf:"varint,13,opt,name=l2_rx_packets,json=l2RxPackets,proto3" json:"l2_rx_packets,omitempty"`
+	L2RxBytes   uint64 `protobuf:"varint,14,opt,name=l2_rx_bytes,json=l2RxBytes,proto3" json:"l2_rx_bytes,omitempty"`
+	L2TxPackets uint64 `protobuf:"varint,15,opt,name=l2_tx_packets,json=l2TxPackets,proto3" json:"l2_tx_packets,omitempty"`
+	L2TxBytes   uint64 `protobuf:"varint,16,opt,name=l2_tx_bytes,json=l2TxBytes,proto3" json:"l2_tx_bytes,omitempty"`
+	// Contract v0.23 (ADR 0109): the session's BFD session as the
+	// reporting member holds it, absent for a session without one. It
+	// repeats what the BFD_STATE events said, so a CP that missed one
+	// (a restart, a takeover) reads the state at the next report.
+	Bfd *BfdStatus `protobuf:"bytes,17,opt,name=bfd,proto3" json:"bfd,omitempty"`
+	// Contract v0.23 (ADR 0109 point 9): packets the subscriber sent to
+	// its own address on UDP 3785 and the UP forwarded back
+	// (draft-patterson-intarea-ipoe-health section 3.4; rfc9747): a
+	// gateway probing its own path is visible without BFD. Counted for
+	// every IPoE session by a UP that advertises ipoe_bfd. Operational
+	// only: the packets are in the traffic counters above already.
+	ProbeReflectedPackets uint64 `protobuf:"varint,18,opt,name=probe_reflected_packets,json=probeReflectedPackets,proto3" json:"probe_reflected_packets,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *SessionCounters) Reset() {
@@ -332,6 +408,20 @@ func (x *SessionCounters) GetL2TxPackets() uint64 {
 func (x *SessionCounters) GetL2TxBytes() uint64 {
 	if x != nil {
 		return x.L2TxBytes
+	}
+	return 0
+}
+
+func (x *SessionCounters) GetBfd() *BfdStatus {
+	if x != nil {
+		return x.Bfd
+	}
+	return nil
+}
+
+func (x *SessionCounters) GetProbeReflectedPackets() uint64 {
+	if x != nil {
+		return x.ProbeReflectedPackets
 	}
 	return 0
 }
@@ -1039,7 +1129,9 @@ type SessionEvent struct {
 	UpLocalTimeNs uint64                 `protobuf:"varint,4,opt,name=up_local_time_ns,json=upLocalTimeNs,proto3" json:"up_local_time_ns,omitempty"`
 	// Contract v0.13: the IP protocol of the flow a NAT event refused
 	// (rfc8158 4.6.6's protocolIdentifier); zero for the other types.
-	Protocol      uint32 `protobuf:"varint,5,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	Protocol uint32 `protobuf:"varint,5,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	// Set with TYPE_BFD_STATE.
+	Bfd           *BfdStatus `protobuf:"bytes,6,opt,name=bfd,proto3" json:"bfd,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1109,6 +1201,189 @@ func (x *SessionEvent) GetProtocol() uint32 {
 	return 0
 }
 
+func (x *SessionEvent) GetBfd() *BfdStatus {
+	if x != nil {
+		return x.Bfd
+	}
+	return nil
+}
+
+// BfdStatus is a subscriber BFD session as the UP holds it (contract
+// v0.23, ADR 0109). States and diagnostics are rfc5880 4.1's.
+type BfdStatus struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	State BfdStatus_State        `protobuf:"varint,1,opt,name=state,proto3,enum=osvbng.up.v1.BfdStatus_State" json:"state,omitempty"`
+	// The state it left, set in an event.
+	PreviousState BfdStatus_State `protobuf:"varint,2,opt,name=previous_state,json=previousState,proto3,enum=osvbng.up.v1.BfdStatus_State" json:"previous_state,omitempty"`
+	RemoteState   BfdStatus_State `protobuf:"varint,3,opt,name=remote_state,json=remoteState,proto3,enum=osvbng.up.v1.BfdStatus_State" json:"remote_state,omitempty"`
+	// rfc5880 4.1's Diag values as they are on the wire, 0 to 8.
+	LocalDiagnostic    uint32 `protobuf:"varint,4,opt,name=local_diagnostic,json=localDiagnostic,proto3" json:"local_diagnostic,omitempty"`
+	RemoteDiagnostic   uint32 `protobuf:"varint,5,opt,name=remote_diagnostic,json=remoteDiagnostic,proto3" json:"remote_diagnostic,omitempty"`
+	LocalDiscriminator uint32 `protobuf:"varint,6,opt,name=local_discriminator,json=localDiscriminator,proto3" json:"local_discriminator,omitempty"`
+	// Zero while the gateway has not been heard (rfc5880 6.8.1).
+	RemoteDiscriminator uint32 `protobuf:"varint,7,opt,name=remote_discriminator,json=remoteDiscriminator,proto3" json:"remote_discriminator,omitempty"`
+	// The transmit interval and the detection time in use after
+	// negotiation (rfc5880 6.8.2, 6.8.4), in microseconds; zero while
+	// nothing is sent or timed.
+	TransmitIntervalUs     uint32 `protobuf:"varint,8,opt,name=transmit_interval_us,json=transmitIntervalUs,proto3" json:"transmit_interval_us,omitempty"`
+	DetectionTimeUs        uint32 `protobuf:"varint,9,opt,name=detection_time_us,json=detectionTimeUs,proto3" json:"detection_time_us,omitempty"`
+	DetectMultiplier       uint32 `protobuf:"varint,10,opt,name=detect_multiplier,json=detectMultiplier,proto3" json:"detect_multiplier,omitempty"`
+	RemoteDetectMultiplier uint32 `protobuf:"varint,11,opt,name=remote_detect_multiplier,json=remoteDetectMultiplier,proto3" json:"remote_detect_multiplier,omitempty"`
+	// When the state last changed, by the UP's clock (unix nanoseconds).
+	LastChangeNs uint64 `protobuf:"varint,12,opt,name=last_change_ns,json=lastChangeNs,proto3" json:"last_change_ns,omitempty"`
+	// Cumulative since the session's install on this UP. Operational
+	// only, never accounted.
+	RxPackets uint64 `protobuf:"varint,13,opt,name=rx_packets,json=rxPackets,proto3" json:"rx_packets,omitempty"`
+	TxPackets uint64 `protobuf:"varint,14,opt,name=tx_packets,json=txPackets,proto3" json:"tx_packets,omitempty"`
+	RxDropped uint64 `protobuf:"varint,15,opt,name=rx_dropped,json=rxDropped,proto3" json:"rx_dropped,omitempty"`
+	// Times the session left Up.
+	DownCount     uint32 `protobuf:"varint,16,opt,name=down_count,json=downCount,proto3" json:"down_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BfdStatus) Reset() {
+	*x = BfdStatus{}
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BfdStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BfdStatus) ProtoMessage() {}
+
+func (x *BfdStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BfdStatus.ProtoReflect.Descriptor instead.
+func (*BfdStatus) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *BfdStatus) GetState() BfdStatus_State {
+	if x != nil {
+		return x.State
+	}
+	return BfdStatus_STATE_UNSPECIFIED
+}
+
+func (x *BfdStatus) GetPreviousState() BfdStatus_State {
+	if x != nil {
+		return x.PreviousState
+	}
+	return BfdStatus_STATE_UNSPECIFIED
+}
+
+func (x *BfdStatus) GetRemoteState() BfdStatus_State {
+	if x != nil {
+		return x.RemoteState
+	}
+	return BfdStatus_STATE_UNSPECIFIED
+}
+
+func (x *BfdStatus) GetLocalDiagnostic() uint32 {
+	if x != nil {
+		return x.LocalDiagnostic
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetRemoteDiagnostic() uint32 {
+	if x != nil {
+		return x.RemoteDiagnostic
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetLocalDiscriminator() uint32 {
+	if x != nil {
+		return x.LocalDiscriminator
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetRemoteDiscriminator() uint32 {
+	if x != nil {
+		return x.RemoteDiscriminator
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetTransmitIntervalUs() uint32 {
+	if x != nil {
+		return x.TransmitIntervalUs
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetDetectionTimeUs() uint32 {
+	if x != nil {
+		return x.DetectionTimeUs
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetDetectMultiplier() uint32 {
+	if x != nil {
+		return x.DetectMultiplier
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetRemoteDetectMultiplier() uint32 {
+	if x != nil {
+		return x.RemoteDetectMultiplier
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetLastChangeNs() uint64 {
+	if x != nil {
+		return x.LastChangeNs
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetRxPackets() uint64 {
+	if x != nil {
+		return x.RxPackets
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetTxPackets() uint64 {
+	if x != nil {
+		return x.TxPackets
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetRxDropped() uint64 {
+	if x != nil {
+		return x.RxDropped
+	}
+	return 0
+}
+
+func (x *BfdStatus) GetDownCount() uint32 {
+	if x != nil {
+		return x.DownCount
+	}
+	return 0
+}
+
 // StatusReport carries oper-state changes the CP's placement and
 // switchover logic depends on (R-35/R-36). Sent as soon as status
 // changes; delay only for throttling (R-117/R-118).
@@ -1150,7 +1425,7 @@ type StatusReport struct {
 
 func (x *StatusReport) Reset() {
 	*x = StatusReport{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[9]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1162,7 +1437,7 @@ func (x *StatusReport) String() string {
 func (*StatusReport) ProtoMessage() {}
 
 func (x *StatusReport) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[9]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1175,7 +1450,7 @@ func (x *StatusReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusReport.ProtoReflect.Descriptor instead.
 func (*StatusReport) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{9}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *StatusReport) GetPorts() []*PortStatus {
@@ -1266,7 +1541,7 @@ type VxlanTerminatorStatus struct {
 
 func (x *VxlanTerminatorStatus) Reset() {
 	*x = VxlanTerminatorStatus{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[10]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1278,7 +1553,7 @@ func (x *VxlanTerminatorStatus) String() string {
 func (*VxlanTerminatorStatus) ProtoMessage() {}
 
 func (x *VxlanTerminatorStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[10]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1291,7 +1566,7 @@ func (x *VxlanTerminatorStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VxlanTerminatorStatus.ProtoReflect.Descriptor instead.
 func (*VxlanTerminatorStatus) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{10}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *VxlanTerminatorStatus) GetId() string {
@@ -1334,7 +1609,7 @@ type PortStatus struct {
 
 func (x *PortStatus) Reset() {
 	*x = PortStatus{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[11]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1346,7 +1621,7 @@ func (x *PortStatus) String() string {
 func (*PortStatus) ProtoMessage() {}
 
 func (x *PortStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[11]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1359,7 +1634,7 @@ func (x *PortStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortStatus.ProtoReflect.Descriptor instead.
 func (*PortStatus) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{11}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *PortStatus) GetPort() string {
@@ -1394,7 +1669,7 @@ type NetworkInstanceStatus struct {
 
 func (x *NetworkInstanceStatus) Reset() {
 	*x = NetworkInstanceStatus{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[12]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1406,7 +1681,7 @@ func (x *NetworkInstanceStatus) String() string {
 func (*NetworkInstanceStatus) ProtoMessage() {}
 
 func (x *NetworkInstanceStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[12]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1419,7 +1694,7 @@ func (x *NetworkInstanceStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkInstanceStatus.ProtoReflect.Descriptor instead.
 func (*NetworkInstanceStatus) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{12}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *NetworkInstanceStatus) GetVrfId() string {
@@ -1447,7 +1722,7 @@ var File_osvbng_up_v1_reports_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"\n" +
-	"\x1aosvbng/up/v1/reports.proto\x12\fosvbng.up.v1\x1a\x19osvbng/up/v1/common.proto\x1a\x16osvbng/up/v1/srg.proto\"\xe2\x05\n" +
+	"\x1aosvbng/up/v1/reports.proto\x12\fosvbng.up.v1\x1a\x19osvbng/up/v1/common.proto\x1a\x16osvbng/up/v1/srg.proto\"\xc5\x06\n" +
 	"\x0fSessionCounters\x12&\n" +
 	"\x0fipv4_rx_packets\x18\x01 \x01(\x04R\ripv4RxPackets\x12\"\n" +
 	"\ripv4_rx_bytes\x18\x02 \x01(\x04R\vipv4RxBytes\x12&\n" +
@@ -1465,7 +1740,9 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"\rl2_rx_packets\x18\r \x01(\x04R\vl2RxPackets\x12\x1e\n" +
 	"\vl2_rx_bytes\x18\x0e \x01(\x04R\tl2RxBytes\x12\"\n" +
 	"\rl2_tx_packets\x18\x0f \x01(\x04R\vl2TxPackets\x12\x1e\n" +
-	"\vl2_tx_bytes\x18\x10 \x01(\x04R\tl2TxBytes\"\xb1\x02\n" +
+	"\vl2_tx_bytes\x18\x10 \x01(\x04R\tl2TxBytes\x12)\n" +
+	"\x03bfd\x18\x11 \x01(\v2\x17.osvbng.up.v1.BfdStatusR\x03bfd\x126\n" +
+	"\x17probe_reflected_packets\x18\x12 \x01(\x04R\x15probeReflectedPackets\"\xb1\x02\n" +
 	"\vNatCounters\x12'\n" +
 	"\x0factive_sessions\x18\x01 \x01(\rR\x0eactiveSessions\x12 \n" +
 	"\fports_in_use\x18\x02 \x01(\rR\n" +
@@ -1536,20 +1813,52 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"\n" +
 	"StatsQuery\x12\x1f\n" +
 	"\vsession_ids\x18\x01 \x03(\tR\n" +
-	"sessionIds\"\xce\x02\n" +
+	"sessionIds\"\x8d\x03\n" +
 	"\fSessionEvent\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x123\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1f.osvbng.up.v1.SessionEvent.TypeR\x04type\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12'\n" +
 	"\x10up_local_time_ns\x18\x04 \x01(\x04R\rupLocalTimeNs\x12\x1a\n" +
-	"\bprotocol\x18\x05 \x01(\rR\bprotocol\"\x8c\x01\n" +
+	"\bprotocol\x18\x05 \x01(\rR\bprotocol\x12)\n" +
+	"\x03bfd\x18\x06 \x01(\v2\x17.osvbng.up.v1.BfdStatusR\x03bfd\"\xa0\x01\n" +
 	"\x04Type\x12\x14\n" +
 	"\x10TYPE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16TYPE_KEEPALIVE_TIMEOUT\x10\x01\x12\x18\n" +
 	"\x14TYPE_QUOTA_EXHAUSTED\x10\x02\x12\x1c\n" +
 	"\x18TYPE_NAT_PORTS_EXHAUSTED\x10\x03\x12\x1a\n" +
-	"\x16TYPE_NAT_SESSION_LIMIT\x10\x04\"\xee\x04\n" +
+	"\x16TYPE_NAT_SESSION_LIMIT\x10\x04\x12\x12\n" +
+	"\x0eTYPE_BFD_STATE\x10\x05\"\xcf\x06\n" +
+	"\tBfdStatus\x123\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x1d.osvbng.up.v1.BfdStatus.StateR\x05state\x12D\n" +
+	"\x0eprevious_state\x18\x02 \x01(\x0e2\x1d.osvbng.up.v1.BfdStatus.StateR\rpreviousState\x12@\n" +
+	"\fremote_state\x18\x03 \x01(\x0e2\x1d.osvbng.up.v1.BfdStatus.StateR\vremoteState\x12)\n" +
+	"\x10local_diagnostic\x18\x04 \x01(\rR\x0flocalDiagnostic\x12+\n" +
+	"\x11remote_diagnostic\x18\x05 \x01(\rR\x10remoteDiagnostic\x12/\n" +
+	"\x13local_discriminator\x18\x06 \x01(\rR\x12localDiscriminator\x121\n" +
+	"\x14remote_discriminator\x18\a \x01(\rR\x13remoteDiscriminator\x120\n" +
+	"\x14transmit_interval_us\x18\b \x01(\rR\x12transmitIntervalUs\x12*\n" +
+	"\x11detection_time_us\x18\t \x01(\rR\x0fdetectionTimeUs\x12+\n" +
+	"\x11detect_multiplier\x18\n" +
+	" \x01(\rR\x10detectMultiplier\x128\n" +
+	"\x18remote_detect_multiplier\x18\v \x01(\rR\x16remoteDetectMultiplier\x12$\n" +
+	"\x0elast_change_ns\x18\f \x01(\x04R\flastChangeNs\x12\x1d\n" +
+	"\n" +
+	"rx_packets\x18\r \x01(\x04R\trxPackets\x12\x1d\n" +
+	"\n" +
+	"tx_packets\x18\x0e \x01(\x04R\ttxPackets\x12\x1d\n" +
+	"\n" +
+	"rx_dropped\x18\x0f \x01(\x04R\trxDropped\x12\x1d\n" +
+	"\n" +
+	"down_count\x18\x10 \x01(\rR\tdownCount\"b\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10STATE_ADMIN_DOWN\x10\x01\x12\x0e\n" +
+	"\n" +
+	"STATE_DOWN\x10\x02\x12\x0e\n" +
+	"\n" +
+	"STATE_INIT\x10\x03\x12\f\n" +
+	"\bSTATE_UP\x10\x04\"\xee\x04\n" +
 	"\fStatusReport\x12.\n" +
 	"\x05ports\x18\x01 \x03(\v2\x18.osvbng.up.v1.PortStatusR\x05ports\x12P\n" +
 	"\x11network_instances\x18\x02 \x03(\v2#.osvbng.up.v1.NetworkInstanceStatusR\x10networkInstances\x12G\n" +
@@ -1590,48 +1899,55 @@ func file_osvbng_up_v1_reports_proto_rawDescGZIP() []byte {
 	return file_osvbng_up_v1_reports_proto_rawDescData
 }
 
-var file_osvbng_up_v1_reports_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_osvbng_up_v1_reports_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_osvbng_up_v1_reports_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_osvbng_up_v1_reports_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_osvbng_up_v1_reports_proto_goTypes = []any{
 	(ClassCounters_Class)(0),      // 0: osvbng.up.v1.ClassCounters.Class
 	(SessionEvent_Type)(0),        // 1: osvbng.up.v1.SessionEvent.Type
-	(*SessionCounters)(nil),       // 2: osvbng.up.v1.SessionCounters
-	(*NatCounters)(nil),           // 3: osvbng.up.v1.NatCounters
-	(*NatPoolStatus)(nil),         // 4: osvbng.up.v1.NatPoolStatus
-	(*SchedulerCounters)(nil),     // 5: osvbng.up.v1.SchedulerCounters
-	(*ClassCounters)(nil),         // 6: osvbng.up.v1.ClassCounters
-	(*PolicerCounters)(nil),       // 7: osvbng.up.v1.PolicerCounters
-	(*SessionStatsReport)(nil),    // 8: osvbng.up.v1.SessionStatsReport
-	(*StatsQuery)(nil),            // 9: osvbng.up.v1.StatsQuery
-	(*SessionEvent)(nil),          // 10: osvbng.up.v1.SessionEvent
-	(*StatusReport)(nil),          // 11: osvbng.up.v1.StatusReport
-	(*VxlanTerminatorStatus)(nil), // 12: osvbng.up.v1.VxlanTerminatorStatus
-	(*PortStatus)(nil),            // 13: osvbng.up.v1.PortStatus
-	(*NetworkInstanceStatus)(nil), // 14: osvbng.up.v1.NetworkInstanceStatus
-	(*Generation)(nil),            // 15: osvbng.up.v1.Generation
-	(*SrgStatus)(nil),             // 16: osvbng.up.v1.SrgStatus
+	(BfdStatus_State)(0),          // 2: osvbng.up.v1.BfdStatus.State
+	(*SessionCounters)(nil),       // 3: osvbng.up.v1.SessionCounters
+	(*NatCounters)(nil),           // 4: osvbng.up.v1.NatCounters
+	(*NatPoolStatus)(nil),         // 5: osvbng.up.v1.NatPoolStatus
+	(*SchedulerCounters)(nil),     // 6: osvbng.up.v1.SchedulerCounters
+	(*ClassCounters)(nil),         // 7: osvbng.up.v1.ClassCounters
+	(*PolicerCounters)(nil),       // 8: osvbng.up.v1.PolicerCounters
+	(*SessionStatsReport)(nil),    // 9: osvbng.up.v1.SessionStatsReport
+	(*StatsQuery)(nil),            // 10: osvbng.up.v1.StatsQuery
+	(*SessionEvent)(nil),          // 11: osvbng.up.v1.SessionEvent
+	(*BfdStatus)(nil),             // 12: osvbng.up.v1.BfdStatus
+	(*StatusReport)(nil),          // 13: osvbng.up.v1.StatusReport
+	(*VxlanTerminatorStatus)(nil), // 14: osvbng.up.v1.VxlanTerminatorStatus
+	(*PortStatus)(nil),            // 15: osvbng.up.v1.PortStatus
+	(*NetworkInstanceStatus)(nil), // 16: osvbng.up.v1.NetworkInstanceStatus
+	(*Generation)(nil),            // 17: osvbng.up.v1.Generation
+	(*SrgStatus)(nil),             // 18: osvbng.up.v1.SrgStatus
 }
 var file_osvbng_up_v1_reports_proto_depIdxs = []int32{
-	7,  // 0: osvbng.up.v1.SessionCounters.upstream_policer:type_name -> osvbng.up.v1.PolicerCounters
-	7,  // 1: osvbng.up.v1.SessionCounters.downstream_policer:type_name -> osvbng.up.v1.PolicerCounters
-	5,  // 2: osvbng.up.v1.SessionCounters.downstream_scheduler:type_name -> osvbng.up.v1.SchedulerCounters
-	3,  // 3: osvbng.up.v1.SessionCounters.nat:type_name -> osvbng.up.v1.NatCounters
-	6,  // 4: osvbng.up.v1.SchedulerCounters.classes:type_name -> osvbng.up.v1.ClassCounters
-	0,  // 5: osvbng.up.v1.ClassCounters.class:type_name -> osvbng.up.v1.ClassCounters.Class
-	2,  // 6: osvbng.up.v1.SessionStatsReport.counters:type_name -> osvbng.up.v1.SessionCounters
-	1,  // 7: osvbng.up.v1.SessionEvent.type:type_name -> osvbng.up.v1.SessionEvent.Type
-	13, // 8: osvbng.up.v1.StatusReport.ports:type_name -> osvbng.up.v1.PortStatus
-	14, // 9: osvbng.up.v1.StatusReport.network_instances:type_name -> osvbng.up.v1.NetworkInstanceStatus
-	15, // 10: osvbng.up.v1.StatusReport.applied_generation:type_name -> osvbng.up.v1.Generation
-	15, // 11: osvbng.up.v1.StatusReport.mirror_generation:type_name -> osvbng.up.v1.Generation
-	16, // 12: osvbng.up.v1.StatusReport.srgs:type_name -> osvbng.up.v1.SrgStatus
-	4,  // 13: osvbng.up.v1.StatusReport.nat_pools:type_name -> osvbng.up.v1.NatPoolStatus
-	12, // 14: osvbng.up.v1.StatusReport.vxlan_terminators:type_name -> osvbng.up.v1.VxlanTerminatorStatus
-	15, // [15:15] is the sub-list for method output_type
-	15, // [15:15] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	8,  // 0: osvbng.up.v1.SessionCounters.upstream_policer:type_name -> osvbng.up.v1.PolicerCounters
+	8,  // 1: osvbng.up.v1.SessionCounters.downstream_policer:type_name -> osvbng.up.v1.PolicerCounters
+	6,  // 2: osvbng.up.v1.SessionCounters.downstream_scheduler:type_name -> osvbng.up.v1.SchedulerCounters
+	4,  // 3: osvbng.up.v1.SessionCounters.nat:type_name -> osvbng.up.v1.NatCounters
+	12, // 4: osvbng.up.v1.SessionCounters.bfd:type_name -> osvbng.up.v1.BfdStatus
+	7,  // 5: osvbng.up.v1.SchedulerCounters.classes:type_name -> osvbng.up.v1.ClassCounters
+	0,  // 6: osvbng.up.v1.ClassCounters.class:type_name -> osvbng.up.v1.ClassCounters.Class
+	3,  // 7: osvbng.up.v1.SessionStatsReport.counters:type_name -> osvbng.up.v1.SessionCounters
+	1,  // 8: osvbng.up.v1.SessionEvent.type:type_name -> osvbng.up.v1.SessionEvent.Type
+	12, // 9: osvbng.up.v1.SessionEvent.bfd:type_name -> osvbng.up.v1.BfdStatus
+	2,  // 10: osvbng.up.v1.BfdStatus.state:type_name -> osvbng.up.v1.BfdStatus.State
+	2,  // 11: osvbng.up.v1.BfdStatus.previous_state:type_name -> osvbng.up.v1.BfdStatus.State
+	2,  // 12: osvbng.up.v1.BfdStatus.remote_state:type_name -> osvbng.up.v1.BfdStatus.State
+	15, // 13: osvbng.up.v1.StatusReport.ports:type_name -> osvbng.up.v1.PortStatus
+	16, // 14: osvbng.up.v1.StatusReport.network_instances:type_name -> osvbng.up.v1.NetworkInstanceStatus
+	17, // 15: osvbng.up.v1.StatusReport.applied_generation:type_name -> osvbng.up.v1.Generation
+	17, // 16: osvbng.up.v1.StatusReport.mirror_generation:type_name -> osvbng.up.v1.Generation
+	18, // 17: osvbng.up.v1.StatusReport.srgs:type_name -> osvbng.up.v1.SrgStatus
+	5,  // 18: osvbng.up.v1.StatusReport.nat_pools:type_name -> osvbng.up.v1.NatPoolStatus
+	14, // 19: osvbng.up.v1.StatusReport.vxlan_terminators:type_name -> osvbng.up.v1.VxlanTerminatorStatus
+	20, // [20:20] is the sub-list for method output_type
+	20, // [20:20] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_reports_proto_init() }
@@ -1646,8 +1962,8 @@ func file_osvbng_up_v1_reports_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_reports_proto_rawDesc), len(file_osvbng_up_v1_reports_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   13,
+			NumEnums:      3,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -60,6 +60,7 @@ nav:
     - Subscriber and service profiles: config/subscriber-profiles.md
     - Address pools: config/address-pools.md
     - IPoE and DHCP: config/ipoe.md
+    - IPoE subscriber liveness (BFD): config/subscriber-bfd.md
     - PPPoE and PPP: config/pppoe.md
     - AAA: config/aaa.md
     - L2TP: config/l2tp.md

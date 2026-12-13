@@ -71,6 +71,8 @@ module: osvbng-subscriber-management
            |     +--rw enabled?    boolean
            |     +--rw ipv4-mss?   uint16
            |     +--rw ipv6-mss?   uint16
+           +--rw bfd
+           |  ...
            +--rw osvbng-nat:nat
            |  ...
            +--rw osvbng-qos:qos
@@ -78,8 +80,9 @@ module: osvbng-subscriber-management
 ```
 
 `aaa-policy` and `acct-interim-interval` are on [AAA](aaa.md), the pool
-leaves on [Address pools](address-pools.md), `nat` on [CGNAT](cgnat.md)
-and `qos` on [QoS](qos.md). The circuit's `subscriber-profile` leaf is
+leaves on [Address pools](address-pools.md), `bfd` on
+[IPoE subscriber liveness](subscriber-bfd.md), `nat` on
+[CGNAT](cgnat.md) and `qos` on [QoS](qos.md). The circuit's `subscriber-profile` leaf is
 on [Circuits](circuits.md).
 
 ## Settings
@@ -190,6 +193,7 @@ prints one session in full. Its state holds:
 | `subscriber-profile`, `aaa-policy`, `service-profile` | What the session was admitted under. |
 | `ipv4-address`, `established-at` | The session's IPv4 address and when it was established. |
 | `counters` | The forwarding member's last statistics report: `in-octets`, `in-packets` (from the subscriber), `out-octets`, `out-packets` (to the subscriber), both families summed, and `collected-at`, the user plane's clock when they were read. Absent until a report arrives. Kept across a switchover. |
+| `bfd` | The session's BFD session, for a session BFD is enabled for (see [IPoE subscriber liveness](subscriber-bfd.md)). |
 
 Other modules add their own containers to each entry: `ipv4-lease`
 and `ipv6-lease` ([Address pools](address-pools.md)), `dhcpv4` and
@@ -223,7 +227,8 @@ ones that say a session was refused:
 | `qos-policer-refused`, `qos-scheduler-refused`, `qos-hierarchy-refused` | Admissions refused because a member of the circuit's group lacks the QoS capability the service profile needs. |
 
 The rest count keepalive timeouts that ended a session
-(`keepalive-timeouts`), how accounting Stops got their counters
+(`keepalive-timeouts`), sessions ended by BFD under `CLEAR_BINDING`
+(`bfd-clear-bindings`), how accounting Stops got their counters
 (`stops-from-final-report`, `stops-from-baseline-no-report`,
 `stops-from-baseline-bound-passed`, `stops-waiting-final-report`,
 `accounting-given-up`, `interims-skipped-without-a-report`), the
@@ -250,7 +255,7 @@ A drop changes no other state: read the list, or sample it with
 | leafref | A `service-profile`, `aaa-policy` or pool that does not exist. |
 | `sm-tcp-mss-clamp` | A clamp with `enabled` false and an `ipv4-mss` or `ipv6-mss`: `service profile business: tcp-mss-clamp is disabled with an explicit ipv4-mss or ipv6-mss`. |
 | `pool-instances`, `pool-resilience-group`, `ipv6-pool-range` | Pools of one profile in different network instances, two pools of one kind bound to the same group, a group the circuits can be placed in with no pool, a `slaac-pool` that is not /64 or is also the `pd-pool`; see [Address pools](address-pools.md). |
-| schema | `stats-interval` under 10; an MSS outside its range. |
+| schema | `stats-interval` under 10; an MSS outside its range; a BFD interval outside 1000 to 60000 ms or a `detect-multiplier` of 0. |
 
 A circuit with no subscriber profile commits, and refuses every
 admission at runtime with a count.

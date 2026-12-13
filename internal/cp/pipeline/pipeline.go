@@ -573,6 +573,11 @@ type AuthResult struct {
 	// over the service profile's nat/config/pool for this session; ""
 	// means the Accept gave none.
 	NatPool string
+	// Veesix-BFD (ADR 0109 point 5): the provider's word on the
+	// session's BFD session over the service profile's bfd enabled
+	// leaf, false for off and true for on; nil means the Accept gave
+	// none and the profile's leaf applies.
+	Bfd *bool
 	// Class, every instance, echoed in every Accounting-Request (rfc2865
 	// 5.25); the Accept's User-Name for accounting (5.1); Framed-Route
 	// texts (5.22) as the entity's framed routes.
@@ -636,6 +641,15 @@ type EntityCommon struct {
 	// MAC, the echo gate and the announce from it. "" when the circuit
 	// is in no group.
 	SrgID string
+	// Bfd is set when the services stage resolved BFD enabled for the
+	// session (ADR 0109 point 5; bfd.go), with the profile's timers, and
+	// MemberCapabilities beside it is what each associated user plane
+	// the session is placed on advertised, for the frontend's own rule
+	// on whether a BFD session is installed (BfdFrontend). Both nil for
+	// a session BFD is off for, which is every session of a frontend
+	// that reads neither.
+	Bfd                *Bfd
+	MemberCapabilities []*upv1.Capabilities
 }
 
 // Frontend is the protocol interface of the design doc (ADR 0032):
@@ -883,6 +897,9 @@ type session struct {
 	// runs (handoff.go): the provider already knows, so the routine
 	// does not call its Release. Memory only, under mu.
 	providerEnded bool
+	// bfd is the session's BFD status as its forwarding member last
+	// reported it (bfd.go). Memory only, under mu.
+	bfd bfdSeen
 }
 
 // Pipeline is one shard's instance (ADR 0011: inside the shard
@@ -1106,6 +1123,8 @@ type serviceProfile struct {
 	// The CGNAT pool the profile names (ADR 0062 point 8; nat.go), ""
 	// for an untranslated profile.
 	natPool string
+	// The profile's bfd container (ADR 0109 point 5; bfd.go).
+	bfd bfdProfile
 }
 
 // placement is where a session lives (ADR 0029, ADR 0065): every UP it
@@ -1227,6 +1246,9 @@ func (p *Pipeline) view() *profilesView {
 				TcpMssClamp struct {
 					Config mssConfig `json:"config"`
 				} `json:"tcp-mss-clamp"`
+				Bfd struct {
+					Config bfdConfig `json:"config"`
+				} `json:"bfd"`
 			} `json:"service-profile"`
 		} `json:"service-profiles"`
 	}
@@ -1316,7 +1338,7 @@ func (p *Pipeline) view() *profilesView {
 		names := profilePolicers[s.Config.Name]
 		v.services[s.Config.Name] = serviceProfile{sessionTimeout: s.Config.SessionTimeout, idleTimeout: s.Config.IdleTimeout, statsInterval: s.Config.StatsInterval, mss: s.TcpMssClamp.Config.policy(),
 			upstream: policerList[names.Upstream], downstream: policerList[names.Downstream], upstreamName: names.Upstream, downstreamName: names.Downstream,
-			scheduler: names.Scheduler, downstreamRate: names.DownstreamRate, natPool: profileNat[s.Config.Name]}
+			scheduler: names.Scheduler, downstreamRate: names.DownstreamRate, natPool: profileNat[s.Config.Name], bfd: s.Bfd.Config.profile()}
 	}
 	p.profiles.Store(v)
 	return v
@@ -1772,6 +1794,7 @@ func (f *FrameContext) Commit(adm *Admission, bind Binding, fill func(*journalv1
 			AaaTimers:           aaaTimers(adm.AuthResult, now),
 			AaaRates:            aaaRates(adm.AuthResult),
 			AaaNatPool:          aaaNatPool(adm.AuthResult),
+			AaaBfd:              aaaBfd(adm.Bfd),
 		}
 		a := addressing(sc, bind)
 		sc.Ipv4Address, sc.Ipv6Address, sc.DelegatedPrefix, sc.SlaacPrefix = a.Ipv4Address, a.Ipv6Address, a.DelegatedPrefix, a.SlaacPrefix
@@ -1904,7 +1927,8 @@ func (p *Pipeline) install(s *session, bind Binding) error {
 func (p *Pipeline) entity(sc *journalv1.SessionContext, key, circuit string, bind Binding) *upv1.Entity {
 	fe := p.byAccess[sc.GetAccessProtocol()]
 	v := p.view()
-	return fe.Entity(sc, EntityCommon{
+	pl := v.placementFor(sc)
+	common := EntityCommon{
 		ID:         SessionID(key),
 		Circuit:    circuit,
 		ClientMAC:  sc.GetMacAddress(),
@@ -1913,8 +1937,16 @@ func (p *Pipeline) entity(sc *journalv1.SessionContext, key, circuit string, bin
 		// The group as the placement resolves the record's (place.go):
 		// a record from before the session carried its group names the
 		// circuit's one group here, so every member is told the same.
-		SrgID: v.placementFor(sc).group,
-	})
+		SrgID: pl.group,
+	}
+	// The BFD half of the services stage (bfd.go): resolved here for
+	// Commit, a re-assert and a CoA alike, so a CoA that turns BFD on or
+	// off changes the entity with no code of its own. The members'
+	// capabilities are read only for a session BFD is enabled for.
+	if bfd := resolveBfd(sc, v.services[sc.GetServiceProfile()]); bfd != nil {
+		common.Bfd, common.MemberCapabilities = bfd, p.memberCapabilities(pl.members)
+	}
+	return fe.Entity(sc, common)
 }
 
 // aaaTimers is the Accept's timers as the context's AAA layer (ADR 0045
@@ -2286,6 +2318,11 @@ func (p *Pipeline) OnSessionEvent(ev bus.Event) {
 	}
 	switch e.GetType() {
 	case upv1.SessionEvent_TYPE_KEEPALIVE_TIMEOUT:
+	case upv1.SessionEvent_TYPE_BFD_STATE:
+		// The session's BFD status and, where its profile says so, its
+		// ending (bfd.go; ADR 0109 point 7).
+		p.onBfdState(e, ev.Key)
+		return
 	case upv1.SessionEvent_TYPE_NAT_PORTS_EXHAUSTED, upv1.SessionEvent_TYPE_NAT_SESSION_LIMIT:
 		// The forwarding member's refusal report (nat.go): the next
 		// block when the pool allows, or the quota record. A backup's

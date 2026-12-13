@@ -86,6 +86,11 @@ type apiClient interface {
 	IpoeInterfaceEnableDisable(ctx context.Context, swIfIndex uint32, enable bool) error
 	IpoeInterfaceDump(ctx context.Context) ([]uint32, error)
 	IpoeSessionDump(ctx context.Context) ([]ipoeHeld, error)
+	// bng_ipoe 1.10 (ADR 0109): the gate of a group's BFD sessions, the
+	// groups it holds backup, and the BFD state events.
+	IpoeSetGroupBackup(ctx context.Context, group string, backup bool) error
+	IpoeGroupDump(ctx context.Context) ([]string, error)
+	WatchIpoeBfd(ctx context.Context) (<-chan ipoeBfdEvent, error)
 
 	// bng_qos's own binapi (ADR 0060 point 5): a port's tree, set in
 	// place or removed, and the dump for adoption. The policers and the

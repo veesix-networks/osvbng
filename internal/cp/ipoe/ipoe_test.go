@@ -215,6 +215,9 @@ type fakeStore struct {
 	// noRs: it did not advertise the Router Solicitation trigger (ADR
 	// 0105, Capabilities.ipoe_rs_trigger).
 	noRs bool
+	// bfd: the members that advertised subscriber BFD (ADR 0109,
+	// Capabilities.ipoe_bfd); none unless a test names them.
+	bfd map[string]bool
 	// away: the member is not associated, so it advertised nothing
 	// (ADR 0036 point 6 as amended 2026-11-10).
 	away map[string]bool
@@ -252,7 +255,7 @@ func (f *fakeStore) Capabilities(up string) (*upv1.Capabilities, bool) {
 		return &upv1.Capabilities{}, true
 	}
 	return &upv1.Capabilities{AccessTechnologies: []upv1.AccessTechnology{upv1.AccessTechnology_ACCESS_TECHNOLOGY_IPOE}, ServerCpri: !f.noServerCpri, Ipv6: !f.noIpv6, NdOffload: !f.noIpv6,
-		NatModes: []upv1.NatMode{upv1.NatMode_NAT_MODE_CP_CENTRIC}, IpoeSlaac: !f.noSlaac, IpoeRsTrigger: !f.noSlaac && !f.noRs}, true
+		NatModes: []upv1.NatMode{upv1.NatMode_NAT_MODE_CP_CENTRIC}, IpoeSlaac: !f.noSlaac, IpoeRsTrigger: !f.noSlaac && !f.noRs, IpoeBfd: f.bfd[up]}, true
 }
 
 func (f *fakeStore) QueryStats(string, []string) error { return nil }

@@ -247,6 +247,12 @@ type IpoeCapabilities struct {
 	QosHierarchy bool
 	// OwnerByAddress: as bng_pppoe's (api 1.8).
 	OwnerByAddress bool
+	// GroupGate and Bfd (api 1.10; ADR 0109): a session names its group
+	// at the add and the plugin runs its BFD session, gated per group.
+	// Capabilities.ipoe_bfd needs both; without them an entity carrying
+	// bfd is refused by name.
+	GroupGate bool
+	Bfd       bool
 }
 
 // Supports reports whether the plugin punts a protocol at all. A CP
@@ -369,6 +375,8 @@ func queryIpoeCapabilities(ctx context.Context, conn api.Connection) (*IpoeCapab
 		QosScheduler:   reply.QosScheduler,
 		QosHierarchy:   reply.QosHierarchy,
 		OwnerByAddress: reply.OwnerByAddress,
+		GroupGate:      reply.GroupGate,
+		Bfd:            reply.Bfd,
 	}, nil
 }
 

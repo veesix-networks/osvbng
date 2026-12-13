@@ -86,16 +86,19 @@ var (
 // serverFrame is a BOOTREPLY as a server sends it to giaddr (rfc2131
 // 4.1), punted from the uplink.
 type serverFrame struct {
-	typ       uint8
-	src       net.IP
-	mac       net.HardwareAddr
-	yiaddr    net.IP
-	ciaddr    net.IP
-	giaddr    net.IP
-	serverID  net.IP
-	lease     uint32
-	t1, t2    uint32
-	mask      []byte
+	typ      uint8
+	src      net.IP
+	mac      net.HardwareAddr
+	yiaddr   net.IP
+	ciaddr   net.IP
+	giaddr   net.IP
+	serverID net.IP
+	lease    uint32
+	t1, t2   uint32
+	mask     []byte
+	// router is option 3's value as the server sends it, one or more
+	// addresses (rfc2132 3.5).
+	router    []byte
 	dns       []byte
 	relay     []byte
 	broadcast bool
@@ -158,6 +161,10 @@ func (s serverFrame) build() []byte {
 	if s.mask != nil {
 		dhcp = append(dhcp, dhcpv4.OptSubnetMask, 4)
 		dhcp = append(dhcp, s.mask...)
+	}
+	if s.router != nil {
+		dhcp = append(dhcp, dhcpv4.OptRouter, byte(len(s.router)))
+		dhcp = append(dhcp, s.router...)
 	}
 	if s.dns != nil {
 		dhcp = append(dhcp, dhcpv4.OptDNS, byte(len(s.dns)))

@@ -407,6 +407,9 @@ address     last-reply-at
 
 ## Limitations
 
+- A session DHCP started has no liveness check of its own unless BFD
+  is enabled for it: see
+  [IPoE subscriber liveness](subscriber-bfd.md).
 - A Router Solicitation from the unspecified address (`::`) starts no
   session. The host solicits again from its link-local address.
 - A session a Router Solicitation started is replaced, with a short

@@ -1171,6 +1171,23 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
 
+	// The session's BFD session (contract v0.23, ADR 0109). The CP sets
+	// it only toward a UP that advertised ipoe_bfd, so on a plugin
+	// without it this is a CP that ignored the Hello: refused by name.
+	// What the member is asked to hold is checked here, where the
+	// refusal names the session; the plugin checks again.
+	bfd := bfdArgsOf(sess.GetBfd())
+	if bfd.Enabled {
+		switch {
+		case !d.PuntCapabilities().Ipoe.Bfd || !d.PuntCapabilities().Ipoe.GroupGate:
+			return fmt.Errorf("ipoe_session %s: bfd on a bng_ipoe that runs none", id)
+		case addressing.GetIpv4Address() == "":
+			return fmt.Errorf("ipoe_session %s: bfd on a session without an IPv4 address (rfc5881 section 2: one session per family)", id)
+		case bfd.Discriminator == 0 || bfd.DetectMult == 0 || sess.GetBfd().GetDetectMultiplier() > 255:
+			return fmt.Errorf("ipoe_session %s: bfd with a zero discriminator or a multiplier outside 1 to 255 (rfc5880 6.8.1)", id)
+		}
+	}
+
 	circuit, ok := d.circuits.circuitByAC(sess.GetAcId())
 	if !ok {
 		// Ordering, same as every reference: refused now, converges on
@@ -1231,7 +1248,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		MSS4: mss4, MSS6: mss6, FramedRoutes: framed,
 		UpPolicer: up, DownPolicer: down,
 		DownScheduler: sched, SchedulerProfile: ds.GetProfileId(),
-		Srg: groupID,
+		Srg: groupID, Bfd: bfd,
 	}
 
 	// prev is what the add reshapes: the session this entity programmed,
@@ -1252,10 +1269,11 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	}
 	if !ok {
 		if orphan, found := d.circuits.takeOrphan(want.key()); found {
-			// The id, the circuit, the group and the scheduler's profile
-			// name are the mirror's to supply: the plugin holds none of
-			// them (the group's MAC it holds is compared).
-			orphan.ID, orphan.ACID, orphan.Srg, orphan.SchedulerProfile = id, want.ACID, want.Srg, want.SchedulerProfile
+			// The id, the circuit and the scheduler's profile name are
+			// the mirror's to supply: the plugin holds none of them. The
+			// group it does hold since bng_ipoe 1.10, as the name its
+			// BFD gate goes by, and that is compared.
+			orphan.ID, orphan.ACID, orphan.SchedulerProfile = id, want.ACID, want.SchedulerProfile
 			want.Index = orphan.Index
 			if sess.GetSlaac() == nil || !sameIpoeIdentity(orphan, want) {
 				// The link an earlier life of this agent programmed is
@@ -1303,6 +1321,11 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	}
 	want.Index = idx
 	d.circuits.putSession(want)
+	// A BFD session that this add made, or made anew (another
+	// discriminator or address restarts it in the plugin), starts Down.
+	if want.Bfd.Enabled && (prev == nil || prev.Bfd.Discriminator != want.Bfd.Discriminator || prev.Bfd.LocalAddress != want.Bfd.LocalAddress) {
+		d.reportBfdInstalled(want)
+	}
 	// The session is a listener of its circuit's RA (ADR 0041 point 2):
 	// the add sends the subscriber its unicast RA at once and keeps
 	// the circuit advertising. bng_srg counts listeners, so a change

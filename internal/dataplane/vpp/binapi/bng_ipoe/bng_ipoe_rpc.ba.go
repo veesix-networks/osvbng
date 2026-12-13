@@ -14,11 +14,14 @@ import (
 // RPCService defines RPC service bng_ipoe.
 type RPCService interface {
 	BngIpoeCapabilitiesGet(ctx context.Context, in *BngIpoeCapabilitiesGet) (*BngIpoeCapabilitiesGetReply, error)
+	BngIpoeGroupDump(ctx context.Context, in *BngIpoeGroupDump) (RPCService_BngIpoeGroupDumpClient, error)
+	BngIpoeGroupSetBackup(ctx context.Context, in *BngIpoeGroupSetBackup) (*BngIpoeGroupSetBackupReply, error)
 	BngIpoeInterfaceDump(ctx context.Context, in *BngIpoeInterfaceDump) (RPCService_BngIpoeInterfaceDumpClient, error)
 	BngIpoeInterfaceEnableDisable(ctx context.Context, in *BngIpoeInterfaceEnableDisable) (*BngIpoeInterfaceEnableDisableReply, error)
 	BngIpoeSessionAdd(ctx context.Context, in *BngIpoeSessionAdd) (*BngIpoeSessionAddReply, error)
 	BngIpoeSessionDel(ctx context.Context, in *BngIpoeSessionDel) (*BngIpoeSessionDelReply, error)
 	BngIpoeSessionDump(ctx context.Context, in *BngIpoeSessionDump) (RPCService_BngIpoeSessionDumpClient, error)
+	WantBngIpoeBfdEvents(ctx context.Context, in *WantBngIpoeBfdEvents) (*WantBngIpoeBfdEventsReply, error)
 }
 
 type serviceClient struct {
@@ -31,6 +34,58 @@ func NewServiceClient(conn api.Connection) RPCService {
 
 func (c *serviceClient) BngIpoeCapabilitiesGet(ctx context.Context, in *BngIpoeCapabilitiesGet) (*BngIpoeCapabilitiesGetReply, error) {
 	out := new(BngIpoeCapabilitiesGetReply)
+	err := c.conn.Invoke(ctx, in, out)
+	if err != nil {
+		return nil, err
+	}
+	return out, api.RetvalToVPPApiError(out.Retval)
+}
+
+func (c *serviceClient) BngIpoeGroupDump(ctx context.Context, in *BngIpoeGroupDump) (RPCService_BngIpoeGroupDumpClient, error) {
+	stream, err := c.conn.NewStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	x := &serviceClient_BngIpoeGroupDumpClient{stream}
+	if err := x.Stream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err = x.Stream.SendMsg(&memclnt.ControlPing{}); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+type RPCService_BngIpoeGroupDumpClient interface {
+	Recv() (*BngIpoeGroupDetails, error)
+	api.Stream
+}
+
+type serviceClient_BngIpoeGroupDumpClient struct {
+	api.Stream
+}
+
+func (c *serviceClient_BngIpoeGroupDumpClient) Recv() (*BngIpoeGroupDetails, error) {
+	msg, err := c.Stream.RecvMsg()
+	if err != nil {
+		return nil, err
+	}
+	switch m := msg.(type) {
+	case *BngIpoeGroupDetails:
+		return m, nil
+	case *memclnt.ControlPingReply:
+		err = c.Stream.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, io.EOF
+	default:
+		return nil, fmt.Errorf("unexpected message: %T %v", m, m)
+	}
+}
+
+func (c *serviceClient) BngIpoeGroupSetBackup(ctx context.Context, in *BngIpoeGroupSetBackup) (*BngIpoeGroupSetBackupReply, error) {
+	out := new(BngIpoeGroupSetBackupReply)
 	err := c.conn.Invoke(ctx, in, out)
 	if err != nil {
 		return nil, err
@@ -149,4 +204,13 @@ func (c *serviceClient_BngIpoeSessionDumpClient) Recv() (*BngIpoeSessionDetails,
 	default:
 		return nil, fmt.Errorf("unexpected message: %T %v", m, m)
 	}
+}
+
+func (c *serviceClient) WantBngIpoeBfdEvents(ctx context.Context, in *WantBngIpoeBfdEvents) (*WantBngIpoeBfdEventsReply, error) {
+	out := new(WantBngIpoeBfdEventsReply)
+	err := c.conn.Invoke(ctx, in, out)
+	if err != nil {
+		return nil, err
+	}
+	return out, api.RetvalToVPPApiError(out.Retval)
 }

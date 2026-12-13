@@ -51,6 +51,18 @@ message SessionCounters {
   uint64 l2_rx_bytes = 14;
   uint64 l2_tx_packets = 15;
   uint64 l2_tx_bytes = 16;
+  // Contract v0.23 (ADR 0109): the session's BFD session as the
+  // reporting member holds it, absent for a session without one. It
+  // repeats what the BFD_STATE events said, so a CP that missed one
+  // (a restart, a takeover) reads the state at the next report.
+  BfdStatus bfd = 17;
+  // Contract v0.23 (ADR 0109 point 9): packets the subscriber sent to
+  // its own address on UDP 3785 and the UP forwarded back
+  // (draft-patterson-intarea-ipoe-health section 3.4; rfc9747): a
+  // gateway probing its own path is visible without BFD. Counted for
+  // every IPoE session by a UP that advertises ipoe_bfd. Operational
+  // only: the packets are in the traffic counters above already.
+  uint64 probe_reflected_packets = 18;
 }
 
 // NatCounters are one mapping's counters on the reporting member
@@ -203,6 +215,12 @@ message SessionEvent {
     // records the per-user quota event and changes nothing. The detail
     // is the pool id.
     TYPE_NAT_SESSION_LIMIT = 4;
+    // Contract v0.23 (ADR 0109): the state of the session's BFD session
+    // changed on the member whose group is active; `bfd` is the status
+    // after the change. A fact, not a verdict: the CP ends a session
+    // for it only where its service profile says so, and only when
+    // the session left Up. A backup member raises none.
+    TYPE_BFD_STATE = 5;
   }
   Type type = 2;
   string detail = 3;
@@ -210,6 +228,47 @@ message SessionEvent {
   // Contract v0.13: the IP protocol of the flow a NAT event refused
   // (rfc8158 4.6.6's protocolIdentifier); zero for the other types.
   uint32 protocol = 5;
+  // Set with TYPE_BFD_STATE.
+  BfdStatus bfd = 6;
+}
+
+// BfdStatus is a subscriber BFD session as the UP holds it (contract
+// v0.23, ADR 0109). States and diagnostics are rfc5880 4.1's.
+message BfdStatus {
+  enum State {
+    // rfc5880's numbers moved up by one: zero is "not reported".
+    STATE_UNSPECIFIED = 0;
+    STATE_ADMIN_DOWN = 1;
+    STATE_DOWN = 2;
+    STATE_INIT = 3;
+    STATE_UP = 4;
+  }
+  State state = 1;
+  // The state it left, set in an event.
+  State previous_state = 2;
+  State remote_state = 3;
+  // rfc5880 4.1's Diag values as they are on the wire, 0 to 8.
+  uint32 local_diagnostic = 4;
+  uint32 remote_diagnostic = 5;
+  uint32 local_discriminator = 6;
+  // Zero while the gateway has not been heard (rfc5880 6.8.1).
+  uint32 remote_discriminator = 7;
+  // The transmit interval and the detection time in use after
+  // negotiation (rfc5880 6.8.2, 6.8.4), in microseconds; zero while
+  // nothing is sent or timed.
+  uint32 transmit_interval_us = 8;
+  uint32 detection_time_us = 9;
+  uint32 detect_multiplier = 10;
+  uint32 remote_detect_multiplier = 11;
+  // When the state last changed, by the UP's clock (unix nanoseconds).
+  uint64 last_change_ns = 12;
+  // Cumulative since the session's install on this UP. Operational
+  // only, never accounted.
+  uint64 rx_packets = 13;
+  uint64 tx_packets = 14;
+  uint64 rx_dropped = 15;
+  // Times the session left Up.
+  uint32 down_count = 16;
 }
 
 // StatusReport carries oper-state changes the CP's placement and

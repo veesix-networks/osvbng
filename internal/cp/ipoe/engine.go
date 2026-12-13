@@ -119,6 +119,19 @@ func (d Delivery) gateway(network *net.IPNet) net.IP {
 	return nil
 }
 
+// ownGateway is the router a relayed server named for a client when it
+// is one of the circuit's interface addresses, nil when it is another
+// router's or absent: the only address a user plane can answer BFD
+// from is one the BNG holds (ADR 0109 point 8).
+func (d Delivery) ownGateway(router net.IP) net.IP {
+	for _, l := range d.Local {
+		if l.IP.Equal(router) {
+			return l.IP
+		}
+	}
+	return nil
+}
+
 // anyGateway is the server identifier for a reply to a client we hold
 // no lease for (a NAK): the local address whose subnet holds the
 // client's address, else the first.
@@ -183,6 +196,10 @@ type Result struct {
 	Reply     []byte
 	Binding   pipeline.Binding
 	Dropped82 bool
+	// Gateway is the address an ACK with a lease named as the client's
+	// router and server identifier (serve), which is where the
+	// subscriber sends BFD (ADR 0109 point 8; bfd.go). Nil otherwise.
+	Gateway net.IP
 }
 
 // Engine is the DHCPv4 server's decision per message type and client
@@ -328,7 +345,7 @@ func (e *Engine) request(now time.Time, key string, m *dhcpv4.Message, d Deliver
 		Options:    parameters(m, d, bound, gw, lease, t1, t2, true),
 		RelayAgent: m.RelayAgent,
 	})
-	return Result{Event: EventAck, Reply: reply, Binding: bound, Dropped82: dropped}
+	return Result{Event: EventAck, Reply: reply, Binding: bound, Dropped82: dropped, Gateway: gw}
 }
 
 // nak carries the message type, the server identifier, the reason as

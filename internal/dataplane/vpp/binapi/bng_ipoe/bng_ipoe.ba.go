@@ -6,7 +6,7 @@
 // Package bng_ipoe contains generated bindings for API file bng_ipoe.api.
 //
 // Contents:
-// - 12 messages
+// - 19 messages
 package bng_ipoe
 
 import (
@@ -26,9 +26,101 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_ipoe"
-	APIVersion = "1.9.0"
-	VersionCrc = 0x53e247f9
+	APIVersion = "1.10.0"
+	VersionCrc = 0x157af74e
 )
+
+// A session's BFD state changed (1.10)
+//
+//	Sent once on every change of bfd.SessionState of a session whose
+//	group is active on this instance, never for a session of a backup
+//	group. The plugin reports and keeps running the session; whether a
+//	Down ends the subscriber is the control plane's (osvbng ADR 0109
+//	point 7), and the fields tell the cases apart: a Detection Time
+//	without a packet is state Down with local_diag 1; the subscriber's
+//	own Down or AdminDown is state Down with local_diag 3 and
+//	remote_state 1 or 0; a session started again by a re-add with a
+//	new discriminator or local address is state Down with local_diag
+//	7. States and diagnostics are rfc5880 4.1's numbers.
+//	- pid - the registered pid
+//	- session_index - the plugin's index
+//	- encap_sw_if_index - the interface given at add
+//	- client_ip4 - the subscriber's IPv4 address
+//	- client_mac - the subscriber's MAC
+//	- state - bfd.SessionState now
+//	- previous_state - bfd.SessionState before the change
+//	- local_diag - bfd.LocalDiag, the reason for the change
+//	- remote_diag - the Diag of the last packet received
+//	- remote_state - the State of the last packet received
+//
+// BngIpoeBfdEvent defines message 'bng_ipoe_bfd_event'.
+type BngIpoeBfdEvent struct {
+	PID            uint32                         `binapi:"u32,name=pid" json:"pid,omitempty"`
+	SessionIndex   uint32                         `binapi:"u32,name=session_index" json:"session_index,omitempty"`
+	EncapSwIfIndex interface_types.InterfaceIndex `binapi:"interface_index,name=encap_sw_if_index" json:"encap_sw_if_index,omitempty"`
+	ClientIP4      ip_types.IP4Address            `binapi:"ip4_address,name=client_ip4" json:"client_ip4,omitempty"`
+	ClientMac      ethernet_types.MacAddress      `binapi:"mac_address,name=client_mac" json:"client_mac,omitempty"`
+	State          uint8                          `binapi:"u8,name=state" json:"state,omitempty"`
+	PreviousState  uint8                          `binapi:"u8,name=previous_state" json:"previous_state,omitempty"`
+	LocalDiag      uint8                          `binapi:"u8,name=local_diag" json:"local_diag,omitempty"`
+	RemoteDiag     uint8                          `binapi:"u8,name=remote_diag" json:"remote_diag,omitempty"`
+	RemoteState    uint8                          `binapi:"u8,name=remote_state" json:"remote_state,omitempty"`
+}
+
+func (m *BngIpoeBfdEvent) Reset()               { *m = BngIpoeBfdEvent{} }
+func (*BngIpoeBfdEvent) GetMessageName() string { return "bng_ipoe_bfd_event" }
+func (*BngIpoeBfdEvent) GetCrcString() string   { return "610cbd3a" }
+func (*BngIpoeBfdEvent) GetMessageType() api.MessageType {
+	return api.EventMessage
+}
+
+func (m *BngIpoeBfdEvent) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4     // m.PID
+	size += 4     // m.SessionIndex
+	size += 4     // m.EncapSwIfIndex
+	size += 1 * 4 // m.ClientIP4
+	size += 1 * 6 // m.ClientMac
+	size += 1     // m.State
+	size += 1     // m.PreviousState
+	size += 1     // m.LocalDiag
+	size += 1     // m.RemoteDiag
+	size += 1     // m.RemoteState
+	return size
+}
+func (m *BngIpoeBfdEvent) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(m.PID)
+	buf.EncodeUint32(m.SessionIndex)
+	buf.EncodeUint32(uint32(m.EncapSwIfIndex))
+	buf.EncodeBytes(m.ClientIP4[:], 4)
+	buf.EncodeBytes(m.ClientMac[:], 6)
+	buf.EncodeUint8(m.State)
+	buf.EncodeUint8(m.PreviousState)
+	buf.EncodeUint8(m.LocalDiag)
+	buf.EncodeUint8(m.RemoteDiag)
+	buf.EncodeUint8(m.RemoteState)
+	return buf.Bytes(), nil
+}
+func (m *BngIpoeBfdEvent) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.PID = buf.DecodeUint32()
+	m.SessionIndex = buf.DecodeUint32()
+	m.EncapSwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
+	copy(m.ClientIP4[:], buf.DecodeBytes(4))
+	copy(m.ClientMac[:], buf.DecodeBytes(6))
+	m.State = buf.DecodeUint8()
+	m.PreviousState = buf.DecodeUint8()
+	m.LocalDiag = buf.DecodeUint8()
+	m.RemoteDiag = buf.DecodeUint8()
+	m.RemoteState = buf.DecodeUint8()
+	return nil
+}
 
 // What this plugin implements. Asked before a control plane
 //
@@ -112,6 +204,14 @@ func (m *BngIpoeCapabilitiesGet) Unmarshal(b []byte) error {
 //     as before; a re-add that gives a session its IPv4 address
 //     moves it, with its scheduler, to the address's owner. False
 //     when bng_qos is not loaded
+//   - group_gate - (1.10) a session names its group at the add and
+//     bng_ipoe_group_set_backup marks a group backup or active:
+//     what the plugin originates for a session (BFD) is held while
+//     its group is backup (TR-459 4.4.1)
+//   - bfd - (1.10) the add takes a BFD session for the subscriber
+//     (the bfd_ fields of bng_ipoe_session_add), run by the plugin
+//     as the Passive end of rfc5880 6.1, with
+//     want_bng_ipoe_bfd_events and the bfd_ fields of the dump
 //
 // BngIpoeCapabilitiesGetReply defines message 'bng_ipoe_capabilities_get_reply'.
 type BngIpoeCapabilitiesGetReply struct {
@@ -128,11 +228,13 @@ type BngIpoeCapabilitiesGetReply struct {
 	QosScheduler   bool   `binapi:"bool,name=qos_scheduler" json:"qos_scheduler,omitempty"`
 	QosHierarchy   bool   `binapi:"bool,name=qos_hierarchy" json:"qos_hierarchy,omitempty"`
 	OwnerByAddress bool   `binapi:"bool,name=owner_by_address" json:"owner_by_address,omitempty"`
+	GroupGate      bool   `binapi:"bool,name=group_gate" json:"group_gate,omitempty"`
+	Bfd            bool   `binapi:"bool,name=bfd" json:"bfd,omitempty"`
 }
 
 func (m *BngIpoeCapabilitiesGetReply) Reset()               { *m = BngIpoeCapabilitiesGetReply{} }
 func (*BngIpoeCapabilitiesGetReply) GetMessageName() string { return "bng_ipoe_capabilities_get_reply" }
-func (*BngIpoeCapabilitiesGetReply) GetCrcString() string   { return "01985877" }
+func (*BngIpoeCapabilitiesGetReply) GetCrcString() string   { return "7d7e2188" }
 func (*BngIpoeCapabilitiesGetReply) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -154,6 +256,8 @@ func (m *BngIpoeCapabilitiesGetReply) Size() (size int) {
 	size += 1 // m.QosScheduler
 	size += 1 // m.QosHierarchy
 	size += 1 // m.OwnerByAddress
+	size += 1 // m.GroupGate
+	size += 1 // m.Bfd
 	return size
 }
 func (m *BngIpoeCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
@@ -174,6 +278,8 @@ func (m *BngIpoeCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeBool(m.QosScheduler)
 	buf.EncodeBool(m.QosHierarchy)
 	buf.EncodeBool(m.OwnerByAddress)
+	buf.EncodeBool(m.GroupGate)
+	buf.EncodeBool(m.Bfd)
 	return buf.Bytes(), nil
 }
 func (m *BngIpoeCapabilitiesGetReply) Unmarshal(b []byte) error {
@@ -191,6 +297,175 @@ func (m *BngIpoeCapabilitiesGetReply) Unmarshal(b []byte) error {
 	m.QosScheduler = buf.DecodeBool()
 	m.QosHierarchy = buf.DecodeBool()
 	m.OwnerByAddress = buf.DecodeBool()
+	m.GroupGate = buf.DecodeBool()
+	m.Bfd = buf.DecodeBool()
+	return nil
+}
+
+// One group
+//   - group - the group
+//   - backup - the gate as the workers read it
+//   - sessions - sessions naming the group
+//
+// BngIpoeGroupDetails defines message 'bng_ipoe_group_details'.
+type BngIpoeGroupDetails struct {
+	Group    string `binapi:"string[64],name=group" json:"group,omitempty"`
+	Backup   bool   `binapi:"bool,name=backup" json:"backup,omitempty"`
+	Sessions uint32 `binapi:"u32,name=sessions" json:"sessions,omitempty"`
+}
+
+func (m *BngIpoeGroupDetails) Reset()               { *m = BngIpoeGroupDetails{} }
+func (*BngIpoeGroupDetails) GetMessageName() string { return "bng_ipoe_group_details" }
+func (*BngIpoeGroupDetails) GetCrcString() string   { return "85c28f81" }
+func (*BngIpoeGroupDetails) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *BngIpoeGroupDetails) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 64 // m.Group
+	size += 1  // m.Backup
+	size += 4  // m.Sessions
+	return size
+}
+func (m *BngIpoeGroupDetails) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeString(m.Group, 64)
+	buf.EncodeBool(m.Backup)
+	buf.EncodeUint32(m.Sessions)
+	return buf.Bytes(), nil
+}
+func (m *BngIpoeGroupDetails) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Group = buf.DecodeString(64)
+	m.Backup = buf.DecodeBool()
+	m.Sessions = buf.DecodeUint32()
+	return nil
+}
+
+// Dump every group named so far, one details each (1.10)
+//
+//	What `show bng_ipoe groups` prints, for a control plane that
+//	restarted.
+//
+// BngIpoeGroupDump defines message 'bng_ipoe_group_dump'.
+type BngIpoeGroupDump struct{}
+
+func (m *BngIpoeGroupDump) Reset()               { *m = BngIpoeGroupDump{} }
+func (*BngIpoeGroupDump) GetMessageName() string { return "bng_ipoe_group_dump" }
+func (*BngIpoeGroupDump) GetCrcString() string   { return "51077d14" }
+func (*BngIpoeGroupDump) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *BngIpoeGroupDump) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	return size
+}
+func (m *BngIpoeGroupDump) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	return buf.Bytes(), nil
+}
+func (m *BngIpoeGroupDump) Unmarshal(b []byte) error {
+	return nil
+}
+
+// Mark a group backup or active (TR-459 4.4.1; 1.10)
+//
+//	For a session of a backup group the plugin sends no BFD, counts no
+//	Detection Time and raises no event, and BFD arriving for it is
+//	dropped and counted; its counters stay. A group leaving backup
+//	resumes its sessions: each sends nothing until its subscriber is
+//	heard, and the first valid packet that carries the session's
+//	discriminator in Your Discriminator with the state Up is taken as
+//	the session being Up, answered at once, for one Detection Time of
+//	the session's own (the multiplier times the Required Min RX
+//	Interval) after the activation; any other first packet finds the
+//	session Down (osvbng ADR 0109 point 4). Setting the state a group
+//	has changes nothing, so a control plane re-applies the gate freely.
+//	A group not yet named is created active by this call; an empty name
+//	is refused with INVALID_VALUE. Which groups are backup is policy
+//	above this API.
+//	- backup - true to mark, false to clear
+//	- group - the group, as sessions name it
+//
+// BngIpoeGroupSetBackup defines message 'bng_ipoe_group_set_backup'.
+type BngIpoeGroupSetBackup struct {
+	Backup bool   `binapi:"bool,name=backup" json:"backup,omitempty"`
+	Group  string `binapi:"string[64],name=group" json:"group,omitempty"`
+}
+
+func (m *BngIpoeGroupSetBackup) Reset()               { *m = BngIpoeGroupSetBackup{} }
+func (*BngIpoeGroupSetBackup) GetMessageName() string { return "bng_ipoe_group_set_backup" }
+func (*BngIpoeGroupSetBackup) GetCrcString() string   { return "b4d199c2" }
+func (*BngIpoeGroupSetBackup) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *BngIpoeGroupSetBackup) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 1  // m.Backup
+	size += 64 // m.Group
+	return size
+}
+func (m *BngIpoeGroupSetBackup) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeBool(m.Backup)
+	buf.EncodeString(m.Group, 64)
+	return buf.Bytes(), nil
+}
+func (m *BngIpoeGroupSetBackup) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Backup = buf.DecodeBool()
+	m.Group = buf.DecodeString(64)
+	return nil
+}
+
+// BngIpoeGroupSetBackupReply defines message 'bng_ipoe_group_set_backup_reply'.
+type BngIpoeGroupSetBackupReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *BngIpoeGroupSetBackupReply) Reset()               { *m = BngIpoeGroupSetBackupReply{} }
+func (*BngIpoeGroupSetBackupReply) GetMessageName() string { return "bng_ipoe_group_set_backup_reply" }
+func (*BngIpoeGroupSetBackupReply) GetCrcString() string   { return "e8d4e804" }
+func (*BngIpoeGroupSetBackupReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *BngIpoeGroupSetBackupReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *BngIpoeGroupSetBackupReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *BngIpoeGroupSetBackupReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
 	return nil
 }
 
@@ -418,32 +693,78 @@ func (m *BngIpoeInterfaceEnableDisableReply) Unmarshal(b []byte) error {
 //	       zero rate, burst, limit or target, a target at or above the
 //	       interval, an overhead or MPU outside bng_qos_types.api's
 //	       range; FEATURE_DISABLED without the bng_qos plugin
+//	- group - (1.10) the session's group (TR-459 4.4.3), the unit
+//	       bng_ipoe_group_set_backup works on; empty for a session in
+//	       no group, which the gate never holds. A group not yet named
+//	       is created active. Nothing here ties the name to another
+//	       plugin's groups: the control plane keeps them in step
+//	- bfd_enabled - (1.10) the session holds a single-hop BFD
+//	       session with the subscriber (rfc5880, rfc5881), IPv4,
+//	       Asynchronous mode, no authentication, this end Passive
+//	       (rfc5880 6.1): nothing is sent until a valid BFD Control
+//	       packet from client_ip4 to bfd_local_ip4 on UDP 3784 has
+//	       named the subscriber's discriminator, and no packet creates
+//	       a session. The fields below are read only when this is
+//	       true. A re-add is the session's new shape: identical, the
+//	       BFD session runs on untouched; with other intervals, a Poll
+//	       Sequence (rfc5880 6.8.3); with another multiplier, the next
+//	       packet carries it; with another discriminator or local
+//	       address, the BFD session starts again from Down; with
+//	       bfd_enabled false, its state is removed. Refused with
+//	       INVALID_VALUE, nothing changed: a zero discriminator, a zero
+//	       local address, no client_ip4, a zero multiplier, an interval
+//	       under 1000 ms or over 4294967 ms (the packet carries
+//	       microseconds in 32 bits). A discriminator another session
+//	       holds refuses with ENTRY_ALREADY_EXISTS. When a session
+//	       whose subscriber has been heard is deleted, AdminDown with
+//	       Diag 7 is sent three times a second apart (rfc5880 6.8.16)
+//	       unless the subscriber is added again first
+//	- bfd_local_discriminator - (1.10) bfd.LocalDiscr, nonzero,
+//	       unique among the sessions of this instance (rfc5880 6.8.1),
+//	       chosen by the control plane and the same on every member of
+//	       the session's group, so a member that becomes active answers
+//	       as the session the subscriber knows. The UDP source port is
+//	       49152 plus this value modulo 16384 (rfc5881 section 4)
+//	- bfd_local_ip4 - (1.10) the address the subscriber sends BFD
+//	       to and is answered from, its gateway address
+//	- bfd_desired_min_tx_ms - (1.10) bfd.DesiredMinTxInterval in
+//	       milliseconds, at least 1000
+//	- bfd_required_min_rx_ms - (1.10) bfd.RequiredMinRxInterval in
+//	       milliseconds, at least 1000
+//	- bfd_detect_mult - (1.10) bfd.DetectMult, nonzero
 //
 // BngIpoeSessionAdd defines message 'bng_ipoe_session_add'.
 type BngIpoeSessionAdd struct {
-	ClientMac       ethernet_types.MacAddress      `binapi:"mac_address,name=client_mac" json:"client_mac,omitempty"`
-	LocalMac        ethernet_types.MacAddress      `binapi:"mac_address,name=local_mac" json:"local_mac,omitempty"`
-	EncapSwIfIndex  interface_types.InterfaceIndex `binapi:"interface_index,name=encap_sw_if_index" json:"encap_sw_if_index,omitempty"`
-	OuterVlan       uint16                         `binapi:"u16,name=outer_vlan" json:"outer_vlan,omitempty"`
-	InnerVlan       uint16                         `binapi:"u16,name=inner_vlan" json:"inner_vlan,omitempty"`
-	OuterTpid       uint16                         `binapi:"u16,name=outer_tpid" json:"outer_tpid,omitempty"`
-	ClientIP4       ip_types.IP4Address            `binapi:"ip4_address,name=client_ip4" json:"client_ip4,omitempty"`
-	ClientIP6       ip_types.IP6Address            `binapi:"ip6_address,name=client_ip6" json:"client_ip6,omitempty"`
-	DelegatedPrefix ip_types.IP6Prefix             `binapi:"ip6_prefix,name=delegated_prefix" json:"delegated_prefix,omitempty"`
-	ClientLl        ip_types.IP6Address            `binapi:"ip6_address,name=client_ll" json:"client_ll,omitempty"`
-	VrfID           uint32                         `binapi:"u32,name=vrf_id" json:"vrf_id,omitempty"`
-	Mss4            uint16                         `binapi:"u16,name=mss4" json:"mss4,omitempty"`
-	Mss6            uint16                         `binapi:"u16,name=mss6" json:"mss6,omitempty"`
-	UpPolicer       bng_qos_types.BngQosPolicer    `binapi:"bng_qos_policer,name=up_policer" json:"up_policer,omitempty"`
-	DownPolicer     bng_qos_types.BngQosPolicer    `binapi:"bng_qos_policer,name=down_policer" json:"down_policer,omitempty"`
-	DownScheduler   bng_qos_types.BngQosScheduler  `binapi:"bng_qos_scheduler,name=down_scheduler" json:"down_scheduler,omitempty"`
-	NFramedRoutes   uint8                          `binapi:"u8,name=n_framed_routes" json:"-"`
-	FramedRoutes    []ip_types.Prefix              `binapi:"prefix[n_framed_routes],name=framed_routes" json:"framed_routes,omitempty"`
+	ClientMac             ethernet_types.MacAddress      `binapi:"mac_address,name=client_mac" json:"client_mac,omitempty"`
+	LocalMac              ethernet_types.MacAddress      `binapi:"mac_address,name=local_mac" json:"local_mac,omitempty"`
+	EncapSwIfIndex        interface_types.InterfaceIndex `binapi:"interface_index,name=encap_sw_if_index" json:"encap_sw_if_index,omitempty"`
+	OuterVlan             uint16                         `binapi:"u16,name=outer_vlan" json:"outer_vlan,omitempty"`
+	InnerVlan             uint16                         `binapi:"u16,name=inner_vlan" json:"inner_vlan,omitempty"`
+	OuterTpid             uint16                         `binapi:"u16,name=outer_tpid" json:"outer_tpid,omitempty"`
+	ClientIP4             ip_types.IP4Address            `binapi:"ip4_address,name=client_ip4" json:"client_ip4,omitempty"`
+	ClientIP6             ip_types.IP6Address            `binapi:"ip6_address,name=client_ip6" json:"client_ip6,omitempty"`
+	DelegatedPrefix       ip_types.IP6Prefix             `binapi:"ip6_prefix,name=delegated_prefix" json:"delegated_prefix,omitempty"`
+	ClientLl              ip_types.IP6Address            `binapi:"ip6_address,name=client_ll" json:"client_ll,omitempty"`
+	VrfID                 uint32                         `binapi:"u32,name=vrf_id" json:"vrf_id,omitempty"`
+	Mss4                  uint16                         `binapi:"u16,name=mss4" json:"mss4,omitempty"`
+	Mss6                  uint16                         `binapi:"u16,name=mss6" json:"mss6,omitempty"`
+	UpPolicer             bng_qos_types.BngQosPolicer    `binapi:"bng_qos_policer,name=up_policer" json:"up_policer,omitempty"`
+	DownPolicer           bng_qos_types.BngQosPolicer    `binapi:"bng_qos_policer,name=down_policer" json:"down_policer,omitempty"`
+	DownScheduler         bng_qos_types.BngQosScheduler  `binapi:"bng_qos_scheduler,name=down_scheduler" json:"down_scheduler,omitempty"`
+	Group                 string                         `binapi:"string[64],name=group" json:"group,omitempty"`
+	BfdEnabled            bool                           `binapi:"bool,name=bfd_enabled" json:"bfd_enabled,omitempty"`
+	BfdLocalDiscriminator uint32                         `binapi:"u32,name=bfd_local_discriminator" json:"bfd_local_discriminator,omitempty"`
+	BfdLocalIP4           ip_types.IP4Address            `binapi:"ip4_address,name=bfd_local_ip4" json:"bfd_local_ip4,omitempty"`
+	BfdDesiredMinTxMs     uint32                         `binapi:"u32,name=bfd_desired_min_tx_ms" json:"bfd_desired_min_tx_ms,omitempty"`
+	BfdRequiredMinRxMs    uint32                         `binapi:"u32,name=bfd_required_min_rx_ms" json:"bfd_required_min_rx_ms,omitempty"`
+	BfdDetectMult         uint8                          `binapi:"u8,name=bfd_detect_mult" json:"bfd_detect_mult,omitempty"`
+	NFramedRoutes         uint8                          `binapi:"u8,name=n_framed_routes" json:"-"`
+	FramedRoutes          []ip_types.Prefix              `binapi:"prefix[n_framed_routes],name=framed_routes" json:"framed_routes,omitempty"`
 }
 
 func (m *BngIpoeSessionAdd) Reset()               { *m = BngIpoeSessionAdd{} }
 func (*BngIpoeSessionAdd) GetMessageName() string { return "bng_ipoe_session_add" }
-func (*BngIpoeSessionAdd) GetCrcString() string   { return "2b991548" }
+func (*BngIpoeSessionAdd) GetCrcString() string   { return "616c0587" }
 func (*BngIpoeSessionAdd) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -497,6 +818,13 @@ func (m *BngIpoeSessionAdd) Size() (size int) {
 	size += 4      // m.DownScheduler.QueueLimitBytes
 	size += 4      // m.DownScheduler.CodelTargetUs
 	size += 4      // m.DownScheduler.CodelIntervalUs
+	size += 64     // m.Group
+	size += 1      // m.BfdEnabled
+	size += 4      // m.BfdLocalDiscriminator
+	size += 1 * 4  // m.BfdLocalIP4
+	size += 4      // m.BfdDesiredMinTxMs
+	size += 4      // m.BfdRequiredMinRxMs
+	size += 1      // m.BfdDetectMult
 	size += 1      // m.NFramedRoutes
 	for j1 := 0; j1 < len(m.FramedRoutes); j1++ {
 		var s1 ip_types.Prefix
@@ -560,6 +888,13 @@ func (m *BngIpoeSessionAdd) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeUint32(m.DownScheduler.QueueLimitBytes)
 	buf.EncodeUint32(m.DownScheduler.CodelTargetUs)
 	buf.EncodeUint32(m.DownScheduler.CodelIntervalUs)
+	buf.EncodeString(m.Group, 64)
+	buf.EncodeBool(m.BfdEnabled)
+	buf.EncodeUint32(m.BfdLocalDiscriminator)
+	buf.EncodeBytes(m.BfdLocalIP4[:], 4)
+	buf.EncodeUint32(m.BfdDesiredMinTxMs)
+	buf.EncodeUint32(m.BfdRequiredMinRxMs)
+	buf.EncodeUint8(m.BfdDetectMult)
 	buf.EncodeUint8(uint8(len(m.FramedRoutes)))
 	for j0 := 0; j0 < len(m.FramedRoutes); j0++ {
 		var v0 ip_types.Prefix // FramedRoutes
@@ -619,6 +954,13 @@ func (m *BngIpoeSessionAdd) Unmarshal(b []byte) error {
 	m.DownScheduler.QueueLimitBytes = buf.DecodeUint32()
 	m.DownScheduler.CodelTargetUs = buf.DecodeUint32()
 	m.DownScheduler.CodelIntervalUs = buf.DecodeUint32()
+	m.Group = buf.DecodeString(64)
+	m.BfdEnabled = buf.DecodeBool()
+	m.BfdLocalDiscriminator = buf.DecodeUint32()
+	copy(m.BfdLocalIP4[:], buf.DecodeBytes(4))
+	m.BfdDesiredMinTxMs = buf.DecodeUint32()
+	m.BfdRequiredMinRxMs = buf.DecodeUint32()
+	m.BfdDetectMult = buf.DecodeUint8()
 	m.NFramedRoutes = buf.DecodeUint8()
 	m.FramedRoutes = make([]ip_types.Prefix, m.NFramedRoutes)
 	for j0 := 0; j0 < len(m.FramedRoutes); j0++ {
@@ -801,47 +1143,106 @@ func (m *BngIpoeSessionDelReply) Unmarshal(b []byte) error {
 //     mode NONE for none
 //   - down_sched_counters - its four classes' counters, as the
 //     owner wrote them; zero without a scheduler
+//   - group - (1.10) the session's group as given, empty for none
+//   - bfd_enabled - (1.10) the session holds a BFD session; the
+//     bfd_ fields below are zero without one
+//   - bfd_local_discriminator - bfd.LocalDiscr as given
+//   - bfd_remote_discriminator - bfd.RemoteDiscr, zero until the
+//     subscriber is heard and again after a Detection Time
+//     without it (rfc5880 6.8.1)
+//   - bfd_local_ip4 - the answering address as given
+//   - bfd_state - bfd.SessionState, rfc5880 4.1's numbers
+//     (1 Down, 2 Init, 3 Up); on a member whose group is backup,
+//     what the session held when it stopped running there, Down
+//     once it has been set back
+//   - bfd_remote_state - the State of the last packet received
+//   - bfd_local_diag - bfd.LocalDiag, rfc5880 4.1's numbers
+//   - bfd_remote_diag - the Diag of the last packet received
+//   - bfd_desired_min_tx_ms - bfd.DesiredMinTxInterval as given
+//   - bfd_required_min_rx_ms - bfd.RequiredMinRxInterval as given
+//   - bfd_detect_mult - bfd.DetectMult as given
+//   - bfd_remote_detect_mult - the Detect Mult last received
+//   - bfd_tx_interval_us - the negotiated transmit interval in use
+//     (rfc5880 6.8.7), before jitter; zero while the subscriber
+//     is not heard
+//   - bfd_detection_time_us - the Detection Time in use (rfc5880
+//     6.8.4); zero while the subscriber is not heard
+//   - bfd_last_change_seconds_ago - since bfd.SessionState last
+//     changed, or since the BFD session was made
+//   - bfd_rx_packets - BFD Control packets received and not
+//     discarded, all threads
+//   - bfd_tx_packets - BFD Control packets sent
+//   - bfd_rx_dropped - BFD Control packets discarded for any
+//     reason (the node counters of bng-ipoe-bfd say which)
+//   - bfd_down_count - times the session left Up
+//   - probe_reflected_packets - (1.10) packets the subscriber sent
+//     to its own client_ip4 on UDP 3785 (an rfc9747 Unaffiliated
+//     BFD Echo, the health check of
+//     draft-patterson-intarea-ipoe-health), forwarded back to it
+//     as any packet is and counted on the way, with or without
+//     BFD on the session
 //   - n_framed_routes - (1.4) how many framed routes follow
 //   - framed_routes - the framed routes as given at the add
 //
 // BngIpoeSessionDetails defines message 'bng_ipoe_session_details'.
 type BngIpoeSessionDetails struct {
-	SessionIndex      uint32                                `binapi:"u32,name=session_index" json:"session_index,omitempty"`
-	ClientMac         ethernet_types.MacAddress             `binapi:"mac_address,name=client_mac" json:"client_mac,omitempty"`
-	LocalMac          ethernet_types.MacAddress             `binapi:"mac_address,name=local_mac" json:"local_mac,omitempty"`
-	EncapSwIfIndex    interface_types.InterfaceIndex        `binapi:"interface_index,name=encap_sw_if_index" json:"encap_sw_if_index,omitempty"`
-	OuterVlan         uint16                                `binapi:"u16,name=outer_vlan" json:"outer_vlan,omitempty"`
-	InnerVlan         uint16                                `binapi:"u16,name=inner_vlan" json:"inner_vlan,omitempty"`
-	OuterTpid         uint16                                `binapi:"u16,name=outer_tpid" json:"outer_tpid,omitempty"`
-	ClientIP4         ip_types.IP4Address                   `binapi:"ip4_address,name=client_ip4" json:"client_ip4,omitempty"`
-	ClientIP6         ip_types.IP6Address                   `binapi:"ip6_address,name=client_ip6" json:"client_ip6,omitempty"`
-	DelegatedPrefix   ip_types.IP6Prefix                    `binapi:"ip6_prefix,name=delegated_prefix" json:"delegated_prefix,omitempty"`
-	ClientLl          ip_types.IP6Address                   `binapi:"ip6_address,name=client_ll" json:"client_ll,omitempty"`
-	VrfID             uint32                                `binapi:"u32,name=vrf_id" json:"vrf_id,omitempty"`
-	RxPackets         uint64                                `binapi:"u64,name=rx_packets" json:"rx_packets,omitempty"`
-	RxBytes           uint64                                `binapi:"u64,name=rx_bytes" json:"rx_bytes,omitempty"`
-	TxPackets         uint64                                `binapi:"u64,name=tx_packets" json:"tx_packets,omitempty"`
-	TxBytes           uint64                                `binapi:"u64,name=tx_bytes" json:"tx_bytes,omitempty"`
-	Rx6Packets        uint64                                `binapi:"u64,name=rx6_packets" json:"rx6_packets,omitempty"`
-	Rx6Bytes          uint64                                `binapi:"u64,name=rx6_bytes" json:"rx6_bytes,omitempty"`
-	Tx6Packets        uint64                                `binapi:"u64,name=tx6_packets" json:"tx6_packets,omitempty"`
-	Tx6Bytes          uint64                                `binapi:"u64,name=tx6_bytes" json:"tx6_bytes,omitempty"`
-	Mss4              uint16                                `binapi:"u16,name=mss4" json:"mss4,omitempty"`
-	Mss6              uint16                                `binapi:"u16,name=mss6" json:"mss6,omitempty"`
-	UpPolicer         bng_qos_types.BngQosPolicer           `binapi:"bng_qos_policer,name=up_policer" json:"up_policer,omitempty"`
-	DownPolicer       bng_qos_types.BngQosPolicer           `binapi:"bng_qos_policer,name=down_policer" json:"down_policer,omitempty"`
-	UpCounters        bng_qos_types.BngQosPolicerCounters   `binapi:"bng_qos_policer_counters,name=up_counters" json:"up_counters,omitempty"`
-	DownCounters      bng_qos_types.BngQosPolicerCounters   `binapi:"bng_qos_policer_counters,name=down_counters" json:"down_counters,omitempty"`
-	OwnerThread       uint16                                `binapi:"u16,name=owner_thread" json:"owner_thread,omitempty"`
-	DownScheduler     bng_qos_types.BngQosScheduler         `binapi:"bng_qos_scheduler,name=down_scheduler" json:"down_scheduler,omitempty"`
-	DownSchedCounters bng_qos_types.BngQosSchedulerCounters `binapi:"bng_qos_scheduler_counters,name=down_sched_counters" json:"down_sched_counters,omitempty"`
-	NFramedRoutes     uint8                                 `binapi:"u8,name=n_framed_routes" json:"-"`
-	FramedRoutes      []ip_types.Prefix                     `binapi:"prefix[n_framed_routes],name=framed_routes" json:"framed_routes,omitempty"`
+	SessionIndex            uint32                                `binapi:"u32,name=session_index" json:"session_index,omitempty"`
+	ClientMac               ethernet_types.MacAddress             `binapi:"mac_address,name=client_mac" json:"client_mac,omitempty"`
+	LocalMac                ethernet_types.MacAddress             `binapi:"mac_address,name=local_mac" json:"local_mac,omitempty"`
+	EncapSwIfIndex          interface_types.InterfaceIndex        `binapi:"interface_index,name=encap_sw_if_index" json:"encap_sw_if_index,omitempty"`
+	OuterVlan               uint16                                `binapi:"u16,name=outer_vlan" json:"outer_vlan,omitempty"`
+	InnerVlan               uint16                                `binapi:"u16,name=inner_vlan" json:"inner_vlan,omitempty"`
+	OuterTpid               uint16                                `binapi:"u16,name=outer_tpid" json:"outer_tpid,omitempty"`
+	ClientIP4               ip_types.IP4Address                   `binapi:"ip4_address,name=client_ip4" json:"client_ip4,omitempty"`
+	ClientIP6               ip_types.IP6Address                   `binapi:"ip6_address,name=client_ip6" json:"client_ip6,omitempty"`
+	DelegatedPrefix         ip_types.IP6Prefix                    `binapi:"ip6_prefix,name=delegated_prefix" json:"delegated_prefix,omitempty"`
+	ClientLl                ip_types.IP6Address                   `binapi:"ip6_address,name=client_ll" json:"client_ll,omitempty"`
+	VrfID                   uint32                                `binapi:"u32,name=vrf_id" json:"vrf_id,omitempty"`
+	RxPackets               uint64                                `binapi:"u64,name=rx_packets" json:"rx_packets,omitempty"`
+	RxBytes                 uint64                                `binapi:"u64,name=rx_bytes" json:"rx_bytes,omitempty"`
+	TxPackets               uint64                                `binapi:"u64,name=tx_packets" json:"tx_packets,omitempty"`
+	TxBytes                 uint64                                `binapi:"u64,name=tx_bytes" json:"tx_bytes,omitempty"`
+	Rx6Packets              uint64                                `binapi:"u64,name=rx6_packets" json:"rx6_packets,omitempty"`
+	Rx6Bytes                uint64                                `binapi:"u64,name=rx6_bytes" json:"rx6_bytes,omitempty"`
+	Tx6Packets              uint64                                `binapi:"u64,name=tx6_packets" json:"tx6_packets,omitempty"`
+	Tx6Bytes                uint64                                `binapi:"u64,name=tx6_bytes" json:"tx6_bytes,omitempty"`
+	Mss4                    uint16                                `binapi:"u16,name=mss4" json:"mss4,omitempty"`
+	Mss6                    uint16                                `binapi:"u16,name=mss6" json:"mss6,omitempty"`
+	UpPolicer               bng_qos_types.BngQosPolicer           `binapi:"bng_qos_policer,name=up_policer" json:"up_policer,omitempty"`
+	DownPolicer             bng_qos_types.BngQosPolicer           `binapi:"bng_qos_policer,name=down_policer" json:"down_policer,omitempty"`
+	UpCounters              bng_qos_types.BngQosPolicerCounters   `binapi:"bng_qos_policer_counters,name=up_counters" json:"up_counters,omitempty"`
+	DownCounters            bng_qos_types.BngQosPolicerCounters   `binapi:"bng_qos_policer_counters,name=down_counters" json:"down_counters,omitempty"`
+	OwnerThread             uint16                                `binapi:"u16,name=owner_thread" json:"owner_thread,omitempty"`
+	DownScheduler           bng_qos_types.BngQosScheduler         `binapi:"bng_qos_scheduler,name=down_scheduler" json:"down_scheduler,omitempty"`
+	DownSchedCounters       bng_qos_types.BngQosSchedulerCounters `binapi:"bng_qos_scheduler_counters,name=down_sched_counters" json:"down_sched_counters,omitempty"`
+	Group                   string                                `binapi:"string[64],name=group" json:"group,omitempty"`
+	BfdEnabled              bool                                  `binapi:"bool,name=bfd_enabled" json:"bfd_enabled,omitempty"`
+	BfdLocalDiscriminator   uint32                                `binapi:"u32,name=bfd_local_discriminator" json:"bfd_local_discriminator,omitempty"`
+	BfdRemoteDiscriminator  uint32                                `binapi:"u32,name=bfd_remote_discriminator" json:"bfd_remote_discriminator,omitempty"`
+	BfdLocalIP4             ip_types.IP4Address                   `binapi:"ip4_address,name=bfd_local_ip4" json:"bfd_local_ip4,omitempty"`
+	BfdState                uint8                                 `binapi:"u8,name=bfd_state" json:"bfd_state,omitempty"`
+	BfdRemoteState          uint8                                 `binapi:"u8,name=bfd_remote_state" json:"bfd_remote_state,omitempty"`
+	BfdLocalDiag            uint8                                 `binapi:"u8,name=bfd_local_diag" json:"bfd_local_diag,omitempty"`
+	BfdRemoteDiag           uint8                                 `binapi:"u8,name=bfd_remote_diag" json:"bfd_remote_diag,omitempty"`
+	BfdDesiredMinTxMs       uint32                                `binapi:"u32,name=bfd_desired_min_tx_ms" json:"bfd_desired_min_tx_ms,omitempty"`
+	BfdRequiredMinRxMs      uint32                                `binapi:"u32,name=bfd_required_min_rx_ms" json:"bfd_required_min_rx_ms,omitempty"`
+	BfdDetectMult           uint8                                 `binapi:"u8,name=bfd_detect_mult" json:"bfd_detect_mult,omitempty"`
+	BfdRemoteDetectMult     uint8                                 `binapi:"u8,name=bfd_remote_detect_mult" json:"bfd_remote_detect_mult,omitempty"`
+	BfdTxIntervalUs         uint32                                `binapi:"u32,name=bfd_tx_interval_us" json:"bfd_tx_interval_us,omitempty"`
+	BfdDetectionTimeUs      uint32                                `binapi:"u32,name=bfd_detection_time_us" json:"bfd_detection_time_us,omitempty"`
+	BfdLastChangeSecondsAgo uint32                                `binapi:"u32,name=bfd_last_change_seconds_ago" json:"bfd_last_change_seconds_ago,omitempty"`
+	BfdRxPackets            uint64                                `binapi:"u64,name=bfd_rx_packets" json:"bfd_rx_packets,omitempty"`
+	BfdTxPackets            uint64                                `binapi:"u64,name=bfd_tx_packets" json:"bfd_tx_packets,omitempty"`
+	BfdRxDropped            uint64                                `binapi:"u64,name=bfd_rx_dropped" json:"bfd_rx_dropped,omitempty"`
+	BfdDownCount            uint32                                `binapi:"u32,name=bfd_down_count" json:"bfd_down_count,omitempty"`
+	ProbeReflectedPackets   uint64                                `binapi:"u64,name=probe_reflected_packets" json:"probe_reflected_packets,omitempty"`
+	NFramedRoutes           uint8                                 `binapi:"u8,name=n_framed_routes" json:"-"`
+	FramedRoutes            []ip_types.Prefix                     `binapi:"prefix[n_framed_routes],name=framed_routes" json:"framed_routes,omitempty"`
 }
 
 func (m *BngIpoeSessionDetails) Reset()               { *m = BngIpoeSessionDetails{} }
 func (*BngIpoeSessionDetails) GetMessageName() string { return "bng_ipoe_session_details" }
-func (*BngIpoeSessionDetails) GetCrcString() string   { return "4e469399" }
+func (*BngIpoeSessionDetails) GetCrcString() string   { return "d9e1c5a5" }
 func (*BngIpoeSessionDetails) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -949,6 +1350,27 @@ func (m *BngIpoeSessionDetails) Size() (size int) {
 	size += 8      // m.DownSchedCounters.Bulk.OverflowBytes
 	size += 8      // m.DownSchedCounters.Bulk.CodelPackets
 	size += 8      // m.DownSchedCounters.Bulk.CodelBytes
+	size += 64     // m.Group
+	size += 1      // m.BfdEnabled
+	size += 4      // m.BfdLocalDiscriminator
+	size += 4      // m.BfdRemoteDiscriminator
+	size += 1 * 4  // m.BfdLocalIP4
+	size += 1      // m.BfdState
+	size += 1      // m.BfdRemoteState
+	size += 1      // m.BfdLocalDiag
+	size += 1      // m.BfdRemoteDiag
+	size += 4      // m.BfdDesiredMinTxMs
+	size += 4      // m.BfdRequiredMinRxMs
+	size += 1      // m.BfdDetectMult
+	size += 1      // m.BfdRemoteDetectMult
+	size += 4      // m.BfdTxIntervalUs
+	size += 4      // m.BfdDetectionTimeUs
+	size += 4      // m.BfdLastChangeSecondsAgo
+	size += 8      // m.BfdRxPackets
+	size += 8      // m.BfdTxPackets
+	size += 8      // m.BfdRxDropped
+	size += 4      // m.BfdDownCount
+	size += 8      // m.ProbeReflectedPackets
 	size += 1      // m.NFramedRoutes
 	for j1 := 0; j1 < len(m.FramedRoutes); j1++ {
 		var s1 ip_types.Prefix
@@ -1066,6 +1488,27 @@ func (m *BngIpoeSessionDetails) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeUint64(m.DownSchedCounters.Bulk.OverflowBytes)
 	buf.EncodeUint64(m.DownSchedCounters.Bulk.CodelPackets)
 	buf.EncodeUint64(m.DownSchedCounters.Bulk.CodelBytes)
+	buf.EncodeString(m.Group, 64)
+	buf.EncodeBool(m.BfdEnabled)
+	buf.EncodeUint32(m.BfdLocalDiscriminator)
+	buf.EncodeUint32(m.BfdRemoteDiscriminator)
+	buf.EncodeBytes(m.BfdLocalIP4[:], 4)
+	buf.EncodeUint8(m.BfdState)
+	buf.EncodeUint8(m.BfdRemoteState)
+	buf.EncodeUint8(m.BfdLocalDiag)
+	buf.EncodeUint8(m.BfdRemoteDiag)
+	buf.EncodeUint32(m.BfdDesiredMinTxMs)
+	buf.EncodeUint32(m.BfdRequiredMinRxMs)
+	buf.EncodeUint8(m.BfdDetectMult)
+	buf.EncodeUint8(m.BfdRemoteDetectMult)
+	buf.EncodeUint32(m.BfdTxIntervalUs)
+	buf.EncodeUint32(m.BfdDetectionTimeUs)
+	buf.EncodeUint32(m.BfdLastChangeSecondsAgo)
+	buf.EncodeUint64(m.BfdRxPackets)
+	buf.EncodeUint64(m.BfdTxPackets)
+	buf.EncodeUint64(m.BfdRxDropped)
+	buf.EncodeUint32(m.BfdDownCount)
+	buf.EncodeUint64(m.ProbeReflectedPackets)
 	buf.EncodeUint8(uint8(len(m.FramedRoutes)))
 	for j0 := 0; j0 < len(m.FramedRoutes); j0++ {
 		var v0 ip_types.Prefix // FramedRoutes
@@ -1179,6 +1622,27 @@ func (m *BngIpoeSessionDetails) Unmarshal(b []byte) error {
 	m.DownSchedCounters.Bulk.OverflowBytes = buf.DecodeUint64()
 	m.DownSchedCounters.Bulk.CodelPackets = buf.DecodeUint64()
 	m.DownSchedCounters.Bulk.CodelBytes = buf.DecodeUint64()
+	m.Group = buf.DecodeString(64)
+	m.BfdEnabled = buf.DecodeBool()
+	m.BfdLocalDiscriminator = buf.DecodeUint32()
+	m.BfdRemoteDiscriminator = buf.DecodeUint32()
+	copy(m.BfdLocalIP4[:], buf.DecodeBytes(4))
+	m.BfdState = buf.DecodeUint8()
+	m.BfdRemoteState = buf.DecodeUint8()
+	m.BfdLocalDiag = buf.DecodeUint8()
+	m.BfdRemoteDiag = buf.DecodeUint8()
+	m.BfdDesiredMinTxMs = buf.DecodeUint32()
+	m.BfdRequiredMinRxMs = buf.DecodeUint32()
+	m.BfdDetectMult = buf.DecodeUint8()
+	m.BfdRemoteDetectMult = buf.DecodeUint8()
+	m.BfdTxIntervalUs = buf.DecodeUint32()
+	m.BfdDetectionTimeUs = buf.DecodeUint32()
+	m.BfdLastChangeSecondsAgo = buf.DecodeUint32()
+	m.BfdRxPackets = buf.DecodeUint64()
+	m.BfdTxPackets = buf.DecodeUint64()
+	m.BfdRxDropped = buf.DecodeUint64()
+	m.BfdDownCount = buf.DecodeUint32()
+	m.ProbeReflectedPackets = buf.DecodeUint64()
 	m.NFramedRoutes = buf.DecodeUint8()
 	m.FramedRoutes = make([]ip_types.Prefix, m.NFramedRoutes)
 	for j0 := 0; j0 < len(m.FramedRoutes); j0++ {
@@ -1250,27 +1714,113 @@ func (m *BngIpoeSessionDump) Unmarshal(b []byte) error {
 	return nil
 }
 
+// Register for BFD events (1.10)
+//   - enable_disable - true to register, false to cancel
+//   - pid - sender's pid, echoed in every event
+//
+// WantBngIpoeBfdEvents defines message 'want_bng_ipoe_bfd_events'.
+type WantBngIpoeBfdEvents struct {
+	EnableDisable bool   `binapi:"bool,name=enable_disable" json:"enable_disable,omitempty"`
+	PID           uint32 `binapi:"u32,name=pid" json:"pid,omitempty"`
+}
+
+func (m *WantBngIpoeBfdEvents) Reset()               { *m = WantBngIpoeBfdEvents{} }
+func (*WantBngIpoeBfdEvents) GetMessageName() string { return "want_bng_ipoe_bfd_events" }
+func (*WantBngIpoeBfdEvents) GetCrcString() string   { return "c5e2af94" }
+func (*WantBngIpoeBfdEvents) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *WantBngIpoeBfdEvents) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 1 // m.EnableDisable
+	size += 4 // m.PID
+	return size
+}
+func (m *WantBngIpoeBfdEvents) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeBool(m.EnableDisable)
+	buf.EncodeUint32(m.PID)
+	return buf.Bytes(), nil
+}
+func (m *WantBngIpoeBfdEvents) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.EnableDisable = buf.DecodeBool()
+	m.PID = buf.DecodeUint32()
+	return nil
+}
+
+// WantBngIpoeBfdEventsReply defines message 'want_bng_ipoe_bfd_events_reply'.
+type WantBngIpoeBfdEventsReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *WantBngIpoeBfdEventsReply) Reset()               { *m = WantBngIpoeBfdEventsReply{} }
+func (*WantBngIpoeBfdEventsReply) GetMessageName() string { return "want_bng_ipoe_bfd_events_reply" }
+func (*WantBngIpoeBfdEventsReply) GetCrcString() string   { return "e8d4e804" }
+func (*WantBngIpoeBfdEventsReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *WantBngIpoeBfdEventsReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *WantBngIpoeBfdEventsReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *WantBngIpoeBfdEventsReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
 func init() { file_bng_ipoe_binapi_init() }
 func file_bng_ipoe_binapi_init() {
+	api.RegisterMessage((*BngIpoeBfdEvent)(nil), "bng_ipoe_bfd_event_610cbd3a")
 	api.RegisterMessage((*BngIpoeCapabilitiesGet)(nil), "bng_ipoe_capabilities_get_51077d14")
-	api.RegisterMessage((*BngIpoeCapabilitiesGetReply)(nil), "bng_ipoe_capabilities_get_reply_01985877")
+	api.RegisterMessage((*BngIpoeCapabilitiesGetReply)(nil), "bng_ipoe_capabilities_get_reply_7d7e2188")
+	api.RegisterMessage((*BngIpoeGroupDetails)(nil), "bng_ipoe_group_details_85c28f81")
+	api.RegisterMessage((*BngIpoeGroupDump)(nil), "bng_ipoe_group_dump_51077d14")
+	api.RegisterMessage((*BngIpoeGroupSetBackup)(nil), "bng_ipoe_group_set_backup_b4d199c2")
+	api.RegisterMessage((*BngIpoeGroupSetBackupReply)(nil), "bng_ipoe_group_set_backup_reply_e8d4e804")
 	api.RegisterMessage((*BngIpoeInterfaceDetails)(nil), "bng_ipoe_interface_details_0b45011c")
 	api.RegisterMessage((*BngIpoeInterfaceDump)(nil), "bng_ipoe_interface_dump_51077d14")
 	api.RegisterMessage((*BngIpoeInterfaceEnableDisable)(nil), "bng_ipoe_interface_enable_disable_ae6cfcfb")
 	api.RegisterMessage((*BngIpoeInterfaceEnableDisableReply)(nil), "bng_ipoe_interface_enable_disable_reply_e8d4e804")
-	api.RegisterMessage((*BngIpoeSessionAdd)(nil), "bng_ipoe_session_add_2b991548")
+	api.RegisterMessage((*BngIpoeSessionAdd)(nil), "bng_ipoe_session_add_616c0587")
 	api.RegisterMessage((*BngIpoeSessionAddReply)(nil), "bng_ipoe_session_add_reply_64c49ef3")
 	api.RegisterMessage((*BngIpoeSessionDel)(nil), "bng_ipoe_session_del_c9406cd7")
 	api.RegisterMessage((*BngIpoeSessionDelReply)(nil), "bng_ipoe_session_del_reply_e8d4e804")
-	api.RegisterMessage((*BngIpoeSessionDetails)(nil), "bng_ipoe_session_details_4e469399")
+	api.RegisterMessage((*BngIpoeSessionDetails)(nil), "bng_ipoe_session_details_d9e1c5a5")
 	api.RegisterMessage((*BngIpoeSessionDump)(nil), "bng_ipoe_session_dump_53b906c7")
+	api.RegisterMessage((*WantBngIpoeBfdEvents)(nil), "want_bng_ipoe_bfd_events_c5e2af94")
+	api.RegisterMessage((*WantBngIpoeBfdEventsReply)(nil), "want_bng_ipoe_bfd_events_reply_e8d4e804")
 }
 
 // Messages returns list of all messages in this module.
 func AllMessages() []api.Message {
 	return []api.Message{
+		(*BngIpoeBfdEvent)(nil),
 		(*BngIpoeCapabilitiesGet)(nil),
 		(*BngIpoeCapabilitiesGetReply)(nil),
+		(*BngIpoeGroupDetails)(nil),
+		(*BngIpoeGroupDump)(nil),
+		(*BngIpoeGroupSetBackup)(nil),
+		(*BngIpoeGroupSetBackupReply)(nil),
 		(*BngIpoeInterfaceDetails)(nil),
 		(*BngIpoeInterfaceDump)(nil),
 		(*BngIpoeInterfaceEnableDisable)(nil),
@@ -1281,5 +1831,7 @@ func AllMessages() []api.Message {
 		(*BngIpoeSessionDelReply)(nil),
 		(*BngIpoeSessionDetails)(nil),
 		(*BngIpoeSessionDump)(nil),
+		(*WantBngIpoeBfdEvents)(nil),
+		(*WantBngIpoeBfdEventsReply)(nil),
 	}
 }

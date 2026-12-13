@@ -75,6 +75,10 @@ type circuitRegistry struct {
 
 	// programmed IPoE sessions by contract id.
 	sessions map[string]*ipoeSess
+	// The sessions that hold a BFD session, by the identity the
+	// plugin's event names them with (ipoeIDByBfd): an event is
+	// resolved without a walk of every session.
+	sessionsByBfd map[bfdKey]string
 	// The RA link of each session that has a SLAAC prefix (slaac.go),
 	// by session id; made at the first one and emptied with sessions.
 	slaacLinks map[string]slaacLink
@@ -212,6 +216,17 @@ type ipoeSess struct {
 	// whose announce the session's encapsulation joins, and whose
 	// identity its RA listener names.
 	Srg string
+	// The session's BFD session as programmed (ADR 0109), the zero
+	// value for none; part of the compare, so a timer change is one add
+	// and an unchanged re-assert none.
+	Bfd bfdArgs
+}
+
+// bfdKey is how a bng_ipoe BFD event names its session: BFD is IPv4
+// only, so the circuit's interface and the client's address.
+type bfdKey struct {
+	SwIfIndex uint32
+	IPv4      string
 }
 
 func (s *ipoeSess) key() ipoeKey {
@@ -576,6 +591,7 @@ func (r *circuitRegistry) reset() {
 	r.coreIfs = make(map[string]*coreIf)
 	r.parentPairs = make(map[string]bool)
 	r.sessions = make(map[string]*ipoeSess)
+	r.sessionsByBfd = nil
 	r.slaacLinks = nil
 	r.l2gwCircuits = make(map[string]*l2gwCircuit)
 	r.l2gwLines = make(map[string]*l2gwLine)
@@ -777,13 +793,41 @@ func (r *circuitRegistry) sessionByID(id string) (*ipoeSess, bool) {
 func (r *circuitRegistry) putSession(s *ipoeSess) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.unindexBfdLocked(r.sessions[s.ID])
 	r.sessions[s.ID] = s
+	if s.Bfd.Enabled {
+		if r.sessionsByBfd == nil {
+			r.sessionsByBfd = map[bfdKey]string{}
+		}
+		r.sessionsByBfd[bfdKey{s.SwIfIndex, s.IPv4}] = s.ID
+	}
 }
 
 func (r *circuitRegistry) deleteSession(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.unindexBfdLocked(r.sessions[id])
 	delete(r.sessions, id)
+}
+
+// unindexBfdLocked drops a session's BFD name, unless another session
+// has taken the address since.
+func (r *circuitRegistry) unindexBfdLocked(s *ipoeSess) {
+	if s == nil || !s.Bfd.Enabled {
+		return
+	}
+	if k := (bfdKey{s.SwIfIndex, s.IPv4}); r.sessionsByBfd[k] == s.ID {
+		delete(r.sessionsByBfd, k)
+	}
+}
+
+// ipoeIDByBfd resolves the plugin's identity of a session with BFD (its
+// event names one this way) to the contract id.
+func (r *circuitRegistry) ipoeIDByBfd(k bfdKey) (string, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	id, ok := r.sessionsByBfd[k]
+	return id, ok
 }
 
 func (r *circuitRegistry) delete(acID string) {

@@ -62,6 +62,13 @@ type Frontend struct {
 	drops   map[string]uint64
 	servers map[string]*relayServer
 	view    *deliveryView
+	// The BFD discriminators in use, each with the subscriber key that
+	// holds it (bfd.go; ADR 0109 point 4): nil until the first draw
+	// derives it from the core's records. discriminator is the source
+	// of a subscriber's value at an attempt (bfd.go keyedDiscriminator
+	// outside a test).
+	discriminators map[uint32]string
+	discriminator  func(key string, attempt uint32) uint32
 }
 
 // relayServer is what the relay saw of one upstream server, both
@@ -76,7 +83,7 @@ type relayServer struct {
 // request's transaction until the servers answer (the same Redis and
 // shard as the lock; a replica reads the same records).
 func New(log *slog.Logger, ds *config.Datastore, redisAddr, shard string) *Frontend {
-	return &Frontend{log: log, sample: logging.NewSampler(log), ds: ds, now: time.Now, counts: map[string]uint64{}, drops: map[string]uint64{}, servers: map[string]*relayServer{},
+	return &Frontend{log: log, sample: logging.NewSampler(log), ds: ds, now: time.Now, counts: map[string]uint64{}, drops: map[string]uint64{}, servers: map[string]*relayServer{}, discriminator: keyedDiscriminator(),
 		tx: newTxStore(redisAddr, shard, "dhcp4tx"), tx6: newTxStore(redisAddr, shard, "dhcp6tx")}
 }
 
@@ -199,6 +206,9 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 		SrgId:         common.SrgID,
 		Slaac:         slaac,
 		NeighborProbe: probe,
+		// The session's BFD session, when BFD is enabled for it and the
+		// frontend's rule allows one (bfd.go, ADR 0109).
+		Bfd: f.bfdEntity(sc, common),
 	}}}
 }
 
@@ -207,9 +217,12 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 // learns it at its next renewal, which is NAKed (rfc2131 4.3.2) or
 // answered with lifetimes 0 (rfc9915 18.3.4). The ending is counted;
 // its cause is the session's accounting block and the routine's log
-// line.
-func (f *Frontend) Ending(*journalv1.SessionContext, journalv1.TerminateCause) {
+// line. The session's BFD discriminator is free again (bfd.go); the
+// user plane tells a listening gateway AdminDown as it deletes the
+// session (ADR 0109 point 6), which needs nothing from here.
+func (f *Frontend) Ending(sc *journalv1.SessionContext, _ journalv1.TerminateCause) {
 	f.count("sessions-ended")
+	f.releaseDiscriminator(sc.GetIpoeBfd().GetLocalDiscriminator(), sc.GetSubscriberKey())
 }
 
 // HandleFrame dispatches one punted frame by its protocol: DHCPv6 to
@@ -359,6 +372,7 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 			// the relay added (rfc2131 4.2, rfc2132 9.14, 3.14, 9.13,
 			// rfc3046 3.1, 3.2).
 			ev := m.Evidence()
+			var drew uint32
 			fill := func(sc *journalv1.SessionContext) {
 				sc.AccessProtocol = "IPOE"
 				sc.Evidence = &journalv1.SessionContext_Dhcpv4{Dhcpv4: &journalv1.Dhcpv4Evidence{
@@ -369,8 +383,12 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 					AgentCircuitId:   ev.AgentCircuitID,
 					AgentRemoteId:    ev.AgentRemoteID,
 				}}
+				// The gateway this ACK names as the router is where the
+				// subscriber sends BFD (bfd.go).
+				drew = f.bfdIdentity(sc, res.Gateway)
 			}
 			if err := fctx.Commit(adm, f.slaacArm(fctx, key, acID, adm, d, res.Binding), fill); err != nil {
+				f.bfdUnclaim(fctx, key, drew)
 				// Nothing is announced that the journal does not hold
 				// (RS-2): the lease is bound but the session is not,
 				// so the client retransmits its REQUEST and is

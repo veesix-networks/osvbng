@@ -547,6 +547,12 @@ type Capabilities struct {
 	// starts a session from a Router Solicitation only when every member
 	// of the circuit's group advertises it and ipoe_slaac.
 	IpoeRsTrigger bool `protobuf:"varint,31,opt,name=ipoe_rs_trigger,json=ipoeRsTrigger,proto3" json:"ipoe_rs_trigger,omitempty"`
+	// Contract v0.23 (ADR 0109): the UP runs IpoeSession.bfd, reports a
+	// change of its state with SessionEvent BFD_STATE and carries its
+	// status and counters in the session's statistics. The CP admits a
+	// session whose group has a member that does not advertise it
+	// without BFD.
+	IpoeBfd       bool `protobuf:"varint,32,opt,name=ipoe_bfd,json=ipoeBfd,proto3" json:"ipoe_bfd,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -798,6 +804,13 @@ func (x *Capabilities) GetIpoeRsTrigger() bool {
 	return false
 }
 
+func (x *Capabilities) GetIpoeBfd() bool {
+	if x != nil {
+		return x.IpoeBfd
+	}
+	return false
+}
+
 var File_osvbng_up_v1_capability_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_capability_proto_rawDesc = "" +
@@ -821,7 +834,7 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"\vtotal_cores\x18\x02 \x01(\rR\n" +
 	"totalCores\x12%\n" +
 	"\x0eisolated_cores\x18\x03 \x03(\rR\risolatedCores\x12.\n" +
-	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xb6\v\n" +
+	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xd1\v\n" +
 	"\fCapabilities\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12\x1c\n" +
@@ -862,7 +875,8 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"vxlan_evpn\x18\x1d \x01(\bR\tvxlanEvpn\x12\x1d\n" +
 	"\n" +
 	"ipoe_slaac\x18\x1e \x01(\bR\tipoeSlaac\x12&\n" +
-	"\x0fipoe_rs_trigger\x18\x1f \x01(\bR\ripoeRsTrigger\x1aA\n" +
+	"\x0fipoe_rs_trigger\x18\x1f \x01(\bR\ripoeRsTrigger\x12\x19\n" +
+	"\bipoe_bfd\x18  \x01(\bR\aipoeBfd\x1aA\n" +
 	"\x13PluginVersionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*\xca\x01\n" +

@@ -289,6 +289,7 @@ ATTRIBUTE       Veesix-Nat-Pool                 4       string
 ATTRIBUTE       Veesix-L2GW-Handoff-Group       5       string
 ATTRIBUTE       Veesix-L2GW-SVLAN               6       integer
 ATTRIBUTE       Veesix-L2GW-CVLAN               7       integer
+ATTRIBUTE       Veesix-BFD                      8       integer
 END-VENDOR      Veesix
 ```
 
@@ -340,6 +341,7 @@ profile the configuration lacks is treated as a reject, by name.
 | Veesix-Upstream-Rate, Veesix-Downstream-Rate (2, 3) | kbit/s, overriding the rate of the service profile's policer in that direction (see [QoS](qos.md)). |
 | Veesix-Nat-Pool (4) | The CGNAT pool, over the service profile's (see [CGNAT](cgnat.md)). |
 | Veesix-L2GW-Handoff-Group, -SVLAN, -CVLAN (5, 6, 7) | Where a wholesale line leaves (see [L2GW](l2gw.md)). A VLAN outside 1 to 4094 is a reject. |
+| Veesix-BFD (8) | 0 turns the session's BFD off, 1 on, over the service profile's `bfd` `enabled` (see [IPoE subscriber liveness](subscriber-bfd.md)). Any other value is counted and ignored. |
 | Session-Timeout (27) | The session's lifetime in seconds. |
 | Idle-Timeout (28) | Seconds without traffic before the session ends. |
 | Acct-Interim-Interval (85) | Interim interval; below 60 is raised to 60. |
@@ -411,6 +413,8 @@ A CoA-Request may change:
 - Veesix-Upstream-Rate and Veesix-Downstream-Rate, in kbit/s, 0
   lifting an earlier override;
 - Veesix-Nat-Pool;
+- Veesix-BFD, 0 turning the session's BFD off and 1 on; any other
+  value refuses the request (407);
 - Session-Timeout, as seconds from the request's receipt, 0 lifting
   the limit;
 - Idle-Timeout, 0 lifting the limit;
@@ -509,12 +513,14 @@ The reply, with status 200:
   "ipv6_dns_servers": ["2001:db8::53"],
   "slaac_prefix": "2001:db8:3::/64",
   "slaac_pool": "slaac",
-  "interface_id": "0011223344556677"
+  "interface_id": "0011223344556677",
+  "bfd": true
 }
 ```
 
 `version` and `accept` are required; everything else is optional and
-means what the RADIUS attribute of the same name means. `{"version":
+means what the RADIUS attribute of the same name means; `bfd` is
+Veesix-BFD as a boolean. `{"version":
 1, "accept": true}` is a plain accept. An unknown field is counted in
 `/subscriber-management/aaa/http/drops` and skipped. A field that
 does not parse, or names a pool or profile the configuration lacks,
