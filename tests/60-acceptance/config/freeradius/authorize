@@ -2,10 +2,17 @@
 # ungrouped) by its remote-id with the policy's password template
 # (rfc2865 4.1). Every Accept carries a Class the accounting repeats
 # until a CoA replaces it (rfc5176 3.6 Note 3); the addresses come
-# from the subscriber profiles' pools.
+# from the subscriber profiles' pools. Every Accept also shapes the
+# session (ACC-7, ADR 0060 point 7): 4 Mbit/s up over the service
+# profile's 20 Mbit/s policer, 6 Mbit/s down over its 50 Mbit/s
+# shaped scheduler.
 user1	Cleartext-Password := "test"
 	Class := "accept-class",
-	Session-Timeout := 86400
+	Session-Timeout := 86400,
+	Veesix-Upstream-Rate := 4000,
+	Veesix-Downstream-Rate := 6000
 DEFAULT	Cleartext-Password := "secret"
 	Class := "accept-class",
-	Session-Timeout := 86400
+	Session-Timeout := 86400,
+	Veesix-Upstream-Rate := 4000,
+	Veesix-Downstream-Rate := 6000
