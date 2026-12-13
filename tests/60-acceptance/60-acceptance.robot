@@ -18,7 +18,7 @@ virtual functions of real ports given whole to the guest and run
 under DPDK: a ConnectX-5 function on L1, an X520 or X710 function on
 L3. The boxes' management network is L4, bridged on both nodes: the
 CPs' votes and journal, each UP's SCi and CPRi to the other box's CP,
-the witness and RADIUS.
+the witness, RADIUS and the CGNAT log collector.
 
 The suite needs both nodes and runs on node A, by hand (`make lab-up
 suite=60-acceptance`, then `make lab-case`), not in a workflow.
@@ -43,6 +43,9 @@ ${core}             clab-${lab-name}-core
 ${prefix}           clab-${lab-name}-
 ${subscribers}      clab-${lab-name}-subscribers
 ${radius}           clab-${lab-name}-freeradius
+${collector}        clab-${lab-name}-collector
+# The CGNAT log's observation domain (config/cp, nat/logging; ACC-8).
+${domain}           6001
 ${rig}              ${CURDIR}/../lib/acceptance-rig.sh
 ${vm}               ${CURDIR}/../lib/host-vm.sh
 ${work}             /tmp/vbng-lab/acceptance
@@ -283,7 +286,125 @@ ACC-7 Both Subscribers Are Shaped From RADIUS And The Rates Hold At The Receiver
         Stop Session Streams    ${subscribers}    ${id}
     END
 
+ACC-8 Both Subscribers' IPv4 Is Translated And The CGNAT Log Reaches The Collector
+    [Documentation]    The service profile `home` names the pool cgn (PBA,
+    ...    blocks of 256 on 100.64.0.0/29 less .0, ADR 0062), so each
+    ...    subscriber's IPv4 leaves box A translated: each session's nat
+    ...    stream, UDP both ways (config/subscribers), arrives at
+    ...    bngblaster's network side from an outside address and a port
+    ...    inside the one block the leader's subscribers tree shows the
+    ...    session holds, and the downstream flow, sent back to that
+    ...    address and port, reaches the subscriber through the
+    ...    translation (tests/36's proof). The leader exports the log over
+    ...    UDP to the rig's collector on L4 (config/cp, observation domain
+    ...    6001; rfc7011 10.3): each admission is a Port Block Allocation
+    ...    record (rfc8158 4.6.10, natEvent 16) naming the inside address,
+    ...    the block's outside address and port range and the pool's id,
+    ...    timed within the admission; each release a De-allocation record
+    ...    (natEvent 17) of the same block. The case starts bngblaster
+    ...    afresh, so both admissions are its own, and ends both
+    ...    subscribers, as ACC-6 does.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    ${running}    Stop BNG Blaster    ${subscribers}
+    ${t0} =    Evaluate    time.time()    modules=time
+    Start BNG Blaster In Background    ${subscribers}
+    ${held} =    Evaluate    {}
+    FOR    ${type}    IN    ipoe    pppoe
+        ${id} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ${type}
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+        ${v4} =    Session Info Field    ${subscribers}    ${id}    ipv4-address
+        ${blocks} =    Wait Until Keyword Succeeds    30s    2s    Leader NAT Blocks    ${v4}
+        Length Should Be    ${blocks}    1    the ${type} subscriber ${v4} holds ${blocks}
+        Evaluate    $held.__setitem__($v4, $blocks[0])
+    END
+    ${t1} =    Evaluate    time.time()    modules=time
+    # The nat stream's two flows of each session; up and down wait for ACC-7.
+    Wait For Stream Flows Verified    ${subscribers}    4
+    FOR    ${type}    IN    ipoe    pppoe
+        ${id} =    Session Of Type    ${type}
+        ${v4} =    Session Info Field    ${subscribers}    ${id}    ipv4-address
+        ${flows} =    Session Stream Flows    ${subscribers}    ${id}
+        ${ip}    ${port} =    Stream Flow Resolved Source    ${subscribers}    ${flows}[nat/upstream]
+        Should Not Be Equal    ${ip}    ${v4}    the ${type} subscriber's flow arrived untranslated
+        Port Should Be In A Block    ${{ [$held[$v4]] }}    ${ip}    ${port}
+    END
+    Wait Until Keyword Succeeds    30s    1s    Collector Should Have Templates
+    FOR    ${v4}    ${block}    IN    &{held}
+        ${r} =    Wait Until Keyword Succeeds    30s    1s    Block Record    16    ${v4}    ${t0}
+        Block Record Should Name    ${r}    ${block}
+        # The guest's clock is the node's by kvm-clock; a second either
+        # side is the margin for the two.
+        Should Be True    (${t0} - 1) * 1000 <= ${r}[observationTimeMilliseconds] <= (${t1} + 1) * 1000
+        ...    ${v4}'s allocation is timed outside its admission: ${r}
+    END
+    Stop BNG Blaster    ${subscribers}
+    FOR    ${v4}    ${block}    IN    &{held}
+        ${r} =    Wait Until Keyword Succeeds    30s    1s    Block Record    17    ${v4}    ${t1}
+        Block Record Should Name    ${r}    ${block}
+    END
+
 *** Keywords ***
+Leader NAT Blocks
+    [Documentation]    The blocks the leader's subscribers tree shows for
+    ...    the session holding the IPv4 address, as (outside, port-start,
+    ...    port-end), in the pool cgn: the session's id from `osvbng show
+    ...    subscribers`, then its nat counters.
+    [Arguments]    ${v4}
+    Roles From The Metrics
+    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show subscribers
+    ${rows} =    Show Rows    ${out}
+    ${mine} =    Evaluate    [r['id'] for r in $rows if r.get('ipv4-address') == $v4]
+    Length Should Be    ${mine}    1    the sessions with ${v4}: ${out}
+    ${nat} =    Set Variable    /subscriber-management/subscribers/subscriber[id=${mine}[0]]/state/counters/nat
+    ${pool} =    State On Leader    ${nat}/pool
+    Should Be Equal    ${pool}    cgn    ${v4} is in pool ${pool}
+    ${out} =    State On Leader    ${nat}/blocks/block
+    ${rows} =    Show Rows    ${out}
+    ${blocks} =    Evaluate    sorted((r['outside-address'], int(r['port-start']), int(r['port-end'])) for r in $rows)
+    RETURN    ${blocks}
+
+Show Rows
+    [Documentation]    A table `osvbng show` printed, as one dict per row
+    ...    keyed by its header (columns two spaces apart or more).
+    [Arguments]    ${out}
+    ${rows} =    Evaluate    (lambda ls: [dict(zip(re.split(r' {2,}', ls[0].strip()), re.split(r' {2,}', l.strip()))) for l in ls[1:] if l.strip()])($out.splitlines())    modules=re
+    RETURN    ${rows}
+
+Collector Records
+    [Documentation]    The data records of every message the collector
+    ...    logged, after checking each message is IPFIX (version 10) from
+    ...    the configured observation domain.
+    ${rc}    ${out} =    Docker Exec    ${collector}    cat /var/log/ipfix.jsonl
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    ${messages} =    Evaluate    [m for m in (json.loads(l) for l in $out.splitlines() if l.strip()) if 'message' in m]    modules=json
+    ${foreign} =    Evaluate    [m for m in $messages if m['version'] != 10 or m['domain'] != ${domain}]
+    Should Be Empty    ${foreign}    messages not of domain ${domain}
+    ${records} =    Evaluate    [r for m in $messages for r in m['records']]
+    RETURN    ${records}
+
+Collector Should Have Templates
+    ${rc}    ${out} =    Docker Exec    ${collector}    cat /var/log/ipfix.jsonl
+    Should Contain    ${out}    "templates": [2    the collector holds no template set yet
+
+Block Record
+    [Documentation]    The last record of the event (16 allocation, 17
+    ...    de-allocation) for the inside address timed after since
+    ...    (seconds; a second of margin for the guest's clock).
+    [Arguments]    ${event}    ${v4}    ${since}
+    ${records} =    Collector Records
+    ${mine} =    Evaluate    [r for r in $records if r.get('natEvent') == ${event} and r.get('sourceIPv4Address') == $v4 and r['observationTimeMilliseconds'] >= (${since} - 1) * 1000]
+    Should Not Be Empty    ${mine}    no natEvent ${event} for ${v4} since ${since}
+    RETURN    ${mine}[-1]
+
+Block Record Should Name
+    [Documentation]    The record carries the block as the tree shows it
+    ...    and the pool cgn's id.
+    [Arguments]    ${r}    ${block}
+    Should Be Equal    ${r}[postNATSourceIPv4Address]    ${block}[0]    ${r}
+    Should Be Equal As Integers    ${r}[portRangeStart]    ${block}[1]    ${r}
+    Should Be Equal As Integers    ${r}[portRangeEnd]    ${block}[2]    ${r}
+    Should Be Equal As Integers    ${r}[natInstanceID]    1    ${r}
+
 Rate Should Be
     [Documentation]    The flow's IP rate at bngblaster's receiver within
     ...    ten percent of the rate, waited for: a stream takes a few of

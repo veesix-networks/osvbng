@@ -16,7 +16,10 @@
     {"name": "up", "stream-group-id": 1, "type": "ipv4", "direction": "upstream",
      "pps": 2000, "length": 1000, "network-interface": "eth2", "autostart": false},
     {"name": "down", "stream-group-id": 1, "type": "ipv4", "direction": "downstream",
-     "pps": 2000, "length": 1000, "network-interface": "eth2", "autostart": false}
+     "pps": 2000, "length": 1000, "network-interface": "eth2", "autostart": false},
+    {"name": "nat", "stream-group-id": 1, "type": "ipv4", "direction": "both",
+     "pps": 100, "length": 200, "source-port": 20001, "destination-port": 20001,
+     "nat": true, "network-interface": "eth2"}
   ],
   "sessions": {"count": 2},
   "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},

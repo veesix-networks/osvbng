@@ -58,7 +58,7 @@
     "logging": {
       "config": {"observation-domain-id": 6001, "retention": 86400},
       "collectors": {"collector": [
-        {"config": {"name": "collector", "address": "10.100.9.30", "port": 4739, "transport": "UDP", "template-refresh": 10}}
+        {"config": {"name": "collector", "address": "172.30.60.4", "port": 4739, "transport": "UDP", "template-refresh": 10}}
       ]}
     },
     "pools": {"pool": [

@@ -24,8 +24,9 @@
 #                                          namespaces, bngblaster's
 #                                          subscriber MACs in its
 #                                          function's filter, the management
-#                                          addresses of the witness and
-#                                          RADIUS (<prefix> names the
+#                                          addresses of the witness,
+#                                          RADIUS and the CGNAT log
+#                                          collector (<prefix> names the
 #                                          containers: clab-<lab>-)
 #   acceptance-rig.sh put-b <file> <dir>   a file of node A into <dir> on B
 #   acceptance-rig.sh box-b <host-vm.sh args...>
@@ -193,7 +194,7 @@ machinery)
     nsenter -t "$pid" -n bridge fdb add "$mac" dev eth1 self permanent 2>/dev/null ||
       nsenter -t "$pid" -n bridge fdb show dev eth1 | grep -q "^$mac "
   done
-  for c in witness:172.30.60.2 freeradius:172.30.60.3; do
+  for c in witness:172.30.60.2 freeradius:172.30.60.3 collector:172.30.60.4; do
     pid=$(docker inspect -f '{{.State.Pid}}' "$prefix${c%%:*}")
     nsenter -t "$pid" -n ip addr replace "${c#*:}/24" dev eth1
   done

@@ -63,6 +63,20 @@ topology:
         - config/freeradius/dictionary:/etc/freeradius/dictionary:ro
         - config/freeradius/detail:/etc/freeradius/mods-available/detail:ro
 
+    # The CGNAT log collector (ACC-8): lib/ipfix-collector.py over UDP,
+    # on L4 beside RADIUS, since the CP exports from the box's own
+    # network as it reaches a RADIUS server (osvbng-nat.yang, the
+    # collector's address). The bngblaster image for its python3. It
+    # listens for the rig's whole life, so every record the leader
+    # sends is in its log.
+    collector:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      cmd: python3 /lib/ipfix-collector.py --udp 4739 --out /var/log/ipfix.jsonl
+      binds:
+        - ../lib/ipfix-collector.py:/lib/ipfix-collector.py:ro
+
     osvbng-acc-mgmt:
       kind: bridge
 
@@ -72,4 +86,6 @@ topology:
     - endpoints: [witness:eth1, osvbng-acc-mgmt:acc-mgmt-wit]
       mtu: 1500
     - endpoints: [freeradius:eth1, osvbng-acc-mgmt:acc-mgmt-rad]
+      mtu: 1500
+    - endpoints: [collector:eth1, osvbng-acc-mgmt:acc-mgmt-col]
       mtu: 1500
