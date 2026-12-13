@@ -16,4 +16,7 @@ ATTRIBUTE	Veesix-Downstream-Rate	3	integer
 # the session's block; a name the configuration lacks is a reject in
 # an Accept and Error-Cause 407 in a CoA.
 ATTRIBUTE	Veesix-Nat-Pool	4	string
+# BFD for this subscriber over the service profile's bfd/enabled (ADR
+# 0109 point 5): 0 off, 1 on.
+ATTRIBUTE	Veesix-BFD		8	integer
 END-VENDOR	Veesix

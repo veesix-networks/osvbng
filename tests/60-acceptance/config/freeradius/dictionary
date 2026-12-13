@@ -11,4 +11,7 @@ ATTRIBUTE	Veesix-Service-Profile	1	string
 # the service profile's policer or scheduler rate that way.
 ATTRIBUTE	Veesix-Upstream-Rate	2	integer
 ATTRIBUTE	Veesix-Downstream-Rate	3	integer
+# BFD for this subscriber over the service profile's bfd/enabled (ADR
+# 0109 point 5): 0 off, 1 on.
+ATTRIBUTE	Veesix-BFD		8	integer
 END-VENDOR	Veesix
