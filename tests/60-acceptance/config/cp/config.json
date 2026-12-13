@@ -84,10 +84,15 @@
       {"config": {"name": "ppp-slaac", "prefix": "2001:db8:3::/48", "delegated-length": 64, "resilience-group": "srg-1"}}
     ]},
     "aaa": {
-      "radius": {"server-groups": {"server-group": [
-        {"config": {"name": "radius", "nas-identifier": "osvbng-acceptance"},
-         "servers": {"server": [{"config": {"address": "172.30.60.3", "secret-key": "testing123", "timeout": 1, "retransmit-attempts": 2}}]}}
-      ]}},
+      "radius": {
+        "dynamic-authorization": {"config": {"enabled": true},
+          "clients": {"client": [
+            {"config": {"address": "172.30.60.3", "secret-key": "coasecret", "server-group": "radius"}}
+          ]}},
+        "server-groups": {"server-group": [
+          {"config": {"name": "radius", "nas-identifier": "osvbng-acceptance"},
+           "servers": {"server": [{"config": {"address": "172.30.60.3", "secret-key": "testing123", "timeout": 1, "retransmit-attempts": 2}}]}}
+        ]}},
       "policies": {"policy": [
         {"config": {"name": "ipoe", "authentication-provider": "RADIUS", "username-format": "$mac-address$"},
          "radius": {"config": {"authentication-group": "radius", "accounting-group": "radius", "password": "secret"}}},

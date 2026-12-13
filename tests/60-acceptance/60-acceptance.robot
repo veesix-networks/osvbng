@@ -64,6 +64,12 @@ ${witness}          172.30.60.2
 # The rates every Accept carries, in bit/s (ACC-7).
 ${radius-up}        4000000
 ${radius-down}      6000000
+# The rates ACC-9's CoA carries, in bit/s, and what its DAC (radclient
+# in the RADIUS container, the Radclient keyword) is named and keyed by.
+${coa-up}           2000000
+${coa-down}         3000000
+${freeradius}       ${radius}
+${coa-secret}       coasecret
 
 *** Test Cases ***
 ACC-1 Both Boxes Install From The Release's Image And Come Up Healthy
@@ -343,7 +349,76 @@ ACC-8 Both Subscribers' IPv4 Is Translated And The CGNAT Log Reaches The Collect
         Block Record Should Name    ${r}    ${block}
     END
 
+ACC-9 A CoA Changes A Live Subscriber's Rate And A Disconnect Ends One
+    [Documentation]    The configuration enables the dynamic authorization
+    ...    server with no listen-address (config/cp; ADR 0056), as a
+    ...    configuration two CPs share must: the CP that leads answers on
+    ...    its own management address, and the rig's RADIUS server is its
+    ...    one client. radclient there is the DAC and sends to the leading
+    ...    box, the source of the session's accounting. A CoA-Request by
+    ...    Acct-Session-Id (rfc5176 2.2, 3) carrying Veesix-Upstream-Rate
+    ...    2000 and Veesix-Downstream-Rate 3000 (ADR 0060 point 7) is
+    ...    ACKed for the IPoE subscriber, whose streams, offered 16 Mbit/s
+    ...    each way, then arrive at 2 and 3 Mbit/s in place of the
+    ...    Accept's 4 and 6 (ACC-7's measure), the session renegotiating
+    ...    nothing. A Disconnect-Request (rfc5176 2.1) for the PPPoE
+    ...    subscriber is ACKed: bngblaster's session ends, the leader's
+    ...    tree no longer holds it, its Stop reaches RADIUS with
+    ...    Admin-Reset (rfc5176 3.6 Note 4) and the IPoE subscriber stays
+    ...    online and forwarding. The case starts bngblaster afresh, so a
+    ...    rerun has its PPPoE subscriber back, and ends both, as ACC-8
+    ...    does.
+    ${running} =    Run Keyword And Return Status    BNG Blaster Is Running    ${subscribers}
+    IF    ${running}    Stop BNG Blaster    ${subscribers}
+    Start BNG Blaster In Background    ${subscribers}
+    ${ipoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    ipoe
+    ${pppoe} =    Wait Until Keyword Succeeds    60s    2s    Session Of Type    pppoe
+    FOR    ${id}    IN    ${ipoe}    ${pppoe}
+        Wait Until Keyword Succeeds    60s    2s    Session Info Field Should Match    ${subscribers}    ${id}    session-state    Established
+    END
+    ${mac} =    Session Info Field    ${subscribers}    ${ipoe}    mac
+    ${v4} =    Session Info Field    ${subscribers}    ${ipoe}    ipv4-address
+    Roles From The Metrics
+    ${das} =    Set Variable    ${address}[${LEADER}]
+    # The rate, changed with the session live.
+    ${acct} =    Wait Until Keyword Succeeds    30s    2s    Open Accounting Session    ${mac}
+    ${out} =    Radclient    coa    Acct-Session-Id = "${acct}"\nVeesix-Upstream-Rate = 2000\nVeesix-Downstream-Rate = 3000    to=${das}
+    Should Contain    ${out}    Received CoA-ACK
+    Should Not Contain    ${out}    Error-Cause
+    ${flows} =    Session Stream Flow Ids    ${subscribers}    ${ipoe}
+    Start Session Streams    ${subscribers}    ${ipoe}
+    Rate Should Be    ${flows}[up]    ${coa-up}
+    Rate Should Be    ${flows}[down]    ${coa-down}
+    Stop Session Streams    ${subscribers}    ${ipoe}
+    Session State Should Be    ${subscribers}    ${ipoe}    Established
+    Verify No Session Flaps    ${subscribers}
+    # The other subscriber, ended.
+    ${acct} =    Wait Until Keyword Succeeds    30s    2s    Open Accounting Session    user1
+    ${out} =    Radclient    disconnect    Acct-Session-Id = "${acct}"    to=${das}
+    Should Contain    ${out}    Received Disconnect-ACK
+    Should Not Contain    ${out}    Error-Cause
+    Wait Until Keyword Succeeds    30s    1s    Session State Should Be    ${subscribers}    ${pppoe}    Terminated
+    Wait Until Keyword Succeeds    30s    2s    Leader Should Hold No Subscriber On    ac-pppoe
+    Wait Until Keyword Succeeds    30s    2s    Stop Cause Should Be    ${acct}    Admin-Reset
+    Session State Should Be    ${subscribers}    ${ipoe}    Established
+    Subscriber On The Leader Should Be    ac-ipoe    ${mac}    ${v4}
+    Session Flows Should Move    ${ipoe}    downstream-ipv4-rx-packets    upstream-ipv4-rx-packets
+    Stop BNG Blaster    ${subscribers}
+
 *** Keywords ***
+Leader Should Hold No Subscriber On
+    [Arguments]    ${circuit}
+    ${out} =    On Box Should Succeed    ${LEADER}    osvbng show subscribers
+    ${rows} =    Show Rows    ${out}
+    ${mine} =    Evaluate    [r for r in $rows if r.get('circuit', '').startswith($circuit)]
+    Should Be Empty    ${mine}    the leader still holds a subscriber on ${circuit}: ${out}
+
+Stop Cause Should Be
+    [Documentation]    The session's Stop is at RADIUS with the cause.
+    [Arguments]    ${acct}    ${cause}
+    ${got} =    Radius Detail Last For    ${radius}    ${acct}    Stop    Acct-Terminate-Cause
+    Should Be Equal    ${got}    ${cause}    ${acct}'s Stop has cause '${got}'
+
 Leader NAT Blocks
     [Documentation]    The blocks the leader's subscribers tree shows for
     ...    the session holding the IPv4 address, as (outside, port-start,
