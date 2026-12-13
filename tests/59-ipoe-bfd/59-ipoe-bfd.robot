@@ -332,7 +332,7 @@ Gateway Speaks BFD
 Gateway Peer
     [Documentation]    bfdd's view of its one peer.
     ${out} =    Docker Exec Should Succeed    ${gateway}    vtysh -c "show bfd peers json"
-    ${peers} =    Evaluate    [p for p in json.loads($out[$out.index('['):]) if p.get('peer') == $router]    modules=json
+    ${peers} =    Evaluate    [p for p in json.loads($out[re.search(r'^\\[', $out, re.M).start():]) if p.get('peer') == $router]    modules=json,re
     Length Should Be    ${peers}    1    bfdd's peers: ${out}
     RETURN    ${peers}[0]
 
@@ -350,7 +350,7 @@ Gateway Session Downs
     [Documentation]    How often bfdd's session left Up (its
     ...    session-down counter).
     ${out} =    Docker Exec Should Succeed    ${gateway}    vtysh -c "show bfd peers counters json"
-    ${peers} =    Evaluate    [p for p in json.loads($out[$out.index('['):]) if p.get('peer') == $router]    modules=json
+    ${peers} =    Evaluate    [p for p in json.loads($out[re.search(r'^\\[', $out, re.M).start():]) if p.get('peer') == $router]    modules=json,re
     Length Should Be    ${peers}    1    bfdd's counters: ${out}
     RETURN    ${peers}[0][session-down]
 
