@@ -195,6 +195,18 @@ Session Programmed At The UP
     ${fib} =    Execute VPP Command    ${up1}    show ip fib 10.1.1.10/32
     Should Contain    ${fib}    bng-ipoe-session    the subscriber host route does not resolve to bng_ipoe's DPO
 
+A Full-Size Packet Crosses The QinQ Circuit Both Ways
+    [Documentation]    ADR 0052 point 4 as amended 2026-12-13: the
+    ...    port's mtu is its circuits' L3 MTU, so a 1500 byte packet
+    ...    of the QinQ subscriber crosses access0 at the unset 1500,
+    ...    eight bytes of tags above it. The kernel interface under the
+    ...    af_packet port is sized to 1508; at 1500, af_packet's send
+    ...    dropped the downstream frame, so pings passed and downloads
+    ...    stalled.
+    ${mtu} =    Docker Exec Should Succeed    ${up1}    cat /sys/class/net/eth1/mtu
+    Should Be Equal    ${mtu.strip()}    1508    access0's kernel interface
+    Wait For Stream Flows Verified    ${subscribers}    2
+
 Session Traffic Forwards Both Ways
     [Documentation]    The M0 forwarding assertion: access to core and
     ...    back through the UP, all six flows (IPv4, the IA_NA address
