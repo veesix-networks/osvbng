@@ -236,12 +236,17 @@ func main() {
 		}()
 		log.Info("osvbng-cp following", "version", version, "lease", replica.Name(*configInstance, *shardID), "replica", *replicaName,
 			"metrics", listenerAddr(following))
-		// A follower is as ready as it gets: its vote is served and its
-		// journal arrives. The host's tools read the unit, not gNMI,
-		// which a follower does not serve (ADR 0108).
-		if err := sdnotify.Ready("following"); err != nil {
-			log.Warn("telling the service manager", "err", err)
-		}
+		// A replica that follows another is as ready as it gets: its
+		// vote is served and its journal arrives. The host's tools read
+		// the unit, not gNMI, which a follower does not serve (ADR
+		// 0108). One that finds the Lease free leads instead, and says
+		// so below once it has converged.
+		go func() {
+			following := func() bool { return cand.State().Following() }
+			if err := sdnotify.ReadyWhen(shipCtx, following, 200*time.Millisecond, "following"); err != nil && shipCtx.Err() == nil {
+				log.Warn("telling the service manager", "err", err)
+			}
+		}()
 		err = cand.Acquire(ctx)
 		stopShipping()
 		<-shipped

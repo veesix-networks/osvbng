@@ -323,7 +323,7 @@ says so.
 The control plane tells systemd when it is ready, and
 `osvbng-cp.service` is active only from then: a control plane that
 leads is ready once its configuration is applied, one that follows on
-a [pair](pair.md) once it votes and receives the leader's journal.
+a [pair](pair.md) once it has found the other box's leading.
 Until then `systemctl status osvbng-cp` shows it activating, and
 `systemctl start osvbng-cp` waits. So an update works the same on a
 box whose control plane follows, and on one whose gNMI listener asks
@@ -339,8 +339,10 @@ osvbng update apply --restart-dataplane osvbng-<version>-debian13-amd64.bundle
 
 On a member of a resilience group, move the group to the other member
 first, update, and move it back. On a pair the update restarts this
-box's control plane: if it led, the other box's takes the lead as it
-stops.
+box's control plane. If it led, it gives the lead up as it stops and
+usually has it back as it starts, a moment later, before the other
+box's has asked; either way one of the two leads and the update waits
+for this box's to be ready in the role it has.
 
 `apply` keeps your files under `/etc`. `plan` lists the packaged files
 that were changed on the host since they were installed.
