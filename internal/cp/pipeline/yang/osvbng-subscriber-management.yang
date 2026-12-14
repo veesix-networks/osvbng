@@ -789,6 +789,10 @@ module osvbng-subscriber-management {
         type uint64;
         description "Endings whose Stop waited for the contributing member's final report after a switchover (ADR 0033 point 7).";
       }
+      leaf stops-not-repeated-same-counters {
+        type uint64;
+        description "Final reports that came after their session's Stop was sent and moved none of its counters, so the Stop was not sent again.";
+      }
       leaf stats-query-failures {
         type uint64;
         description "StatsQuery sends the SCi refused (the member not associated or its queue full).";
