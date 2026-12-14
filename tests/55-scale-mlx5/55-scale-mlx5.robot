@@ -296,9 +296,11 @@ A Population Under Monkey Testing Comes Back Whole
     ...    control plane and the dataplane are sampled every
     ...    ${soak-sample} s into soak-samples.json. The case holds when
     ...    neither the control plane, the agent nor VPP restarted, every
-    ...    session is established again after the monkey stops, the
-    ...    three counts agree, and the release leaves the dataplane
-    ...    empty. What the memory did is the measurement.
+    ...    PPPoE session is back after the monkey stops, the control
+    ...    plane and the dataplane hold the same sessions, stopping
+    ...    every subscriber leaves neither with one, and starting them
+    ...    brings the whole population back. What the memory did is the
+    ...    measurement.
     [Tags]    slow    soak
     Skip If    ${soak-minutes} == 0    no soak asked for (-v soak-minutes:120)
     ${template} =    Get File    ${CURDIR}/config/subscribers/soak.json
@@ -326,15 +328,30 @@ A Population Under Monkey Testing Comes Back Whole
     END
     ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    monkey-stop
     Should Be Equal As Integers    ${rc}    0    monkey-stop: ${out}
-    # Every session the monkey left down reconnects by itself; the
-    # window is the whole population at the rate, and ten minutes.
-    ${back-window} =    Evaluate    ${window} + 600
-    ${back} =    Run Keyword And Return Status
-    ...    Wait For Sessions Established    ${subscribers}    ${soak}    timeout=${back-window}s
-    ${in_vpp} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${window}s    2s
-    ...    Wave Should Be In VPP    mixed    ${soak}
+    # A PPPoE session the monkey ended reconnects by itself, so the
+    # dataplane holds every one again. An IPoE session does not: the
+    # monkey releases DHCPv4 and DHCPv6 apart, bngblaster 0.9.30 starts
+    # neither again by itself, and it goes on counting a session with
+    # no lease as established. So what is asked here is what the box
+    # can answer for: every PPPoE session back, the control plane and
+    # the dataplane holding the same sessions, nothing left when the
+    # whole population is stopped, and the whole population up again
+    # when it is started.
+    ${half} =    Evaluate    int(${soak} / 2)
+    ${back-window} =    Evaluate    ${window} + 300
+    ${pppoe_back} =    Run Keyword And Return Status    Wait For PPPoE Sessions In VPP    ${up}    ${half}    ${back-window}s
+    ${agree} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    60s    2s    Control Plane And Dataplane Should Agree
     ${end} =    Soak Sample    ${rounds + 1}
     ${flapped} =    BNG Blaster Counter    ${subscribers}    sessions-flapped
+    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-stop
+    Should Be Equal As Integers    ${rc}    0    session-stop: ${out}
+    ${emptied} =    Run Keyword And Return Status    Wait For Release    mixed    ${window}s
+    ${stale} =    Subscriber Session Count    ${cp}
+    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-start
+    Should Be Equal As Integers    ${rc}    0    session-start: ${out}
+    ${back} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${window}s    2s
+    ...    Wave Should Be In VPP    mixed    ${soak}
+    ${again} =    Soak Sample    ${rounds + 2}
     ${stop-window} =    Evaluate    int(${soak} / ${rate} * 2) + 120
     ${stopped} =    Run Keyword And Return Status    Stop BNG Blaster    ${subscribers}    ${stop-window}s
     IF    not ${stopped}
@@ -344,18 +361,22 @@ A Population Under Monkey Testing Comes Back Whole
     ${shed1} =    Frames Shed Toward The UP
     Sleep    10s    the CP's journal and Redis settle after the last release
     ${after} =    Memory Sample
-    ${grown} =    Evaluate    {k.rsplit("_", 1)[0]: ($end["memory"][k] - $full["memory"][k]) * (1024 if k.endswith("_kib") else 1) for k in $end["memory"]}
+    # The same population at the start and after the monkey: what each
+    # program holds more of is what the churn cost it.
+    ${grown} =    Evaluate    {k.rsplit("_", 1)[0]: ($again["memory"][k] - $full["memory"][k]) * (1024 if k.endswith("_kib") else 1) for k in $again["memory"]}
     ${kept} =    Evaluate    {k.rsplit("_", 1)[0]: ($after[k] - $before[k]) * (1024 if k.endswith("_kib") else 1) for k in $after}
-    ${agree} =    Evaluate    $end["blaster_established"] == int($soak) and $end["cp_sessions"] == int($soak) and $end["vpp_ipoe"] + $end["vpp_pppoe"] == int($soak)
+    ${whole} =    Evaluate    $again["cp_sessions"] == int($soak) and $again["vpp_ipoe"] == ${half} and $again["vpp_pppoe"] == ${half}
     ${result} =    Create Dictionary    protocol=soak    count=${soak}    rate=${rate}    aaa=${aaa}    minutes=${soak-minutes}    traffic_pps=${soak-traffic}
-    ...    sessions_flapped=${flapped}    back=${back}    in_vpp=${in_vpp}    agree=${agree}    released=${released}    frames_shed=${{ $shed1 - $shed0 }}
-    ...    before=${before}    full=${full}    end=${end}    after=${after}
+    ...    sessions_flapped=${flapped}    pppoe_back=${pppoe_back}    agree=${agree}    emptied=${emptied}    stale_on_cp=${stale}    back=${back}    whole=${whole}    released=${released}    frames_shed=${{ $shed1 - $shed0 }}
+    ...    before=${before}    full=${full}    end=${end}    again=${again}    after=${after}
     ...    grown_under_the_monkey_bytes=${grown}    not_returned_bytes=${kept}
     Log    soak ${soak}: ${result}    console=yes
     Record Result    ${result}
-    Should Be True    ${back}    not every session was established again ${back-window} s after the monkey stopped: ${end}
-    Should Be True    ${in_vpp}    the dataplane does not hold ${soak} sessions after the monkey stopped: ${end}
-    Should Be True    ${agree}    bngblaster, the control plane and the dataplane disagree: ${end}
+    Should Be True    ${pppoe_back}    not every PPPoE session was back in the dataplane ${back-window} s after the monkey stopped: ${end}
+    Should Be True    ${agree}    the control plane and the dataplane hold different sessions after the monkey: ${end}
+    Should Be True    ${emptied}    sessions left in the dataplane after every subscriber stopped
+    Should Be Equal As Integers    ${stale}    0    the control plane holds ${stale} sessions after every subscriber stopped
+    Should Be True    ${back} and ${whole}    the population did not come back whole after the monkey: ${again}
     Should Be True    ${released}    sessions left in the dataplane after the release
 
 *** Keywords ***
@@ -368,6 +389,16 @@ Program Lives
     ${top} =    Host Should Succeed    docker top ${up} -o pid,comm
     ${pids} =    Evaluate    " ".join(sorted(l.split()[1] + ":" + l.split()[0] for l in $top.splitlines()[1:] if l.split()[1] == "osvbng-up" or l.split()[1].startswith("vpp")))
     RETURN    ${cp_started} ${up_started} ${pids}
+
+Control Plane And Dataplane Should Agree
+    [Documentation]    The control plane's established sessions number
+    ...    what bng_ipoe and bng_pppoe hold between them.
+    ${on_cp} =    Subscriber Session Count    ${cp}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions summary
+    ${n} =    Get Regexp Matches    ${out}    (\\d+) session\\(s\\)    1
+    Should Not Be Empty    ${n}    bng_ipoe did not answer: ${out}
+    ${pppoe} =    PPPoE Sessions In VPP    ${up}
+    Should Be True    ${on_cp} == ${n}[0] + ${pppoe}    the control plane holds ${on_cp}, the dataplane ${n}[0] IPoE and ${pppoe} PPPoE
 
 Soak Sample
     [Documentation]    One sample of the soak into soak-samples.json
