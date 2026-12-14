@@ -16,9 +16,9 @@
     "ip6cp": {"enable": false}
   },
   "l2tp-client": [
-    {"group-id": 1, "name": "lac-1", "network-interface": "eth2", "client-address": "10.100.9.20", "server-address": "192.0.2.2", "receive-window-size": 64},
-    {"group-id": 1, "name": "lac-2", "network-interface": "eth2", "client-address": "10.100.9.21", "server-address": "192.0.2.2", "receive-window-size": 64},
-    {"group-id": 1, "name": "lac-3", "network-interface": "eth2", "client-address": "10.100.9.22", "server-address": "192.0.2.2", "receive-window-size": 64},
-    {"group-id": 1, "name": "lac-4", "network-interface": "eth2", "client-address": "10.100.9.23", "server-address": "192.0.2.2", "receive-window-size": 64}
+    {"group-id": 1, "name": "lac-1", "network-interface": "eth2", "client-address": "10.100.9.20", "server-address": "192.0.2.2", "receive-window-size": 64, "lcp-start": "iccn-ack"},
+    {"group-id": 1, "name": "lac-2", "network-interface": "eth2", "client-address": "10.100.9.21", "server-address": "192.0.2.2", "receive-window-size": 64, "lcp-start": "iccn-ack"},
+    {"group-id": 1, "name": "lac-3", "network-interface": "eth2", "client-address": "10.100.9.22", "server-address": "192.0.2.2", "receive-window-size": 64, "lcp-start": "iccn-ack"},
+    {"group-id": 1, "name": "lac-4", "network-interface": "eth2", "client-address": "10.100.9.23", "server-address": "192.0.2.2", "receive-window-size": 64, "lcp-start": "iccn-ack"}
   ]
 }

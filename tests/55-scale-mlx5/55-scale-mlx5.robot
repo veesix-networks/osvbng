@@ -168,6 +168,13 @@ PPP Subscribers Called In By Four LACs Ramp Until A Wave Does Not Hold
     ...    them; every subscriber authenticates by CHAP and takes an
     ...    IPv4 address from the PPP pool. The calls arrive on the
     ...    uplink, so nothing of this wave crosses the access port.
+    ...    The LACs start LCP when their ICCN is acknowledged
+    ...    (`lcp-start` iccn-ack): started with the ICCN, the
+    ...    subscriber's first Configure-Request arrives before any LNS
+    ...    can hold the session, is dropped there (ADR 0087, the
+    ...    alternative not taken), and each call then waits bngblaster's
+    ...    own five second Restart timer, which is the tester's bound
+    ...    and not the box's.
     ...    Skipped on the topology's bngblaster 0.9.30, which has no LAC
     ...    mode: the wave was measured with the subscribers' image a
     ...    local build of 1.0.0, since the published 1.0.0 image has no
