@@ -345,11 +345,10 @@ A Population Under Monkey Testing Comes Back Whole
         # The monkey releases an IPoE session's DHCPv4 and DHCPv6 apart
         # and bngblaster 0.9.30 starts neither again, so about one IPoE
         # client in eight has no lease after five minutes and stays so.
-        # Restarting the IPoE group each round brings them back: the
+        # Restarting the IPoE half each round brings them back: the
         # soak keeps its IPoE half, and the box takes a reconnect of
-        # every IPoE subscriber at once on top of the monkey.
-        ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-restart session-group-id 1
-        Should Be Equal As Integers    ${rc}    0    session-restart: ${out}
+        # every IPoE subscriber on top of the monkey.
+        Restart The IPoE Half
     END
     ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    monkey-stop
     Should Be Equal As Integers    ${rc}    0    monkey-stop: ${out}
@@ -365,6 +364,14 @@ A Population Under Monkey Testing Comes Back Whole
     ${half} =    Evaluate    int(${soak} / 2)
     ${back-window} =    Evaluate    ${window} + 300
     ${pppoe_back} =    Run Keyword And Return Status    Wait For PPPoE Sessions In VPP    ${up}    ${half}    ${back-window}s
+    # The IPoE half is brought back once more with the monkey stopped,
+    # and the stop waits until the dataplane holds every one of them,
+    # which it does only when every client has come back: no release
+    # of a paced restart is policed, so no session outlives its client
+    # to be counted in its place.
+    Restart The IPoE Half
+    ${ipoe_back} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${back-window}s    2s
+    ...    IPoE Sessions In VPP Should Number    ${half}
     ${agree} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    60s    2s    Control Plane And Dataplane Should Agree
     ${end} =    Soak Sample    ${rounds + 1}
     ${flapped} =    BNG Blaster Counter    ${subscribers}    sessions-flapped
@@ -382,6 +389,11 @@ A Population Under Monkey Testing Comes Back Whole
         Docker Exec    ${subscribers}    sh -c "kill -9 $(pidof bngblaster) 2>/dev/null; true"
     END
     ${emptied} =    Run Keyword And Return Status    Wait For Release    mixed    ${stop-window}s
+    # The control plane's count includes a session that is ending,
+    # which with RADIUS waits for its Stop to be acknowledged: 38 and
+    # 532 of 20,000 were still TERMINATING at the instant the dataplane
+    # was empty. They get the stop window to finish.
+    Run Keyword And Ignore Error    Wait Until Keyword Succeeds    ${stop-window}s    2s    Control Plane Should Hold No Session
     ${stale} =    Subscriber Session Count    ${cp}
     # What stayed is listed while it is still there: the second start
     # below takes the same subscribers' sessions over.
@@ -411,12 +423,13 @@ A Population Under Monkey Testing Comes Back Whole
     ${kept} =    Evaluate    {k.rsplit("_", 1)[0]: ($after[k] - $before[k]) * (1024 if k.endswith("_kib") else 1) for k in $after}
     ${whole} =    Evaluate    $again["cp_sessions"] == int($soak) and $again["vpp_ipoe"] == ${half} and $again["vpp_pppoe"] == ${half}
     ${result} =    Create Dictionary    protocol=soak    count=${soak}    rate=${rate}    aaa=${aaa}    minutes=${soak-minutes}    traffic_pps=${soak-traffic}
-    ...    sessions_flapped=${flapped}    pppoe_back=${pppoe_back}    agree=${agree}    emptied=${emptied}    stale_on_cp=${stale}    back=${back}    whole=${whole}    released=${released}    frames_shed=${{ $shed1 - $shed0 }}
+    ...    sessions_flapped=${flapped}    pppoe_back=${pppoe_back}    ipoe_back=${ipoe_back}    agree=${agree}    emptied=${emptied}    stale_on_cp=${stale}    back=${back}    whole=${whole}    released=${released}    frames_shed=${{ $shed1 - $shed0 }}
     ...    before=${before}    full=${full}    end=${end}    again=${again}    after=${after}
     ...    grown_under_the_monkey_bytes=${grown}    not_returned_bytes=${kept}
     Log    soak ${soak}: ${result}    console=yes
     Record Result    ${result}
     Should Be True    ${pppoe_back}    not every PPPoE session was back in the dataplane ${back-window} s after the monkey stopped: ${end}
+    Should Be True    ${ipoe_back}    not every IPoE session was back in the dataplane ${back-window} s after the monkey stopped and its group was restarted: ${end}
     Should Be True    ${agree}    the control plane and the dataplane hold different sessions after the monkey: ${end}
     Should Be True    ${emptied}    sessions left in the dataplane after every subscriber stopped
     Should Be Equal As Integers    ${stale}    0    the control plane holds ${stale} sessions after every subscriber stopped
@@ -433,6 +446,29 @@ Program Lives
     ${top} =    Host Should Succeed    docker top ${up} -o pid,comm
     ${pids} =    Evaluate    " ".join(sorted(l.split()[1] + ":" + l.split()[0] for l in $top.splitlines()[1:] if l.split()[1] == "osvbng-up" or l.split()[1].startswith("vpp")))
     RETURN    ${cp_started} ${up_started} ${pids}
+
+Restart The IPoE Half
+    [Documentation]    Every IPoE subscriber of the soak reconnects, one
+    ...    of its ten session groups a second (soak.json). bngblaster's
+    ...    `session-restart` releases a whole group in one burst at no
+    ...    rate, and the IPoE half as one group was 10,000 releases in a
+    ...    second, five times the punt policers' burst: about 4,600 of
+    ...    them were policed, as the policers are set to, each leaving
+    ...    its session on the box until its client's next DISCOVER took
+    ...    it over, and a stop that came before a client was back left
+    ...    that session established with nobody to release it (osvbng
+    ...    #665: two to six of 20,000 at first, 3,819 once the case
+    ...    restarted and stopped seven seconds apart). A group is a
+    ...    twentieth of ${soak}, under the burst at the default.
+    FOR    ${group}    IN RANGE    1    11
+        ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-restart session-group-id ${group}
+        Should Be Equal As Integers    ${rc}    0    session-restart: ${out}
+        Sleep    1s    one group's releases at a time
+    END
+
+Control Plane Should Hold No Session
+    ${on_cp} =    Subscriber Session Count    ${cp}
+    Should Be Equal As Integers    ${on_cp}    0    the control plane holds ${on_cp} sessions
 
 Control Plane And Dataplane Should Agree
     [Documentation]    The control plane's established sessions number
