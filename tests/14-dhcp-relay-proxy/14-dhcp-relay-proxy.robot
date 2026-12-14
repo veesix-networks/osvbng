@@ -930,11 +930,14 @@ Exchange Held Across A Move
     ...    while the forward waits, the servers resumed; returns what
     ...    the client heard. The client waits 25 s and sends once. The
     ...    forward is the CP's "dhcpv6 relayed" line for the circuit
-    ...    (only this client speaks DHCPv6 on ac-plain while it runs),
-    ...    and the reply's path is the group's state when the servers
-    ...    resume: ${from} is the backup then, which neither receives
-    ...    the core's traffic for the gateway nor sends to the access.
+    ...    (only this client speaks DHCPv6 on ac-plain while it runs);
+    ...    the reply's path is the CP's punt lines from an uplink (no
+    ...    circuit), which after the servers resume must come through
+    ...    ${to} alone.
     [Arguments]    ${from}    ${to}    ${overlay}    ${command}
+    ${from-name} =    Set Variable If    "${from}" == "${up1}"    up-lab-1    up-lab-2
+    ${to-name} =    Set Variable If    "${to}" == "${up1}"    up-lab-1    up-lab-2
+    ${to-peer} =    Set Variable If    "${to}" == "${up1}"    ${lo-up1}    ${lo-up2}
     SRG State In VPP Should Be    ${from}    active
     Run Process    docker    pause    ${kea1}
     Run Process    docker    pause    ${kea2}
@@ -946,12 +949,26 @@ Exchange Held Across A Move
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/${overlay}
     Wait Until Keyword Succeeds    8s    0.2s    SRG State In VPP Should Be    ${to}    active
     Wait Until Keyword Succeeds    8s    0.2s    SRG State In VPP Should Be    ${from}    backup
+    # The group's state moves before the core's best path does (the
+    # first run of this case resumed the servers 180 ms after the
+    # commit and the Advertise still arrived through the member that
+    # had just stood down, which punted it, and the client was
+    # answered all the same). The case is about the reply that follows
+    # the advertisement, so the servers resume once the core prefers
+    # the new member.
+    Wait Until Keyword Succeeds    8s    0.2s    Core Best Path Should Be From    ${core}    2001:db8:1::/64    ${to-peer}
+    ${old} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${from-name}","ac":""
+    ${new} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${to-name}","ac":""
     Run Process    docker    unpause    ${kea1}
     Run Process    docker    unpause    ${kea2}
     ${result} =    Wait For Process    ${handle}    timeout=40s    on_timeout=kill
     Should Be Equal As Integers    ${result.rc}    0    the held client failed: ${result.stderr}
     Log    ${result.stdout}
     ${reply} =    Evaluate    json.loads($result.stdout)    modules=json
+    ${old-after} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${from-name}","ac":""
+    ${new-after} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${to-name}","ac":""
+    Should Be Equal As Integers    ${old-after}    ${old}    a server's reply reached the CP through ${from-name} after the core left it
+    Should Be True    ${new-after} > ${new}    no server's reply reached the CP through ${to-name}
     RETURN    ${reply}
 
 Held Forward Is Sent
