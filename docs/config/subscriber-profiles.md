@@ -231,7 +231,6 @@ The rest count keepalive timeouts that ended a session
 (`bfd-clear-bindings`), how accounting Stops got their counters
 (`stops-from-final-report`, `stops-from-baseline-no-report`,
 `stops-from-baseline-bound-passed`, `stops-waiting-final-report`,
-`stops-not-repeated-same-counters`,
 `accounting-given-up`, `interims-skipped-without-a-report`), the
 statistics folds across a switchover (`baseline-folds` and its
 variants, `counter-resets-folded`, `stats-from-backup-kept`), the
