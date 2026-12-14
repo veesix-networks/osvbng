@@ -363,10 +363,11 @@ Program Lives
     [Documentation]    What says a program restarted: when the control
     ...    plane's and the user plane's containers started, and the
     ...    process ids of the agent and VPP inside the latter.
-    ${cp-start} =    Host Should Succeed    docker inspect -f '{{.State.StartedAt}}' ${cp}
-    ${up-start} =    Host Should Succeed    docker inspect -f '{{.State.StartedAt}}' ${up}
-    ${pids} =    Host Should Succeed    docker top ${up} -o pid,comm | awk '$2 == "osvbng-up" || $2 ~ /^vpp/ { printf "%s:%s ", $2, $1 }'
-    RETURN    ${cp-start.strip()} ${up-start.strip()} ${pids.strip()}
+    ${cp_started} =    Host Should Succeed    docker inspect -f "{{.State.StartedAt}}" ${cp}
+    ${up_started} =    Host Should Succeed    docker inspect -f "{{.State.StartedAt}}" ${up}
+    ${top} =    Host Should Succeed    docker top ${up} -o pid,comm
+    ${pids} =    Evaluate    " ".join(sorted(l.split()[1] + ":" + l.split()[0] for l in $top.splitlines()[1:] if l.split()[1] == "osvbng-up" or l.split()[1].startswith("vpp")))
+    RETURN    ${cp_started} ${up_started} ${pids}
 
 Soak Sample
     [Documentation]    One sample of the soak into soak-samples.json
