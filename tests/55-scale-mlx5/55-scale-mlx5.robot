@@ -160,6 +160,17 @@ PPPoE Subscribers Tunnelled To An LNS Ramp Until A Wave Does Not Hold
     [Tags]    slow
     Ramp    l2tp
 
+PPP Subscribers Called In By Four LACs Ramp Until A Wave Does Not Hold
+    [Documentation]    osvbng #663: the box as an LNS. bngblaster 1.0.0
+    ...    is four LACs behind the core (its `pppol2tp` access and
+    ...    `l2tp-client`), each with one tunnel to the tunnel group
+    ...    tg-scale at srg-lns's local address, the calls spread over
+    ...    them; every subscriber authenticates by CHAP and takes an
+    ...    IPv4 address from the PPP pool. The calls arrive on the
+    ...    uplink, so nothing of this wave crosses the access port.
+    [Tags]    slow
+    Ramp    lns
+
 IPoE And PPPoE Subscribers Inside A VXLAN Tunnel Ramp Until A Wave Does Not Hold
     [Documentation]    The access network handed over as a VXLAN
     ...    service: every subscriber of the wave, half IPoE and half
@@ -605,7 +616,7 @@ Wave Should Be In VPP
     ...    of its protocols between them and, for a NAT wave, a mapping
     ...    for each. Counts alone, never a walk of the sessions.
     [Arguments]    ${protocol}    ${count}
-    IF    '${protocol}' == 'l2tp'
+    IF    '${protocol}' in ('l2tp', 'lns')
         ${calls} =    L2TP Sessions Of Tunnels In VPP    ${up}
         Should Be Equal As Integers    ${calls}    ${count}    ${calls} L2TP sessions in VPP's tunnels for ${count}
         RETURN
@@ -630,7 +641,7 @@ Wait For Release
     [Documentation]    Every session of the wave gone from the dataplane
     ...    within ${window} of the end of bngblaster's stop.
     [Arguments]    ${protocol}    ${window}
-    IF    '${protocol}' == 'l2tp'
+    IF    '${protocol}' in ('l2tp', 'lns')
         Wait Until Keyword Succeeds    ${window}    2s    No L2TP Sessions In VPP's Tunnels
     END
     IF    '${protocol}' in ('pppoe', 'pppoe-relay', 'pppoe-proxy', 'mixed', 'vxlan')

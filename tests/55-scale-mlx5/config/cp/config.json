@@ -527,6 +527,12 @@
               "tx-connect-speed": 100000000,
               "rx-connect-speed": 20000000
             }
+          },
+          {
+            "config": {
+              "name": "lns",
+              "host-name": "osvbng-lns"
+            }
           }
         ]
       },
@@ -563,6 +569,16 @@
                   }
                 }
               ]
+            }
+          }
+        ]
+      },
+      "profiles": {
+        "profile": [
+          {
+            "config": {
+              "name": "lns-std",
+              "tunnel-profile": "lns"
             }
           }
         ]
@@ -893,6 +909,32 @@
               ]
             }
           }
+        },
+        {
+          "config": {
+            "id": "tg-scale",
+            "unnumbered-interface": "ci-lo0",
+            "resilience-groups": [
+              "srg-lns"
+            ],
+            "subscriber-profile": "homes-ppp",
+            "l2tp-profile": "lns-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "L2TP",
+              "network-instance": "default"
+            },
+            "peers": {
+              "peer": [
+                {
+                  "config": {
+                    "prefix": "10.100.9.16/28"
+                  }
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -929,6 +971,32 @@
                     "access0",
                     "vx-scale"
                   ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "config": {
+            "name": "srg-lns",
+            "virtual-mac": "02:00:5e:00:01:02",
+            "active-member": "up-box-1"
+          },
+          "local-addresses": {
+            "local-address": [
+              {
+                "config": {
+                  "network-instance": "default",
+                  "address": "192.0.2.2"
+                }
+              }
+            ]
+          },
+          "members": {
+            "member": [
+              {
+                "config": {
+                  "user-plane": "up-box-1"
                 }
               }
             ]
