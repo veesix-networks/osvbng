@@ -113,6 +113,9 @@ ${mac-proxy6}       02:00:00:00:04:50
 ${iface-static6}    eth1.750
 ${mac-static6}      02:00:00:00:07:50
 ${mac-plain6}       02:00:00:00:07:16
+# The relayed client whose exchange is held across a switchover: its
+# own MAC on the plain circuit, so no other case's lease is its.
+${mac-held6}        02:00:00:00:07:17
 ${hex6-ac-relay}    0012000861632D72656C6179
 ${hex6-option79}    004F00080001
 ${hex6-subscriber}  0026000B616363657373303A363030
@@ -527,6 +530,39 @@ Switchover Back To up1
     Verify No Session Flaps    ${subscribers}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=6
 
+A Relay-Reply To A Forward Sent Before A Switchover Is Delivered Through The New Active Member
+    [Documentation]    Rule 10, ADR 0040 point 8 (design/dhcpv6-ipoe.md
+    ...    "Restore and failover": the transaction record names no
+    ...    member). Both servers are paused so a relayed client's one
+    ...    message is forwarded through the active member and waits
+    ...    unanswered; the group moves; the servers resume, and the
+    ...    Relay-reply follows the gateway to the new active member,
+    ...    finds the record and is delivered through that member. The
+    ...    client sends each message once (rfc9915 15's retransmission
+    ...    would hide a lost reply), within the record's 10 s
+    ...    transaction-timeout. A Solicit is held across the move to
+    ...    up2 and the session's Renew across the move back to up1.
+    [Teardown]    Resume Kea And Return The Group To up1
+    ${n} =    IPv6 Sessions In VPP    ${up1}    2001:db8:1    ${False}
+    ${adv} =    Exchange Held Across A Move    ${up1}    ${up2}    active-up2.json    solicit --no-pd
+    Reply6 Should Be    ${adv}    advertise
+    ${offered} =    IA NA Address    ${adv}
+    Address6 Should Be Keas    ${offered}
+    ${reply} =    Client Request    ${subscribers}    ${iface-plain}    ${mac-held6}    ${adv}[server_id]    --na-addr ${offered} --no-pd
+    Reply6 Should Be    ${reply}    reply
+    Wait For IPv6 Sessions In VPP    ${up2}    ${n + 1}    prefix=2001:db8:1    pd=${False}
+    Wait For IPv6 Sessions In VPP    ${up1}    ${n + 1}    prefix=2001:db8:1    pd=${False}
+    ${renewed} =    Exchange Held Across A Move    ${up2}    ${up1}    active-up1.json    renew --server ${adv}[server_id] --na-addr ${offered} --no-pd
+    Reply6 Should Be    ${renewed}    reply
+    Should Be Equal    ${renewed}[server_id]    ${adv}[server_id]
+    ${address} =    IA NA Address    ${renewed}
+    Should Be Equal    ${address}    ${offered}
+    Should Be True    ${renewed}[ia_na][0][addresses][0][valid] > 0    the renewal held across the move retired the address: ${renewed}
+    ${released} =    Client Release    ${subscribers}    ${iface-plain}    ${mac-held6}    ${adv}[server_id]    --na-addr ${offered} --no-pd
+    Reply6 Should Be    ${released}    reply
+    Wait For IPv6 Sessions In VPP    ${up1}    ${n}    prefix=2001:db8:1    pd=${False}
+    Verify No Session Flaps    ${subscribers}
+
 The CP Restarted Mid-Lease Serves The Next Proxied Renewal From The Record
     [Documentation]    DH4-59 (ADR 0031): the lease record's upstream
     ...    arm replays, so the scripted client's renewal after the
@@ -887,6 +923,68 @@ Proxied IPv6 Renewal Is Answered From The Record
     ${address} =    IA NA Address    ${reply}
     Should Be Equal    ${address}    ${scripted-proxy-address6}
     Should Be True    ${reply}[ia_na][0][addresses][0][valid] > 0    the renewal after the restart retired the address: ${reply}
+
+Exchange Held Across A Move
+    [Documentation]    One message of the held client, forwarded through
+    ...    ${from} to servers that are paused, the group moved to ${to}
+    ...    while the forward waits, the servers resumed; returns what
+    ...    the client heard. The client waits 25 s and sends once. The
+    ...    forward is the CP's "dhcpv6 relayed" line for the circuit
+    ...    (only this client speaks DHCPv6 on ac-plain while it runs);
+    ...    the reply's path is the CP's punt lines from an uplink (no
+    ...    circuit), which after the servers resume must come through
+    ...    ${to} alone.
+    [Arguments]    ${from}    ${to}    ${overlay}    ${command}
+    ${from-name} =    Set Variable If    "${from}" == "${up1}"    up-lab-1    up-lab-2
+    ${to-name} =    Set Variable If    "${to}" == "${up1}"    up-lab-1    up-lab-2
+    ${to-peer} =    Set Variable If    "${to}" == "${up1}"    ${lo-up1}    ${lo-up2}
+    SRG State In VPP Should Be    ${from}    active
+    Run Process    docker    pause    ${kea1}
+    Run Process    docker    pause    ${kea2}
+    ${relayed} =    Count Log Lines    ${cp}    "msg":"dhcpv6 relayed"    "ac":"ac-plain"
+    ${handle} =    Start Process
+    ...    docker exec ${subscribers} python3 ${DHCP6_CLIENT} --iface ${iface-plain} --mac ${mac-held6} --timeout 25 ${command}
+    ...    shell=True
+    Wait Until Keyword Succeeds    5s    0.2s    Held Forward Is Sent    ${relayed}
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/${overlay}
+    Wait Until Keyword Succeeds    8s    0.2s    SRG State In VPP Should Be    ${to}    active
+    Wait Until Keyword Succeeds    8s    0.2s    SRG State In VPP Should Be    ${from}    backup
+    # The group's state moves before the core's best path does (the
+    # first run of this case resumed the servers 180 ms after the
+    # commit and the Advertise still arrived through the member that
+    # had just stood down, which punted it, and the client was
+    # answered all the same). The case is about the reply that follows
+    # the advertisement, so the servers resume once the core prefers
+    # the new member.
+    Wait Until Keyword Succeeds    8s    0.2s    Core Best Path Should Be From    ${core}    2001:db8:1::/64    ${to-peer}
+    ${old} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${from-name}","ac":""
+    ${new} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${to-name}","ac":""
+    Run Process    docker    unpause    ${kea1}
+    Run Process    docker    unpause    ${kea2}
+    ${result} =    Wait For Process    ${handle}    timeout=40s    on_timeout=kill
+    Should Be Equal As Integers    ${result.rc}    0    the held client failed: ${result.stderr}
+    Log    ${result.stdout}
+    ${reply} =    Evaluate    json.loads($result.stdout)    modules=json
+    ${old-after} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${from-name}","ac":""
+    ${new-after} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${to-name}","ac":""
+    Should Be Equal As Integers    ${old-after}    ${old}    a server's reply reached the CP through ${from-name} after the core left it
+    Should Be True    ${new-after} > ${new}    no server's reply reached the CP through ${to-name}
+    RETURN    ${reply}
+
+Held Forward Is Sent
+    [Arguments]    ${previous}
+    ${count} =    Count Log Lines    ${cp}    "msg":"dhcpv6 relayed"    "ac":"ac-plain"
+    Should Be True    ${count} > ${previous}    the held client's message was not forwarded
+
+Resume Kea And Return The Group To up1
+    [Documentation]    The held case's teardown: a failure between its
+    ...    pause and its resume, or between its two moves, must not
+    ...    leave the cases after it without a server or on up2.
+    Run Process    docker    unpause    ${kea1}
+    Run Process    docker    unpause    ${kea2}
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    Wait Until Keyword Succeeds    30s    0.5s    SRG State In VPP Should Be    ${up1}    active
+    Wait Until Keyword Succeeds    30s    0.5s    SRG State In VPP Should Be    ${up2}    backup
 
 Address Should Be Keas
     [Documentation]    Inside a server's pool (10.1.1.100 to .199), never
