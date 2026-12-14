@@ -345,11 +345,10 @@ A Population Under Monkey Testing Comes Back Whole
         # The monkey releases an IPoE session's DHCPv4 and DHCPv6 apart
         # and bngblaster 0.9.30 starts neither again, so about one IPoE
         # client in eight has no lease after five minutes and stays so.
-        # Restarting the IPoE group each round brings them back: the
+        # Restarting the IPoE half each round brings them back: the
         # soak keeps its IPoE half, and the box takes a reconnect of
-        # every IPoE subscriber at once on top of the monkey.
-        ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-restart session-group-id 1
-        Should Be Equal As Integers    ${rc}    0    session-restart: ${out}
+        # every IPoE subscriber on top of the monkey.
+        Restart The IPoE Half
     END
     ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    monkey-stop
     Should Be Equal As Integers    ${rc}    0    monkey-stop: ${out}
@@ -366,20 +365,13 @@ A Population Under Monkey Testing Comes Back Whole
     ${back-window} =    Evaluate    ${window} + 300
     ${pppoe_back} =    Run Keyword And Return Status    Wait For PPPoE Sessions In VPP    ${up}    ${half}    ${back-window}s
     # The IPoE half is brought back once more with the monkey stopped,
-    # and the stop waits for every one of them. Each round's restart of
-    # the IPoE group is a burst of 10,000 releases at no rate, five
-    # times the punt policers' burst: over twenty minutes the user
-    # plane policed about 2,300 DHCPv4 and 5,200 DHCPv6 releases, each
-    # leaving its session in place for the client's next DISCOVER to
-    # take over. A stop that came while those clients were still
-    # coming back, which RADIUS made slow enough to happen, found a
-    # few with no lease to release and their old sessions established
-    # on the box (osvbng #665: two to six of 20,000, none of them a
-    # release the box lost that it was not set to police).
-    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-restart session-group-id 1
-    Should Be Equal As Integers    ${rc}    0    session-restart: ${out}
+    # and the stop waits until the dataplane holds every one of them,
+    # which it does only when every client has come back: no release
+    # of a paced restart is policed, so no session outlives its client
+    # to be counted in its place.
+    Restart The IPoE Half
     ${ipoe_back} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${back-window}s    2s
-    ...    Wave Should Be In VPP    mixed    ${soak}
+    ...    IPoE Sessions In VPP Should Number    ${half}
     ${agree} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    60s    2s    Control Plane And Dataplane Should Agree
     ${end} =    Soak Sample    ${rounds + 1}
     ${flapped} =    BNG Blaster Counter    ${subscribers}    sessions-flapped
@@ -454,6 +446,25 @@ Program Lives
     ${top} =    Host Should Succeed    docker top ${up} -o pid,comm
     ${pids} =    Evaluate    " ".join(sorted(l.split()[1] + ":" + l.split()[0] for l in $top.splitlines()[1:] if l.split()[1] == "osvbng-up" or l.split()[1].startswith("vpp")))
     RETURN    ${cp_started} ${up_started} ${pids}
+
+Restart The IPoE Half
+    [Documentation]    Every IPoE subscriber of the soak reconnects, one
+    ...    of its ten session groups a second (soak.json). bngblaster's
+    ...    `session-restart` releases a whole group in one burst at no
+    ...    rate, and the IPoE half as one group was 10,000 releases in a
+    ...    second, five times the punt policers' burst: about 4,600 of
+    ...    them were policed, as the policers are set to, each leaving
+    ...    its session on the box until its client's next DISCOVER took
+    ...    it over, and a stop that came before a client was back left
+    ...    that session established with nobody to release it (osvbng
+    ...    #665: two to six of 20,000 at first, 3,819 once the case
+    ...    restarted and stopped seven seconds apart). A group is a
+    ...    twentieth of ${soak}, under the burst at the default.
+    FOR    ${group}    IN RANGE    1    11
+        ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-restart session-group-id ${group}
+        Should Be Equal As Integers    ${rc}    0    session-restart: ${out}
+        Sleep    1s    one group's releases at a time
+    END
 
 Control Plane Should Hold No Session
     ${on_cp} =    Subscriber Session Count    ${cp}
