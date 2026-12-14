@@ -921,7 +921,7 @@ func (d *Driver) l2tpInject(frame *cpriv1.CpFrame) (uint32, uint16, error) {
 	case *cpriv1.CpFrame_TunnelEntity:
 		tun, ok := st.tunnels[t.TunnelEntity]
 		if !ok {
-			return 0, 0, fmt.Errorf("vpp driver: l2tp_tunnel %q is not held by this UP", t.TunnelEntity)
+			return 0, 0, fmt.Errorf("vpp driver: l2tp_tunnel %q is %w", t.TunnelEntity, errL2tpNotHeld)
 		}
 		if frame.GetProtocol() != cpriv1.Protocol_PROTOCOL_L2TP {
 			return 0, 0, fmt.Errorf("vpp driver: l2tp_tunnel %q takes PROTOCOL_L2TP, not %v", t.TunnelEntity, frame.GetProtocol())
@@ -930,7 +930,7 @@ func (d *Driver) l2tpInject(frame *cpriv1.CpFrame) (uint32, uint16, error) {
 	case *cpriv1.CpFrame_SessionEntity:
 		s, ok := st.sessions[t.SessionEntity]
 		if !ok {
-			return 0, 0, fmt.Errorf("vpp driver: l2tp_session %q is not held by this UP", t.SessionEntity)
+			return 0, 0, fmt.Errorf("vpp driver: l2tp_session %q is %w", t.SessionEntity, errL2tpNotHeld)
 		}
 		if frame.GetProtocol() != cpriv1.Protocol_PROTOCOL_PPP {
 			return 0, 0, fmt.Errorf("vpp driver: l2tp_session %q takes PROTOCOL_PPP, not %v", t.SessionEntity, frame.GetProtocol())

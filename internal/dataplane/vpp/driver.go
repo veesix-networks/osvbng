@@ -234,6 +234,14 @@ type Driver struct {
 	l2tpMu sync.Mutex
 	l2tp   *l2tpState
 
+	// Frames held for an L2TP tunnel or session not applied yet
+	// (l2tp_held.go), by entity id. heldMu comes after d.mu and before
+	// l2tpMu.
+	heldMu    sync.Mutex
+	held      map[string][]heldFrame
+	heldCount int
+	heldSwept time.Time
+
 	// natSyncMu orders syncNat: the agent applies a batch's mappings
 	// several at a time, and each asks whether its circuit or instance
 	// runs the feature yet (NatEnabled) and enables it if not.
@@ -265,7 +273,10 @@ type Driver struct {
 	translateFail atomic.Uint64
 	injected      atomic.Uint64
 	injectDrops   atomic.Uint64
-	backupDrops   atomic.Uint64
+	// injectHeld counts frames held for an L2TP entity not applied yet
+	// (l2tp_held.go); one that outlives its bound is an inject drop.
+	injectHeld  atomic.Uint64
+	backupDrops atomic.Uint64
 	// l2tpUnresolved counts arrivals inside a tunnel whose handle names
 	// nothing this life programmed (rule 5: dropped, never guessed).
 	l2tpUnresolved atomic.Uint64
@@ -977,9 +988,19 @@ func (d *Driver) Inject(frame *cpriv1.CpFrame) error {
 		// Contract v0.15 (ADR 0073 point 6, ADR 0080 point 6): the
 		// payload as the CP wrote it, addressed by the handle of the
 		// tunnel or session it named; bng_l2tp builds everything
-		// outside it. An entity this driver does not hold is refused by
-		// name.
+		// outside it. An entity this driver does not hold yet has its
+		// frame held until the apply lands (l2tp_held.go); anything
+		// else is refused by name.
 		swIfIndex, flags, err = d.l2tpInject(frame)
+		if errors.Is(err, errL2tpNotHeld) {
+			kept, retry := d.hold(frame, time.Now())
+			if kept {
+				return nil
+			}
+			if retry {
+				swIfIndex, flags, err = d.l2tpInject(frame)
+			}
+		}
 		if err != nil {
 			d.injectDrops.Add(1)
 			return err
@@ -1140,6 +1161,10 @@ type Stats struct {
 	TranslateFail uint64 `json:"translate_failed"`
 	Injected      uint64 `json:"injected"`
 	InjectDrops   uint64 `json:"inject_drops"`
+	// InjectHeld counts frames held for an L2TP tunnel or session
+	// whose apply had not landed yet; a held frame that outlives its
+	// two seconds is counted in InjectDrops as well.
+	InjectHeld uint64 `json:"inject_held"`
 	// BackupDrops counts punts dropped because the port's resilience
 	// group is backup here (R-108).
 	BackupDrops uint64 `json:"backup_drops"`
@@ -1167,6 +1192,7 @@ func (d *Driver) Stats() Stats {
 		TranslateFail:      d.translateFail.Load(),
 		Injected:           d.injected.Load(),
 		InjectDrops:        d.injectDrops.Load(),
+		InjectHeld:         d.injectHeld.Load(),
 		BackupDrops:        d.backupDrops.Load(),
 		L2tpUnresolved:     d.l2tpUnresolved.Load(),
 		EventsForwarded:    d.eventsForwarded.Load(),

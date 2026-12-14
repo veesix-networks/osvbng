@@ -69,9 +69,9 @@ func (d *Driver) ApplyEntity(typeName, id string, e *upv1.Entity) error {
 	case "pppoe_session":
 		return d.applyPppoeSession(id, e.GetPppoeSession())
 	case "l2tp_tunnel":
-		return d.applyL2tpTunnel(id, e.GetL2TpTunnel())
+		return d.heldAfter(id, d.applyL2tpTunnel(id, e.GetL2TpTunnel()))
 	case "l2tp_session":
-		return d.applyL2tpSession(id, e.GetL2TpSession())
+		return d.heldAfter(id, d.applyL2tpSession(id, e.GetL2TpSession()))
 	case "srg":
 		return d.applySrg(id, e.GetSrg())
 	case "vxlan_terminator":
