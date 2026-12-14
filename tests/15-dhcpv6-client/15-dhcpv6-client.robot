@@ -570,45 +570,6 @@ Subscriber NAs Accounted For Should Exceed
     ${n} =    Subscriber NAs Accounted For    ${cp}    ${logical_up}
     Should Be True    ${n} > ${previous}    the subscriber's NAs were not all counted (still ${n})
 
-SLAAC Link Should Be In VPP
-    [Documentation]    bng_srg prints the RA link of an IPoE subscriber
-    ...    as "ether" and its MAC.
-    [Arguments]    ${up}    ${mac}
-    ${out} =    Execute VPP Command    ${up}    show bng srg ra
-    Should Contain    ${out}    ether ${mac}    no RA link for ${mac}: ${out}
-
-SLAAC Link Should Not Be In VPP
-    [Arguments]    ${up}    ${mac}
-    ${out} =    Execute VPP Command    ${up}    show bng srg ra
-    Should Not Contain    ${out}    ether ${mac}    an RA link for ${mac} remains: ${out}
-
-The One SLAAC Prefix Of
-    [Documentation]    The RA's one Prefix Information option as rfc8273
-    ...    section 4 wants it: a /64, A set, L clear. Returns the prefix
-    ...    as text ending in "::".
-    [Arguments]    ${ra}
-    ${n} =    Get Length    ${ra}[prefixes]
-    Should Be Equal As Integers    ${n}    1    the RA carries ${n} prefixes: ${ra}
-    ${p} =    Set Variable    ${ra}[prefixes][0]
-    Should Be Equal As Integers    ${p}[prefix_len]    64
-    Should Be True    ${p}[autonomous]    A is clear: ${p}
-    Should Not Be True    ${p}[on_link]    L is set: ${p}
-    RETURN    ${p}[prefix]
-
-IPoE Session RX6 Packets Of
-    [Documentation]    bng_ipoe's upstream IPv6 packet counter of the
-    ...    session of one client MAC.
-    [Arguments]    ${up}    ${mac}
-    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
-    ${m} =    Evaluate    [re.search(r"rx6 (\\d+) packets", b) for b in re.split(r"\\n(?=\\[\\d+\\] client )", $out) if "client ${mac} " in b]    modules=re
-    Should Not Be Empty    ${m}    no bng_ipoe session of ${mac}: ${out}
-    RETURN    ${m[0].group(1)}
-
-IPoE Session RX6 Packets Of Should Be
-    [Arguments]    ${up}    ${mac}    ${expected}
-    ${n} =    IPoE Session RX6 Packets Of    ${up}    ${mac}
-    Should Be True    ${n} == ${expected}    ${mac} counted ${n} IPv6 packets upstream, want ${expected}
-
 PD-Only Session Should Be In VPP
     [Documentation]    bng_ipoe prints a session with no IA_NA as the
     ...    client MAC followed by its delegated prefix alone.

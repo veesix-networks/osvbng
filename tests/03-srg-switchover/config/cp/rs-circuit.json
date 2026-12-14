@@ -1,0 +1,87 @@
+{
+  "subscriber-management": {
+    "pd-pools": {
+      "pd-pool": [
+        {
+          "config": {
+            "name": "homes-slaac",
+            "prefix": "2001:db8:a000::/48",
+            "delegated-length": 64,
+            "resilience-group": "srg-1",
+            "active-policy": "pref-high",
+            "backup-policy": "pref-low"
+          }
+        }
+      ]
+    },
+    "subscriber-profiles": {
+      "subscriber-profile": [
+        {
+          "config": {
+            "name": "slaac",
+            "aaa-policy": "mac",
+            "service-profile": "basic",
+            "slaac-pool": ["homes-slaac"]
+          }
+        }
+      ]
+    },
+    "ipoe": {
+      "profiles": {
+        "profile": [
+          {
+            "config": {
+              "name": "rs",
+              "mode": "SERVER"
+            },
+            "ipv6": {
+              "config": {
+                "enabled": true,
+                "server-duid": "lab-bng",
+                "preferred-lifetime": 300,
+                "valid-lifetime": 600,
+                "ra-interval": 10,
+                "neighbor-probe-interval": 5,
+                "neighbor-probe-retries": 2
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "access": {
+    "circuits": {
+      "circuit": [
+        {
+          "config": {
+            "id": "ac-rs",
+            "punt-protocol": [
+              "DHCPV6",
+              "ND_RS"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "slaac",
+            "ipoe-profile": "rs"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 105
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

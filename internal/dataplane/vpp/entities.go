@@ -542,6 +542,19 @@ func (d *Driver) teardownCircuit(ctx context.Context, api apiClient, c *circuit)
 		}
 		c.NatEnabled = false
 	}
+	// The RA links of the circuit's sessions (ADR 0104 point 2) are
+	// keyed by sw_if_index as well, and bng_srg refuses a call that
+	// names a deleted interface: a link left here stays in the plugin
+	// on an index VPP will reuse, and the session's own delete then
+	// fails at it on every sweep, so the member never audits clean
+	// (osvbng #659). The session's delete finds no link and goes on.
+	for _, id := range d.circuits.slaacLinksOn(c.ACID) {
+		link, _ := d.circuits.slaacLinkOf(id)
+		if err := api.SrgRaConfig(ctx, link.target, nil, false); err != nil {
+			return fmt.Errorf("attachment_circuit %s: slaac link of %s: %w", c.ACID, id, err)
+		}
+		d.circuits.deleteSlaacLink(id)
+	}
 	// The RA parameters go first (the plugin sends the final RA with
 	// Router Lifetime 0, rfc4861 6.2.5), then the ND node, both keyed
 	// by sw_if_index like the punts.

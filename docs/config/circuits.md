@@ -200,6 +200,13 @@ A change to the profiles a circuit is bound to is hitless: sessions
 keep what they were admitted with, and new sessions take the new
 binding.
 
+Deleting a circuit ends its sessions. The commit that removes it ends
+every session and every attempt in flight on it with cause Admin
+Reset, as `osvbng clear circuit` does: the accounting Stops are sent,
+the addresses and prefixes return to their pools, and the user planes
+drop the sessions with the circuit. A circuit renamed in one commit is
+a delete and an add, so its subscribers reconnect on the new name.
+
 ## State and actions
 
 `osvbng show /access/circuits/circuit` prints a table of the circuits

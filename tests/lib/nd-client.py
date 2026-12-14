@@ -35,6 +35,7 @@ reports what it sent.
 
 import argparse
 import json
+import os
 import socket
 import struct
 import sys
@@ -404,11 +405,17 @@ def cmd_ns_answer(args):
     # solicited Neighbor Advertisement, S and O set, R clear, the
     # Target Link-Layer Address option, unicast to the solicitor. The
     # probes seen are reported, answered or not (--silent answers none).
+    # --stop-file ends the window early, within half a second of the
+    # file appearing: a case whose length is not known when the
+    # answerer starts stops it there and reads what it heard.
     s = open_socket(args)
     deadline = time.monotonic() + args.timeout
     probes = []
     while time.monotonic() < deadline:
-        m = wait_for(s, deadline, lambda m: m["kind"] == "ns" and m["dst_mac"] == args.mac and m["target"] == args.link_local)
+        if args.stop_file and os.path.exists(args.stop_file):
+            break
+        m = wait_for(s, min(deadline, time.monotonic() + 0.5),
+                     lambda m: m["kind"] == "ns" and m["dst_mac"] == args.mac and m["target"] == args.link_local)
         if not m:
             continue
         probes.append({"src": m["src"], "src_mac": m["src_mac"], "dst": m["dst"], "hop_limit": m["hop_limit"],
@@ -479,6 +486,7 @@ def main():
     sub.add_parser("ra-listen")
     answer = sub.add_parser("ns-answer")
     answer.add_argument("--silent", action="store_true", help="report the probes and answer none")
+    answer.add_argument("--stop-file", help="stop answering and report once this file exists")
     sub.add_parser("ra-send")
     na = sub.add_parser("na")
     na.add_argument("target", help="the client's own address the NA announces")

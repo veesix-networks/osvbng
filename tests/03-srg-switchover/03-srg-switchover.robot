@@ -96,6 +96,12 @@ ${announce-entries}    9
 # about 100 ms apart) plus one in-place network update per member and
 # one BGP update each to the core, whose best path moves on the second.
 ${move-budget}      2.0
+# The subscriber that sends no DHCP (ADR 0105): its circuit is the last
+# case's own, committed and removed there (config/cp/rs-circuit.json).
+${rs-mac}           02:a0:00:00:00:21
+${rs-vlan}          105
+${rs-pool}          2001:db8:a000::/48
+${rs-stop}          /tmp/rs-answerer.stop
 # The session-traffic flow families bngblaster counts loss on.
 @{families}         ipv4    ipv6    ipv6pd
 
@@ -981,7 +987,172 @@ Switchover To The Returned Backup Carries Them
     ${flapped} =    Verify Report    ${subscribers}    ${session-count}    flows=${flows}
     Should Be Equal As Integers    ${flapped}    0    ${flapped} session(s) renegotiated across the return
 
+# --- A session a Router Solicitation started (#659) ---
+
+A Session A Router Solicitation Started Keeps Its RA Link And Its Probe Across A Switchover Both Ways
+    [Documentation]    Rule 10 for ADR 0104 point 2 and ADR 0105 point 4
+    ...    (RST-5 to RST-8; TR-459 R-108; rfc4861 7.2.2, rfc8273
+    ...    sections 4 and 5). A subscriber on ac-rs (the case's own
+    ...    circuit, VLAN 105, removed again at the end) solicits and
+    ...    sends no DHCP. Its session, its RA link and its probe are on
+    ...    both members, and only the active one probes. The group
+    ...    moves to up2 and back while the subscriber answers: each
+    ...    time the new member takes the probe over with no miss
+    ...    counted, the member that stood down sends no more, the
+    ...    session outlives three intervals where two misses would end
+    ...    it, the subscriber's solicitation is answered with its own
+    ...    prefix and its upstream is counted on the new member. The
+    ...    probes the subscriber heard are all the group's, never more
+    ...    than two intervals and the move apart. Then it falls silent
+    ...    and the probe ends the session on both members.
+    [Tags]    slow
+    [Teardown]    Remove The RS Circuit
+    ${timeouts} =    State Leaf Or Empty    ${cp}    /subscriber-management/statistics/state/counters/keepalive-timeouts
+    ${answerer} =    A Subscriber Solicits On The RS Circuit
+    Sleep    4s    the subscriber's solicitation interval
+    ${out} =    ND Client    ${subscribers}    eth1    ${rs-mac}    rs    pre=--vlan ${rs-vlan} --timeout 5
+    Reply Should Be An RA    ${out}[reply]    ${virtual-mac}
+    ${prefix} =    The One SLAAC Prefix Of    ${out}[reply]
+    Should Start With    ${prefix}    2001:db8:a000:    prefix ${prefix}
+    FOR    ${up}    IN    ${up1}    ${up2}
+        ${sessions} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+        Should Contain    ${sessions}    client ${rs-mac} pd ${prefix}/64    no session of the prefix on ${up}: ${sessions}
+    END
+    Sleep    11s    two probe intervals on up1
+    ${sent}    ${missed}    ${row} =    SLAAC Link Probe Counts    ${up1}    ${rs-mac}
+    Should Be True    ${sent} >= 2 and ${missed} == 0    up1 sent ${sent} probes and missed ${missed} while active
+    ${sent}    ${missed}    ${row} =    SLAAC Link Probe Counts    ${up2}    ${rs-mac}
+    Should Be True    ${sent} == 0 and ${missed} == 0    up2 sent ${sent} probes and missed ${missed} while backup
+    The RS Session Follows The Group    ${CURDIR}/config/cp/active-up2.json    ${up2}    up-lab-2    ${up1}    up-lab-1    ${lo-up2}    ${prefix}
+    The RS Session Follows The Group    ${CURDIR}/config/cp/active-up1.json    ${up1}    up-lab-1    ${up2}    up-lab-2    ${lo-up1}    ${prefix}
+    ${now} =    State Leaf Or Empty    ${cp}    /subscriber-management/statistics/state/counters/keepalive-timeouts
+    Should Be Equal    ${now}    ${timeouts}    a keepalive timeout was counted while the subscriber answered
+    # The subscriber's own record of the probes across both moves.
+    Docker Exec Should Succeed    ${subscribers}    touch ${rs-stop}
+    ${result} =    Wait For Process    ${answerer}    timeout=10s
+    ${heard} =    Evaluate    json.loads($result.stdout)    modules=json
+    ${times} =    Evaluate    [p["time"] for p in $heard["probes"]]
+    ${gap} =    Evaluate    round(max(b - a for a, b in zip($times, $times[1:])), 2)
+    Log    the subscriber heard ${{ len($times) }} probes, never more than ${gap}s apart    console=yes
+    FOR    ${probe}    IN    @{heard}[probes]
+        Should Be Equal    ${probe}[src]    ${gateway6-ll}    probe source ${probe}[src]
+        Should Be Equal    ${probe}[src_mac]    ${virtual-mac}
+        Should Be Equal    ${probe}[source_link_layer]    ${virtual-mac}
+    END
+    # A member that is backup lets its interval pass unsent, so the
+    # first probe after a move is up to one interval late.
+    Should Be True    ${gap} <= 2 * 5 + ${move-budget}    ${gap}s between two probes across the moves
+    # Silence: two misses in a row on up1, the report, Lost Carrier.
+    Wait Until Keyword Succeeds    30s    1s    SLAAC Link Should Not Be In VPP    ${up1}    ${rs-mac}
+    Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Not Be In VPP    ${up2}    ${rs-mac}
+    FOR    ${up}    IN    ${up1}    ${up2}
+        ${sessions} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+        Should Not Contain    ${sessions}    client ${rs-mac}    the session outlived its subscriber on ${up}: ${sessions}
+    END
+    ${now} =    State Leaf Or Empty    ${cp}    /subscriber-management/statistics/state/counters/keepalive-timeouts
+    Should Be True    int("${now}" or 0) == int("${timeouts}" or 0) + 1    ${now} keepalive timeouts, ${timeouts} before the silence
+
+A Circuit Removed By A Commit Takes Its Session With It On Both Members
+    [Documentation]    osvbng #659 (Brandon, 2026-12-14; rule 12): the
+    ...    commit that deletes a circuit ends the sessions on it with
+    ...    Admin Reset. The subscriber of ac-rs has its session, its RA
+    ...    link and its probe on both members; the circuit is deleted
+    ...    under it: the control plane ends the session, neither member
+    ...    keeps the link or the session on an interface that is gone,
+    ...    and both audit clean afterwards with no delete refused. Before
+    ...    this the session stayed established and placed nowhere, the
+    ...    link stayed in bng_srg on a deleted interface and every sweep
+    ...    failed at it.
+    [Teardown]    Remove The RS Circuit
+    A Subscriber Solicits On The RS Circuit
+    ${refused1} =    Count Log Lines    ${up1}    "msg":"sweep delete failed"
+    ${refused2} =    Count Log Lines    ${up2}    "msg":"sweep delete failed"
+    ${cleared} =    Count Log Lines    ${cp}    "msg":"circuit cleared by the operator"    "circuit":"ac-rs","sessions_ended":1
+    Delete CP Config Should Succeed    ${cp}    /access/circuits/circuit[id=ac-rs]
+    Wait Until Keyword Succeeds    10s    0.5s
+    ...    Log Count Exceeds    ${cp}    "msg":"circuit cleared by the operator","circuit":"ac-rs","sessions_ended":1    ${cleared}
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Not Be In VPP    ${up}    ${rs-mac}
+        ${sessions} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+        Should Not Contain    ${sessions}    client ${rs-mac}    the session outlived its circuit on ${up}: ${sessions}
+    END
+    # Two audits of each member after the delete (one every 10 s here).
+    ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
+    Wait For New Audit Clean    ${cp}    ${{ ${audits} + 3 }}    40s
+    ${mismatches} =    Count Log Lines    ${cp}    "msg":"audit mismatch, resyncing"
+    Sleep    11s    one more audit of each member
+    ${now} =    Count Log Lines    ${cp}    "msg":"audit mismatch, resyncing"
+    Should Be Equal As Integers    ${now}    ${mismatches}    a member was resynced after the circuit left
+    ${now} =    Count Log Lines    ${up1}    "msg":"sweep delete failed"
+    Should Be Equal As Integers    ${now}    ${refused1}    up1 refused a delete
+    ${now} =    Count Log Lines    ${up2}    "msg":"sweep delete failed"
+    Should Be Equal As Integers    ${now}    ${refused2}    up2 refused a delete
+
 *** Keywords ***
+A Subscriber Solicits On The RS Circuit
+    [Documentation]    The group on up1, the case's circuit committed,
+    ...    the subscriber answering the router's probes in the
+    ...    background (the handle is returned) and its session, started
+    ...    by its solicitation alone, on both members.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
+    Wait For SRG State    ${cp}    up-lab-2    BACKUP
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/rs-circuit.json
+    Docker Exec Should Succeed    ${subscribers}    rm -f ${rs-stop}
+    ${answerer} =    Start Process    docker    exec    ${subscribers}    python3    ${ND_CLIENT}
+    ...    --iface    eth1    --mac    ${rs-mac}    --vlan    ${rs-vlan}    --timeout    300
+    ...    ns-answer    --stop-file    ${rs-stop}
+    # The circuit is realized on the members some time after the
+    # commit returns; a solicitation of an installed session changes
+    # nothing (RST-4), so the subscriber solicits until it has one, at
+    # the rate rfc4861 6.3.7 gives a host.
+    Wait Until Keyword Succeeds    40s    4s    A Solicitation Has The Link On    ${up1}
+    Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Be In VPP    ${up2}    ${rs-mac}
+    RETURN    ${answerer}
+
+A Solicitation Has The Link On
+    [Arguments]    ${up}
+    ND Client    ${subscribers}    eth1    ${rs-mac}    rs    pre=--vlan ${rs-vlan} --timeout 2
+    Wait Until Keyword Succeeds    3s    0.5s    SLAAC Link Should Be In VPP    ${up}    ${rs-mac}
+
+The RS Session Follows The Group
+    [Documentation]    Commits the group's new active member and reads
+    ...    the session of the solicitation on both members across
+    ...    three probe intervals: longer than the two misses that end
+    ...    it, so a member that took over with a stale count, or a
+    ...    backup that judged its own intervals, would have reported
+    ...    the subscriber by the end.
+    [Arguments]    ${config}    ${new}    ${new_logical}    ${old}    ${old_logical}    ${lo}    ${prefix}
+    Configure CP Should Succeed    ${cp}    ${config}
+    Wait For SRG State    ${cp}    ${new_logical}    ACTIVE
+    Wait For SRG State    ${cp}    ${old_logical}    BACKUP
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Best Path Should Be From    ${core}    ${rs-pool}    ${lo}
+    ${old_sent}    ${old_missed}    ${row} =    SLAAC Link Probe Counts    ${old}    ${rs-mac}
+    ${new_sent}    ${new_missed}    ${row} =    SLAAC Link Probe Counts    ${new}    ${rs-mac}
+    Sleep    16s    three probe intervals on ${new}
+    ${sent}    ${missed}    ${row} =    SLAAC Link Probe Counts    ${new}    ${rs-mac}
+    Should Be True    ${sent} >= ${new_sent} + 2    ${new} sent ${sent} probes, ${new_sent} before it was active
+    Should Be True    ${missed} == ${new_missed} and ${row} == 0    ${new} missed ${missed} intervals (${new_missed} before), ${row} in a row
+    ${sent}    ${missed}    ${row} =    SLAAC Link Probe Counts    ${old}    ${rs-mac}
+    Should Be Equal As Integers    ${sent}    ${old_sent}    ${old} probed after it stood down
+    Should Be True    ${missed} == ${old_missed} and ${row} == 0    ${old} missed ${missed} intervals as backup (${old_missed} before), ${row} in a row
+    ${out} =    ND Client    ${subscribers}    eth1    ${rs-mac}    rs    pre=--vlan ${rs-vlan} --timeout 5
+    Reply Should Be An RA    ${out}[reply]    ${virtual-mac}
+    Should Be Equal    ${out}[reply][dst_mac]    ${rs-mac}    the RA went to ${out}[reply][dst_mac]
+    ${again} =    The One SLAAC Prefix Of    ${out}[reply]
+    Should Be Equal    ${again}    ${prefix}    ${new} advertises ${again}
+    ${rx0} =    IPoE Session RX6 Packets Of    ${new}    ${rs-mac}
+    ND Client    ${subscribers}    eth1    ${rs-mac}    send    --src ${prefix}1234 --dst ${far-ipv6} --count 20 --pps 50    pre=--vlan ${rs-vlan}
+    Wait Until Keyword Succeeds    5s    0.5s    IPoE Session RX6 Packets Of Should Be    ${new}    ${rs-mac}    ${rx0} + 20
+
+Remove The RS Circuit
+    [Documentation]    The answerer stopped whatever the outcome, and
+    ...    the circuit taken out of the group again: the cases before
+    ...    this one count three encapsulations in its announce.
+    Docker Exec    ${subscribers}    touch ${rs-stop}
+    Delete CP Config Should Succeed    ${cp}    /access/circuits/circuit[id=ac-rs]
+
 Sessions In VPP Should Be Exactly
     [Arguments]    ${up}    ${expected}
     ${n} =    Sessions In VPP    ${up}

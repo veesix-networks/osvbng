@@ -252,3 +252,38 @@ func TestIpoeRsSessionIsProbedAndItsSilenceReported(t *testing.T) {
 	d.mu.Unlock()
 	mustFail(t, d.ApplyEntity("ipoe_session", "sess-1", rsSession(5, 3)), "nd_probe")
 }
+
+// osvbng #659 (rule 12): a circuit deleted under a session that has an
+// RA link takes the link out first, while its sw_if_index still names
+// an interface, and the session's own delete afterwards is the
+// session alone. Left to the session, the link's delete named a
+// deleted interface, bng_srg refused it and the sweep failed for good.
+func TestACircuitDeletedUnderASessionTakesItsSlaacLinkFirst(t *testing.T) {
+	d, api := withSlaac(t)
+	mustApply(t, d, "ipoe_session", "sess-1", slaacSession("2001:db8:7::/64", 7200, 3600))
+	api.calls = nil
+	if err := d.DeleteEntity("attachment_circuit", "ac-1"); err != nil {
+		t.Fatal(err)
+	}
+	link, subif := -1, -1
+	for i, c := range api.calls {
+		if strings.HasPrefix(c, slaacLnk) {
+			link = i
+		}
+		if strings.HasPrefix(c, "delete_subif ") {
+			subif = i
+		}
+	}
+	if link < 0 || subif < 0 || link > subif {
+		t.Fatalf("the link's delete at %d, the sub-interface's at %d: %q", link, subif, api.calls)
+	}
+	api.calls = nil
+	if err := d.DeleteEntity("ipoe_session", "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range api.calls {
+		if strings.HasPrefix(c, slaacLnk) {
+			t.Fatalf("the session's delete named the link again: %q", api.calls)
+		}
+	}
+}
