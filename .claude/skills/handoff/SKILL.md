@@ -55,6 +55,10 @@ session that cannot reach him ends without the prompt and says so.
    issue to open, what to read, the worktree rule, the gates, the
    handover PR and pin bump at the end. The next session starts with
    it unchanged.
+   The prompt never asks for a whole suite, a repeated run, a
+   scale wave or a measurement as a proof or as work: those are the
+   release cycle's (CLAUDE.md, feature lifecycle point 6), and a
+   session follows its prompt.
 8. Update `todo.md`'s step entry (what landed with which PR, what is
    next) and the queue order.
 9. Redact secrets and credentials even there; host details belong in
