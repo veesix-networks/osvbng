@@ -309,8 +309,8 @@ A Population Under Monkey Testing Comes Back Whole
     ...    neither the control plane, the agent nor VPP restarted, every
     ...    PPPoE session is back after the monkey stops, the control
     ...    plane and the dataplane hold the same sessions, stopping
-    ...    every subscriber leaves neither with one, and starting them
-    ...    brings the whole population back. What the memory did is the
+    ...    every subscriber at the stop rate leaves neither with one,
+    ...    and starting them again brings the whole population back. What the memory did is the
     ...    measurement.
     [Tags]    slow    soak
     Skip If    ${soak-minutes} == 0    no soak asked for (-v soak-minutes:120)
@@ -354,24 +354,33 @@ A Population Under Monkey Testing Comes Back Whole
     # no lease as established. So what is asked here is what the box
     # can answer for: every PPPoE session back, the control plane and
     # the dataplane holding the same sessions, nothing left when the
-    # whole population is stopped, and the whole population up again
-    # when it is started.
+    # whole population is stopped at the stop rate, and the whole
+    # population up again when it is started.
     ${half} =    Evaluate    int(${soak} / 2)
     ${back-window} =    Evaluate    ${window} + 300
     ${pppoe_back} =    Run Keyword And Return Status    Wait For PPPoE Sessions In VPP    ${up}    ${half}    ${back-window}s
     ${agree} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    60s    2s    Control Plane And Dataplane Should Agree
     ${end} =    Soak Sample    ${rounds + 1}
     ${flapped} =    BNG Blaster Counter    ${subscribers}    sessions-flapped
-    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-stop
-    Should Be Equal As Integers    ${rc}    0    session-stop: ${out}
-    ${emptied} =    Run Keyword And Return Status    Wait For Release    mixed    ${window}s
+    # The whole population stopped at the stop rate, by bngblaster's
+    # clean stop, and started again by a second run of the same
+    # configuration. Not `session-stop`: it sends every release in one
+    # burst at no rate, and 20,000 at once is five times the punt
+    # policers' burst, so the DHCP releases past it are policed and
+    # about half the IPoE sessions stay until their leases run out
+    # (seen here, 2026-12-14). That is the policer doing what it is
+    # set to, not what this case asks about.
+    ${stop-window} =    Evaluate    int(${soak} / ${rate} * 2) + 120
+    ${stopped} =    Run Keyword And Return Status    Stop BNG Blaster    ${subscribers}    ${stop-window}s
+    IF    not ${stopped}
+        Docker Exec    ${subscribers}    sh -c "kill -9 $(pidof bngblaster) 2>/dev/null; true"
+    END
+    ${emptied} =    Run Keyword And Return Status    Wait For Release    mixed    ${stop-window}s
     ${stale} =    Subscriber Session Count    ${cp}
-    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-start
-    Should Be Equal As Integers    ${rc}    0    session-start: ${out}
+    Start BNG Blaster In Background    ${subscribers}    /waves/soak-${soak}.json
     ${back} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${window}s    2s
     ...    Wave Should Be In VPP    mixed    ${soak}
     ${again} =    Soak Sample    ${rounds + 2}
-    ${stop-window} =    Evaluate    int(${soak} / ${rate} * 2) + 120
     ${stopped} =    Run Keyword And Return Status    Stop BNG Blaster    ${subscribers}    ${stop-window}s
     IF    not ${stopped}
         Docker Exec    ${subscribers}    sh -c "kill -9 $(pidof bngblaster) 2>/dev/null; true"
