@@ -344,10 +344,31 @@ func TestStopFromTheBaselineAfterTenSeconds(t *testing.T) {
 	}
 	r.p.AccountingAcked(AccountingAck{Kind: AckStop, SubscriberKey: key1, AcctSessionID: sc.GetAccountingSessionId()})
 
-	// Lost Service: at once, from the baseline (the floor the server
-	// holds when nothing newer arrived).
+	// Lost Service on a session the user plane still holds (an LNS
+	// closing the call, an upstream lease ending): the member reports,
+	// so the Stop waits for its final report and goes once, with those
+	// counters (rfc2866 5.1; osvbng #664: sent at once on the cause,
+	// it was followed by a second Stop a millisecond later).
+	sc = r.online(t, "ac-1", key1, AuthResult{})
+	stops := acct.count("stop:")
+	if err := r.p.Terminate(key1, journalv1.TerminateCause_TERMINATE_CAUSE_LOST_SERVICE); err != nil {
+		t.Fatal(err)
+	}
+	if acct.count("stop:") != stops {
+		t.Fatalf("a lost service stop went before the member's final report: %q", acct.last())
+	}
+	r.report("up1", SessionID(key1), counters(90), true)
+	if acct.count("stop:") != stops+1 || acct.last() != fmt.Sprintf("stop:%s:90:3", sc.GetAccountingSessionId()) {
+		t.Fatalf("lost service stop on a held session %q, %d stops", acct.last(), acct.count("stop:")-stops)
+	}
+	r.p.AccountingAcked(AccountingAck{Kind: AckStop, SubscriberKey: key1, AcctSessionID: sc.GetAccountingSessionId()})
+
+	// Lost Service because the server dropped the entity (a UP's state
+	// loss): no report can come, so at once, from the baseline (the
+	// floor the server holds when nothing newer arrived).
 	sc = r.online(t, "ac-1", key1, AuthResult{})
 	r.p.AccountingAcked(AccountingAck{Kind: AckInterim, SubscriberKey: key1, AcctSessionID: sc.GetAccountingSessionId(), Total: counters(50)})
+	delete(r.store.has, SessionID(key1))
 	r.p.OnSessionsDropped(bus.Event{Msg: &eventsv1.SessionsDropped{Reason: "up state lost", EntityIds: []string{SessionID(key1)}}})
 	if acct.last() != fmt.Sprintf("stop:%s:50:3", sc.GetAccountingSessionId()) || r.p.counted()["stops-from-baseline-no-report"] != 1 {
 		t.Fatalf("lost service stop %q", acct.last())

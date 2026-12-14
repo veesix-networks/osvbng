@@ -312,9 +312,9 @@ func pushInterval(sc *journalv1.SessionContext, statsInterval uint32) uint32 {
 // beginStop is the routine's accounting step (ADR 0033 point 5): the
 // context rewritten STOP_PENDING with the cause and the instant under
 // its Acct-Session-Id, then the wait for the active member's final
-// report, bounded; a Lost Service ending, and a session whose active
-// member has no association to report through, send the Stop from
-// the baseline at once. A NONE session has nothing to do.
+// report, bounded; a session the server already dropped, and one whose
+// active member has no association to report through, send the Stop
+// from the baseline at once. A NONE session has nothing to do.
 func (p *Pipeline) beginStop(s *session, cause journalv1.TerminateCause) {
 	sc := s.sc
 	if sc.GetAccountingState() == journalv1.AccountingState_ACCOUNTING_STATE_UNSPECIFIED {
@@ -337,7 +337,17 @@ func (p *Pipeline) beginStop(s *session, cause journalv1.TerminateCause) {
 	p.mu.Lock()
 	p.addStop(sc.GetAccountingSessionId(), st)
 	p.mu.Unlock()
-	if cause == journalv1.TerminateCause_TERMINATE_CAUSE_LOST_SERVICE || st.member == "" || !p.store.Associated(st.member) {
+	// At once only where no final report can come: no member to wait
+	// for, one with no association, or an entity the server no longer
+	// holds (its own deletion at a UP's fault window or state loss,
+	// which is the Lost Service ending ADR 0033 point 5 means: "the UP
+	// that lost state sends no report"). The cause alone does not say
+	// so. A frontend ends a live session with Lost Service too (an
+	// LNS closing a call, an upstream lease ending), its member reports
+	// a millisecond later, and a Stop sent at once on the cause was
+	// followed by a second with the final counters: 186 of 50,000
+	// tunnelled sessions on tests/55's LAC wave (osvbng #664).
+	if st.member == "" || !p.store.Associated(st.member) || !p.store.HasEntity(s.entityType, SessionID(s.key)) {
 		p.count("stops-from-baseline-no-report")
 		p.completeStop(st, now)
 	}
