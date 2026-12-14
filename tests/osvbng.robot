@@ -640,7 +640,7 @@ SLAAC Link Probe Counts
     ...    probes sent, the intervals missed, and the misses in a row.
     [Arguments]    ${up}    ${mac}
     ${out} =    Execute VPP Command    ${up}    show bng srg ra
-    ${m} =    Evaluate    re.search(r"ether ${mac}[^\\n]*\\n\\s+probe \\S+ every \\d+s, (\\d+) sent, (\\d+) missed, (\\d+) of \\d+ in a row", $out)    modules=re
+    ${m} =    Evaluate    re.search(r"ether ${mac} .*\\n\\s+probe \\S+ every \\d+s, (\\d+) sent, (\\d+) missed, (\\d+) of \\d+ in a row", $out)    modules=re
     Should Not Be Equal    ${m}    ${None}    no probed RA link for ${mac} on ${up}: ${out}
     RETURN    ${{ int($m.group(1)) }}    ${{ int($m.group(2)) }}    ${{ int($m.group(3)) }}
 
