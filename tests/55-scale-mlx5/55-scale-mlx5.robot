@@ -365,6 +365,21 @@ A Population Under Monkey Testing Comes Back Whole
     ${half} =    Evaluate    int(${soak} / 2)
     ${back-window} =    Evaluate    ${window} + 300
     ${pppoe_back} =    Run Keyword And Return Status    Wait For PPPoE Sessions In VPP    ${up}    ${half}    ${back-window}s
+    # The IPoE half is brought back once more with the monkey stopped,
+    # and the stop waits for every one of them. Each round's restart of
+    # the IPoE group is a burst of 10,000 releases at no rate, five
+    # times the punt policers' burst: over twenty minutes the user
+    # plane policed about 2,300 DHCPv4 and 5,200 DHCPv6 releases, each
+    # leaving its session in place for the client's next DISCOVER to
+    # take over. A stop that came while those clients were still
+    # coming back, which RADIUS made slow enough to happen, found a
+    # few with no lease to release and their old sessions established
+    # on the box (osvbng #665: two to six of 20,000, none of them a
+    # release the box lost that it was not set to police).
+    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-restart session-group-id 1
+    Should Be Equal As Integers    ${rc}    0    session-restart: ${out}
+    ${ipoe_back} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${back-window}s    2s
+    ...    Wave Should Be In VPP    mixed    ${soak}
     ${agree} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    60s    2s    Control Plane And Dataplane Should Agree
     ${end} =    Soak Sample    ${rounds + 1}
     ${flapped} =    BNG Blaster Counter    ${subscribers}    sessions-flapped
@@ -382,6 +397,11 @@ A Population Under Monkey Testing Comes Back Whole
         Docker Exec    ${subscribers}    sh -c "kill -9 $(pidof bngblaster) 2>/dev/null; true"
     END
     ${emptied} =    Run Keyword And Return Status    Wait For Release    mixed    ${stop-window}s
+    # The control plane's count includes a session that is ending,
+    # which with RADIUS waits for its Stop to be acknowledged: 38 and
+    # 532 of 20,000 were still TERMINATING at the instant the dataplane
+    # was empty. They get the stop window to finish.
+    Run Keyword And Ignore Error    Wait Until Keyword Succeeds    ${stop-window}s    2s    Control Plane Should Hold No Session
     ${stale} =    Subscriber Session Count    ${cp}
     # What stayed is listed while it is still there: the second start
     # below takes the same subscribers' sessions over.
@@ -411,12 +431,13 @@ A Population Under Monkey Testing Comes Back Whole
     ${kept} =    Evaluate    {k.rsplit("_", 1)[0]: ($after[k] - $before[k]) * (1024 if k.endswith("_kib") else 1) for k in $after}
     ${whole} =    Evaluate    $again["cp_sessions"] == int($soak) and $again["vpp_ipoe"] == ${half} and $again["vpp_pppoe"] == ${half}
     ${result} =    Create Dictionary    protocol=soak    count=${soak}    rate=${rate}    aaa=${aaa}    minutes=${soak-minutes}    traffic_pps=${soak-traffic}
-    ...    sessions_flapped=${flapped}    pppoe_back=${pppoe_back}    agree=${agree}    emptied=${emptied}    stale_on_cp=${stale}    back=${back}    whole=${whole}    released=${released}    frames_shed=${{ $shed1 - $shed0 }}
+    ...    sessions_flapped=${flapped}    pppoe_back=${pppoe_back}    ipoe_back=${ipoe_back}    agree=${agree}    emptied=${emptied}    stale_on_cp=${stale}    back=${back}    whole=${whole}    released=${released}    frames_shed=${{ $shed1 - $shed0 }}
     ...    before=${before}    full=${full}    end=${end}    again=${again}    after=${after}
     ...    grown_under_the_monkey_bytes=${grown}    not_returned_bytes=${kept}
     Log    soak ${soak}: ${result}    console=yes
     Record Result    ${result}
     Should Be True    ${pppoe_back}    not every PPPoE session was back in the dataplane ${back-window} s after the monkey stopped: ${end}
+    Should Be True    ${ipoe_back}    not every IPoE session was back in the dataplane ${back-window} s after the monkey stopped and its group was restarted: ${end}
     Should Be True    ${agree}    the control plane and the dataplane hold different sessions after the monkey: ${end}
     Should Be True    ${emptied}    sessions left in the dataplane after every subscriber stopped
     Should Be Equal As Integers    ${stale}    0    the control plane holds ${stale} sessions after every subscriber stopped
@@ -433,6 +454,10 @@ Program Lives
     ${top} =    Host Should Succeed    docker top ${up} -o pid,comm
     ${pids} =    Evaluate    " ".join(sorted(l.split()[1] + ":" + l.split()[0] for l in $top.splitlines()[1:] if l.split()[1] == "osvbng-up" or l.split()[1].startswith("vpp")))
     RETURN    ${cp_started} ${up_started} ${pids}
+
+Control Plane Should Hold No Session
+    ${on_cp} =    Subscriber Session Count    ${cp}
+    Should Be Equal As Integers    ${on_cp}    0    the control plane holds ${on_cp} sessions
 
 Control Plane And Dataplane Should Agree
     [Documentation]    The control plane's established sessions number

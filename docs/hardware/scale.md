@@ -178,10 +178,15 @@ Two things these runs showed that are not the box failing. Stopping
 all 20,000 subscribers in the same instant sent 10,000 DHCP releases
 in one burst, five times the punt policers' burst, so about half the
 IPoE sessions stayed until their leases ran out: the policer as it is
-set, and a burst no access network makes. And with RADIUS, two to four
+set, and a burst no access network makes. And with RADIUS, two to six
 IPoE sessions of the 20,000 were still established two minutes after
-the subscribers stopped at 5,000 a second; they held IPv4 alone after
-the churn, and whether the tester sent their release is not known.
+the subscribers stopped. That was the test too: each round's
+reconnect of the IPoE half is the same kind of burst, the releases
+past the policers' burst leave their sessions for the client's next
+DISCOVER to take over, and the stop came while a few clients were
+still on their way back, which RADIUS made slow enough to happen. The
+case now waits for them. No release was lost that the box was not set
+to police.
 
 ## Memory
 
