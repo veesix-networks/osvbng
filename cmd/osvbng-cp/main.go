@@ -526,6 +526,8 @@ func main() {
 	// family toggle), which takes the core and every commit.
 	ipoeFe.SetCore(pipe)
 	b.Subscribe(bus.TopicConfigCommitted, ipoeFe.OnCommitted)
+	// A circuit removed by a commit takes its sessions with it.
+	b.Subscribe(bus.TopicConfigCommitted, pipe.OnCommitted)
 	if _, _, err := pipe.Restore(); err != nil { // covskip: a journal that opened replays; a corrupt record is the pipeline package's test, not a flag
 		fatal("restore sessions", err)
 	}

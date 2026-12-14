@@ -1007,21 +1007,8 @@ A Session A Router Solicitation Started Keeps Its RA Link And Its Probe Across A
     ...    and the probe ends the session on both members.
     [Tags]    slow
     [Teardown]    Remove The RS Circuit
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
-    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
-    Wait For SRG State    ${cp}    up-lab-2    BACKUP
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/rs-circuit.json
     ${timeouts} =    State Leaf Or Empty    ${cp}    /subscriber-management/statistics/state/counters/keepalive-timeouts
-    Docker Exec Should Succeed    ${subscribers}    rm -f ${rs-stop}
-    ${answerer} =    Start Process    docker    exec    ${subscribers}    python3    ${ND_CLIENT}
-    ...    --iface    eth1    --mac    ${rs-mac}    --vlan    ${rs-vlan}    --timeout    300
-    ...    ns-answer    --stop-file    ${rs-stop}
-    # The circuit is realized on the members some time after the
-    # commit returns; a solicitation of an installed session changes
-    # nothing (RST-4), so the subscriber solicits until it has one, at
-    # the rate rfc4861 6.3.7 gives a host.
-    Wait Until Keyword Succeeds    40s    4s    A Solicitation Has The Link On    ${up1}
-    Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Be In VPP    ${up2}    ${rs-mac}
+    ${answerer} =    A Subscriber Solicits On The RS Circuit
     Sleep    4s    the subscriber's solicitation interval
     ${out} =    ND Client    ${subscribers}    eth1    ${rs-mac}    rs    pre=--vlan ${rs-vlan} --timeout 5
     Reply Should Be An RA    ${out}[reply]    ${virtual-mac}
@@ -1065,7 +1052,64 @@ A Session A Router Solicitation Started Keeps Its RA Link And Its Probe Across A
     ${now} =    State Leaf Or Empty    ${cp}    /subscriber-management/statistics/state/counters/keepalive-timeouts
     Should Be True    int("${now}" or 0) == int("${timeouts}" or 0) + 1    ${now} keepalive timeouts, ${timeouts} before the silence
 
+A Circuit Removed By A Commit Takes Its Session With It On Both Members
+    [Documentation]    osvbng #659 (Brandon, 2026-12-14; rule 12): the
+    ...    commit that deletes a circuit ends the sessions on it with
+    ...    Admin Reset. The subscriber of ac-rs has its session, its RA
+    ...    link and its probe on both members; the circuit is deleted
+    ...    under it: the control plane ends the session, neither member
+    ...    keeps the link or the session on an interface that is gone,
+    ...    and both audit clean afterwards with no delete refused. Before
+    ...    this the session stayed established and placed nowhere, the
+    ...    link stayed in bng_srg on a deleted interface and every sweep
+    ...    failed at it.
+    [Teardown]    Remove The RS Circuit
+    A Subscriber Solicits On The RS Circuit
+    ${refused1} =    Count Log Lines    ${up1}    "msg":"sweep delete failed"
+    ${refused2} =    Count Log Lines    ${up2}    "msg":"sweep delete failed"
+    ${cleared} =    Count Log Lines    ${cp}    "msg":"circuit cleared by the operator"    "circuit":"ac-rs","sessions_ended":1
+    Delete CP Config Should Succeed    ${cp}    /access/circuits/circuit[id=ac-rs]
+    Wait Until Keyword Succeeds    10s    0.5s
+    ...    Log Count Exceeds    ${cp}    "msg":"circuit cleared by the operator","circuit":"ac-rs","sessions_ended":1    ${cleared}
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Not Be In VPP    ${up}    ${rs-mac}
+        ${sessions} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+        Should Not Contain    ${sessions}    client ${rs-mac}    the session outlived its circuit on ${up}: ${sessions}
+    END
+    # Two audits of each member after the delete (one every 10 s here).
+    ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
+    Wait For New Audit Clean    ${cp}    ${{ ${audits} + 3 }}    40s
+    ${mismatches} =    Count Log Lines    ${cp}    "msg":"audit mismatch, resyncing"
+    Sleep    11s    one more audit of each member
+    ${now} =    Count Log Lines    ${cp}    "msg":"audit mismatch, resyncing"
+    Should Be Equal As Integers    ${now}    ${mismatches}    a member was resynced after the circuit left
+    ${now} =    Count Log Lines    ${up1}    "msg":"sweep delete failed"
+    Should Be Equal As Integers    ${now}    ${refused1}    up1 refused a delete
+    ${now} =    Count Log Lines    ${up2}    "msg":"sweep delete failed"
+    Should Be Equal As Integers    ${now}    ${refused2}    up2 refused a delete
+
 *** Keywords ***
+A Subscriber Solicits On The RS Circuit
+    [Documentation]    The group on up1, the case's circuit committed,
+    ...    the subscriber answering the router's probes in the
+    ...    background (the handle is returned) and its session, started
+    ...    by its solicitation alone, on both members.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
+    Wait For SRG State    ${cp}    up-lab-2    BACKUP
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/rs-circuit.json
+    Docker Exec Should Succeed    ${subscribers}    rm -f ${rs-stop}
+    ${answerer} =    Start Process    docker    exec    ${subscribers}    python3    ${ND_CLIENT}
+    ...    --iface    eth1    --mac    ${rs-mac}    --vlan    ${rs-vlan}    --timeout    300
+    ...    ns-answer    --stop-file    ${rs-stop}
+    # The circuit is realized on the members some time after the
+    # commit returns; a solicitation of an installed session changes
+    # nothing (RST-4), so the subscriber solicits until it has one, at
+    # the rate rfc4861 6.3.7 gives a host.
+    Wait Until Keyword Succeeds    40s    4s    A Solicitation Has The Link On    ${up1}
+    Wait Until Keyword Succeeds    10s    0.5s    SLAAC Link Should Be In VPP    ${up2}    ${rs-mac}
+    RETURN    ${answerer}
+
 A Solicitation Has The Link On
     [Arguments]    ${up}
     ND Client    ${subscribers}    eth1    ${rs-mac}    rs    pre=--vlan ${rs-vlan} --timeout 2

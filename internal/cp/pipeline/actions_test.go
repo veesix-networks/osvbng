@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
@@ -131,6 +132,56 @@ func TestClearActionEndsThroughTheRoutine(t *testing.T) {
 // circuit's alone, asks every frontend with bindings to release the
 // circuit's, and reports both counts; a frontend's failure is
 // Unavailable with the counts so far.
+// osvbng #659: the commit that removes a circuit ends its sessions and
+// its attempts in flight with Admin Reset and has the frontends
+// release its bindings; another circuit's session stays, and a commit
+// that removes nothing ends nothing.
+func TestACommitThatRemovesACircuitEndsItsSessions(t *testing.T) {
+	const other = "ac-timed/dd"
+	r := newRig(t)
+	cf := &clearingFrontend{captureFrontend: r.fe}
+	r.p.byAccess[r.fe.AccessProtocol()] = cf
+	f := r.frame("ac-1")
+	adm, _ := f.Admit("ac-1/aa", "02:00:00:00:00:01", Evidence{}, Credentials{})
+	if err := f.Commit(adm, Binding{Address: net.IPv4(10, 1, 1, 10), Bound: true}, noFill); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.frame("ac-1").Admit("ac-1/bb", "bb", Evidence{}, Credentials{}); err != nil {
+		t.Fatal(err)
+	}
+	f = r.frame("ac-timed")
+	adm, _ = f.Admit(other, "dd", Evidence{}, Credentials{})
+	if err := f.Commit(adm, Binding{Address: net.IPv4(10, 1, 1, 30), Bound: true}, noFill); err != nil {
+		t.Fatal(err)
+	}
+	r.p.OnCommitted(bus.Event{})
+	if len(r.fe.endings) != 0 || len(cf.cleared) != 0 {
+		t.Fatalf("a commit that removed nothing ended %+v and cleared %v", r.fe.endings, cf.cleared)
+	}
+	if _, err := r.ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+		return tree.Delete(config.MustParsePath("/access/circuits/circuit[id=ac-1]"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.p.OnCommitted(bus.Event{})
+	if len(cf.cleared) != 1 || cf.cleared[0] != "ac-1" {
+		t.Fatalf("frontend asked for %v", cf.cleared)
+	}
+	for _, e := range r.fe.endings {
+		if e.cause != adminReset || e.key == other {
+			t.Fatalf("ending %+v", e)
+		}
+	}
+	for _, key := range []string{"ac-1/aa", "ac-1/bb"} {
+		if _, ok := r.p.ref(SessionID(key)); ok {
+			t.Fatalf("%s survived its circuit", key)
+		}
+	}
+	if _, ok := r.p.ref(SessionID(other)); !ok {
+		t.Fatal("another circuit's session ended")
+	}
+}
+
 func TestClearCircuitEndsSessionsAndReleasesBindings(t *testing.T) {
 	const other = "ac-timed/dd"
 	r := newRig(t)
