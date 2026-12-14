@@ -293,8 +293,9 @@ func ClientLifetimes(g pipeline.Grant6, d6 Delivery, proxy bool, now time.Time) 
 // ProxyRewrite is the proxy's view of an upstream Advertise or Reply
 // (ADR 0040 point 10): our DUID as the Server Identifier, Preference
 // 255 (ADR 0040 point 5), every IA's lifetimes capped and its T1, T2
-// ours; the transaction-id, the Client Identifier and every other
-// option pass through (16.10 holds at the client). m is the Relay-reply
+// ours, the upstream's Server Unicast option removed (21.12); the
+// transaction-id, the Client Identifier and every other option pass
+// through (16.10 holds at the client). m is the Relay-reply
 // as parsed, whose outermost level is ours.
 func ProxyRewrite(m *Message, d6 Delivery) []byte {
 	inner := m.Relays[len(m.Relays)-1].Message
@@ -313,6 +314,12 @@ func ProxyRewrite(m *Message, d6 Delivery) []byte {
 			}
 		case OptIANA, OptIAPD:
 			return RewriteIA(value, caps), true
+		case OptUnicast:
+			// 21.12: "The server MUST NOT send this option", and the
+			// proxy is the server toward the client. An upstream that
+			// still sends it (rfc8415 21.12) names its own address,
+			// where a client's Renew would pass the proxy by.
+			return nil, false
 		}
 		return nil, true
 	}, add)
