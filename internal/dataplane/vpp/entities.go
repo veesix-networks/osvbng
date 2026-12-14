@@ -1315,7 +1315,14 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	// family change leaves running are still read by it (tests/29: a
 	// final report in the batch of the IPv4 family's release must find
 	// the session).
-	idx, err := api.IpoeSessionAdd(ctx, ipoeDetailOf(want))
+	det := ipoeDetailOf(want)
+	// rfc5880 6.8.15: a session the agent's mirror puts back into a
+	// dataplane that lost its forwarding state starts its BFD session
+	// with Diag 4, so a gateway that is still Up learns why it is
+	// answered Down. Only a session the dataplane did not hold; one it
+	// held was never reset.
+	det.BfdForwardingReset = want.Bfd.Enabled && prev == nil && d.restoringLost.Load()
+	idx, err := api.IpoeSessionAdd(ctx, det)
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
@@ -1324,7 +1331,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	// A BFD session that this add made, or made anew (another
 	// discriminator or address restarts it in the plugin), starts Down.
 	if want.Bfd.Enabled && (prev == nil || prev.Bfd.Discriminator != want.Bfd.Discriminator || prev.Bfd.LocalAddress != want.Bfd.LocalAddress) {
-		d.reportBfdInstalled(want)
+		d.reportBfdInstalled(want, det.BfdForwardingReset)
 	}
 	// The session is a listener of its circuit's RA (ADR 0041 point 2):
 	// the add sends the subscriber its unicast RA at once and keeps

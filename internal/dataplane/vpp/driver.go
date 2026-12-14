@@ -221,6 +221,12 @@ type Driver struct {
 	// ipoeGated is bng_ipoe's gate of its sessions' BFD (bfd.go
 	// gateIpoeGroup; ADR 0109 point 4), written under groupMu.
 	ipoeGated map[string]bool
+	// restoringLost is true while the agent puts its mirror back into
+	// a dataplane that came to this attachment holding no session: a
+	// new VPP life, whose forwarding state the subscribers can no
+	// longer rely on. An IPoE session with BFD that is added meanwhile
+	// starts with Diag 4 (bfd.go, rfc5880 6.8.15).
+	restoringLost atomic.Bool
 
 	// What bng_l2tp holds for this VPP life (l2tp.go): the entities, the
 	// handles the punt path resolves, adoption's orphans. Reset with
@@ -484,7 +490,15 @@ func (d *Driver) Run(ctx context.Context) error {
 		"nat_pools", rep.NatPools, "nat_mappings", rep.NatMappings, "l2tp", rep.L2tp,
 		"vxlan_terminators", rep.Terminators, "unknown", rep.Unknown)
 	if d.cfg.OnEpoch != nil {
+		// The callback is the agent's restore of its mirror. Into a
+		// dataplane that held no session it is the reprogramming after
+		// a forwarding plane reset, and the sessions it puts back say
+		// so to their BFD peers (rfc5880 6.8.15). A dataplane an agent
+		// restart found running holds its sessions, adoption claims
+		// them and nothing is added.
+		d.restoringLost.Store(rep.Sessions == 0)
 		d.cfg.OnEpoch(att.identity())
+		d.restoringLost.Store(false)
 	}
 	// The keepalive timeouts of this epoch's sessions, for as long as
 	// the attachment lives (the watch ends with ctx).

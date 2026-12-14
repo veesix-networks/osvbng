@@ -26,6 +26,10 @@ RADIUS server that never sends Veesix-BFD run no BFD and answer none.
   itself Passive never comes up.
 - The session runs in the user plane. It keeps running while the
   control plane restarts or is unreachable.
+- After a restart of a user plane's dataplane the sessions it puts
+  back are Down with diagnostic 4, Forwarding Plane Reset (rfc5880
+  6.8.15), until they are Up again: a gateway that was still Up is told
+  why it is answered Down.
 - When osvbng ends an IPoE session whose gateway is listening (a clear,
   a Disconnect-Request, a timeout, a released lease), the user plane
   sends AdminDown with diagnostic 7 three times, a second apart

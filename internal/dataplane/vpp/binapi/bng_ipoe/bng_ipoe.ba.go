@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_ipoe"
-	APIVersion = "1.10.0"
-	VersionCrc = 0x157af74e
+	APIVersion = "1.11.0"
+	VersionCrc = 0x2cbe0cfd
 )
 
 // A session's BFD state changed (1.10)
@@ -732,6 +732,15 @@ func (m *BngIpoeInterfaceEnableDisableReply) Unmarshal(b []byte) error {
 //	- bfd_required_min_rx_ms - (1.10) bfd.RequiredMinRxInterval in
 //	       milliseconds, at least 1000
 //	- bfd_detect_mult - (1.10) bfd.DetectMult, nonzero
+//	- bfd_forwarding_reset - (1.11) the session was programmed
+//	       before and is put back after the forwarding plane was reset
+//	       (a restart of this instance): the BFD session this add makes
+//	       starts Down with bfd.LocalDiag 4, Forwarding Plane Reset
+//	       (rfc5880 6.8.15), which its first packets to the subscriber
+//	       carry until the session is Up again. Read only by the add
+//	       that makes the BFD session; on a session that holds one it
+//	       changes nothing, so a re-add stays an upsert. Which adds
+//	       follow a reset is the control plane's to know
 //
 // BngIpoeSessionAdd defines message 'bng_ipoe_session_add'.
 type BngIpoeSessionAdd struct {
@@ -758,13 +767,14 @@ type BngIpoeSessionAdd struct {
 	BfdDesiredMinTxMs     uint32                         `binapi:"u32,name=bfd_desired_min_tx_ms" json:"bfd_desired_min_tx_ms,omitempty"`
 	BfdRequiredMinRxMs    uint32                         `binapi:"u32,name=bfd_required_min_rx_ms" json:"bfd_required_min_rx_ms,omitempty"`
 	BfdDetectMult         uint8                          `binapi:"u8,name=bfd_detect_mult" json:"bfd_detect_mult,omitempty"`
+	BfdForwardingReset    bool                           `binapi:"bool,name=bfd_forwarding_reset" json:"bfd_forwarding_reset,omitempty"`
 	NFramedRoutes         uint8                          `binapi:"u8,name=n_framed_routes" json:"-"`
 	FramedRoutes          []ip_types.Prefix              `binapi:"prefix[n_framed_routes],name=framed_routes" json:"framed_routes,omitempty"`
 }
 
 func (m *BngIpoeSessionAdd) Reset()               { *m = BngIpoeSessionAdd{} }
 func (*BngIpoeSessionAdd) GetMessageName() string { return "bng_ipoe_session_add" }
-func (*BngIpoeSessionAdd) GetCrcString() string   { return "616c0587" }
+func (*BngIpoeSessionAdd) GetCrcString() string   { return "728dda45" }
 func (*BngIpoeSessionAdd) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -825,6 +835,7 @@ func (m *BngIpoeSessionAdd) Size() (size int) {
 	size += 4      // m.BfdDesiredMinTxMs
 	size += 4      // m.BfdRequiredMinRxMs
 	size += 1      // m.BfdDetectMult
+	size += 1      // m.BfdForwardingReset
 	size += 1      // m.NFramedRoutes
 	for j1 := 0; j1 < len(m.FramedRoutes); j1++ {
 		var s1 ip_types.Prefix
@@ -895,6 +906,7 @@ func (m *BngIpoeSessionAdd) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeUint32(m.BfdDesiredMinTxMs)
 	buf.EncodeUint32(m.BfdRequiredMinRxMs)
 	buf.EncodeUint8(m.BfdDetectMult)
+	buf.EncodeBool(m.BfdForwardingReset)
 	buf.EncodeUint8(uint8(len(m.FramedRoutes)))
 	for j0 := 0; j0 < len(m.FramedRoutes); j0++ {
 		var v0 ip_types.Prefix // FramedRoutes
@@ -961,6 +973,7 @@ func (m *BngIpoeSessionAdd) Unmarshal(b []byte) error {
 	m.BfdDesiredMinTxMs = buf.DecodeUint32()
 	m.BfdRequiredMinRxMs = buf.DecodeUint32()
 	m.BfdDetectMult = buf.DecodeUint8()
+	m.BfdForwardingReset = buf.DecodeBool()
 	m.NFramedRoutes = buf.DecodeUint8()
 	m.FramedRoutes = make([]ip_types.Prefix, m.NFramedRoutes)
 	for j0 := 0; j0 < len(m.FramedRoutes); j0++ {
@@ -1801,7 +1814,7 @@ func file_bng_ipoe_binapi_init() {
 	api.RegisterMessage((*BngIpoeInterfaceDump)(nil), "bng_ipoe_interface_dump_51077d14")
 	api.RegisterMessage((*BngIpoeInterfaceEnableDisable)(nil), "bng_ipoe_interface_enable_disable_ae6cfcfb")
 	api.RegisterMessage((*BngIpoeInterfaceEnableDisableReply)(nil), "bng_ipoe_interface_enable_disable_reply_e8d4e804")
-	api.RegisterMessage((*BngIpoeSessionAdd)(nil), "bng_ipoe_session_add_616c0587")
+	api.RegisterMessage((*BngIpoeSessionAdd)(nil), "bng_ipoe_session_add_728dda45")
 	api.RegisterMessage((*BngIpoeSessionAddReply)(nil), "bng_ipoe_session_add_reply_64c49ef3")
 	api.RegisterMessage((*BngIpoeSessionDel)(nil), "bng_ipoe_session_del_c9406cd7")
 	api.RegisterMessage((*BngIpoeSessionDelReply)(nil), "bng_ipoe_session_del_reply_e8d4e804")

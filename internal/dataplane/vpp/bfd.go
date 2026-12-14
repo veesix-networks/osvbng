@@ -149,8 +149,10 @@ func (d *Driver) onIpoeBfd(ev ipoeBfdEvent) {
 // changed, so without this the control plane would show nothing until
 // the gateway did. No call is made for it (rule 12). A session of a
 // group that is backup here is idle and reports nothing (ADR 0109
-// point 4).
-func (d *Driver) reportBfdInstalled(s *ipoeSess) {
+// point 4). reset says the add put the session back after the
+// dataplane lost its forwarding state: the plugin started it with Diag
+// 4 (rfc5880 6.8.15) and the report says the same.
+func (d *Driver) reportBfdInstalled(s *ipoeSess, reset bool) {
 	if d.cfg.OnSessionEvent == nil {
 		return
 	}
@@ -161,15 +163,22 @@ func (d *Driver) reportBfdInstalled(s *ipoeSess) {
 		return
 	}
 	now := uint64(time.Now().UnixNano())
+	detail, diag := "bfd installed, waiting for the gateway", uint32(0)
+	if reset {
+		detail, diag = "bfd installed after a dataplane restart, waiting for the gateway", bfdDiagForwardingPlaneReset
+	}
 	d.cfg.OnSessionEvent(&upv1.SessionEvent{
 		SessionId:     s.ID,
 		Type:          upv1.SessionEvent_TYPE_BFD_STATE,
-		Detail:        "bfd installed, waiting for the gateway",
+		Detail:        detail,
 		UpLocalTimeNs: now,
-		Bfd: &upv1.BfdStatus{State: upv1.BfdStatus_STATE_DOWN, RemoteState: upv1.BfdStatus_STATE_DOWN,
+		Bfd: &upv1.BfdStatus{State: upv1.BfdStatus_STATE_DOWN, RemoteState: upv1.BfdStatus_STATE_DOWN, LocalDiagnostic: diag,
 			LocalDiscriminator: s.Bfd.Discriminator, DetectMultiplier: uint32(s.Bfd.DetectMult), LastChangeNs: now},
 	})
 }
+
+// bfdDiagForwardingPlaneReset is rfc5880 4.1's diagnostic 4.
+const bfdDiagForwardingPlaneReset = 4
 
 // bfdStateProto is rfc5880 4.1's state number as the contract names it
 // (its enumeration is the wire's moved up by one, zero being "not
