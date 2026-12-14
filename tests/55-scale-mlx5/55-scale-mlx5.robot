@@ -336,6 +336,14 @@ A Population Under Monkey Testing Comes Back Whole
         Soak Sample    ${round}
         ${now} =    Program Lives
         Should Be Equal    ${now}    ${lives}    a program restarted under the monkey, round ${round}
+        # The monkey releases an IPoE session's DHCPv4 and DHCPv6 apart
+        # and bngblaster 0.9.30 starts neither again, so about one IPoE
+        # client in eight has no lease after five minutes and stays so.
+        # Restarting the IPoE group each round brings them back: the
+        # soak keeps its IPoE half, and the box takes a reconnect of
+        # every IPoE subscriber at once on top of the monkey.
+        ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    session-restart session-group-id 1
+        Should Be Equal As Integers    ${rc}    0    session-restart: ${out}
     END
     ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    monkey-stop
     Should Be Equal As Integers    ${rc}    0    monkey-stop: ${out}

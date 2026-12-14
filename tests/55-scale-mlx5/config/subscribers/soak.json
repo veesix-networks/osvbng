@@ -16,6 +16,7 @@
         "type": "ipoe",
         "vlan-mode": "N:1",
         "outer-vlan": 200,
+        "session-group-id": 1,
         "monkey": true
       },
       {
