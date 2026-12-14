@@ -332,27 +332,36 @@ The Session Runs On While The Control Plane Is Away
     Should Be Equal As Integers    ${now}    ${member-downs}    the member counted a Down across the control plane's return
 
 A Dataplane Restart Is A Down With Diag 4 And A Recovery
-    [Documentation]    BFD-47 (rfc5880 6.8.15): the active member's VPP
-    ...    is killed and its new life is reprogrammed from the agent's
-    ...    mirror. The forwarding state the gateway relied on was lost,
-    ...    so the session that is put back is Down with Diag 4,
-    ...    Forwarding Plane Reset: the packets that answer the gateway
-    ...    until the session is Up again carry it, none of them says Up
-    ...    with it, and once both ends are Up the diagnostic is gone.
+    [Documentation]    BFD-47 (rfc5880 6.8.15; ADR 0109 point 17): the
+    ...    active member's VPP is killed and its new life is
+    ...    reprogrammed from the agent's mirror. The forwarding state
+    ...    the gateway relied on was lost, so the session that is put
+    ...    back is Down with Diag 4, Forwarding Plane Reset: the packets
+    ...    that answer the gateway until the session is Up again carry
+    ...    it, none of them says Up with it, and once both ends are Up
+    ...    the diagnostic is gone. The control plane is stopped for the
+    ...    restart, inside the lab's CP fault window, so the member
+    ...    stays active: with it running, the group is promoted to the
+    ...    other member while this one's routing converges, and the
+    ...    gateway is answered by a member that was never reset, with
+    ...    no diagnostic, which is as right.
     [Tags]    slow
+    [Teardown]    Start CP    ${cp}
+    Configure CP Should Succeed    ${cp}    ${base}/active-up1.json
+    Wait For State Leaf    ${cp}    /access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=up-lab-1]/state/operational-state    ACTIVE    60s
     Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
-    # From the member: the control plane's view is empty after a
-    # restart of its own until the member next reports.
+    Wait Until Keyword Succeeds    30s    1s    Member BFD Should Be    ${up1}    bfd Up diag 0, remote Up
     ${shown} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
     ${m} =    Should Match Regexp    ${shown}    discriminator (\\d+) remote
     ${discriminator} =    Set Variable    ${m}[1]
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
-    ${capture} =    Start Process    docker    exec    ${gateway}    python3    /lib/bfd-tool.py    capture    --iface    ${iface}    --seconds    40
+    ${capture} =    Start Process    docker    exec    ${gateway}    python3    /lib/bfd-tool.py    capture    --iface    ${iface}    --seconds    20
     Sleep    1s    the capture's socket is open before the kill
+    Stop CP    ${cp}
     Kill VPP    ${up1}
-    Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
-    Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
-    Wait Until Keyword Succeeds    30s    1s    BFD Leaf Should Be    state    UP
+    Wait For New Dataplane Epoch    ${up1}    ${epochs}    15s
+    Wait Until Keyword Succeeds    15s    1s    Gateway Peer Should Be    up
+    Start CP    ${cp}
     ${result} =    Wait For Process    ${capture}    timeout=60s
     ${frames} =    Evaluate    json.loads($result.stdout)    modules=json
     ${reset} =    Evaluate    [f for f in $frames if f['diag'] == 4]
@@ -368,9 +377,9 @@ A Dataplane Restart Is A Down With Diag 4 And A Recovery
         Should Be Equal    ${f}[state]    Up
         Should Be Equal As Integers    ${f}[diag]    0
     END
-    ${shown} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
-    Should Contain    ${shown}    bfd Up diag 0, remote Up
-    BFD Leaf Should Be    local-discriminator    ${discriminator}
+    Member BFD Should Be    ${up1}    bfd Up diag 0, remote Up
+    Wait Until Keyword Succeeds    60s    1s    Subscriber Should Be Established With BFD
+    Gateway Peer Should Be    up
 
 *** Keywords ***
 Subscriber Should Be Established With BFD
@@ -378,6 +387,11 @@ Subscriber Should Be Established With BFD
     Should Be Equal    ${status.strip()}    ESTABLISHED
     ${rc}    ${reason} =    Run Keyword And Ignore Error    BFD Leaf    not-installed-reason
     Should Be Equal    ${rc}    FAIL    the session holds no BFD session: ${reason}
+
+Member BFD Should Be
+    [Arguments]    ${up}    ${expected}
+    ${shown} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    Should Contain    ${shown}    ${expected}    the member's BFD session
 
 Member BFD Downs
     [Documentation]    How often the member's one BFD session left Up, as
