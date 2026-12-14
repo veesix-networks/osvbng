@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -134,6 +135,11 @@ type acctClocks struct {
 // (vbng #192) saw an interim carry the old active's last push, a
 // minute stale, when the two clocks ran a second apart.
 const interimDefer = 3 * time.Second
+
+// withdrawalRefused heads the drops queue's reason for a session whose
+// withdrawal the server's journal refused (terminate): queued for the
+// timer's retry, not dropped by its UP, which beginStop tells apart.
+const withdrawalRefused = "withdrawal refused: "
 
 // stopping is an ending whose Stop waits for the final reports it
 // needs, or the deadline, with the clocks the fold needs. member is
@@ -336,18 +342,25 @@ func (p *Pipeline) beginStop(s *session, cause journalv1.TerminateCause) {
 	}
 	p.mu.Lock()
 	p.addStop(sc.GetAccountingSessionId(), st)
+	// The server's own deletion of the entity (a UP's fault window or
+	// state loss) is queued in drops until this ending returns; a
+	// withdrawal the journal refused waits there too, and its UP still
+	// holds the session.
+	reason, queued := p.drops[SessionID(s.key)]
+	dropped := queued && !strings.HasPrefix(reason, withdrawalRefused)
 	p.mu.Unlock()
 	// At once only where no final report can come: no member to wait
-	// for, one with no association, or an entity the server no longer
-	// holds (its own deletion at a UP's fault window or state loss,
-	// which is the Lost Service ending ADR 0033 point 5 means: "the UP
+	// for, one with no association, or a session the server dropped,
+	// which is the Lost Service ending ADR 0033 point 5 means ("the UP
 	// that lost state sends no report"). The cause alone does not say
 	// so. A frontend ends a live session with Lost Service too (an
 	// LNS closing a call, an upstream lease ending), its member reports
 	// a millisecond later, and a Stop sent at once on the cause was
 	// followed by a second with the final counters: 186 of 50,000
-	// tunnelled sessions on tests/55's LAC wave (osvbng #664).
-	if st.member == "" || !p.store.Associated(st.member) || !p.store.HasEntity(s.entityType, SessionID(s.key)) {
+	// tunnelled sessions on tests/55's LAC wave (osvbng #664). Nor does
+	// the store say so: a frontend may withdraw its entity before the
+	// routine runs.
+	if st.member == "" || !p.store.Associated(st.member) || dropped {
 		p.count("stops-from-baseline-no-report")
 		p.completeStop(st, now)
 	}
