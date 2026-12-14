@@ -341,7 +341,11 @@ A Dataplane Restart Is A Down With Diag 4 And A Recovery
     ...    with it, and once both ends are Up the diagnostic is gone.
     [Tags]    slow
     Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
-    ${discriminator} =    BFD Leaf    local-discriminator
+    # From the member: the control plane's view is empty after a
+    # restart of its own until the member next reports.
+    ${shown} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
+    ${m} =    Should Match Regexp    ${shown}    discriminator (\\d+) remote
+    ${discriminator} =    Set Variable    ${m}[1]
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
     ${capture} =    Start Process    docker    exec    ${gateway}    python3    /lib/bfd-tool.py    capture    --iface    ${iface}    --seconds    40
     Sleep    1s    the capture's socket is open before the kill
@@ -366,6 +370,7 @@ A Dataplane Restart Is A Down With Diag 4 And A Recovery
     END
     ${shown} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
     Should Contain    ${shown}    bfd Up diag 0, remote Up
+    BFD Leaf Should Be    local-discriminator    ${discriminator}
 
 *** Keywords ***
 Subscriber Should Be Established With BFD
