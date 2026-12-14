@@ -27,7 +27,188 @@
         "outer-vlan": 100,
         "inner-vlan": 7,
         "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 2,
         "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 3,
+        "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 4,
+        "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 5,
+        "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 6,
+        "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 7,
+        "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 8,
+        "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 9,
+        "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "ipoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 200,
+        "session-group-id": 10,
+        "monkey": true
+      },
+      {
+        "interface": "eth1",
+        "network-interface": "eth2",
+        "type": "pppoe",
+        "vlan-mode": "N:1",
+        "outer-vlan": 100,
+        "inner-vlan": 7,
+        "authentication-protocol": "CHAP",
+        "monkey": true,
+        "session-group-id": 100
       }
     ]
   },
