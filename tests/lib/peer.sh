@@ -35,10 +35,18 @@ l4=0000:37:00.1
 claim=/run/osvbng-host.claim
 me=$(hostname)
 
+# Whose `ssh peer` it is: the user who ran sudo. A suite started under
+# sudo runs its keywords' own sudo as root, so SUDO_USER is root there,
+# and root has no peer alias: the user is then this checkout's owner.
+user=${SUDO_USER:-$(id -un)}
+if [ "$user" = root ]; then
+  user=$(stat -c %U "$(dirname "$0")")
+fi
+
 # ssh joins its arguments into one command line for the peer's shell,
 # so each is quoted for it.
 on_peer() {
-  sudo -u "${SUDO_USER:-$(id -un)}" ssh peer "sudo bash -s -- $(printf '%q ' "$@")"
+  sudo -u "$user" ssh peer "sudo bash -s -- $(printf '%q ' "$@")"
 }
 
 case "${1:-}" in
@@ -48,7 +56,7 @@ case "${1:-}" in
     # `peer`: no process on the peer holds it, so it is never stale;
     # this node's own claim is what keeps two of its runs apart, and
     # either may take it over from the other.
-    on_peer "$claim" "peer of $me" "$2" "${SUDO_USER:-$(id -un)}" <<'EOF'
+    on_peer "$claim" "peer of $me" "$2" "$user" <<'EOF'
 claim=$1 owner=$2 purpose=$3 user=$4
 exec 9>"$claim.lock"
 flock 9

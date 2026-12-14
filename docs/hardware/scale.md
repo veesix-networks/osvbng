@@ -6,9 +6,10 @@ each costs in memory, measured by
 These are the only load figures osvbng publishes. They cover IPoE and
 PPPoE, a CGNAT mapping a subscriber, PPPoE tunnelled to an L2TP LNS,
 subscribers inside a VXLAN tunnel, DHCP relay and proxy, and DHCPv6
-relayed or proxied from inside a PPPoE session, all with local
-authentication and no subscriber traffic; nothing else has been load
-tested (see [What is not tested](../project/testing.md#what-is-not-tested)).
+relayed or proxied from inside a PPPoE session, calls arriving from
+L2TP LACs, the same waves with RADIUS and accounting, and a population
+held for two hours under churn, all with no subscriber traffic unless
+a section says so; nothing else has been load tested (see [What is not tested](../project/testing.md#what-is-not-tested)).
 
 ## The setup
 
@@ -94,6 +95,94 @@ sends no DHCPv6 Release and a relay does not send one for it, so its
 prefix stays leased at the server until the lease runs out: size the
 server's pools for subscribers that reconnect.
 
+## With RADIUS and accounting
+
+The same waves with every subscriber authenticated and accounted
+through FreeRADIUS, measured 2026-12-14 on a lab node with BNG Blaster
+offering 5,000 setups a second, one run. A wave holds here only when
+the server logged one Start and one Stop for every subscriber.
+
+| Wave | Held by the dataplane after | Setups a second | Gone from the dataplane after the stop |
+| --- | --- | --- | --- |
+| IPoE 50,000 | 17 s | 3,570 | 15 s |
+| PPPoE 50,000 | 31 s | 1,660 | 11 s |
+| IPoE 50,000, a CGNAT mapping each | 17 s | 3,790 | 13 s |
+| PPPoE 50,000, each tunnelled to one of four L2TP LNSs | 40 s | 830 | 22 s |
+| IPoE and PPPoE inside a VXLAN tunnel, 50,000 | 23 s | 2,570 | 10 s |
+| IPoE 50,000 relayed to a DHCP server, both families | 36 s | 1,170 | 15 s |
+| IPoE 50,000 proxied to a DHCP server, both families | 39 s | 1,120 | 15 s |
+| PPPoE 50,000, DHCPv6 relayed to a DHCP server | 50 s | 1,330 | 12 s |
+| PPPoE 50,000, DHCPv6 proxied to a DHCP server | 47 s | 1,320 | 10 s |
+| IPoE and PPPoE together, 100,000 | 50 s | 2,530 | 25 s |
+
+Every wave held. Across a whole run and twenty minutes of churn after
+it the server logged 1.6 million records with no Start or Stop
+missing. About 0.3 percent of the tunnelled wave's sessions, the ones
+the LNS side ended, have a second Stop identical to the first; that is
+a known defect.
+
+## As an L2TP LNS
+
+BNG Blaster 1.0.0 as four LACs behind the core, one tunnel each to a
+tunnel group, every call a PPP subscriber authenticated by CHAP with
+an IPv4 address from the pool, local authentication, measured
+2026-12-14, one run. The calls arrive on the uplink, not the access
+port.
+
+| Calls | Up after | Calls a second |
+| --- | --- | --- |
+| 5,000 | 40 s | 106 |
+| 10,000 | 70 s | 125 |
+| 20,000 | 136 s | 136 |
+| 50,000 | 330 s | 144 |
+
+Every wave held and no frame was shed. The rate is about 140 calls a
+second whatever the count, a tenth of what the box does for PPPoE,
+and neither the tunnel profile's `receive-window` at 64 nor BNG
+Blaster's aggressive congestion mode moved it. Whether the tester or
+the box sets that rate is not known yet, so read it as a floor. When
+the LACs stop, BNG Blaster exits before its tunnel teardown is
+delivered at these counts and the box ends the calls on its own
+keepalive, about two and a half minutes later; 200 calls stopped the
+same way were gone in under ten seconds.
+
+## Held under churn
+
+20,000 subscribers, half IPoE and half PPPoE, held for two hours while
+BNG Blaster's monkey testing ended and restarted their sessions at
+random: a PPPoE session cleared, ended with and without a PADT, sent
+an LCP Terminate-Request, its IPCP and IP6CP closed and opened apart;
+an IPoE session cleared, its DHCPv4 and DHCPv6 released and restarted
+apart; and every five minutes the whole IPoE half reconnected at
+once. Measured 2026-12-14, local authentication, one run of two hours
+and shorter ones beside it.
+
+- 1,690,975 session flaps in the two hours, about 235 a second.
+- No program restarted and the control plane shed no frame.
+- Memory was flat throughout: the control plane between 540 and
+  561 MB, the user plane's agent 115 to 133 MB, VPP 520 MB, the
+  journal 150 to 168 MB.
+- The same 20,000 subscribers after the two hours cost the control
+  plane 37 MB more than before them, VPP 2 MB more and the agent
+  nothing.
+- Afterwards every PPPoE session was back, the control plane and the
+  dataplane held the same sessions, and the whole population came up
+  again when started.
+
+Twenty minutes of the same with one packet a second each way in each
+family on every session, and forty-five minutes with RADIUS and
+accounting, read the same: flat memory, 22 MB and 33 MB more on the
+control plane for the same population.
+
+Two things these runs showed that are not the box failing. Stopping
+all 20,000 subscribers in the same instant sent 10,000 DHCP releases
+in one burst, five times the punt policers' burst, so about half the
+IPoE sessions stayed until their leases ran out: the policer as it is
+set, and a burst no access network makes. And with RADIUS, two to four
+IPoE sessions of the 20,000 were still established two minutes after
+the subscribers stopped at 5,000 a second; they held IPv4 alone after
+the churn, and whether the tester sent their release is not known.
+
 ## Memory
 
 | Process | Idle | 100,000 subscribers |
@@ -131,6 +220,10 @@ ConnectX port:
       ROBOT_ARGS="-v waves:5000_10000_20000_50000 -v rate:1000"
 
 The second table is `-v waves:50000 -v rate:5000 -v outstanding:10000`.
+`-v aaa:radius` adds RADIUS and accounting. The soak is asked for by
+name, `-v soak-minutes:120 -v soak:20000`, and is skipped otherwise.
+The LNS wave needs BNG Blaster 1.0.0 or later as the suite's
+subscribers image and is skipped on an older one.
 
 Each wave's figures are written to `scale-results.json` beside the
 log.

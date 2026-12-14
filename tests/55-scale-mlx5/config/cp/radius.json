@@ -41,7 +41,8 @@
         {"config": {"name": "homes-ipoe", "aaa-policy": "radius-ipoe"}},
         {"config": {"name": "homes-ipoe-nat", "aaa-policy": "radius-ipoe"}},
         {"config": {"name": "homes-relay", "aaa-policy": "radius-ipoe"}},
-        {"config": {"name": "homes-ppp", "aaa-policy": "radius-ppp"}}
+        {"config": {"name": "homes-ppp", "aaa-policy": "radius-ppp"}},
+        {"config": {"name": "homes-ppp-relay", "aaa-policy": "radius-ppp"}}
       ]
     }
   }
