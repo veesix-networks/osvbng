@@ -1130,8 +1130,15 @@ func TestACdnFromTheLacEndsTheLnsSessionWithAStop(t *testing.T) {
 	b.open()
 	last := st.up(b, 0x7001)
 	b.send(0, msgStopCCN, avpU16(attrAssignedTunnelID, 0x5002), avpResult(result{code: stopShuttingDown}))
-	// A StopCCN's cause is LOST_SERVICE (design, after table R), whose
-	// Stop waits for no report (ADR 0033 point 5).
+	// A StopCCN's cause is LOST_SERVICE (design, after table R). The
+	// member still holds the session's counters, so its Stop waits for
+	// the final report like any other ending's and goes once (ADR 0033
+	// point 5 as its amendment of 2026-12-14 reads it; osvbng #664).
+	st.settled()
+	if _, stops := acct.of(last.key); len(stops) != 0 {
+		t.Fatalf("%d Stops before the member's final report", len(stops))
+	}
+	st.pipe.OnSessionStats(bus.Event{Key: "up1", Msg: &upv1.SessionStatsReport{SessionId: last.entity, Final: true}})
 	if stop := acct.stopped(st, last.key); stop.GetTerminateCause() != lostService {
 		t.Fatalf("the Stop after a StopCCN carries %v", stop.GetTerminateCause())
 	}

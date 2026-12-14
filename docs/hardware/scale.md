@@ -117,9 +117,10 @@ the server logged one Start and one Stop for every subscriber.
 
 Every wave held. Across a whole run and twenty minutes of churn after
 it the server logged 1.6 million records with no Start or Stop
-missing. About 0.3 percent of the tunnelled wave's sessions, the ones
-the LNS side ended, have a second Stop identical to the first; that is
-a known defect.
+missing. About 0.3 percent of the tunnelled wave's sessions, the
+ones the LNS side ended, drew a second Stop a millisecond after the
+first; that is fixed, and the wave logs 50,000 Stops for 50,000
+Starts.
 
 ## As an L2TP LNS
 

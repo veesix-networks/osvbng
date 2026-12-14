@@ -2222,7 +2222,7 @@ func (p *Pipeline) terminate(key string, cause journalv1.TerminateCause) error {
 			p.mu.Lock()
 			p.sessions[id] = s
 			p.loadChanged(s, true)
-			p.drops[id] = "withdrawal refused: " + err.Error()
+			p.drops[id] = withdrawalRefused + err.Error()
 			p.mu.Unlock()
 		}
 		return fmt.Errorf("terminate: %w", err)
