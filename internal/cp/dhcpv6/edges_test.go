@@ -249,3 +249,24 @@ func TestAddressStageRefusalsDropTheMessage(t *testing.T) {
 		t.Fatal("server identifier")
 	}
 }
+
+// DH6-160 at the proxy (rfc9915 21.12: "The server MUST NOT send this
+// option"): an upstream's Server Unicast option does not reach the
+// client under our DUID, and the options beside it do.
+func TestProxyRewriteRemovesTheServerUnicastOption(t *testing.T) {
+	unicast := Option(OptUnicast, net.ParseIP("2001:db8:fe:4::2").To16())
+	dns := Option(OptDNSServers, net.ParseIP("2001:db8::53").To16())
+	reply := clientMessage(TypeReply, cid, Option(OptServerID, []byte{0, 2, 0, 0, 0, 1, 'k'}), unicast, dns)
+	ours := Relay{LinkAddress: net.ParseIP("2001:db8:1::1"), PeerAddress: clientLL}
+	m, err := ParseMessage(RelayReply(ours, reply, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := ProxyRewrite(m, Delivery{ServerDUID: serverDU})
+	if bytes.Contains(out, unicast) {
+		t.Fatalf("the server unicast option reached the client: %x", out)
+	}
+	if !bytes.Contains(out, dns) || !bytes.Contains(out, sid) || !bytes.Contains(out, cid) {
+		t.Fatalf("the rewrite lost an option beside it: %x", out)
+	}
+}

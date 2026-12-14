@@ -418,5 +418,11 @@ address     last-reply-at
   dead detection.
 - The DHCPv6 relay sends unicast to the servers listed; there is no
   All_DHCP_Servers multicast.
+- A subscriber's DHCPv6 message sent straight to a server's address is
+  dropped and counted, not routed to it (RFC 9915 section 16). A
+  client that an upstream server sent the Server Unicast option is
+  unanswered until it rebinds by multicast at T2, and its Release is
+  lost; do not configure that option on a server behind the relay.
+  Under `PROXY` the option is removed from what the client is sent.
 - A Relay-forward from an LDRA on a port in no resilience group is
   dropped.
