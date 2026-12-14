@@ -197,6 +197,13 @@ A Session Through The Tunnel Forwards Both Ways
     Wait Until Keyword Succeeds    20s    1s
     ...    Node Error Count Exceeds    ${cp}    ${logical-up}    bng-l2tp-input4    bridged    ${down-before}
     LNS Data Moves Both Ways And The Session Holds    ${lns-1}
+    # The session is accounted by the IP it carries. All it has carried
+    # is LCP, its authentication, IPCP and echoes, bridged both ways:
+    # none of it is a packet or an octet of the subscriber's, as it is
+    # not on a terminated session. Counted as packets with no octets,
+    # its Stop read packets and no octets.
+    ${pppoe} =    Execute VPP Command    ${up1}    show bng_pppoe sessions
+    Should Contain    ${pppoe}    rx 0 packets 0 bytes, tx 0 packets 0 bytes    control frames counted as the subscriber's: ${pppoe}
     # What the component counted for one tunnel and one call, and
     # nothing dropped on the way.
     L2TP Counter Delta Should Be    ${cp}    ${before}    tunnels-opened    1
