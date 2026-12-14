@@ -590,9 +590,25 @@ func (p *Pipeline) OnSessionStats(ev bus.Event) {
 				p.counts["counter-resets-folded"]++
 				foldReset(st.sc, st.clocks.last[member], r.GetDataplaneEpoch())
 			}
+			// A Stop that already went (Lost Service, the bound
+			// passed) goes again only with newer counters. A final
+			// report that moves none of them drew a second, identical
+			// Stop when it came before the first was acknowledged:
+			// 127 of 50,000 tunnelled sessions on tests/55's L2TP
+			// wave under RADIUS, where rfc2866 5.1 has one Stop a
+			// session.
+			contributor := st.sc.GetAccountingMember()
+			sent := st.deadline.IsZero() && contributor == st.member
+			before := total(st.sc, st.clocks.last[contributor])
 			st.clocks.keep(member, r, now)
 			delete(st.awaiting, member)
 			waiting := len(st.awaiting)
+			if sent && waiting == 0 && proto.Equal(before, total(st.sc, st.clocks.last[contributor])) {
+				p.counts["stops-not-repeated-same-counters"]++
+				p.mu.Unlock()
+				p.changed(id)
+				return
+			}
 			p.mu.Unlock()
 			p.changed(id)
 			if waiting > 0 {

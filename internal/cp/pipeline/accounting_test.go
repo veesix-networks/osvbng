@@ -352,6 +352,14 @@ func TestStopFromTheBaselineAfterTenSeconds(t *testing.T) {
 	if acct.last() != fmt.Sprintf("stop:%s:50:3", sc.GetAccountingSessionId()) || r.p.counted()["stops-from-baseline-no-report"] != 1 {
 		t.Fatalf("lost service stop %q", acct.last())
 	}
+	// The member's final report before the Stop is acknowledged, with
+	// the counters the Stop carried: no second Stop (rfc2866 5.1). One
+	// with newer counters sends it again.
+	stops := acct.count("stop:")
+	r.report("up1", SessionID(key1), counters(0), true)
+	if acct.count("stop:") != stops || r.p.counted()["stops-not-repeated-same-counters"] != 1 {
+		t.Fatalf("a final report with the same counters repeated the stop: %d then %d, %v", stops, acct.count("stop:"), r.p.counted())
+	}
 	r.p.AccountingAcked(AccountingAck{Kind: AckStop, SubscriberKey: key1, AcctSessionID: sc.GetAccountingSessionId()})
 
 	// The active member away: nothing can report, at once.
