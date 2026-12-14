@@ -671,35 +671,35 @@ A Relayed Client Sent The Server Unicast Option Is Unanswered By Unicast And Reb
     ...    address to the server's own. The user plane hands that
     ...    datagram to the control plane whatever its destination and
     ...    the relay does not accept it, so Kea never sees it; the
-    ...    client's Rebind by multicast is relayed and answered. Routed
+    ...    client's Rebind by multicast is relayed and answered. On the
+    ...    circuit with one server, so the Rebind has one answer. Routed
     ...    past the control plane instead, Kea answered the Renew and
     ...    the session ended at the expiry of a lease its client had
     ...    renewed.
-    ${adv} =    Client Solicit    ${subscribers}    ${iface-plain}    ${mac-unicast6}    --no-pd
+    ${adv} =    Client Solicit    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --no-pd
     Reply6 Should Be    ${adv}    advertise
-    ${server} =    Set Variable    ${adv}[server_id]
-    ${server-ip} =    Set Variable If    "${server}" == "${kea1-duid}"    ${kea1-ip6}    ${kea2-ip6}
+    Should Be Equal    ${adv}[server_id]    ${kea1-duid}
     ${address} =    IA NA Address    ${adv}
-    ${reply} =    Client Request    ${subscribers}    ${iface-plain}    ${mac-unicast6}    ${server}    --na-addr ${address} --no-pd
+    ${reply} =    Client Request    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}    --na-addr ${address} --no-pd
     Reply6 Should Be    ${reply}    reply
     Should Contain    ${reply}[option_codes]    ${12}    the relay did not pass the Server Unicast option: ${reply}
     ${renews} =    Kea6 Log Count    RENEW    ${mac-unicast6}
     ${rebinds} =    Kea6 Log Count    REBIND    ${mac-unicast6}
     ${drops} =    Count Log Lines    ${cp}    unicast client message
     ${punted} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt
-    ${renew} =    Client Renew    ${subscribers}    ${iface-plain}    ${mac-unicast6}    ${server}
-    ...    --na-addr ${address} --no-pd --unicast ${server-ip}    --link-local ${address} --dst-mac ${virtual-mac}
+    ${renew} =    Client Renew    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}
+    ...    --na-addr ${address} --no-pd --unicast ${kea1-ip6}    --link-local ${address} --dst-mac ${virtual-mac}
     Reply6 Should Be Silence    ${renew}
     Wait For New Log Line    ${cp}    unicast client message    ${drops}    5s
     Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt    ${punted}
     ${seen} =    Kea6 Log Count    RENEW    ${mac-unicast6}
     Should Be Equal As Integers    ${seen}    ${renews}    the unicast Renew reached Kea past the relay
-    ${rebind} =    Client Rebind    ${subscribers}    ${iface-plain}    ${mac-unicast6}    --na-addr ${address} --no-pd
+    ${rebind} =    Client Rebind    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --na-addr ${address} --no-pd
     Reply6 Should Be    ${rebind}    reply
     ${bound} =    IA NA Address    ${rebind}
     Should Be Equal    ${bound}    ${address}
     Kea6 Log Count Exceeds    REBIND    ${rebinds}    ${mac-unicast6}
-    [Teardown]    Client Release    ${subscribers}    ${iface-plain}    ${mac-unicast6}    ${server}    --na-addr ${address} --no-pd
+    [Teardown]    Client Release    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}    --na-addr ${address} --no-pd
 
 With kea1 Stopped A New Session Comes Up Through kea2
     [Documentation]    DH4-35, DH4-64 (ADR 0039 point 5): every request
