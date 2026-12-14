@@ -132,17 +132,25 @@ port.
 
 | Calls | Up after | Calls a second |
 | --- | --- | --- |
-| 5,000 | 40 s | 106 |
-| 10,000 | 70 s | 125 |
-| 20,000 | 136 s | 136 |
-| 50,000 | 330 s | 144 |
+| 20,000 | 73 s | 348 |
+| 50,000 | 166 s | 351 |
 
-Every wave held and no frame was shed. The rate is about 140 calls a
-second whatever the count, a tenth of what the box does for PPPoE,
-and neither the tunnel profile's `receive-window` at 64 nor BNG
-Blaster's aggressive congestion mode moved it. Whether the tester or
-the box sets that rate is not known yet, so read it as a floor. When
-the LACs stop, BNG Blaster exits before its tunnel teardown is
+Every wave held and no frame was shed. The LACs start LCP when their
+ICCN is acknowledged, as a subscriber behind a real LAC answers the
+LNS's Configure-Request. Told to start it with the ICCN, BNG Blaster
+sends the subscriber's first Configure-Request before any LNS can
+hold the session; it is dropped, each call waits the tester's five
+second retry, and the same waves come up at about 140 a second.
+
+Before 2026-12-14 the box itself cost every LNS call three seconds:
+its first Configure-Request left the control plane before the user
+plane had applied the session and was refused, so the link opened on
+PPP's Restart timer. The user plane now holds that frame until the
+session is applied, and 20,000 calls that took 136 s take 73 s. About
+a second of what remains in each call is the tester's own wait after
+the acknowledgement.
+
+When the LACs stop, BNG Blaster exits before its tunnel teardown is
 delivered at these counts and the box ends the calls on its own
 keepalive, about two and a half minutes later; 200 calls stopped the
 same way were gone in under ten seconds.

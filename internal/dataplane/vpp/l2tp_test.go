@@ -752,19 +752,88 @@ func TestInjectAddressesL2tpEntitiesByHandle(t *testing.T) {
 		t.Fatalf("egress %+v", out)
 	}
 
-	mustFail(t, d.Inject(&cpriv1.CpFrame{Target: &cpriv1.CpFrame_TunnelEntity{TunnelEntity: "t-9"},
-		Protocol: cpriv1.Protocol_PROTOCOL_L2TP, Payload: scccn}), `l2tp_tunnel "t-9" is not held by this UP`)
-	mustFail(t, d.Inject(&cpriv1.CpFrame{Target: &cpriv1.CpFrame_SessionEntity{SessionEntity: "s-9"},
-		Protocol: cpriv1.Protocol_PROTOCOL_PPP, Payload: lcp}), `l2tp_session "s-9" is not held by this UP`)
 	mustFail(t, d.Inject(&cpriv1.CpFrame{Target: &cpriv1.CpFrame_TunnelEntity{TunnelEntity: "t-1"},
 		Protocol: cpriv1.Protocol_PROTOCOL_PPP, Payload: lcp}), "takes PROTOCOL_L2TP")
 	mustFail(t, d.Inject(&cpriv1.CpFrame{Target: &cpriv1.CpFrame_SessionEntity{SessionEntity: "s-1"},
 		Protocol: cpriv1.Protocol_PROTOCOL_L2TP, Payload: scccn}), "takes PROTOCOL_PPP")
-	if s := d.Stats(); s.InjectDrops != 4 || s.Injected != 2 {
+	if s := d.Stats(); s.InjectDrops != 2 || s.Injected != 2 {
 		t.Fatalf("drops=%d injected=%d", s.InjectDrops, s.Injected)
 	}
 	if _, _, err := d.l2tpInject(&cpriv1.CpFrame{}); err == nil {
 		t.Fatal("a frame with no l2tp target resolved")
+	}
+}
+
+// ADR 0087's amendment of 2026-12-14 (osvbng #666): a frame for a
+// tunnel or a session this driver has not been handed yet is held for
+// the entity and leaves, in the order it came, when the entity is
+// applied; an entity takes four at most; a frame past its two seconds
+// is dropped and counted, at the apply or at the next sweep.
+func TestAFrameForAnL2tpEntityNotAppliedYetIsHeldForIt(t *testing.T) {
+	d, f, _ := startL2tpDriver(t)
+	session := func(id string, n byte) *cpriv1.CpFrame {
+		return &cpriv1.CpFrame{Target: &cpriv1.CpFrame_SessionEntity{SessionEntity: id},
+			Protocol: cpriv1.Protocol_PROTOCOL_PPP, Payload: []byte{0xc0, 0x21, 0x01, n, 0x00, 0x04}}
+	}
+	sccrp := []byte{0xc8, 0x02, 0x00, 0x0c, 0x10, 0xe1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}
+	for n := byte(1); n <= 4; n++ {
+		if err := d.Inject(session("s-2", n)); err != nil {
+			t.Fatalf("frame %d for a session not applied yet: %v", n, err)
+		}
+	}
+	mustFail(t, d.Inject(session("s-2", 5)), `l2tp_session "s-2" is not held by this UP`)
+	if err := d.Inject(&cpriv1.CpFrame{Target: &cpriv1.CpFrame_TunnelEntity{TunnelEntity: "t-2"},
+		Protocol: cpriv1.Protocol_PROTOCOL_L2TP, Payload: sccrp}); err != nil {
+		t.Fatalf("a control message for a tunnel not applied yet: %v", err)
+	}
+	if s, out := d.Stats(), f.readEgress(); s.InjectHeld != 5 || s.InjectDrops != 1 || s.Injected != 0 || len(out) != 0 {
+		t.Fatalf("held=%d drops=%d injected=%d egress=%d", s.InjectHeld, s.InjectDrops, s.Injected, len(out))
+	}
+
+	// The applies send what was held, each entity's in its order.
+	mustApply(t, d, "l2tp_session", "s-2", lnsSessionEntity("s-2", func(s *upv1.L2TpSession) { s.LocalSessionId, s.PeerSessionId = 22, 32 }))
+	out := f.readEgress()
+	if len(out) != 4 {
+		t.Fatalf("%d frames left for the applied session, want 4", len(out))
+	}
+	for i, o := range out {
+		if o.Flags != egressFlagL2tpSession || o.Payload[3] != byte(i+1) {
+			t.Fatalf("frame %d of the applied session: %+v", i, o)
+		}
+	}
+	mustApply(t, d, "l2tp_tunnel", "t-2", tunnelEntity("t-2", func(tn *upv1.L2TpTunnel) { tn.SrgId, tn.LocalTunnelId, tn.PeerIp = "srg-1", 12, "198.51.100.8" }))
+	if out := f.readEgress(); len(out) != 1 || out[0].Flags != egressFlagL2tpTunnel || !bytes.Equal(out[0].Payload, sccrp) {
+		t.Fatalf("the applied tunnel's control message: %+v", out)
+	}
+	if s := d.Stats(); s.Injected != 5 || s.InjectDrops != 1 || d.heldCount != 0 || len(d.held) != 0 {
+		t.Fatalf("after the applies: injected=%d drops=%d held=%d", s.Injected, s.InjectDrops, d.heldCount)
+	}
+
+	// Past its two seconds: dropped at the apply.
+	if err := d.Inject(session("s-3", 1)); err != nil {
+		t.Fatal(err)
+	}
+	d.heldMu.Lock()
+	d.held["s-3"][0].until = time.Now().Add(-time.Second)
+	d.heldMu.Unlock()
+	mustApply(t, d, "l2tp_session", "s-3", lnsSessionEntity("s-3", func(s *upv1.L2TpSession) { s.LocalSessionId, s.PeerSessionId = 23, 33 }))
+	if s, out := d.Stats(), f.readEgress(); s.InjectDrops != 2 || len(out) != 0 || d.heldCount != 0 {
+		t.Fatalf("a frame past its bound at the apply: drops=%d egress=%d held=%d", s.InjectDrops, len(out), d.heldCount)
+	}
+	// And for an entity that never arrives: dropped by the sweep the
+	// next held frame runs.
+	if err := d.Inject(session("s-4", 1)); err != nil {
+		t.Fatal(err)
+	}
+	d.heldMu.Lock()
+	d.held["s-4"][0].until = time.Now().Add(-time.Second)
+	d.heldSwept = time.Now().Add(-2 * l2tpHoldFor)
+	d.heldMu.Unlock()
+	if err := d.Inject(session("s-5", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if s := d.Stats(); s.InjectDrops != 3 || d.heldCount != 1 || len(d.held["s-4"]) != 0 || len(d.held["s-5"]) != 1 {
+		t.Fatalf("after the sweep: drops=%d held=%d", s.InjectDrops, d.heldCount)
 	}
 }
 
