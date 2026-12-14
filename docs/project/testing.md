@@ -127,14 +127,18 @@ Every suite runs on any Linux host with Docker, containerlab and
 
 ## What is not tested
 
-- Load. IPoE, PPPoE, a CGNAT mapping a subscriber, L2TP as a LAC,
-  VXLAN access, DHCP relay and proxy, and DHCPv6 relayed or proxied
-  from a PPPoE session are measured at 50,000 subscribers on
-  one box with local authentication and no subscriber traffic
-  ([Measured scale](../hardware/scale.md)). RADIUS, the L2TP LNS
-  side, EVPN, the L2 gateway and CGNAT under traffic work in the lab
-  suites, at a handful of subscribers, and have not been load tested.
-- Soak. No suite runs for days, so slow leaks and timer drift are not
+- Load. IPoE, PPPoE, a CGNAT mapping a subscriber, L2TP as a LAC and
+  as an LNS, VXLAN access, DHCP relay and proxy, and DHCPv6 relayed or
+  proxied from a PPPoE session are measured at 50,000 subscribers on
+  one box, with local authentication and with RADIUS and accounting,
+  and with no subscriber traffic
+  ([Measured scale](../hardware/scale.md)). EVPN, the L2 gateway and
+  CGNAT under traffic work in the lab suites, at a handful of
+  subscribers, and have not been load tested.
+- Soak. The longest run is two hours: 20,000 subscribers whose
+  sessions are ended and restarted at random throughout
+  ([Measured scale](../hardware/scale.md#held-under-churn)). No suite
+  runs for days, so a leak slower than that and timer drift are not
   covered.
 - Throughput. The suites check that traffic flows, not how much. The
   dataplane plugins are measured in CPU clocks a packet on the

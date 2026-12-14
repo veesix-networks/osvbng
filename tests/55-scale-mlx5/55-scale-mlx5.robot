@@ -168,7 +168,13 @@ PPP Subscribers Called In By Four LACs Ramp Until A Wave Does Not Hold
     ...    them; every subscriber authenticates by CHAP and takes an
     ...    IPv4 address from the PPP pool. The calls arrive on the
     ...    uplink, so nothing of this wave crosses the access port.
+    ...    Skipped on the topology's bngblaster 0.9.30, which has no LAC
+    ...    mode: the wave was measured with the subscribers' image a
+    ...    local build of 1.0.0, since the published 1.0.0 image has no
+    ...    python3 and its bngblaster-cli does not start.
     [Tags]    slow
+    ${version} =    Docker Exec Should Succeed    ${subscribers}    bngblaster -v
+    Skip If    'Version: 0.' in $version    the LNS wave needs BNG Blaster 1.0.0 or later as the subscribers' image
     Ramp    lns
 
 IPoE And PPPoE Subscribers Inside A VXLAN Tunnel Ramp Until A Wave Does Not Hold
