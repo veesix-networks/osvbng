@@ -319,6 +319,39 @@ func TestBfdDiscriminatorOfARefusedCommit(t *testing.T) {
 // session only when the first router of its ACK is an address of the
 // circuit's own interface; another router's address, or no router
 // option, leaves it without one and says so.
+func TestBfdAddressesAreOfTheSubnetTheLeaseDescribes(t *testing.T) {
+	// BFD-56 (rfc5881 section 6): on a multiaccess network both
+	// addresses of a Control packet are part of the subnet. Under
+	// CONNECTED_SUBNET the address the session answers BFD from is the
+	// circuit's address inside the pool's prefix, so it and the lease
+	// are in the one subnet the acknowledgement's mask describes.
+	l := rig(t)
+	if err := commit(t, l.ds, bfdOn); err != nil {
+		t.Fatal(err)
+	}
+	l.store.bfd = map[string]bool{"up1": true, "up2": true}
+	l.draws(t, 71, 72)
+	ip := l.online4(t, "ac-g", mac(7))
+	subnet := net.IPNet{IP: ip.Mask(net.IPMask(l.inj.last(t).opts[dhcpv4.OptSubnetMask])), Mask: net.IPMask(l.inj.last(t).opts[dhcpv4.OptSubnetMask])}
+	local := net.ParseIP(l.lastSession(t).GetBfd().GetLocalAddress())
+	if ones, _ := subnet.Mask.Size(); ones == 0 || ones == 32 || local == nil || !subnet.Contains(local) || !subnet.Contains(ip) {
+		t.Fatalf("bfd from %v to %v, subnet %v", local, ip, subnet.String())
+	}
+	// Under UNNUMBERED_PTP the lease is a /32 and its router is the
+	// circuit's address outside it: no subnet exists on the circuit,
+	// and the session still holds BFD, from that router (ADR 0109
+	// amendment, point 16: the recorded reading of rfc5881 section 6).
+	l.punt(t, "ac-ptp", clientFrame{msgType: dhcpv4.TypeDiscover, mac: mac(8)})
+	offer := l.inj.last(t)
+	l.punt(t, "ac-ptp", clientFrame{msgType: dhcpv4.TypeRequest, mac: mac(8), requested: offer.yiaddr, serverID: net.IP(offer.opts[dhcpv4.OptServerID])})
+	ack := l.inj.last(t)
+	bfd := l.lastSession(t).GetBfd()
+	if l.inj.lastType(t) != dhcpv4.TypeAck || !net.IP(ack.opts[dhcpv4.OptSubnetMask]).Equal(net.IPv4bcast) ||
+		bfd.GetLocalAddress() != net.IP(ack.opts[dhcpv4.OptServerID]).String() || bfd.GetLocalDiscriminator() != 72 {
+		t.Fatalf("ptp: mask %v, bfd %v", ack.opts[dhcpv4.OptSubnetMask], bfd)
+	}
+}
+
 func TestBfdGatewayOfARelayedLeaseIsTheRouterTheServerNamed(t *testing.T) {
 	for name, c := range map[string]struct {
 		router []byte

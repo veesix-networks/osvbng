@@ -47,6 +47,12 @@ type ipoeDetail struct {
 	// session (ADR 0109), the zero value for none.
 	Group string
 	Bfd   bfdArgs
+	// The add puts the session back after the dataplane lost its
+	// forwarding state (rfc5880 6.8.15; bng_ipoe 1.11): its BFD session
+	// starts with Diag 4. An instruction of the one add that makes the
+	// BFD session, never state: the dump does not carry it and no
+	// comparison reads it.
+	BfdForwardingReset bool
 }
 
 // bfdArgs is a session's BFD session as the add programs it (contract
@@ -197,7 +203,8 @@ func (c *govppClient) IpoeSessionAdd(ctx context.Context, s *ipoeDetail) (uint32
 		Group:      s.Group,
 		BfdEnabled: s.Bfd.Enabled, BfdLocalDiscriminator: s.Bfd.Discriminator, BfdLocalIP4: bfdLocal,
 		BfdDesiredMinTxMs: s.Bfd.DesiredMinTxMs, BfdRequiredMinRxMs: s.Bfd.RequiredMinRxMs, BfdDetectMult: s.Bfd.DetectMult,
-		ClientMac: client, LocalMac: local,
+		BfdForwardingReset: s.Bfd.Enabled && s.BfdForwardingReset,
+		ClientMac:          client, LocalMac: local,
 		EncapSwIfIndex: interface_types.InterfaceIndex(s.EncapSwIfIndex),
 		OuterVlan:      s.Outer, InnerVlan: s.Inner, OuterTpid: s.TPID,
 		ClientIP4: ip, ClientIP6: addr, DelegatedPrefix: pd, ClientLl: ll,

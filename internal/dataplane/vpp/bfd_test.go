@@ -7,6 +7,7 @@ package vpp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -184,6 +185,46 @@ func TestIpoeBfdGateFollowsTheGroup(t *testing.T) {
 	d.groupMu.Unlock()
 	if err == nil {
 		t.Fatal("a failed group dump adopted")
+	}
+}
+
+// BFD-47 (rfc5880 6.8.15) at the driver: a session the agent's restore
+// puts back into a dataplane that held none is added as one that
+// follows a forwarding plane reset and reported Down with Diag 4. A
+// session added at any other time is not, and neither is one the
+// dataplane still held: its re-assert is no call at all.
+func TestIpoeBfdAfterADataplaneRestartStartsWithDiag4(t *testing.T) {
+	d, api := withIpoeBfd(t)
+	var got []*upv1.SessionEvent
+	d.cfg.OnSessionEvent = func(e *upv1.SessionEvent) { got = append(got, e) }
+	const add = "ipoe add client=02:00:00:00:00:07 local=02:fe:00:00:00:01 if=101 tags=100/200/8100 ip=%s table=0 bfd=%d@10.1.1.1 1000/1000/3 group=%s"
+	api.calls = nil
+	d.restoringLost.Store(true)
+	if err := d.ApplyEntity("ipoe_session", "sess-1", bfdSession("sess-1", "10.1.1.10", bfdOf(9, 1000))); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, api.calls, []string{fmt.Sprintf(add, "10.1.1.10", 9, " reset")})
+	if len(got) != 1 || got[0].GetBfd().GetState() != upv1.BfdStatus_STATE_DOWN || got[0].GetBfd().GetLocalDiagnostic() != 4 ||
+		got[0].GetDetail() != "bfd installed after a dataplane restart, waiting for the gateway" {
+		t.Fatalf("install event after a restart %v", got)
+	}
+	// Held already: the restore's re-assert adds nothing and says nothing.
+	api.calls, got = nil, nil
+	if err := d.ApplyEntity("ipoe_session", "sess-1", bfdSession("sess-1", "10.1.1.10", bfdOf(9, 1000))); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, api.calls, nil)
+	if len(got) != 0 {
+		t.Fatalf("a held session reported %v", got)
+	}
+	// The restore is over: a subscriber admitted now was never reset.
+	d.restoringLost.Store(false)
+	if err := d.ApplyEntity("ipoe_session", "sess-2", bfdSession("sess-2", "10.1.1.11", bfdOf(10, 1000))); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, api.calls, []string{fmt.Sprintf(add, "10.1.1.11", 10, "")})
+	if len(got) != 1 || got[0].GetBfd().GetLocalDiagnostic() != 0 || got[0].GetDetail() != "bfd installed, waiting for the gateway" {
+		t.Fatalf("install event %v", got)
 	}
 }
 

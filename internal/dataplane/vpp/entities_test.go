@@ -321,8 +321,12 @@ func bfdText(s *ipoeDetail) string {
 	if !s.Bfd.Enabled {
 		return ""
 	}
-	return fmt.Sprintf(" bfd=%d@%s %d/%d/%d group=%s", s.Bfd.Discriminator, s.Bfd.LocalAddress,
-		s.Bfd.DesiredMinTxMs, s.Bfd.RequiredMinRxMs, s.Bfd.DetectMult, s.Group)
+	reset := ""
+	if s.BfdForwardingReset {
+		reset = " reset"
+	}
+	return fmt.Sprintf(" bfd=%d@%s %d/%d/%d group=%s%s", s.Bfd.Discriminator, s.Bfd.LocalAddress,
+		s.Bfd.DesiredMinTxMs, s.Bfd.RequiredMinRxMs, s.Bfd.DetectMult, s.Group, reset)
 }
 
 func (f *fakeAPI) IpoeSetGroupBackup(_ context.Context, group string, backup bool) error {

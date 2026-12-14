@@ -290,7 +290,98 @@ A Profile Without BFD Answers None And Still Reflects The Probe
     Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
     Wait Until Keyword Succeeds    30s    1s    BFD Leaf Should Be    state    UP
 
+The Session Runs On While The Control Plane Is Away
+    [Documentation]    BFD-75 (ADR 0086; ADR 0109 point 2): the session
+    ...    is the user plane's. With the control plane stopped for four
+    ...    detection times the member goes on answering: the gateway's
+    ...    session never leaves Up, the packets keep coming about a
+    ...    second apart with the session's discriminator, and the member
+    ...    holds the session Up with no Down counted. The stop is
+    ...    shorter than the lab's CP fault window of 20 s, after which a
+    ...    user plane gives up its sessions by design (TR-459 R-173).
+    ...    The control plane returns to the same session, and its
+    ...    return is no Down either.
+    [Teardown]    Start CP    ${cp}
+    Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
+    ${downs} =    Gateway Session Downs
+    ${discriminator} =    BFD Leaf    local-discriminator
+    ${member-downs} =    Member BFD Downs    ${up1}
+    Stop CP    ${cp}
+    Sleep    9s    three detection times with no control plane
+    ${frames} =    Capture    3
+    ${n} =    Get Length    ${frames}
+    Should Be True    2 <= ${n} <= 5    ${n} packets in 3 s with the control plane away: ${frames}
+    FOR    ${f}    IN    @{frames}
+        Should Be Equal    ${f}[state]    Up
+        Should Be Equal As Integers    ${f}[my]    ${discriminator}
+    END
+    Gateway Peer Should Be    up
+    Gateway Session Downs Should Be    ${downs}
+    ${shown} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
+    Should Contain    ${shown}    bfd Up diag 0, remote Up    the member's session while the control plane is away
+    ${now} =    Member BFD Downs    ${up1}
+    Should Be Equal As Integers    ${now}    ${member-downs}    the member counted a Down with the control plane away
+    Start CP    ${cp}
+    # The restored control plane holds the session with its BFD
+    # container; the member reports into it at the next change
+    # (docs/config/subscriber-bfd.md), and none happens here.
+    Wait Until Keyword Succeeds    60s    1s    Subscriber Should Be Established With BFD
+    Gateway Peer Should Be    up
+    Gateway Session Downs Should Be    ${downs}
+    ${now} =    Member BFD Downs    ${up1}
+    Should Be Equal As Integers    ${now}    ${member-downs}    the member counted a Down across the control plane's return
+
+A Dataplane Restart Is A Down With Diag 4 And A Recovery
+    [Documentation]    BFD-47 (rfc5880 6.8.15): the active member's VPP
+    ...    is killed and its new life is reprogrammed from the agent's
+    ...    mirror. The forwarding state the gateway relied on was lost,
+    ...    so the session that is put back is Down with Diag 4,
+    ...    Forwarding Plane Reset: the packets that answer the gateway
+    ...    until the session is Up again carry it, none of them says Up
+    ...    with it, and once both ends are Up the diagnostic is gone.
+    [Tags]    slow
+    Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
+    ${discriminator} =    BFD Leaf    local-discriminator
+    ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    ${capture} =    Start Process    docker    exec    ${gateway}    python3    /lib/bfd-tool.py    capture    --iface    ${iface}    --seconds    40
+    Sleep    1s    the capture's socket is open before the kill
+    Kill VPP    ${up1}
+    Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
+    Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
+    Wait Until Keyword Succeeds    30s    1s    BFD Leaf Should Be    state    UP
+    ${result} =    Wait For Process    ${capture}    timeout=60s
+    ${frames} =    Evaluate    json.loads($result.stdout)    modules=json
+    ${reset} =    Evaluate    [f for f in $frames if f['diag'] == 4]
+    Should Not Be Empty    ${reset}    no packet with Diag 4 after the dataplane restart: ${result.stdout}
+    FOR    ${f}    IN    @{reset}
+        Should Be True    $f['state'] in ('Down', 'Init')    Diag 4 on a packet in state ${f}[state]
+        Should Be Equal As Integers    ${f}[my]    ${discriminator}
+        Should Be Equal    ${f}[src_mac]    ${vmac}
+    END
+    ${after} =    Evaluate    [f for f in $frames if f['time'] > $reset[-1]['time']]
+    Should Not Be Empty    ${after}    nothing sent after the last packet with Diag 4
+    FOR    ${f}    IN    @{after}
+        Should Be Equal    ${f}[state]    Up
+        Should Be Equal As Integers    ${f}[diag]    0
+    END
+    ${shown} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
+    Should Contain    ${shown}    bfd Up diag 0, remote Up
+
 *** Keywords ***
+Subscriber Should Be Established With BFD
+    ${status} =    Run CLI    ${cp}    show    /subscriber-management/subscribers/subscriber[id=${subscriber}]/state/status
+    Should Be Equal    ${status.strip()}    ESTABLISHED
+    ${rc}    ${reason} =    Run Keyword And Ignore Error    BFD Leaf    not-installed-reason
+    Should Be Equal    ${rc}    FAIL    the session holds no BFD session: ${reason}
+
+Member BFD Downs
+    [Documentation]    How often the member's one BFD session left Up, as
+    ...    the plugin counts it (`show bng_ipoe sessions`).
+    [Arguments]    ${up}
+    ${shown} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    ${m} =    Should Match Regexp    ${shown}    dropped \\d+, down (\\d+)
+    RETURN    ${{ int($m[1]) }}
+
 Gateway Has A Lease
     [Documentation]    The gateway's QinQ interface with the suite's
     ...    MAC, and udhcpc holding a lease on it for as long as the lab
