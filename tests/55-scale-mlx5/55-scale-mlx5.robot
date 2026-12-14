@@ -88,6 +88,15 @@ ${aaa}              local
 # that should find the box's ceiling and not the tool's raises it.
 ${outstanding}      800
 ${freeradius}       clab-${lab-name}-freeradius
+# The soak: ${soak} subscribers, half IPoE and half PPPoE, under
+# bngblaster's monkey testing for ${soak-minutes} minutes, sampled
+# every ${soak-sample} seconds, each session carrying ${soak-traffic}
+# packets a second each way in each family. 0 minutes skips the case:
+# a soak is asked for by name, -v soak-minutes:120.
+${soak}             20000
+${soak-minutes}     0
+${soak-sample}      300
+${soak-traffic}     0
 
 *** Test Cases ***
 The CP And Redis Come Up From The Compose File
@@ -274,7 +283,118 @@ Releases End Their Sessions While Starts Are Offered Above The Rate
     Wait Until Keyword Succeeds    ${window}s    2s    No IPoE Sessions In VPP
     [Teardown]    Execute VPP Command    ${up}    bng_punt policer protocol dhcpv4 rate 20000 burst 2000
 
+A Population Under Monkey Testing Comes Back Whole
+    [Documentation]    osvbng #663: ${soak} dual-stack subscribers, half
+    ...    IPoE and half PPPoE, held for ${soak-minutes} minutes while
+    ...    bngblaster's monkey testing ends and restarts their sessions
+    ...    at random: a PPPoE session cleared, ended with and without a
+    ...    PADT, sent an LCP Terminate-Request, its IPCP and IP6CP
+    ...    opened and closed apart; an IPoE session cleared, its DHCPv4
+    ...    and DHCPv6 released and restarted apart (bbl_session.c, one
+    ...    action in 256 for each session every 1.337 s). The memory of
+    ...    every program and the session counts of bngblaster, the
+    ...    control plane and the dataplane are sampled every
+    ...    ${soak-sample} s into soak-samples.json. The case holds when
+    ...    neither the control plane, the agent nor VPP restarted, every
+    ...    session is established again after the monkey stops, the
+    ...    three counts agree, and the release leaves the dataplane
+    ...    empty. What the memory did is the measurement.
+    [Tags]    slow    soak
+    Skip If    ${soak-minutes} == 0    no soak asked for (-v soak-minutes:120)
+    ${template} =    Get File    ${CURDIR}/config/subscribers/soak.json
+    ${config} =    Replace String    ${template}    @COUNT@    ${soak}
+    ${config} =    Replace String    ${config}    @RATE@    ${rate}
+    ${config} =    Replace String    ${config}    @OUTSTANDING@    ${outstanding}
+    ${config} =    Replace String    ${config}    @TRAFFIC@    ${soak-traffic}
+    Create File    ${CURDIR}/waves/soak-${soak}.json    ${config}
+    ${window} =    Evaluate    int(${soak} / ${rate} * 6) + 120
+    ${before} =    Memory Sample
+    ${shed0} =    Frames Shed Toward The UP
+    Start BNG Blaster In Background    ${subscribers}    /waves/soak-${soak}.json
+    Wait For Sessions Established    ${subscribers}    ${soak}    timeout=${window}s
+    Wait Until Keyword Succeeds    ${window}s    1s    Wave Should Be In VPP    mixed    ${soak}
+    ${lives} =    Program Lives
+    ${full} =    Soak Sample    0
+    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    monkey-start
+    Should Be Equal As Integers    ${rc}    0    monkey-start: ${out}
+    ${rounds} =    Evaluate    max(int(${soak-minutes} * 60 / ${soak-sample}), 1)
+    FOR    ${round}    IN RANGE    1    ${rounds} + 1
+        Sleep    ${soak-sample}s    the monkey at work
+        Soak Sample    ${round}
+        ${now} =    Program Lives
+        Should Be Equal    ${now}    ${lives}    a program restarted under the monkey, round ${round}
+    END
+    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    monkey-stop
+    Should Be Equal As Integers    ${rc}    0    monkey-stop: ${out}
+    # Every session the monkey left down reconnects by itself; the
+    # window is the whole population at the rate, and ten minutes.
+    ${back-window} =    Evaluate    ${window} + 600
+    ${back} =    Run Keyword And Return Status
+    ...    Wait For Sessions Established    ${subscribers}    ${soak}    timeout=${back-window}s
+    ${in_vpp} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${window}s    2s
+    ...    Wave Should Be In VPP    mixed    ${soak}
+    ${end} =    Soak Sample    ${rounds + 1}
+    ${flapped} =    BNG Blaster Counter    ${subscribers}    sessions-flapped
+    ${stop-window} =    Evaluate    int(${soak} / ${rate} * 2) + 120
+    ${stopped} =    Run Keyword And Return Status    Stop BNG Blaster    ${subscribers}    ${stop-window}s
+    IF    not ${stopped}
+        Docker Exec    ${subscribers}    sh -c "kill -9 $(pidof bngblaster) 2>/dev/null; true"
+    END
+    ${released} =    Run Keyword And Return Status    Wait For Release    mixed    ${stop-window}s
+    ${shed1} =    Frames Shed Toward The UP
+    Sleep    10s    the CP's journal and Redis settle after the last release
+    ${after} =    Memory Sample
+    ${grown} =    Evaluate    {k.rsplit("_", 1)[0]: ($end["memory"][k] - $full["memory"][k]) * (1024 if k.endswith("_kib") else 1) for k in $end["memory"]}
+    ${kept} =    Evaluate    {k.rsplit("_", 1)[0]: ($after[k] - $before[k]) * (1024 if k.endswith("_kib") else 1) for k in $after}
+    ${agree} =    Evaluate    $end["blaster_established"] == int($soak) and $end["cp_sessions"] == int($soak) and $end["vpp_ipoe"] + $end["vpp_pppoe"] == int($soak)
+    ${result} =    Create Dictionary    protocol=soak    count=${soak}    rate=${rate}    aaa=${aaa}    minutes=${soak-minutes}    traffic_pps=${soak-traffic}
+    ...    sessions_flapped=${flapped}    back=${back}    in_vpp=${in_vpp}    agree=${agree}    released=${released}    frames_shed=${{ $shed1 - $shed0 }}
+    ...    before=${before}    full=${full}    end=${end}    after=${after}
+    ...    grown_under_the_monkey_bytes=${grown}    not_returned_bytes=${kept}
+    Log    soak ${soak}: ${result}    console=yes
+    Record Result    ${result}
+    Should Be True    ${back}    not every session was established again ${back-window} s after the monkey stopped: ${end}
+    Should Be True    ${in_vpp}    the dataplane does not hold ${soak} sessions after the monkey stopped: ${end}
+    Should Be True    ${agree}    bngblaster, the control plane and the dataplane disagree: ${end}
+    Should Be True    ${released}    sessions left in the dataplane after the release
+
 *** Keywords ***
+Program Lives
+    [Documentation]    What says a program restarted: when the control
+    ...    plane's and the user plane's containers started, and the
+    ...    process ids of the agent and VPP inside the latter.
+    ${cp-start} =    Host Should Succeed    docker inspect -f '{{.State.StartedAt}}' ${cp}
+    ${up-start} =    Host Should Succeed    docker inspect -f '{{.State.StartedAt}}' ${up}
+    ${pids} =    Host Should Succeed    docker top ${up} -o pid,comm | awk '$2 == "osvbng-up" || $2 ~ /^vpp/ { printf "%s:%s ", $2, $1 }'
+    RETURN    ${cp-start.strip()} ${up-start.strip()} ${pids.strip()}
+
+Soak Sample
+    [Documentation]    One sample of the soak into soak-samples.json
+    ...    beside the log: the memory, and the sessions as bngblaster,
+    ...    the control plane and the dataplane count them. Counts alone,
+    ...    never a walk of the sessions.
+    [Arguments]    ${round}
+    ${memory} =    Memory Sample
+    ${established} =    BNG Blaster Counter    ${subscribers}    sessions-established
+    ${flapped} =    BNG Blaster Counter    ${subscribers}    sessions-flapped
+    ${on_cp} =    Subscriber Session Count    ${cp}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions summary
+    ${n} =    Get Regexp Matches    ${out}    (\\d+) session\\(s\\)    1
+    Should Not Be Empty    ${n}    bng_ipoe did not answer: ${out}
+    ${pppoe} =    PPPoE Sessions In VPP    ${up}
+    ${at} =    Get Time    epoch
+    ${sample} =    Create Dictionary    round=${round}    at=${at}    memory=${memory}
+    ...    blaster_established=${{ int($established) }}    blaster_flapped=${{ int($flapped) }}
+    ...    cp_sessions=${{ int($on_cp) }}    vpp_ipoe=${{ int($n[0]) }}    vpp_pppoe=${{ int($pppoe) }}
+    ${path} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "soak-samples.json")    modules=os
+    ${exists} =    Run Keyword And Return Status    File Should Exist    ${path}
+    ${samples} =    Run Keyword If    ${exists}    Evaluate    json.load(open($path))    modules=json
+    ...    ELSE    Create List
+    Append To List    ${samples}    ${sample}
+    Evaluate    json.dump($samples, open($path, "w"), indent=2)    modules=json
+    Log    soak round ${round}: ${sample}    console=yes
+    RETURN    ${sample}
+
 Write Churn Config
     [Documentation]    One population of the churn case: ${churn}
     ...    subscribers whose MACs carry ${macmod}, started at ${rate} a
