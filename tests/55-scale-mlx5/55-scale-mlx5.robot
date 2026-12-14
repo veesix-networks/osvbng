@@ -377,6 +377,16 @@ A Population Under Monkey Testing Comes Back Whole
     END
     ${emptied} =    Run Keyword And Return Status    Wait For Release    mixed    ${stop-window}s
     ${stale} =    Subscriber Session Count    ${cp}
+    # What stayed is listed while it is still there: the second start
+    # below takes the same subscribers' sessions over.
+    IF    ${stale} > 0 or not ${emptied}
+        ${rc}    ${left} =    Run And Return Rc And Output    docker exec ${cp} osvbng show subscribers 2>/dev/null | head -60
+        Log    left after the stop, on the control plane:\n${left}    console=yes
+        ${left} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+        Log    left after the stop, bng_ipoe:\n${left}    console=yes
+        ${left} =    Execute VPP Command    ${up}    show bng_pppoe sessions
+        Log    left after the stop, bng_pppoe:\n${left}    console=yes
+    END
     Start BNG Blaster In Background    ${subscribers}    /waves/soak-${soak}.json
     ${back} =    Run Keyword And Return Status    Wait Until Keyword Succeeds    ${window}s    2s
     ...    Wave Should Be In VPP    mixed    ${soak}
