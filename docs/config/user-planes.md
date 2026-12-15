@@ -321,11 +321,13 @@ port no user plane holds; those refusals are on their pages.
 
 - `restart-dataplane` has no CLI verb.
 - Aggregation: the links are physical ports, not virtual functions.
-  It is proven against the Linux kernel's 802.3ad bond with kernel
+  It is proven against the Linux kernel's 802.3ad bond: with kernel
   interfaces as the links
-  ([tests/61-port-aggregation](https://github.com/veesix-networks/osvbng/tree/main/tests/61-port-aggregation)).
-  DPDK devices as the links, and a vendor switch as the far end, are
-  not proven yet. The Helm charts bind one device to a role, so an
+  ([tests/61-port-aggregation](https://github.com/veesix-networks/osvbng/tree/main/tests/61-port-aggregation))
+  and with two Intel X520 ports under DPDK against an X710
+  ([tests/62-hw-lag](https://github.com/veesix-networks/osvbng/tree/main/tests/62-hw-lag)).
+  A ConnectX pair and a vendor switch as the far end are not proven
+  yet. The Helm charts bind one device to a role, so an
   aggregate is for a host installed from the packages or run under
   Compose.
 - Which device carries a role, the CPUs and the hugepages are the

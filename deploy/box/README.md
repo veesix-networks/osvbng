@@ -103,7 +103,9 @@ docker compose exec cp osvbng show subscribers
 ```
 
 With a ConnectX port every command is `docker compose -f
-docker-compose.yml -f nic-mlx5.yml ...`.
+docker-compose.yml -f nic-mlx5.yml ...`. With an Intel port on
+vfio-pci it is `-f nic-vfio.yml`, and the port is bound on the host
+before the UP starts (docs/deploy/one-box.md, "An Intel port").
 
 ## A pair
 

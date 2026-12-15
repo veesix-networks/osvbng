@@ -505,8 +505,9 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
   network with its DPDK port named by PCI address
   (`OSVBNG_DPDK_PORTS=access0:0000:01:00.0`). Not the rig above: this is
   what an operator runs, and tests/49-box-compose proves it on a
-  nic-cx5 node (a ConnectX port and a kernel interface; a vfio-pci port
-  under compose is not proven yet).
+  nic-cx5 node (a ConnectX port and a kernel interface);
+  tests/62-hw-lag proves two X520 ports on vfio-pci under it, as one
+  aggregated port (`nic-vfio.yml`).
 - `make tools`: install buf, protoc plugins and the dead-code tools
   (pinned versions; generated code is byte-tied to the protoc plugins,
   so never bump casually).

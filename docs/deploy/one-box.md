@@ -37,9 +37,11 @@ and a PPPoE subscriber online, and each container restarted by itself
 (the CP restart leaves the dataplane forwarding, the UP restart brings
 the sessions back without a flap).
 
-Not proven under Compose, and so not described here: a port bound to
-vfio-pci (the Intel ixgbe, i40e and ice families, which the
-[Helm charts](kubernetes.md) support).
+[tests/62-hw-lag](https://github.com/veesix-networks/osvbng/tree/main/tests/62-hw-lag)
+proves a port on vfio-pci under Compose: both ports of an Intel X520,
+bound as [below](#an-intel-port), taken by an unprivileged UP as the
+two links of one port. The i40e and ice families are bound the same
+way and are not proven under Compose.
 
 ## The host
 
@@ -76,6 +78,28 @@ nothing is bound to vfio-pci and the IOMMU is not needed.
   buffers, so the user plane's `dataplane/config/packet-buffers` must
   be more than 8192 times its workers (65536 for two to four workers).
   The UP refuses launch settings that are not, and says so.
+
+### An Intel port
+
+An Intel port (the ixgbe, i40e and ice families) runs under DPDK on
+`vfio-pci`, away from its kernel driver:
+
+- The IOMMU on: `intel_iommu=on iommu=pt` on the kernel command line,
+  and VT-d enabled in the firmware. `ls /sys/kernel/iommu_groups` then
+  lists groups.
+- The port bound to `vfio-pci` before the UP starts, at every boot. On
+  a host installed from the [packages](packages.md) the user plane's
+  unit does it; under Compose it is yours to do, and
+  `deploy/deb/bind-dpdk-ports.sh` is the script the packages use, run
+  with the same `OSVBNG_DPDK_PORTS` in its environment. It refuses a
+  port the host uses and one whose IOMMU group it would have to split.
+- Name the port by its PCI address:
+  `OSVBNG_DPDK_PORTS=core0:0000:37:00.0`.
+- Add `nic-vfio.yml` to every `docker compose` command:
+  `docker compose -f docker-compose.yml -f nic-vfio.yml ...`. It gives
+  the UP the host's vfio devices; the container stays unprivileged.
+
+Once bound, the port is gone from Linux: read its state from VPP.
 
 ### Several links as one port
 
@@ -203,7 +227,8 @@ applied what the CP gave it.
 
 ## Limitations
 
-- vfio-pci ports under Compose are not proven on hardware (above).
+- Under Compose a vfio-pci port is proven on an Intel X520 only
+  (above).
 - The SCi and the CPRi carry no TLS; keep them on loopback, or on a
   network only the boxes are on.
 - The images are the supported install; there are no distribution
