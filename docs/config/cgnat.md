@@ -249,7 +249,22 @@ translations are static mappings:
 | `port-start` | uint16 | - | With `outside-address`, the first port of the pinned block, on a block boundary. |
 
 A mapping is placed on every user plane that holds an interface in
-its inside instance. The resilience group's `advertised-prefixes`
+its inside instance, and the user plane translates on every routed
+interface of that instance. So the inside instance is never the
+pool's `outside-network-instance`: translation would then run on the
+outside interface too and drop every reply as an inside packet with
+no mapping, and the commit refuses it. Put the inside interface in a
+network instance of its own and leak the outside's routes into it
+([VRF route leaking](routing.md#vrf-route-leaking)); a default route
+that is static in the outside instance is leaked when that instance's
+BGP family has `redistribute` `STATIC`.
+
+Only an inside address with a static mapping is translated. A
+standalone box does not allocate for an address it has no mapping
+for, so each host behind it needs its own. A pool's `resilience-group` is what advertises its outside prefixes,
+by BGP from the group's active member, and needs BGP in the outside
+instance. A pool the upstream routes to the box statically names no
+group and needs none. The resilience group's `advertised-prefixes`
 draw the inside traffic (a default route into the inside instance)
 to the active member. The [standalone CGNAT
 guide](../guides/cgnat-standalone.md) builds a pair.
