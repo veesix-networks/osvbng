@@ -58,7 +58,7 @@ on:
 # once. Every cable crosses the two nodes, so a leg drives the peer
 # node as well (tests/lib/peer.sh) and the legs run one at a time.
 env:
-  HW_SUITES_X520: 22-dpdk-vdev 23-hw-x520 57-host-packages-x520
+  HW_SUITES_X520: 22-dpdk-vdev 23-hw-x520 57-host-packages-x520 62-hw-lag
   HW_SUITES_CX5: 44-hw-mlx5 49-box-compose
 
 concurrency:

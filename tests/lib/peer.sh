@@ -22,6 +22,16 @@
 #                                 time by NTP); up returns once its
 #                                 carrier has held for a second
 #   peer.sh ethtool <pci> <args>  ethtool -s on the peer's <pci>
+#   peer.sh bond <cidr> <pci>...  the peer's <pci>s as one 802.3ad bond,
+#                                 LACP at the fast rate, with the address:
+#                                 the far end of an aggregated port
+#                                 (tests/62-hw-lag); prints the bond's MAC
+#   peer.sh unbond <pci>...       the bond gone, the ports as the node
+#                                 keeps them
+#   peer.sh bonded <pci> <yes|no> the peer's <pci> put into the bond or
+#                                 taken out of it with its link left up:
+#                                 a far end that stops speaking LACP
+#   peer.sh bond-state            the bond as the peer's kernel reports it
 #
 # A PCI address names a port on both nodes: the lab's two machines put
 # like cards in like slots (osvbng-dut inventory/lab), so the far end
@@ -120,6 +130,56 @@ else
     ethtool -s "$dev" autoneg on 2>/dev/null || true
   done
 fi
+EOF
+    ;;
+  bond)
+    shift
+    on_peer "$@" <<'EOF'
+cidr=$1
+shift
+ip link del osvbng-lag 2>/dev/null || true
+ip link add osvbng-lag type bond mode 802.3ad lacp_rate fast miimon 100 xmit_hash_policy layer3+4
+for pci in "$@"; do
+  dev=$(ls /sys/bus/pci/devices/$pci/net)
+  # An X710 keeps its link up when it is set down unless told not to,
+  # so a suite's `link down` would not reach the other end's carrier.
+  ethtool --set-priv-flags "$dev" link-down-on-close on >/dev/null 2>&1 || true
+  # A link joins a bond only while it is down.
+  ip link set "$dev" down
+  ip link set "$dev" master osvbng-lag
+  ip link set "$dev" up
+done
+ip link set osvbng-lag up
+ip addr replace "$cidr" dev osvbng-lag
+cat /sys/class/net/osvbng-lag/address
+EOF
+    ;;
+  unbond)
+    shift
+    on_peer "$@" <<'EOF'
+ip link del osvbng-lag 2>/dev/null || true
+for pci in "$@"; do
+  dev=$(ls /sys/bus/pci/devices/$pci/net)
+  ethtool --set-priv-flags "$dev" link-down-on-close off >/dev/null 2>&1 || true
+  ip link set "$dev" mtu 1500 up
+done
+EOF
+    ;;
+  bonded)
+    on_peer "$2" "$3" <<'EOF'
+dev=$(ls /sys/bus/pci/devices/$1/net)
+if [ "$2" = yes ]; then
+  ip link set "$dev" down
+  ip link set "$dev" master osvbng-lag
+else
+  ip link set "$dev" nomaster
+fi
+ip link set "$dev" up
+EOF
+    ;;
+  bond-state)
+    on_peer <<'EOF'
+cat /proc/net/bonding/osvbng-lag
 EOF
     ;;
   link)

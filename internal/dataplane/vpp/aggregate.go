@@ -106,6 +106,22 @@ type aggregate struct {
 	DPDK bool
 }
 
+// isAggMember reports whether a dataplane interface name is a member
+// of one of this node's aggregated roles. A member carries no tag of
+// ours and is no port, so adoption's sweep would otherwise count it
+// as someone else's and warn of it at every epoch, which the hardware
+// leg's log showed.
+func (d *Driver) isAggMember(name string) bool {
+	for _, a := range d.cfg.Aggregates {
+		for _, m := range a.Members {
+			if m.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // memberName is the VPP name of a role's nth member.
 func memberName(role string, n int) string { return fmt.Sprintf("%s-m%d", role, n) }
 

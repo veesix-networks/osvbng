@@ -229,7 +229,8 @@ func TestAggregateAdoptedAsItIs(t *testing.T) {
 	api := &fakeAPI{ifs: ifs, bondMembers: held}
 	d.client = api
 	rep, err := d.adopt(context.Background(), api)
-	if err != nil || rep.PortsAdopted != 1 || len(api.calls) != 0 {
+	// The members are the port's, not strangers the sweep reports.
+	if err != nil || rep.PortsAdopted != 1 || rep.Unknown != 0 || len(api.calls) != 0 {
 		t.Fatalf("report %+v calls %q: %v", rep, api.calls, err)
 	}
 	if idx, ok := d.circuits.PortIndex("access0"); !ok || idx != 3 || !d.circuits.isNamed("access0") || d.circuits.portMTUOf("access0") != 1500 {
