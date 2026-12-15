@@ -73,6 +73,20 @@ type Capabilities struct {
 	// ACCESS_TECHNOLOGY_L2GW is then not advertised and an L2GW circuit
 	// or line is refused (ADR 0091 point 5).
 	L2gw *L2gwCapabilities
+	// Aggregation: VPP's lacp plugin answers (queryAggregation), so a
+	// role the node binds to several devices can be bonded with LACP
+	// and the Hello advertises port_aggregation (ADR 0111, AGG-12).
+	Aggregation bool
+}
+
+// queryAggregation asks the lacp plugin for its members: an answer,
+// empty on a dataplane with no bond yet, says the plugin is loaded.
+// Bonding itself is VPP's core and always there.
+func queryAggregation(ctx context.Context, conn api.Connection) (bool, error) {
+	if _, err := newGovppClient(conn).DumpLACP(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // NatCapabilities is cgnat's own capability answer (cgnat.api 1.0).

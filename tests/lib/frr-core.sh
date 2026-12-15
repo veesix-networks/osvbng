@@ -13,6 +13,9 @@
 # frr.conf; nothing here configures a protocol.
 #
 #   env CORE_LINKS="eth1 eth2 eth3" CORE_VRFS="customer-a:100:eth2,eth4"
+#   CORE_BONDS="bond0:eth1,eth3" (an 802.3ad bond of links, the far end
+#   of an aggregated port, tests/61: LACP at the fast rate, made before
+#   FRR starts so frr.conf's interface is the bond)
 #   CORE_MPLS="eth1 eth3" (the links that carry labels, tests/25)
 
 set -euo pipefail
@@ -27,6 +30,18 @@ for ifname in ${CORE_LINKS:-}; do
     exit 1
   }
   ip link set "$ifname" up
+done
+
+for spec in ${CORE_BONDS:-}; do
+  name=${spec%%:*}
+  ip link add "$name" type bond mode 802.3ad lacp_rate fast miimon 100 xmit_hash_policy layer3+4
+  for m in $(echo "${spec#*:}" | tr ',' ' '); do
+    # A link joins a bond only while it is down.
+    ip link set "$m" down
+    ip link set "$m" master "$name"
+    ip link set "$m" up
+  done
+  ip link set "$name" up
 done
 
 for spec in ${CORE_VRFS:-}; do

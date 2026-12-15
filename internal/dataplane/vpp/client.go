@@ -21,11 +21,13 @@ import (
 	bngpunt "github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_punt"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_qos"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_srg"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bond"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/cgnat"
 	interfaces "github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface_types"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/ip"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/ip_types"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/lacp"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/lcp"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/mpls"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/vxlan"
@@ -64,6 +66,11 @@ type apiClient interface {
 	WatchInterfaceEvents(ctx context.Context) (<-chan ifEvent, error)
 	CreateHostInterface(ctx context.Context, hostIfName string, mac net.HardwareAddr) (uint32, error)
 	InterfaceMAC(ctx context.Context, swIfIndex uint32) (net.HardwareAddr, error)
+	// A port carried by several devices (client_bond.go, ADR 0111).
+	CreateBond(ctx context.Context, s aggSettings, mac net.HardwareAddr) (uint32, error)
+	AddBondMember(ctx context.Context, bondIdx, member uint32, passive, longTimeout bool) error
+	DumpBondMembers(ctx context.Context, bondIdx uint32) (map[string]uint32, error)
+	DumpLACP(ctx context.Context) ([]lacpMember, error)
 	SetUnnumbered(ctx context.Context, numbered, borrower uint32, isAdd bool) error
 	SetInterfaceTag(ctx context.Context, swIfIndex uint32, tag string) error
 
@@ -255,6 +262,8 @@ type govppClient struct {
 	l2tp  bng_l2tp.RPCService
 	vxlan vxlan.RPCService
 	l2gw  bng_l2gw.RPCService
+	bond  bond.RPCService
+	lacp  lacp.RPCService
 }
 
 func newGovppClient(conn api.Connection) *govppClient {
@@ -274,6 +283,8 @@ func newGovppClient(conn api.Connection) *govppClient {
 		l2tp:  bng_l2tp.NewServiceClient(conn),
 		vxlan: vxlan.NewServiceClient(conn),
 		l2gw:  bng_l2gw.NewServiceClient(conn),
+		bond:  bond.NewServiceClient(conn),
+		lacp:  lacp.NewServiceClient(conn),
 	}
 }
 

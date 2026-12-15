@@ -29,6 +29,11 @@ type fakeAPI struct {
 	// failDumpSkip is how many times failDump still answers first.
 	failDumpSkip int
 
+	// The bonds VPP holds, each one's members by name, and the LACP
+	// dump's answer (aggregate_test.go).
+	bondMembers map[uint32]map[string]uint32
+	lacp        []lacpMember
+
 	// The live dataplane as adoption will read it.
 	ifs        []ifDetail
 	tables     []tableDetail

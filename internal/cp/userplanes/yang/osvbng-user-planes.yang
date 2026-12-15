@@ -14,7 +14,11 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.9.0";
+  osvbng:version "0.10.0";
+  revision 2026-12-15 {
+    description "ADR 0111: a port's aggregation container, for a port its node binds to several devices, and the capability port-aggregation.";
+    reference "ADR 0111; contract v0.24";
+  }
   revision 2026-12-11 {
     description "ADR 0105: the punt policer protocol ND_RS, Router Solicitations that may start an IPoE session.";
     reference "ADR 0105";
@@ -162,6 +166,86 @@ module osvbng-user-planes {
     }
   }
 
+  grouping port-aggregation-config {
+    description
+      "What the operator sets on a port its node binds to several
+       devices (ADR 0111). Which devices, and how many, is the node's
+       binding and is not here. A user plane that holds the port as one
+       device refuses the port while any of these is set. A port bound
+       to several devices with none of them set runs with the defaults.";
+    leaf lag-type {
+      type enumeration {
+        enum LACP { description "LACP negotiates each member with the far end; a member that has not agreed carries nothing."; }
+        enum STATIC { description "No negotiation: a hash over the members whose link is up. Refused on members that are kernel interfaces, whose link the dataplane cannot see."; }
+      }
+      default LACP;
+      osvbng:help "LACP or STATIC";
+      description "How the aggregate is formed. Set when the dataplane makes the aggregate: a change takes effect at the next dataplane start (dataplane-restart).";
+      reference "ADR 0111 points 3 and 4";
+    }
+    leaf hash {
+      type enumeration {
+        enum L2 { description "Source and destination MAC."; }
+        enum L23 { description "MAC and IP addresses."; }
+        enum L34 { description "IP addresses and transport ports."; }
+      }
+      default L34;
+      description "What a frame is hashed on to pick the member it leaves by. A change takes effect at the next dataplane start (dataplane-restart).";
+    }
+    leaf lacp-interval {
+      type enumeration {
+        enum FAST { description "The partner is asked for a PDU a second and expired after three."; }
+        enum SLOW { description "The partner is asked for a PDU every thirty seconds and expired after ninety."; }
+      }
+      default FAST;
+      description "The LACP rate asked of the partner. With lag-type LACP only. A change takes effect at the next dataplane start (dataplane-restart).";
+    }
+    leaf lacp-mode {
+      type enumeration {
+        enum ACTIVE { description "Speaks first."; }
+        enum PASSIVE { description "Speaks once the partner has."; }
+      }
+      default ACTIVE;
+      description "Whether this end starts LACP. With lag-type LACP only. A change takes effect at the next dataplane start (dataplane-restart).";
+    }
+    leaf min-links {
+      type uint8 { range "1..32"; }
+      default 1;
+      osvbng:help "Members that must be up for the port's link to be up";
+      description
+        "The port's link is reported down, and a resilience group that
+         tracks it acts, while fewer members than this are in the
+         aggregate. The aggregate itself forwards on the members it
+         has. A change applies live. More than the node binds is
+         refused by the user plane.";
+      reference "ADR 0111 point 5";
+    }
+  }
+
+  grouping port-aggregation-state {
+    description "One member of an aggregated port as the UP last reported it.";
+    leaf index {
+      type uint8;
+      description "The member's position in the node's binding, from 0.";
+    }
+    leaf link-up {
+      type boolean;
+      description "The member's link.";
+    }
+    leaf in-aggregate {
+      type boolean;
+      description "The member carries traffic: its link is up and, with LACP, it collects and distributes with the partner.";
+    }
+    leaf partner-system-id {
+      type string;
+      description "With LACP, the partner's system id as this member last heard it; absent before the partner has spoken.";
+    }
+    leaf partner-key {
+      type uint16;
+      description "With LACP, the partner's key.";
+    }
+  }
+
   grouping user-plane-state {
     description
       "What the CP knows of an associated UP (ADR 0044 point 6, ADR 0022
@@ -238,6 +322,10 @@ module osvbng-user-planes {
       leaf dataplane-restart {
         type boolean;
         description "The agent can restart the UP's dataplane: restart-dataplane is served (ADR 0049).";
+      }
+      leaf port-aggregation {
+        type boolean;
+        description "The UP makes one port of the several devices its node binds to a role (contract v0.24, ADR 0111).";
       }
       leaf vxlan-evpn {
         type boolean;
@@ -395,6 +483,34 @@ module osvbng-user-planes {
               description "The applied port settings and the link the UP reports.";
               uses port-config;
               uses port-state;
+            }
+            container aggregation {
+              description "The port as a link aggregate (ADR 0111).";
+              container config {
+                description "The operator's settings of the aggregate.";
+                uses port-aggregation-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses port-aggregation-config;
+              }
+              container members {
+                config false;
+                description "The members the UP reports, in the order its node binds them.";
+                list member {
+                  key "index";
+                  description "One member, named by its position in the node's binding; the device behind it is the node's.";
+                  leaf index {
+                    type leafref { path "../state/index"; }
+                    description "The member's position.";
+                  }
+                  container state {
+                    description "The member as last reported.";
+                    uses port-aggregation-state;
+                  }
+                }
+              }
             }
           }
         }

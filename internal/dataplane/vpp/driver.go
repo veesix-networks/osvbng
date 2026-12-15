@@ -118,6 +118,12 @@ type Config struct {
 	// created over binapi at epoch start.
 	HostPorts map[string]string
 
+	// Aggregates are the roles the node binds to several devices, each
+	// a bond the driver makes of them at epoch start (aggregate.go, ADR
+	// 0111). Their members are in neither HostPorts nor ports of their
+	// own; a DPDK member is in Launch.DPDK under its member name.
+	Aggregates []aggregate
+
 	// UnboundPorts are the DPDK roles whose device plugin resource gave
 	// the pod no single address, with the reason their DataplanePort is
 	// refused (dpdk.go, ADR 0052 point 2). The bound DPDK ports are in
@@ -254,6 +260,17 @@ type Driver struct {
 	launchMu sync.Mutex
 	desired  *upv1.DataplaneLaunch
 	launched *launchSettings
+	// desiredAgg is each aggregated role's aggregation as its
+	// DataplanePort last held it, for the next launch (aggregate.go,
+	// ADR 0111 point 4); a role absent from it launches with the
+	// defaults. Under launchMu with the rest.
+	desiredAgg map[string]aggSettings
+
+	// aggs is this dataplane life's aggregated roles (aggregate.go):
+	// their members' indices, links and LACP state, from which the
+	// port's link is derived.
+	aggMu sync.Mutex
+	aggs  map[string]*aggState
 	// niced is the scheduling priority the agent runs at for this
 	// dataplane (yield.go), 0 for the default.
 	niced int
@@ -428,6 +445,13 @@ func (d *Driver) Run(ctx context.Context) error {
 			caps.L2gw = p
 			d.log.Info("bng_l2gw capabilities", "api_version", p.APIVersion, "punt", p.Punt)
 		}
+		// VPP's lacp plugin the same way (ADR 0111): without it a role
+		// bound to several devices cannot be made a port.
+		if ok, err := queryBounded(ctx, conn, queryAggregation); err != nil {
+			d.log.Warn("the lacp plugin is not available, a port of several devices will be refused", "err", err)
+		} else {
+			caps.Aggregation = ok
+		}
 		d.mu.Lock()
 		d.caps = caps
 		d.mu.Unlock()
@@ -537,6 +561,7 @@ func (d *Driver) Run(ctx context.Context) error {
 	defer endAttach()
 	d.watchLinks(attachCtx)
 	d.watchDPDKLinks(attachCtx, client)
+	d.watchAggregates(attachCtx, client)
 	d.mu.Lock()
 	d.endAttach = endAttach
 	d.mu.Unlock()
@@ -619,7 +644,7 @@ func (d *Driver) Run(ctx context.Context) error {
 // of the name-to-handle map; the static Parents map registers a
 // hand-pointed VPP's interfaces as they are.
 func (d *Driver) establishPorts(ctx context.Context, client apiClient) error {
-	if len(d.cfg.HostPorts) > 0 || len(d.cfg.Launch.DPDK) > 0 {
+	if len(d.cfg.HostPorts) > 0 || len(d.cfg.Launch.DPDK) > 0 || len(d.cfg.Aggregates) > 0 {
 		if client == nil {
 			return errors.New("vpp driver: host-ports and dpdk ports need the api socket")
 		}
@@ -742,6 +767,9 @@ func (d *Driver) Capabilities() *upv1.Capabilities {
 	// Contract v0.23 (ADR 0109): a BFD session per IPoE subscriber is
 	// bng_ipoe's own, with the per-group gate it is held by.
 	caps.IpoeBfd = d.caps.Ipoe != nil && d.caps.Ipoe.Bfd && d.caps.Ipoe.GroupGate
+	// Contract v0.24 (ADR 0111): a port of several devices is VPP's
+	// bond with its lacp plugin.
+	caps.PortAggregation = d.caps.Aggregation
 	if p := d.caps.Pppoe; p != nil {
 		caps.PluginVersions["bng_pppoe"] = fmt.Sprintf("%d.%d", p.APIVersion>>16, p.APIVersion&0xffff)
 		caps.AccessTechnologies = append(caps.AccessTechnologies, upv1.AccessTechnology_ACCESS_TECHNOLOGY_PPPOE)

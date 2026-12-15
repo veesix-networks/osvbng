@@ -323,8 +323,31 @@ message VxlanTerminatorStatus {
 message PortStatus {
   // DataplanePort.name.
   string port = 1;
+  // For an aggregated port, whether at least
+  // PortAggregation.min_links members are in the aggregate (ADR 0111
+  // point 5).
   bool link_up = 2;
   uint32 speed_mbps = 3;
+  // Contract v0.24 (ADR 0111): the members of an aggregated port, in
+  // the order the node binds them; empty for a port carried by one
+  // device.
+  repeated PortMemberStatus members = 4;
+}
+
+// PortMemberStatus is one member of an aggregated port. It is named by
+// its position in the node's binding, from 0: the device behind it is
+// the node's and does not cross the SCi (rule 5).
+message PortMemberStatus {
+  uint32 index = 1;
+  bool link_up = 2;
+  // The member carries traffic: its link is up and, with LACP, it
+  // collects and distributes with the partner.
+  bool in_aggregate = 3;
+  // With LACP, the partner as this member last heard it: its system id
+  // as a MAC address ("02:00:00:00:00:01") and its key. Empty and zero
+  // before the partner has spoken, and without LACP.
+  string partner_system_id = 4;
+  uint32 partner_key = 5;
 }
 
 message NetworkInstanceStatus {

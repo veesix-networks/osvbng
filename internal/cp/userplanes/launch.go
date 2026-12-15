@@ -147,6 +147,15 @@ func classify(c config.Change) (config.Impact, string) {
 	if len(p) >= 3 && p[0].Name == "user-planes" && p[1].Name == "user-plane" && p[2].Name == "dataplane" {
 		return config.DataplaneRestart, "user-plane " + p[1].Keys["name"]
 	}
+	// A port's aggregation (ADR 0111 point 4, AGG-6): what the
+	// dataplane fixes when it makes the aggregate is a startup knob of
+	// the same kind; min-links is the UP's own and is hitless. A change
+	// that names the container and no leaf (its removal) is classed by
+	// the worst it can hold.
+	if len(p) >= 6 && p[0].Name == "user-planes" && p[1].Name == "user-plane" && p[2].Name == "ports" &&
+		p[4].Name == "aggregation" && aggregationRestarts(p[len(p)-1].Name) {
+		return config.DataplaneRestart, "user-plane " + p[1].Keys["name"] + " port " + p[3].Keys["name"]
+	}
 	return config.Hitless, ""
 }
 
@@ -178,7 +187,7 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 	for _, up := range cfg.UserPlane {
 		name := up.Config.Name
 		for _, p := range up.Ports.Port {
-			desired[name] = append(desired[name], portEntity(p.Config.Name, p.Config.MTU))
+			desired[name] = append(desired[name], portEntity(p.Config.Name, p.Config.MTU, p.Aggregation.Config))
 		}
 		for _, p := range up.PuntPolicers.PuntPolicer {
 			pp := &upv1.PuntPolicer{Id: p.Config.Protocol,

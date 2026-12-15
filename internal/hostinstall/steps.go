@@ -240,12 +240,25 @@ func (in *Installer) settings(ctx context.Context) error {
 	if a.Role == RoleUP {
 		cp = a.CP
 	}
-	var dpdk, kernel []string
+	// One binding a role, its devices joined by "+" when it has
+	// several (ADR 0111 point 1), in the order the answers give them.
+	var roles []string
+	devices := map[string][]string{}
+	kindOf := map[string]string{}
 	for _, p := range a.Ports {
-		if p.Kind == KindDPDK {
-			dpdk = append(dpdk, p.Role+":"+p.Device)
+		if _, ok := devices[p.Role]; !ok {
+			roles = append(roles, p.Role)
+		}
+		devices[p.Role] = append(devices[p.Role], p.Device)
+		kindOf[p.Role] = p.Kind
+	}
+	var dpdk, kernel []string
+	for _, role := range roles {
+		joined := strings.Join(devices[role], "+")
+		if kindOf[role] == KindDPDK {
+			dpdk = append(dpdk, role+":"+joined)
 		} else {
-			kernel = append(kernel, p.Device+":"+p.Role)
+			kernel = append(kernel, joined+":"+role)
 		}
 	}
 	size, bytes := "", ""

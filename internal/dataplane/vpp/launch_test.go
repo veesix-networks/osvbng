@@ -694,11 +694,11 @@ func TestApiAliveNeedsAListener(t *testing.T) {
 }
 
 func TestParseHostPorts(t *testing.T) {
-	got, err := parseHostPorts("eth1:access0;eth2:core0")
+	got, _, err := parseHostPorts("eth1:access0;eth2:core0")
 	if err != nil || got["eth1"] != "access0" || got["eth2"] != "core0" {
 		t.Fatalf("got %v err %v", got, err)
 	}
-	if _, err := parseHostPorts("eth1"); err == nil {
+	if _, _, err := parseHostPorts("eth1"); err == nil {
 		t.Fatal("bare interface must be rejected")
 	}
 }

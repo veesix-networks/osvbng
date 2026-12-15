@@ -64,6 +64,10 @@ API_FILES=(
   # mpls carries sw_interface_set_mpls_enable for CoreInterface.mpls_
   # enabled and the interface dump adoption reads (ADR 0057 point 5).
   mpls
+  # bond makes one port of the devices a node binds to a role, and lacp
+  # reads each member's state for the port's status (ADR 0111).
+  bond
+  lacp
   # Dump requests need memclnt's control ping to terminate a stream, so
   # the generated rpc code imports it whether or not we call it directly.
   memclnt

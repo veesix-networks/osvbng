@@ -154,15 +154,23 @@ func (a *Answers) Validate() error {
 		return fmt.Errorf("ports: a user plane needs at least one port")
 	}
 	dpdk := false
+	// A device carries one role. A role given to several devices of
+	// one kind is one port the user plane aggregates (ADR 0111 point
+	// 1), its members in the order given.
 	seen := map[string]bool{}
+	kindOf := map[string]string{}
 	for _, p := range a.Ports {
 		if err := checkName(p.Role); err != nil {
 			return fmt.Errorf("ports: role: %w", err)
 		}
-		if seen[p.Role] || seen[p.Device] {
-			return fmt.Errorf("ports: %s on %s names a role or a device twice", p.Role, p.Device)
+		if seen[p.Device] {
+			return fmt.Errorf("ports: %s on %s names a device twice", p.Role, p.Device)
 		}
-		seen[p.Role], seen[p.Device] = true, true
+		seen[p.Device] = true
+		if k, ok := kindOf[p.Role]; ok && k != p.Kind {
+			return fmt.Errorf("ports: %s is given both dpdk and kernel devices: the devices of one port are of one kind", p.Role)
+		}
+		kindOf[p.Role] = p.Kind
 		switch p.Kind {
 		case KindDPDK:
 			dpdk = true

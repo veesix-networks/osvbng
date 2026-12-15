@@ -269,6 +269,11 @@ OSVBNG_LOGICAL_UP=up-1
 OSVBNG_HOST_PORTS=eno2:access0;eno3:core0
 ```
 
+Several devices joined by `+` make a role a link aggregate
+(`eno2+eno4:access0`, [One box](one-box.md#several-links-as-one-port));
+`osvbng install` writes that when the same role is given to two
+interfaces.
+
 and the CPUs VPP runs on, as the unit's affinity. The first is VPP's
 main thread, shared with FRR; each worker the configuration asks for
 runs on one of the others, and the agent runs on what is left, so
