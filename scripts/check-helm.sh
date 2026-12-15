@@ -163,6 +163,38 @@ expect 'add: ["NET_ADMIN","SYS_ADMIN","IPC_LOCK","SYS_NICE","NET_RAW"]'
 }
 echo "helm-check: the DPDK ports render and refuse as ADR 0052 says"
 
+# The aggregated render (ADR 0111 amendment of 2026-12-15): a port with
+# members is one binding of its role with the members joined by "+", in
+# order; each DPDK member requests one device of its own resource, each
+# kernel member has an attachment and is <role>-<n> in the pod.
+lag_values=$up_chart/ci/lag-values.yaml
+helm lint --strict "$up_chart" -f "$lag_values"
+render=$(helm template osvbng-up "$up_chart" -f "$lag_values")
+expect 'value: "access0:veesix.net/access0a+veesix.net/access0b"'
+expect 'value: "core0-0+core0-1:core0"'
+for r in access0a access0b; do
+  [ "$(grep -cF "veesix.net/$r: \"1\"" <<<"$render")" = 2 ] || {
+    echo "the aggregated render does not request and limit one veesix.net/$r" >&2
+    exit 1
+  }
+done
+expect 'networks: "[{\"interface\":\"core0-0\",\"name\":\"osvbng-up-core0-0\"},{\"interface\":\"core0-1\",\"name\":\"osvbng-up-core0-1\"}]"'
+expect '\"device\":\"ens1f1\"'
+[ "$(grep -c '^kind: NetworkAttachmentDefinition' <<<"$render")" = 2 ] || {
+  echo "the aggregated render lacks an attachment for each kernel member" >&2
+  exit 1
+}
+# Refused: one member, members beside the port's own device, members of
+# two kinds, a resource given to two members, a role too long for its
+# members' interface names, and DPDK members without hugepages.
+refused_for "/ports/0/members" "$up_chart" -f "$lag_values" --set-json 'ports=[{"role":"access0","members":[{"resource":"veesix.net/a"}]}]'
+refused_for "role core0 has members, so its devices are theirs" "$up_chart" -f "$lag_values" --set ports[1].device=ens1f2
+refused_for "role core0 mixes members" "$up_chart" -f "$lag_values" --set ports[1].members[0].resource=veesix.net/core0a
+refused_for "resource veesix.net/access0a is given to two roles" "$up_chart" -f "$lag_values" --set ports[0].members[1].resource=veesix.net/access0a
+refused_for "role handoff-north0 is too long" "$up_chart" -f "$lag_values" --set ports[1].role=handoff-north0
+refused_for "value must be one of '2Mi', '1Gi'" "$up_chart" -f "$lag_values" --set hugepages.size= --set hugepages.amount=
+echo "helm-check: an aggregated port renders and refuses as ADR 0111 says"
+
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 helm package -d "$out" "$cp_chart" "$up_chart" >/dev/null
