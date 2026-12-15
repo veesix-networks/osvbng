@@ -157,6 +157,16 @@ func (s *Static) verify(t *config.Tree) error {
 		if !covered {
 			return fmt.Errorf("%s: %s is in none of pool %s's inside prefixes in that instance, so its packets would never be translated", name, inside, c.Pool)
 		}
+		// A static mapping has no circuit, so the user plane translates
+		// on every routed interface of its instance. When that is also
+		// the pool's outside instance the outside interface is one of
+		// them: a reply arriving there is taken for an inside packet
+		// with no mapping and dropped, so the mapping translates
+		// outward and nothing ever comes back. Found on a standalone
+		// box whose inside link and uplink shared the default instance.
+		if p.Entity.GetOutsideNetworkInstance() == inst {
+			return fmt.Errorf("%s: %q is also pool %s's outside-network-instance: a static mapping translates on every interface of its instance, so replies arriving on the outside would be dropped as inside packets with no mapping; put the inside interface in a network instance of its own", name, c.NetworkInstance, c.Pool)
+		}
 		if c.PortStart != nil && c.OutsideAddress == "" {
 			return fmt.Errorf("%s: port-start is set without outside-address", name)
 		}

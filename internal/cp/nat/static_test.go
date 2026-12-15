@@ -30,6 +30,20 @@ func static(instance, inside, pool, rest string) string {
 	return `{"config": {"network-instance": "` + instance + `", "inside-address": "` + inside + `", "pool": "` + pool + `"` + rest + `}}`
 }
 
+// redInside is where pool "a"'s static mappings live: a VRF both user
+// planes hold an interface in, and the pool's inside prefix there. A
+// static mapping in the pool's outside instance is refused (the
+// replies would be dropped on the outside interface), so the tests'
+// mappings are in an inside instance of their own, as a deployment's
+// are.
+const redInside = `{"network-instances": {"network-instance": [
+  {"config": {"name": "red", "type": "L3VRF"},
+   "interfaces": {"interface": [
+     {"config": {"id": "red-up1", "user-plane": "up1", "type": "UPLINK", "port": "core0", "vlan": 30, "ipv4-address": ["10.3.1.1/24"]}},
+     {"config": {"id": "red-up2", "user-plane": "up2", "type": "UPLINK", "port": "core0", "vlan": 30, "ipv4-address": ["10.3.2.1/24"]}}]}}]},
+ "nat": {"pools": {"pool": [{"config": {"name": "a"},
+   "inside-prefixes": {"inside-prefix": [{"config": {"prefix": "100.64.0.0/24", "network-instance": "red"}}]}}]}}}`
+
 const detStatic = `{"nat": {"pools": {"pool": [
   {"config": {"name": "det", "id": 9, "mode": "DETERMINISTIC", "outside-network-instance": "default", "block-size": 64, "max-sessions-per-subscriber": 1000, "max-sessions": 100000},
    "inside-prefixes": {"inside-prefix": [{"config": {"prefix": "100.64.5.0/28", "network-instance": "blue"}}]},
@@ -45,24 +59,31 @@ func TestStaticMappingVerifier(t *testing.T) {
 	ds := start(t)
 	mustCommit(t, ds, base)
 	mustCommit(t, ds, allocPools)
+	// A pool's new inside prefix is entity-disruptive to the pool.
+	if err := commitAck(t, ds, redInside, config.EntityDisruptive); err != nil {
+		t.Fatal(err)
+	}
 	mustCommit(t, ds, detStatic)
 	for name, c := range map[string]struct{ doc, want string }{
-		"outside the inside prefixes": {statics(static("default", "10.9.9.9", "a", "")), "in none of pool a's inside prefixes"},
+		// The mapping's instance is where the pool's outside interface
+		// is: translation would run there too and drop every reply.
+		"in the outside instance":     {statics(`{"config": {"network-instance": "default", "inside-address": "100.64.0.9", "pool": "a"}}`), `"default" is also pool a's outside-network-instance`},
+		"outside the inside prefixes": {statics(static("red", "10.9.9.9", "a", "")), "in none of pool a's inside prefixes"},
 		"unknown instance":            {statics(static("green", "100.64.0.9", "a", "")), `network-instance "green" does not exist`},
-		"port without address":        {statics(static("default", "100.64.0.9", "a", `, "port-start": 1024`)), "port-start is set without outside-address"},
+		"port without address":        {statics(static("red", "100.64.0.9", "a", `, "port-start": 1024`)), "port-start is set without outside-address"},
 		"pin on deterministic":        {statics(static("blue", "100.64.5.1", "det", `, "outside-address": "203.0.113.9"`)), "a pinned block on deterministic pool det"},
-		"pin off the pool":            {statics(static("default", "100.64.0.9", "a", `, "outside-address": "198.51.100.9"`)), "is not a usable address of pool a"},
-		"pin off the grid":            {statics(static("default", "100.64.0.9", "a", `, "outside-address": "203.0.113.1", "port-start": 2000`)), "is not a block boundary"},
-		"two pins on one block": {statics(static("default", "100.64.0.9", "a", `, "outside-address": "203.0.113.1", "port-start": 1024`),
-			static("default", "100.64.0.10", "a", `, "outside-address": "203.0.113.1", "port-start": 1024`)), "is also pinned by"},
+		"pin off the pool":            {statics(static("red", "100.64.0.9", "a", `, "outside-address": "198.51.100.9"`)), "is not a usable address of pool a"},
+		"pin off the grid":            {statics(static("red", "100.64.0.9", "a", `, "outside-address": "203.0.113.1", "port-start": 2000`)), "is not a block boundary"},
+		"two pins on one block": {statics(static("red", "100.64.0.9", "a", `, "outside-address": "203.0.113.1", "port-start": 1024`),
+			static("red", "100.64.0.10", "a", `, "outside-address": "203.0.113.1", "port-start": 1024`)), "is also pinned by"},
 	} {
 		if err := commit(t, ds, c.doc); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	mustCommit(t, ds, statics(
-		static("default", "100.64.0.9", "a", `, "outside-address": "203.0.113.1", "port-start": 33280, "description": "pinned"`),
-		static("default", "100.64.0.10", "a", ""),
+		static("red", "100.64.0.9", "a", `, "outside-address": "203.0.113.1", "port-start": 33280, "description": "pinned"`),
+		static("red", "100.64.0.10", "a", ""),
 		static("blue", "100.64.5.1", "det", "")))
 }
 
@@ -271,11 +292,15 @@ func TestStaticMappingReconciler(t *testing.T) {
 	}
 	mustCommit(t, ds, base)
 	mustCommit(t, ds, allocPools)
+	// A pool's new inside prefix is entity-disruptive to the pool.
+	if err := commitAck(t, ds, redInside, config.EntityDisruptive); err != nil {
+		t.Fatal(err)
+	}
 	mustCommit(t, ds, detStatic)
 	// A pin with no port-start is the pool's first block of the address.
 	mustCommit(t, ds, statics(
-		static("default", "100.64.0.9", "a", `, "outside-address": "203.0.113.1", "port-start": 33280`),
-		static("default", "100.64.0.11", "a", `, "outside-address": "203.0.113.0"`),
+		static("red", "100.64.0.9", "a", `, "outside-address": "203.0.113.1", "port-start": 33280`),
+		static("red", "100.64.0.11", "a", `, "outside-address": "203.0.113.0"`),
 		static("blue", "100.64.5.1", "det", "")))
 	tree, _ := ds.Running()
 	if n, err := r.Reconcile(context.Background(), tree); err != nil || n != 0 {
@@ -303,7 +328,7 @@ func TestStaticMappingReconciler(t *testing.T) {
 		return p.placed[up]["nat_mapping/"+id].GetNatMapping()
 	}
 	for _, up := range []string{"up1", "up2"} {
-		m := mapping(up, "static:default/100.64.0.9")
+		m := mapping(up, "static:red/100.64.0.9")
 		if m == nil || m.GetSessionId() != "" || m.GetAcId() != "" || m.GetBlocks()[0].GetPortStart() != 33280 {
 			t.Fatalf("%s holds %v", up, m)
 		}
@@ -321,7 +346,7 @@ func TestStaticMappingReconciler(t *testing.T) {
 	// has returned, so the read waits for the last commit's mapping to
 	// be in the state (hosted CI's two cores let the read win the race
 	// on vbng #474; the blocks are keyed under that entry).
-	lastStatic := config.MustParsePath("/nat/static-mappings/static-mapping[network-instance=default][inside-address=100.64.0.11]/state/pool")
+	lastStatic := config.MustParsePath("/nat/static-mappings/static-mapping[network-instance=red][inside-address=100.64.0.11]/state/pool")
 	waitFor(t, "the component applied the mappings' generation", func() bool {
 		s, err := comp.State(context.Background(), nil, []config.Path{config.MustParsePath("/nat/static-mappings")})
 		if err != nil {
@@ -335,10 +360,10 @@ func TestStaticMappingReconciler(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
-		"/nat/static-mappings/static-mapping[network-instance=default][inside-address=100.64.0.9]/state/blocks/block[outside-address=203.0.113.1][port-start=33280]/state/port-end": "65535",
-		"/nat/static-mappings/static-mapping[network-instance=blue][inside-address=100.64.5.1]/state/blocks/block[outside-address=203.0.113.8][port-start=17152]/state/port-end":    "33279",
-		"/nat/static-mappings/static-mapping[network-instance=default][inside-address=100.64.0.9]/state/pool":                                                                       "a",
-		"/nat/static-mappings/static-mapping[network-instance=default][inside-address=100.64.0.11]/state/blocks/block[outside-address=203.0.113.0][port-start=1024]/state/port-end": "33279",
+		"/nat/static-mappings/static-mapping[network-instance=red][inside-address=100.64.0.9]/state/blocks/block[outside-address=203.0.113.1][port-start=33280]/state/port-end":  "65535",
+		"/nat/static-mappings/static-mapping[network-instance=blue][inside-address=100.64.5.1]/state/blocks/block[outside-address=203.0.113.8][port-start=17152]/state/port-end": "33279",
+		"/nat/static-mappings/static-mapping[network-instance=red][inside-address=100.64.0.9]/state/pool":                                                                        "a",
+		"/nat/static-mappings/static-mapping[network-instance=red][inside-address=100.64.0.11]/state/blocks/block[outside-address=203.0.113.0][port-start=1024]/state/port-end":  "33279",
 	} {
 		n, err := state.Get(config.MustParsePath(path))
 		if err != nil || n.Lexical() != want {
@@ -347,14 +372,14 @@ func TestStaticMappingReconciler(t *testing.T) {
 	}
 	// A user plane refusing the placement is named; the next pass places
 	// what it refused.
-	mustCommit(t, ds, statics(static("default", "100.64.0.12", "a", "")))
+	mustCommit(t, ds, statics(static("red", "100.64.0.12", "a", "")))
 	tree, _ = ds.Running()
 	p.fail = errors.New("the user plane is away")
 	if _, err := r.Reconcile(context.Background(), tree); err == nil || !strings.Contains(err.Error(), `place on "up1"`) {
 		t.Fatalf("placement refused: %v", err)
 	}
 	p.fail = nil
-	if n, err := r.Reconcile(context.Background(), tree); err != nil || n != 2 || mapping("up2", "static:default/100.64.0.12") == nil {
+	if n, err := r.Reconcile(context.Background(), tree); err != nil || n != 2 || mapping("up2", "static:red/100.64.0.12") == nil {
 		t.Fatalf("after the refusal: placed %d, %v", n, err)
 	}
 	// The tree drops blue's mapping: released, deleted from up1.
@@ -378,16 +403,16 @@ func TestStaticMappingReconciler(t *testing.T) {
 	if _, err := r.Reconcile(context.Background(), tree); err == nil || !strings.Contains(err.Error(), "up2 does not advertise nat_mode CP_CENTRIC") {
 		t.Fatalf("gated: %v", err)
 	}
-	if gated.placed["up2"]["nat_mapping/static:default/100.64.0.9"] != nil || gated.placed["up1"]["nat_mapping/static:default/100.64.0.9"] == nil {
+	if gated.placed["up2"]["nat_mapping/static:red/100.64.0.9"] != nil || gated.placed["up1"]["nat_mapping/static:red/100.64.0.9"] == nil {
 		t.Fatalf("gated placement %v", gated.placed)
 	}
 	// The verifier refuses a static mapping on a live session's address
 	// once the allocator is bound.
-	if _, err := alloc.Allocate("a", "", "100.64.0.2", "sess-1", "ac-1"); err != nil {
+	if _, err := alloc.Allocate("a", "red", "100.64.0.2", "sess-1", "ac-1"); err != nil {
 		t.Fatal(err)
 	}
 	verify := nat.Registration(p, keys, nat.NewRecorder(slog.Default()), nil, st).Verifiers["nat-static-mapping"]
-	cand, _ := config.DecodeJSON([]byte(statics(static("default", "100.64.0.2", "a", ""))))
+	cand, _ := config.DecodeJSON([]byte(statics(static("red", "100.64.0.2", "a", ""))))
 	_, err = ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
 		if err := tree.MergeJSON(config.Path{}, cand, false); err != nil {
 			return err
