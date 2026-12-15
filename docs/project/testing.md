@@ -129,6 +129,7 @@ up.
 | 62-hw-lag | LACP through real NICs: two Intel X520 ports on vfio-pci under Docker Compose as one port, against the kernel's bond on an X710; a carrier lost, a far end that stops speaking LACP, an agent restart |
 | 63-lag-switchover | A resilience group whose members' ports are each two links with LACP: a switchover both ways within a second, a link lost on the active's port moving nothing, and a port below its min-links handing the group to the other member |
 | 64-l2gw-lag | The layer 2 gateway with its access and handoff ports each two links with LACP: every line through the aggregates, each link alone carrying all of them on both sides, a switchover both ways |
+| 65-k3s-lag | The charts on k3s with each port given two of the node's devices as members: an attachment per member, a bond per role in an unprivileged pod, LACP with the kernel's bond, a subscriber and the routing stack over the aggregates, a link lost |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See

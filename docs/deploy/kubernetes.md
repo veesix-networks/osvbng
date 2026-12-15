@@ -116,6 +116,29 @@ node's hardware there and nowhere else:
 | `resource` | DPDK over a physical function or an SR-IOV VF on vfio-pci | The node unit and the SR-IOV network device plugin |
 | `resource` and `device` | DPDK over a Mellanox ConnectX port, which stays on mlx5_core | The kernel modules and an `isRdma` device plugin resource |
 
+A port carried by several links lists them as `members` in place of
+its own keys, in order, each bound as a port is and all of one kind:
+
+```yaml
+ports:
+  - role: access0
+    members:
+      - resource: veesix.net/access0a
+      - resource: veesix.net/access0b
+  - role: core0
+    members:
+      - device: ens1f0
+      - device: ens1f1
+```
+
+The user plane aggregates a role's members into one port, with LACP
+unless the configuration says otherwise
+([Aggregation](../config/user-planes.md#aggregation)). Each DPDK
+member is a device plugin resource of its own that gives the pod one
+device; each kernel member is its own Multus attachment, named
+`<role>-<n>` in the pod, so a role with kernel members is at most 13
+characters.
+
 vfio-pci supports the Intel ixgbe, i40e and ice families and their
 VFs, and virtio-net in a VM. An 82599 VF carries every circuit shape;
 an i40e or ice VF carries core roles and single-tagged circuits only

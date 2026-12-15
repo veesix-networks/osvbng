@@ -27,54 +27,94 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{/* The networks annotation (multus-cni.md): one entry per port with
-a device, the pod-side interface named by the role. A DPDK port on
+{{/* The links of every port, flattened: a port bound to one device is
+one link named by its role, a port with members (ADR 0111 amendment of
+2026-12-15) one link per member named <role>-<n> in the members' order.
+Each link is role, name (its interface in the pod and the suffix of its
+attachment), and the device and resource it was given. Everything
+below reads this list, so a member is bound exactly as a port is. */}}
+{{- define "osvbng-up.links" -}}
+{{- $links := list -}}
+{{- range .Values.ports -}}
+{{- $port := . -}}
+{{- if .members -}}
+{{- if or .device .resource -}}{{ fail (printf "ports: role %s has members, so its devices are theirs" .role) }}{{- end -}}
+{{- range $i, $m := .members -}}
+{{- $name := printf "%s-%d" $port.role $i -}}
+{{- if and $m.device (gt (len $name) 15) -}}{{ fail (printf "ports: role %s is too long for its members' interface names (%s is over 15 characters)" $port.role $name) }}{{- end -}}
+{{- $links = append $links (dict "role" $port.role "name" $name "device" ($m.device | default "") "resource" ($m.resource | default "")) -}}
+{{- end -}}
+{{- else -}}
+{{- $links = append $links (dict "role" .role "name" .role "device" (.device | default "") "resource" (.resource | default "")) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $links -}}
+{{- end -}}
+
+{{/* The networks annotation (multus-cni.md): one entry per link with
+a device, the pod-side interface named by the link. A DPDK port on
 vfio-pci needs no CNI (ADR 0052 point 2); an mlx5 port carries a
 device beside its resource, because the PMD does not probe a port
 whose kernel netdev is outside the pod (ADR 0052 amendment of
 2026-11-30, point 3). */}}
 {{- define "osvbng-up.networks" -}}
 {{- $nets := list -}}
-{{- range .Values.ports -}}
+{{- range (include "osvbng-up.links" . | fromJsonArray) -}}
 {{- if .device -}}
-{{- $nets = append $nets (dict "name" (printf "%s-%s" $.Release.Name .role) "interface" .role) -}}
+{{- $nets = append $nets (dict "name" (printf "%s-%s" $.Release.Name .name) "interface" .name) -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $nets -}}
 {{- end -}}
 
-{{/* The driver's host-ports: each af_packet role maps to itself,
-because the annotation already named the pod-side device by its
-role. A port with a resource is a DPDK port whatever else it
-carries, never an af_packet one. */}}
-{{- define "osvbng-up.hostPorts" -}}
+{{/* One binding of the driver's host-ports or dpdk-ports per role, its
+links joined with "+" in order: the role's members (ADR 0111 point 1).
+The key says which of a link's fields names it to the driver. */}}
+{{- define "osvbng-up.bindings" -}}
+{{- $by := dict -}}
+{{- $order := list -}}
+{{- range .links -}}
+{{- if not (hasKey $by .role) -}}{{- $order = append $order .role -}}{{- end -}}
+{{- $_ := set $by .role (append (get $by .role | default list) (get . $.key)) -}}
+{{- end -}}
 {{- $pairs := list -}}
-{{- range .Values.ports -}}
-{{- if and .device (not .resource) -}}
-{{- $pairs = append $pairs (printf "%s:%s" .role .role) -}}
+{{- range $order -}}
+{{- if $.hostOrder -}}
+{{- $pairs = append $pairs (printf "%s:%s" (join "+" (get $by .)) .) -}}
+{{- else -}}
+{{- $pairs = append $pairs (printf "%s:%s" . (join "+" (get $by .))) -}}
 {{- end -}}
 {{- end -}}
 {{- join ";" $pairs -}}
+{{- end -}}
+
+{{/* The driver's host-ports: each af_packet link's interface in the
+pod, which the annotation named, to its role. A link with a resource
+is a DPDK one whatever else it carries, never an af_packet one. */}}
+{{- define "osvbng-up.hostPorts" -}}
+{{- $links := list -}}
+{{- range (include "osvbng-up.links" . | fromJsonArray) -}}
+{{- if and .device (not .resource) -}}{{- $links = append $links . -}}{{- end -}}
+{{- end -}}
+{{- include "osvbng-up.bindings" (dict "links" $links "key" "name" "hostOrder" true) -}}
 {{- end -}}
 
 {{/* The driver's dpdk-ports: role to device plugin resource, whose
 address the kubelet puts in PCIDEVICE_<RESOURCE> (ADR 0052 point 2). */}}
 {{- define "osvbng-up.dpdkPorts" -}}
-{{- $pairs := list -}}
-{{- range .Values.ports -}}
-{{- if .resource -}}
-{{- $pairs = append $pairs (printf "%s:%s" .role .resource) -}}
+{{- $links := list -}}
+{{- range (include "osvbng-up.links" . | fromJsonArray) -}}
+{{- if .resource -}}{{- $links = append $links . -}}{{- end -}}
 {{- end -}}
-{{- end -}}
-{{- join ";" $pairs -}}
+{{- include "osvbng-up.bindings" (dict "links" $links "key" "resource" "hostOrder" false) -}}
 {{- end -}}
 
 {{/* The container's capabilities: the four of ADR 0050 point 10, and
-NET_RAW when a port is mlx5 (a resource and a device): without it the
+NET_RAW when a link is mlx5 (a resource and a device): without it the
 PMD's probe fails at its first transmit object (MLX-6). */}}
 {{- define "osvbng-up.capabilities" -}}
 {{- $caps := list "NET_ADMIN" "SYS_ADMIN" "IPC_LOCK" "SYS_NICE" -}}
-{{- range .Values.ports -}}
+{{- range (include "osvbng-up.links" . | fromJsonArray) -}}
 {{- if and .device .resource -}}
 {{- $caps = append $caps "NET_RAW" | uniq -}}
 {{- end -}}
@@ -83,11 +123,11 @@ PMD's probe fails at its first transmit object (MLX-6). */}}
 {{- end -}}
 
 {{/* The extended resources a container requests, as request and limit
-alike: tun and vhost-net (ADR 0051) and one device per DPDK port. */}}
+alike: tun and vhost-net (ADR 0051) and one device per DPDK link. */}}
 {{- define "osvbng-up.devices" -}}
 {{ .Values.devices.tun }}: "1"
 {{ .Values.devices.vhostNet }}: "1"
-{{- range .Values.ports }}
+{{- range (include "osvbng-up.links" . | fromJsonArray) }}
 {{- if .resource }}
 {{ .resource }}: "1"
 {{- end }}
