@@ -125,6 +125,7 @@ up.
 | 58-host-image | The release's VM image booted as a download is, and installed from |
 | 59-ipoe-bfd | Liveness of an IPoE subscriber by BFD, run by the user plane |
 | 60-acceptance | One ISP's day on an installed pair: every acceptance case, in order, on one configuration |
+| 61-port-aggregation | A port carried by two links with LACP against the kernel's bond: a subscriber and the routing stack over aggregates, a link lost, min-links, an agent restart, a change of the hash |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See

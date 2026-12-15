@@ -37,6 +37,7 @@ sites.
 - Per-subscriber QoS with port and S-VLAN aggregates
 - CGNAT with port blocks and deterministic mapping
 - Resilience groups across user planes, with a hitless switchover
+- Link aggregation with LACP on access and core ports
 - Control plane failover on a pair of boxes, with or without Kubernetes
 - VXLAN access with EVPN type-3, MPLS L3VPN and VRFs
 - BGP, OSPF, OSPFv3 and LDP through FRR

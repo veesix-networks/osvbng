@@ -77,6 +77,24 @@ nothing is bound to vfio-pci and the IOMMU is not needed.
   be more than 8192 times its workers (65536 for two to four workers).
   The UP refuses launch settings that are not, and says so.
 
+### Several links as one port
+
+A role bound to several devices is one port, a link aggregate with
+LACP toward the switch:
+
+```
+OSVBNG_DPDK_PORTS=access0:0000:01:00.0+0000:01:00.1
+OSVBNG_HOST_PORTS=eno2+eno3:core0
+```
+
+The devices of one role are of one kind, and each is prepared as a
+single one is. They are whole ports: a virtual function does not own
+its port's link and cannot run LACP. The order matters only in that
+the first device's MAC becomes the aggregate's. The type, the hash,
+the LACP rate and how many links must be up are the configuration's,
+on the port: [User planes](../config/user-planes.md#aggregation).
+With nothing set there the aggregate runs LACP at the fast rate.
+
 ### A kernel interface
 
 Any interface the host's kernel drives can be a port under af_packet:
@@ -105,8 +123,8 @@ Copy `env.example` to `.env` beside the compose file and edit it:
 | `OSVBNG_NODE_ID` | `box-1` | This host's node name |
 | `OSVBNG_LOGICAL_UP` | `up-1` | The user plane this host runs, as the configuration names it under `/user-planes` |
 | `OSVBNG_CPUS` | `2-5` | The CPUs of the user plane, the main thread's first: one for the main thread, one a worker and one for the agent. Two or more: one CPU leaves VPP no worker |
-| `OSVBNG_DPDK_PORTS` | `access0:0000:01:00.0` | DPDK ports as `role:pci-address`, semicolons between them |
-| `OSVBNG_HOST_PORTS` | `eno2:core0` | Kernel interfaces under af_packet as `interface:role`, semicolons between them |
+| `OSVBNG_DPDK_PORTS` | `access0:0000:01:00.0` | DPDK ports as `role:pci-address`, semicolons between them. Several addresses joined by `+` make the role a link aggregate (below) |
+| `OSVBNG_HOST_PORTS` | `eno2:core0` | Kernel interfaces under af_packet as `interface:role`, semicolons between them. Several interfaces joined by `+` make the role a link aggregate |
 | `OSVBNG_HUGEPAGE_SIZE` | `2M` | The hugepage size the host reserved, `2M` or `1G`. A DPDK port needs it |
 | `OSVBNG_HUGEPAGES` | `1073741824` | The hugepage budget in bytes. A DPDK port needs it |
 | `OSVBNG_LOG_LEVEL` | `info` | `info`, or `debug` for a line per event |
