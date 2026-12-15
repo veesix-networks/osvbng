@@ -51,7 +51,7 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 	for role, why := range d.cfg.UnboundPorts {
 		d.circuits.setPortFault(role, why)
 	}
-	if api == nil || (len(d.cfg.HostPorts) == 0 && len(d.cfg.Launch.DPDK) == 0) {
+	if api == nil || (len(d.cfg.HostPorts) == 0 && len(d.cfg.Launch.DPDK) == 0 && len(d.cfg.Aggregates) == 0) {
 		// The static Parents stand-in and tests without an API: no
 		// dataplane to read, ports come from configuration.
 		return rep, d.establishPorts(ctx, api)
@@ -111,6 +111,11 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 	// DPDK ports exist from VPP's start, named by role (dpdk.go); a
 	// vdev's rename only changes its name, so ifs still holds it.
 	if err := d.establishDPDK(ctx, api, ifs, &rep); err != nil {
+		return rep, err
+	}
+	// And the roles bound to several devices, each a bond of members
+	// the two steps above left alone (aggregate.go, ADR 0111).
+	if err := d.establishAggregates(ctx, api, &rep); err != nil {
 		return rep, err
 	}
 

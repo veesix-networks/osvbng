@@ -79,6 +79,22 @@ type launchSettings struct {
 	// Profile is the plugin set (ADR 0062 point 13): "BNG" is every
 	// plugin, "CGNAT" the standalone translator with no session plugin.
 	Profile string `json:"profile"`
+	// Aggregations is what each aggregated role's bond was or will be
+	// made with (ADR 0111 point 4, aggregate.go desiredAggregations):
+	// VPP fixes a bond's mode and hash and a member's LACP flags when
+	// it makes them, so they are settings of a dataplane life like the
+	// rest. One string, roles sorted, so the struct stays comparable.
+	// Empty on a node that aggregates nothing.
+	Aggregations string `json:"aggregations,omitempty"`
+}
+
+// desiredSettings is what the next launch starts with: the held
+// DataplaneLaunch, or the defaults, and every aggregated role's held
+// aggregation. Called with launchMu held.
+func (d *Driver) desiredSettings() launchSettings {
+	s := settingsOf(d.desired)
+	s.Aggregations = d.desiredAggregations()
+	return s
 }
 
 // The profiles' names as the record and the log carry them.
@@ -341,7 +357,7 @@ func (d *Driver) RestartPending() bool {
 	if d.launched == nil {
 		return d.desired != nil
 	}
-	return settingsOf(d.desired) != *d.launched
+	return d.desiredSettings() != *d.launched
 }
 
 // errStoppedForRestart ends an attachment whose VPP the operator's
@@ -501,6 +517,10 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 	}
 	b.WriteString("  plugin default { disable }\n")
 	b.WriteString("  plugin af_packet_plugin.so { enable }\n")
+	// LACP for a port carried by several devices (ADR 0111). Loaded on
+	// every node, so the Hello's port_aggregation says what the
+	// dataplane can do, not what this node happens to bind.
+	b.WriteString("  plugin lacp_plugin.so { enable }\n")
 	if len(lc.DPDK) > 0 {
 		b.WriteString("  plugin dpdk_plugin.so { enable }\n")
 	}
@@ -690,7 +710,7 @@ func (d *Driver) launchVPP() error {
 	// before the process exists so no attach can read an older record
 	// beside a newer VPP.
 	d.launchMu.Lock()
-	ls := settingsOf(d.desired)
+	ls := d.desiredSettings()
 	d.launchMu.Unlock()
 	rec, _ := json.Marshal(ls)
 	if err := os.WriteFile(filepath.Join(lc.RunDir, launchRecord), rec, 0o644); err != nil {

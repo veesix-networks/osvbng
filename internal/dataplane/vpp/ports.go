@@ -73,6 +73,22 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 		return fmt.Errorf("dataplane_port %s: mtu %d beyond a device mtu", id, mtu)
 	}
 
+	// A role the node binds to several devices (aggregate.go, ADR
+	// 0111): its aggregation is held for the next dataplane start and
+	// its min-links applied, before anything is programmed, so a
+	// refusal leaves the port as it was. One the node binds to a single
+	// device has nothing to aggregate, and an entity that asks for it
+	// is refused rather than half honoured.
+	agg := d.aggOf(name)
+	if agg == nil && e.GetAggregation() != nil {
+		return fmt.Errorf("dataplane_port %s: an aggregation is set and this node binds one device to %q", id, name)
+	}
+	if agg != nil {
+		if err := d.applyAggregation(id, agg, e.GetAggregation()); err != nil {
+			return err
+		}
+	}
+
 	api, err := d.api()
 	if err != nil {
 		return err
@@ -97,7 +113,11 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 		// point 4). The outer layer grows before VPP's interfaces and
 		// shrinks after them, so it never drops what VPP sends.
 		var sizeOuter func() error
-		if ifname, ok := d.hostIfOf(name); ok {
+		if agg != nil {
+			// Every member's device, since the bond sizes none of
+			// them (AGG-9).
+			sizeOuter = func() error { return d.sizeAggMembers(ctx, api, id, agg, mtu) }
+		} else if ifname, ok := d.hostIfOf(name); ok {
 			// The port's mtu is its circuits' L3 MTU, the tags the UP's
 			// to add (osvbng-user-planes.yang), but the kernel counts a
 			// frame's tags against its interface's MTU: af_packet's send
