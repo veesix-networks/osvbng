@@ -552,9 +552,14 @@ type Capabilities struct {
 	// status and counters in the session's statistics. The CP admits a
 	// session whose group has a member that does not advertise it
 	// without BFD.
-	IpoeBfd       bool `protobuf:"varint,32,opt,name=ipoe_bfd,json=ipoeBfd,proto3" json:"ipoe_bfd,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	IpoeBfd bool `protobuf:"varint,32,opt,name=ipoe_bfd,json=ipoeBfd,proto3" json:"ipoe_bfd,omitempty"`
+	// Contract v0.24 (ADR 0111): the UP makes one port of the several
+	// devices its node binds to a role and honours
+	// DataplanePort.aggregation. The CP refuses an aggregation on a UP
+	// that does not advertise it.
+	PortAggregation bool `protobuf:"varint,33,opt,name=port_aggregation,json=portAggregation,proto3" json:"port_aggregation,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Capabilities) Reset() {
@@ -811,6 +816,13 @@ func (x *Capabilities) GetIpoeBfd() bool {
 	return false
 }
 
+func (x *Capabilities) GetPortAggregation() bool {
+	if x != nil {
+		return x.PortAggregation
+	}
+	return false
+}
+
 var File_osvbng_up_v1_capability_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_capability_proto_rawDesc = "" +
@@ -834,7 +846,7 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"\vtotal_cores\x18\x02 \x01(\rR\n" +
 	"totalCores\x12%\n" +
 	"\x0eisolated_cores\x18\x03 \x03(\rR\risolatedCores\x12.\n" +
-	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xd1\v\n" +
+	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xfc\v\n" +
 	"\fCapabilities\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12\x1c\n" +
@@ -876,7 +888,8 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"\n" +
 	"ipoe_slaac\x18\x1e \x01(\bR\tipoeSlaac\x12&\n" +
 	"\x0fipoe_rs_trigger\x18\x1f \x01(\bR\ripoeRsTrigger\x12\x19\n" +
-	"\bipoe_bfd\x18  \x01(\bR\aipoeBfd\x1aA\n" +
+	"\bipoe_bfd\x18  \x01(\bR\aipoeBfd\x12)\n" +
+	"\x10port_aggregation\x18! \x01(\bR\x0fportAggregation\x1aA\n" +
 	"\x13PluginVersionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*\xca\x01\n" +

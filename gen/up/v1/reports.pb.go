@@ -1600,9 +1600,16 @@ func (x *VxlanTerminatorStatus) GetDetail() string {
 type PortStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// DataplanePort.name.
-	Port          string `protobuf:"bytes,1,opt,name=port,proto3" json:"port,omitempty"`
-	LinkUp        bool   `protobuf:"varint,2,opt,name=link_up,json=linkUp,proto3" json:"link_up,omitempty"`
-	SpeedMbps     uint32 `protobuf:"varint,3,opt,name=speed_mbps,json=speedMbps,proto3" json:"speed_mbps,omitempty"`
+	Port string `protobuf:"bytes,1,opt,name=port,proto3" json:"port,omitempty"`
+	// For an aggregated port, whether at least
+	// PortAggregation.min_links members are in the aggregate (ADR 0111
+	// point 5).
+	LinkUp    bool   `protobuf:"varint,2,opt,name=link_up,json=linkUp,proto3" json:"link_up,omitempty"`
+	SpeedMbps uint32 `protobuf:"varint,3,opt,name=speed_mbps,json=speedMbps,proto3" json:"speed_mbps,omitempty"`
+	// Contract v0.24 (ADR 0111): the members of an aggregated port, in
+	// the order the node binds them; empty for a port carried by one
+	// device.
+	Members       []*PortMemberStatus `protobuf:"bytes,4,rep,name=members,proto3" json:"members,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1658,6 +1665,97 @@ func (x *PortStatus) GetSpeedMbps() uint32 {
 	return 0
 }
 
+func (x *PortStatus) GetMembers() []*PortMemberStatus {
+	if x != nil {
+		return x.Members
+	}
+	return nil
+}
+
+// PortMemberStatus is one member of an aggregated port. It is named by
+// its position in the node's binding, from 0: the device behind it is
+// the node's and does not cross the SCi (rule 5).
+type PortMemberStatus struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Index  uint32                 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+	LinkUp bool                   `protobuf:"varint,2,opt,name=link_up,json=linkUp,proto3" json:"link_up,omitempty"`
+	// The member carries traffic: its link is up and, with LACP, it
+	// collects and distributes with the partner.
+	InAggregate bool `protobuf:"varint,3,opt,name=in_aggregate,json=inAggregate,proto3" json:"in_aggregate,omitempty"`
+	// With LACP, the partner as this member last heard it: its system id
+	// as a MAC address ("02:00:00:00:00:01") and its key. Empty and zero
+	// before the partner has spoken, and without LACP.
+	PartnerSystemId string `protobuf:"bytes,4,opt,name=partner_system_id,json=partnerSystemId,proto3" json:"partner_system_id,omitempty"`
+	PartnerKey      uint32 `protobuf:"varint,5,opt,name=partner_key,json=partnerKey,proto3" json:"partner_key,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *PortMemberStatus) Reset() {
+	*x = PortMemberStatus{}
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PortMemberStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PortMemberStatus) ProtoMessage() {}
+
+func (x *PortMemberStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PortMemberStatus.ProtoReflect.Descriptor instead.
+func (*PortMemberStatus) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *PortMemberStatus) GetIndex() uint32 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *PortMemberStatus) GetLinkUp() bool {
+	if x != nil {
+		return x.LinkUp
+	}
+	return false
+}
+
+func (x *PortMemberStatus) GetInAggregate() bool {
+	if x != nil {
+		return x.InAggregate
+	}
+	return false
+}
+
+func (x *PortMemberStatus) GetPartnerSystemId() string {
+	if x != nil {
+		return x.PartnerSystemId
+	}
+	return ""
+}
+
+func (x *PortMemberStatus) GetPartnerKey() uint32 {
+	if x != nil {
+		return x.PartnerKey
+	}
+	return 0
+}
+
 type NetworkInstanceStatus struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	VrfId         string                 `protobuf:"bytes,1,opt,name=vrf_id,json=vrfId,proto3" json:"vrf_id,omitempty"`
@@ -1669,7 +1767,7 @@ type NetworkInstanceStatus struct {
 
 func (x *NetworkInstanceStatus) Reset() {
 	*x = NetworkInstanceStatus{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1681,7 +1779,7 @@ func (x *NetworkInstanceStatus) String() string {
 func (*NetworkInstanceStatus) ProtoMessage() {}
 
 func (x *NetworkInstanceStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1694,7 +1792,7 @@ func (x *NetworkInstanceStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkInstanceStatus.ProtoReflect.Descriptor instead.
 func (*NetworkInstanceStatus) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{13}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *NetworkInstanceStatus) GetVrfId() string {
@@ -1875,13 +1973,21 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0eremote_address\x18\x02 \x01(\tR\rremoteAddress\x128\n" +
 	"\x18learned_remote_addresses\x18\x03 \x03(\tR\x16learnedRemoteAddresses\x12\x16\n" +
-	"\x06detail\x18\x04 \x01(\tR\x06detail\"X\n" +
+	"\x06detail\x18\x04 \x01(\tR\x06detail\"\x92\x01\n" +
 	"\n" +
 	"PortStatus\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\tR\x04port\x12\x17\n" +
 	"\alink_up\x18\x02 \x01(\bR\x06linkUp\x12\x1d\n" +
 	"\n" +
-	"speed_mbps\x18\x03 \x01(\rR\tspeedMbps\"`\n" +
+	"speed_mbps\x18\x03 \x01(\rR\tspeedMbps\x128\n" +
+	"\amembers\x18\x04 \x03(\v2\x1e.osvbng.up.v1.PortMemberStatusR\amembers\"\xb1\x01\n" +
+	"\x10PortMemberStatus\x12\x14\n" +
+	"\x05index\x18\x01 \x01(\rR\x05index\x12\x17\n" +
+	"\alink_up\x18\x02 \x01(\bR\x06linkUp\x12!\n" +
+	"\fin_aggregate\x18\x03 \x01(\bR\vinAggregate\x12*\n" +
+	"\x11partner_system_id\x18\x04 \x01(\tR\x0fpartnerSystemId\x12\x1f\n" +
+	"\vpartner_key\x18\x05 \x01(\rR\n" +
+	"partnerKey\"`\n" +
 	"\x15NetworkInstanceStatus\x12\x15\n" +
 	"\x06vrf_id\x18\x01 \x01(\tR\x05vrfId\x12\x18\n" +
 	"\ahealthy\x18\x02 \x01(\bR\ahealthy\x12\x16\n" +
@@ -1900,7 +2006,7 @@ func file_osvbng_up_v1_reports_proto_rawDescGZIP() []byte {
 }
 
 var file_osvbng_up_v1_reports_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_osvbng_up_v1_reports_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_osvbng_up_v1_reports_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_osvbng_up_v1_reports_proto_goTypes = []any{
 	(ClassCounters_Class)(0),      // 0: osvbng.up.v1.ClassCounters.Class
 	(SessionEvent_Type)(0),        // 1: osvbng.up.v1.SessionEvent.Type
@@ -1918,9 +2024,10 @@ var file_osvbng_up_v1_reports_proto_goTypes = []any{
 	(*StatusReport)(nil),          // 13: osvbng.up.v1.StatusReport
 	(*VxlanTerminatorStatus)(nil), // 14: osvbng.up.v1.VxlanTerminatorStatus
 	(*PortStatus)(nil),            // 15: osvbng.up.v1.PortStatus
-	(*NetworkInstanceStatus)(nil), // 16: osvbng.up.v1.NetworkInstanceStatus
-	(*Generation)(nil),            // 17: osvbng.up.v1.Generation
-	(*SrgStatus)(nil),             // 18: osvbng.up.v1.SrgStatus
+	(*PortMemberStatus)(nil),      // 16: osvbng.up.v1.PortMemberStatus
+	(*NetworkInstanceStatus)(nil), // 17: osvbng.up.v1.NetworkInstanceStatus
+	(*Generation)(nil),            // 18: osvbng.up.v1.Generation
+	(*SrgStatus)(nil),             // 19: osvbng.up.v1.SrgStatus
 }
 var file_osvbng_up_v1_reports_proto_depIdxs = []int32{
 	8,  // 0: osvbng.up.v1.SessionCounters.upstream_policer:type_name -> osvbng.up.v1.PolicerCounters
@@ -1937,17 +2044,18 @@ var file_osvbng_up_v1_reports_proto_depIdxs = []int32{
 	2,  // 11: osvbng.up.v1.BfdStatus.previous_state:type_name -> osvbng.up.v1.BfdStatus.State
 	2,  // 12: osvbng.up.v1.BfdStatus.remote_state:type_name -> osvbng.up.v1.BfdStatus.State
 	15, // 13: osvbng.up.v1.StatusReport.ports:type_name -> osvbng.up.v1.PortStatus
-	16, // 14: osvbng.up.v1.StatusReport.network_instances:type_name -> osvbng.up.v1.NetworkInstanceStatus
-	17, // 15: osvbng.up.v1.StatusReport.applied_generation:type_name -> osvbng.up.v1.Generation
-	17, // 16: osvbng.up.v1.StatusReport.mirror_generation:type_name -> osvbng.up.v1.Generation
-	18, // 17: osvbng.up.v1.StatusReport.srgs:type_name -> osvbng.up.v1.SrgStatus
+	17, // 14: osvbng.up.v1.StatusReport.network_instances:type_name -> osvbng.up.v1.NetworkInstanceStatus
+	18, // 15: osvbng.up.v1.StatusReport.applied_generation:type_name -> osvbng.up.v1.Generation
+	18, // 16: osvbng.up.v1.StatusReport.mirror_generation:type_name -> osvbng.up.v1.Generation
+	19, // 17: osvbng.up.v1.StatusReport.srgs:type_name -> osvbng.up.v1.SrgStatus
 	5,  // 18: osvbng.up.v1.StatusReport.nat_pools:type_name -> osvbng.up.v1.NatPoolStatus
 	14, // 19: osvbng.up.v1.StatusReport.vxlan_terminators:type_name -> osvbng.up.v1.VxlanTerminatorStatus
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	16, // 20: osvbng.up.v1.PortStatus.members:type_name -> osvbng.up.v1.PortMemberStatus
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_reports_proto_init() }
@@ -1963,7 +2071,7 @@ func file_osvbng_up_v1_reports_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_reports_proto_rawDesc), len(file_osvbng_up_v1_reports_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   14,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

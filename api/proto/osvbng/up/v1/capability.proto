@@ -211,4 +211,9 @@ message Capabilities {
   // session whose group has a member that does not advertise it
   // without BFD.
   bool ipoe_bfd = 32;
+  // Contract v0.24 (ADR 0111): the UP makes one port of the several
+  // devices its node binds to a role and honours
+  // DataplanePort.aggregation. The CP refuses an aggregation on a UP
+  // that does not advertise it.
+  bool port_aggregation = 33;
 }

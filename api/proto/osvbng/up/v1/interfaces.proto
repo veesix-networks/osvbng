@@ -39,6 +39,59 @@ message DataplanePort {
   // their own. Zero is 1500. A port whose device cannot carry it
   // refuses the entity.
   uint32 mtu = 7;
+  // Contract v0.24 (ADR 0111): what the operator sets on a port its
+  // node binds to several devices. Absent on a port carried by one.
+  // Which devices, and how many, stays the node's (rule 5). A UP that
+  // holds the role as one device refuses the entity with this set.
+  PortAggregation aggregation = 8;
+}
+
+// PortAggregation is the operator's settings of a link aggregate (ADR
+// 0111 points 2 to 5). The type, the hash and the two LACP settings
+// are fixed when the dataplane makes the aggregate, so the UP holds
+// them for its next dataplane start and reports
+// StatusReport.dataplane_restart_pending until a dataplane started
+// with them runs (point 4), as it does DataplaneLaunch; min_links
+// applies at once.
+message PortAggregation {
+  enum LagType {
+    // Unset reads as LACP, the default of the tree's leaf.
+    LAG_TYPE_UNSPECIFIED = 0;
+    LAG_TYPE_LACP = 1;
+    // A hash over the members whose link is up, with no negotiation.
+    LAG_TYPE_STATIC = 2;
+  }
+  // What a frame is hashed on to pick its member.
+  enum Hash {
+    // Unset reads as L34.
+    HASH_UNSPECIFIED = 0;
+    HASH_L2 = 1;
+    HASH_L23 = 2;
+    HASH_L34 = 3;
+  }
+  // How often the partner is asked to send: FAST a PDU a second,
+  // expired after three; SLOW one every thirty, expired after ninety.
+  enum LacpInterval {
+    // Unset reads as FAST.
+    LACP_INTERVAL_UNSPECIFIED = 0;
+    LACP_INTERVAL_FAST = 1;
+    LACP_INTERVAL_SLOW = 2;
+  }
+  enum LacpMode {
+    // Unset reads as ACTIVE.
+    LACP_MODE_UNSPECIFIED = 0;
+    LACP_MODE_ACTIVE = 1;
+    // Speaks only once the partner has.
+    LACP_MODE_PASSIVE = 2;
+  }
+  LagType lag_type = 1;
+  Hash hash = 2;
+  LacpInterval lacp_interval = 3;
+  LacpMode lacp_mode = 4;
+  // The port's link is reported down while fewer members than this
+  // are in the aggregate (point 5). Zero is 1. More than the node
+  // binds refuses the entity.
+  uint32 min_links = 5;
 }
 
 // DataplaneLaunch sizes the UP's dataplane (ADR 0048): settings the
