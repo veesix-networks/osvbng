@@ -321,12 +321,19 @@ func (in *Installer) modules() []string {
 // IOMMU is AMD's, which is on by default). The binding itself is the unit's,
 // at every start (deploy/deb/bind-dpdk-ports.sh). A command line that
 // is not the booted one needs a reboot, which the summary says.
+//
+// isolcpus keeps the scheduler's tasks off the CPUs and not the
+// kernel's own work: a polling worker never idles, so the timers of
+// the idle CPUs expire on its CPU and their chores run there, 4 ms at
+// a time, longer than a receive queue lasts. nohz_full and rcu_nocbs
+// on the same CPUs take that work away (ADR 0098's amendment of
+// 2026-12-15, measured in context/design/load.md).
 func (in *Installer) prepare(ctx context.Context) error {
 	a := in.Answers
 	if !a.hasUP() {
 		return nil
 	}
-	want := []string{"isolcpus=" + a.CPUs}
+	want := []string{"isolcpus=" + a.CPUs, "nohz_full=" + a.CPUs, "rcu_nocbs=" + a.CPUs}
 	if a.Hugepages > 0 {
 		want = append(want, "default_hugepagesz="+a.HugepageSize, "hugepagesz="+a.HugepageSize, fmt.Sprintf("hugepages=%d", a.Hugepages))
 	}

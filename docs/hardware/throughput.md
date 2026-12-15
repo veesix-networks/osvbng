@@ -118,9 +118,17 @@ kernel's unbound work queues there, takes the user plane's CPUs
 offline and back so nothing stays queued on them, and keeps one of
 the system's CPUs awake so that CPU holds the timers. With that in
 place the five-minute run above lost nothing. It is a runtime
-measure for a shared lab node; whether `isolcpus=` on the kernel
-command line is enough by itself on an installed host has not been
-measured.
+measure for a shared lab node.
+
+An installed host does this at boot. The same node booted with
+`isolcpus=1-13` alone, with nothing of osvbng running, held a
+spinning program off its CPU for 4.0 ms every 61 seconds and about
+0.85 ms every 10 seconds. Booted with `isolcpus=1-13 nohz_full=1-13
+rcu_nocbs=1-13`, four such programs ran 140 seconds with no gap over
+0.36 ms, and the five-minute run lost nothing twice with no node
+preparation at all: the eight workers' CPUs gave 0.19 ms in total to
+anything else in 200 seconds. `osvbng install` writes all three for
+the user plane's CPUs. A host prepared by hand needs all three.
 
 ## The report
 

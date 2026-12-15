@@ -50,8 +50,11 @@ way and are not proven under Compose.
   `default_hugepagesz=2M hugepagesz=2M hugepages=1024` on the kernel
   command line. `grep Huge /proc/meminfo` shows them. A kernel
   interface port alone needs none.
-- CPUs for VPP that the host leaves alone: `isolcpus=` on the kernel
-  command line, or a systemd `CPUAffinity=` that excludes them. The
+- CPUs for VPP that the host leaves alone: `isolcpus=`, `nohz_full=`
+  and `rcu_nocbs=` with the same list on the kernel command line.
+  `isolcpus=` alone, or a systemd `CPUAffinity=` that excludes them,
+  keeps programs off them and not the kernel's own periodic work,
+  which costs frames under load. The
   first of them is VPP's main thread, shared with FRR; each worker the
   configuration asks for runs on one of the others at 100 percent; the
   agent runs on what is left. Give the set one CPU more than the main
