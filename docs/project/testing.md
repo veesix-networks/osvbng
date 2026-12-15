@@ -126,6 +126,7 @@ up.
 | 59-ipoe-bfd | Liveness of an IPoE subscriber by BFD, run by the user plane |
 | 60-acceptance | One ISP's day on an installed pair: every acceptance case, in order, on one configuration |
 | 61-port-aggregation | A port carried by two links with LACP against the kernel's bond: a subscriber and the routing stack over aggregates, a link lost, min-links, an agent restart, a change of the hash |
+| 62-hw-lag | LACP through real NICs: two Intel X520 ports on vfio-pci under Docker Compose as one port, against the kernel's bond on an X710; a carrier lost, a far end that stops speaking LACP, an agent restart |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See

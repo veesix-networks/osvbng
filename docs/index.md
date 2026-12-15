@@ -148,9 +148,9 @@ What is proven and what is not:
   passed through to them. A host installed from them on bare metal,
   with a physical function, is not proven
   ([Packages on Debian 13](deploy/packages.md)).
-- Under Docker Compose, a port on vfio-pci (the Intel families) is not
-  proven on hardware; a ConnectX port and a kernel interface are. Under
-  the Helm charts vfio-pci ports are proven on an Intel X520.
+- A port on vfio-pci is proven on an Intel X520, under Docker Compose
+  and under the Helm charts. An X710 is proven only as a virtual
+  function inside a guest, and the ice family not at all.
 - A pair on two hosts is proven installed from the VM image, with
   real NIC ports. The compose file for a pair (`pair.yml`) has not run
   on two hosts; its programs and flags are proven under containerlab.

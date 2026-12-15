@@ -1,0 +1,11 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-box-1"}, "ports": {"port": [{"config": {"name": "core0"}}]}}
+  ]},
+  "network-instances": {"network-instance": [
+    {"config": {"name": "default", "type": "DEFAULT_INSTANCE"},
+     "interfaces": {"interface": [
+       {"config": {"id": "ci-core0", "user-plane": "up-box-1", "type": "UPLINK", "port": "core0", "ipv4-address": ["192.0.2.1/30"]}}
+     ]}}
+  ]}
+}

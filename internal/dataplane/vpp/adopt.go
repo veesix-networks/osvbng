@@ -271,6 +271,9 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 		if taps[det.Index] {
 			continue // linux-cp's own side of a pair
 		}
+		if d.isAggMember(det.Name) {
+			continue // a member of an aggregated port: the bond is the port
+		}
 		typeName, id, ok := parseTag(det.Tag)
 		if !ok {
 			rep.Unknown++

@@ -38,6 +38,15 @@ if grep -q 'host\.robot' "$suite"/*.robot 2>/dev/null; then
   tests/lib/host-vm.sh down /tmp/vbng-lab/host-packages/vm || true
   [ -n "$topology" ] || { echo "lab $(basename "$suite") down"; exit 0; }
 fi
+# tests/62-hw-lag is deploy/box's compose project on two real ports,
+# with no topology: the project goes, then the ports and the peer are
+# given back (tests/lib/hw-lag.sh).
+if grep -q 'hw-lag\.sh' "$suite"/*.robot 2>/dev/null; then
+  sudo docker compose --env-file "$suite/box.env" -f deploy/box/docker-compose.yml -f deploy/box/nic-vfio.yml down -v || true
+  if [ "$(id -u)" = 0 ]; then tests/lib/hw-lag.sh reset; else sudo -E tests/lib/hw-lag.sh reset; fi
+  echo "lab $(basename "$suite") down"
+  exit 0
+fi
 [ -n "$topology" ] || { echo "no topology under $suite" >&2; exit 1; }
 
 # A suite whose product is deploy/box's compose project (tests/49)

@@ -35,8 +35,8 @@ Every port has a role name the configuration uses (`access0`,
 | Any kernel interface | af_packet | nothing; slower than DPDK |
 
 Under the Helm charts all three are supported, and virtio-net in a VM.
-Under Docker Compose a ConnectX port and a kernel interface are
-proven; a port on vfio-pci is not proven there yet.
+Under Docker Compose a ConnectX port, a kernel interface and an
+Intel X520 port on vfio-pci are proven.
 
 ## Qualified NICs
 

@@ -1,0 +1,16 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Added to docker-compose.yml for a box whose DPDK ports are bound to
+# vfio-pci: the Intel ixgbe and i40e families. The UP is given the
+# host's vfio devices, through which DPDK takes each port; the ports
+# are bound on the host before the UP starts, and the container stays
+# unprivileged.
+#
+#   docker compose -f docker-compose.yml -f nic-vfio.yml up -d
+
+services:
+  up:
+    devices:
+      - /dev/vfio
