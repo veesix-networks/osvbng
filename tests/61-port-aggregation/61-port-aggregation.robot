@@ -188,14 +188,14 @@ A Change Of The Hash Waits For A Dataplane Restart And Keeps The Bond's MAC
     Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/hash-l2.json    dataplane-restart
     Wait For State Leaf    ${cp}    ${up}/state/pending-dataplane-restart    True
     ${bonds} =    Execute VPP Command    ${up1}    show bond details
-    Should Match Regexp    ${bonds}    load balance: l34\\n\\s+number of active members: \\d(\\n\\s+access0-m\\d)*\\n\\s+number of members
+    Should Match Regexp    ${bonds}    load balance: l34\\n\\s+number of active members: \\d(\\n\\s+access0-m\\d)*\\n\\s+number of members: 2\\n\\s+access0-m0
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
     Invoke Action    ${cp}    ${up}/restart-dataplane    {"acknowledge-disruption": true, "message": "the hash of access0"}
     Wait For New Dataplane Epoch    ${up1}    ${epochs}    90s
     Wait For Audit Clean    ${cp}    up-lab-1
     Wait For State Leaf    ${cp}    ${up}/state/pending-dataplane-restart    False
     ${bonds} =    Execute VPP Command    ${up1}    show bond details
-    Should Match Regexp    ${bonds}    load balance: l2\\n\\s+number of active members: \\d(\\n\\s+access0-m\\d)*\\n\\s+number of members
+    Should Match Regexp    ${bonds}    load balance: l2\\n\\s+number of active members: \\d(\\n\\s+access0-m\\d)*\\n\\s+number of members: 2\\n\\s+access0-m0
     ${after} =    Bond MAC    access0
     Should Be Equal    ${after}    ${mac}    the bond's MAC moved with the dataplane's life
     FOR    ${index}    IN    0    1
