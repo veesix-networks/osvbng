@@ -769,6 +769,21 @@ func (d *Driver) launchVPP() error {
 		"packet_buffers", ls.PacketBuffers, "heap_size_mb", ls.HeapSizeMB, "stats_size_mb", ls.StatsSizeMB,
 		"cpus", formatCPUList(cpus))
 
+	// The sockets of a life that ended stay behind as files (a
+	// container restarted keeps its run directory), and the wait below
+	// takes the API socket's file for this VPP's. With a stale one in
+	// place the launch returned at once, the connect was refused by a
+	// VPP still bringing its ports up, and the next attempt launched a
+	// second VPP beside it, which exited on the first one's listeners
+	// and took the statistics socket's file with it (found on two
+	// 100G mlx5 ports, osvbng #689). Nothing listens on them here:
+	// ensureVPP launches only when the API socket refuses.
+	for _, name := range []string{"api.sock", "cli.sock", "stats.sock"} {
+		if err := os.Remove(filepath.Join(lc.RunDir, name)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("launch: %w", err)
+		}
+	}
+
 	cmd := exec.Command(lc.Binary, "-c", confPath)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
