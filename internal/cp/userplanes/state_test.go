@@ -117,7 +117,9 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 			RoutingProtocols:   []upv1.RoutingProtocol{upv1.RoutingProtocol_ROUTING_PROTOCOL_BGP}},
 		status: &upv1.StatusReport{AppliedGeneration: &upv1.Generation{Value: 7}, MirrorGeneration: &upv1.Generation{Value: 7}, DataplaneEpoch: 2,
 			DataplaneLastExit: "vpp died (signal: aborted)",
-			Ports:             []*upv1.PortStatus{{Port: "access0", LinkUp: true, SpeedMbps: 10000}}},
+			Ports: []*upv1.PortStatus{{Port: "access0", LinkUp: true, SpeedMbps: 10000, Members: []*upv1.PortMemberStatus{
+				{Index: 0, LinkUp: true, InAggregate: true, PartnerSystemId: "02:00:00:00:00:09", PartnerKey: 15},
+				{Index: 1, LinkUp: true}}}}},
 		auditAt: time.Now(), auditOK: true,
 	}
 	comp, ctx := start(t, src)
@@ -145,6 +147,17 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 	ports := "/user-planes/user-plane[name=up1]/ports/port[name="
 	if leaf(t, tree, ports+"access0]/state/link-up") != "true" || leaf(t, tree, ports+"access0]/state/speed-mbps") != "10000" {
 		t.Fatalf("access0 link: %v", tree.Root())
+	}
+	// AGG-11: an aggregated port's members by their position, the
+	// partner's leaves absent on a member that has not heard it.
+	m := ports + "access0]/aggregation/members/member[index="
+	if leaf(t, tree, m+"0]/state/in-aggregate") != "true" || leaf(t, tree, m+"0]/state/partner-system-id") != "02:00:00:00:00:09" ||
+		leaf(t, tree, m+"0]/state/partner-key") != "15" || leaf(t, tree, m+"1]/state/link-up") != "true" ||
+		leaf(t, tree, m+"1]/state/in-aggregate") != "false" || leaf(t, tree, m+"1]/state/partner-system-id") != "<absent>" {
+		t.Fatalf("access0 members: %v", tree.Root())
+	}
+	if leaf(t, tree, up1+"capabilities/port-aggregation") != "false" {
+		t.Fatalf("the capability as the Hello gave it: %v", tree.Root())
 	}
 	// core0 was not in the report: its re-export stays, its link is
 	// not in use.
