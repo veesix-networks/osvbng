@@ -401,15 +401,36 @@ func (d *Driver) aggSetLink(is func(*aggState, int) bool, up bool) bool {
 			if !is(st, i) {
 				continue
 			}
+			moved := st.link[i] != up
 			st.link[i] = up
 			portUp := st.up()
 			d.aggMu.Unlock()
-			d.portLinkChanged(role, portUp)
+			d.aggReport(role, portUp, moved)
 			return true
 		}
 	}
 	d.aggMu.Unlock()
 	return false
+}
+
+// aggReport tells what a member's change came to. A change of the
+// port's link takes the path a single port's does (portLinkChanged:
+// the CP is told, the groups follow). A member that moved under a port
+// whose link stayed where it was is still news to the CP, whose state
+// names each member (AGG-11): the status report is sent for it alone.
+// The suite caught the gap: a member lost with the port still up read
+// as in the aggregate for as long as nothing else was reported.
+func (d *Driver) aggReport(role string, up, membersMoved bool) {
+	d.linkMu.RLock()
+	prev, known := d.links[role]
+	d.linkMu.RUnlock()
+	if known && prev == up {
+		if membersMoved && d.cfg.OnPortChange != nil {
+			d.cfg.OnPortChange()
+		}
+		return
+	}
+	d.portLinkChanged(role, up)
 }
 
 // lacpTickInterval is how often the members' LACP state is read. A
@@ -453,17 +474,23 @@ func (d *Driver) readLACP(ctx context.Context, api apiClient) {
 	for _, m := range members {
 		byIdx[m.SwIfIndex] = m
 	}
-	changed := map[string]bool{}
+	type result struct{ up, moved bool }
+	results := map[string]result{}
 	d.aggMu.Lock()
 	for role, st := range d.aggs {
+		moved := false
 		for i := range st.agg.Members {
+			was, wasPartner, wasKey := st.inAggregate(i), st.lacp[i].PartnerSystem, st.lacp[i].PartnerKey
 			st.lacp[i], st.lacpSeen[i] = byIdx[st.idx[i]]
+			if st.inAggregate(i) != was || !slices.Equal(st.lacp[i].PartnerSystem, wasPartner) || st.lacp[i].PartnerKey != wasKey {
+				moved = true
+			}
 		}
-		changed[role] = st.up()
+		results[role] = result{st.up(), moved}
 	}
 	d.aggMu.Unlock()
-	for role, up := range changed {
-		d.portLinkChanged(role, up)
+	for role, r := range results {
+		d.aggReport(role, r.up, r.moved)
 	}
 }
 

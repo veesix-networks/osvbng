@@ -406,6 +406,18 @@ func TestAggregateLinkIsTheMembersAgainstMinLinks(t *testing.T) {
 	if !d.aggHostLink("eth2", false) || up() || changes != 4 {
 		t.Fatalf("a member's link down: up %v, %d changes", up(), changes)
 	}
+	// With min-links 1 the same loss leaves the port up, and is still
+	// told: the status names each member. A repeat of it is not news.
+	d.aggHostLink("eth2", true)
+	mustApply(t, d, "dataplane_port", "access0", aggPortEntity("access0", &upv1.PortAggregation{MinLinks: 1}))
+	before1 := changes
+	d.aggHostLink("eth2", false)
+	d.aggHostLink("eth2", false)
+	d.readLACP(context.Background(), api)
+	if !up() || changes != before1+1 || d.PortStatuses()[0].Members[1].InAggregate {
+		t.Fatalf("a member lost under a port that stays up: up %v, %d changes since", up(), changes-before1)
+	}
+	mustApply(t, d, "dataplane_port", "access0", aggPortEntity("access0", &upv1.PortAggregation{MinLinks: 2}))
 	if d.aggHostLink("eth9", false) || d.aggMemberLink(102, true) {
 		t.Fatal("an interface that is no member's, or a kernel member by a dataplane event, was taken")
 	}

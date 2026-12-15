@@ -52,13 +52,15 @@ Configuration Commits Over gNMI
 Each Role Bound To Two Interfaces Is One Port Named By The Role
     [Documentation]    AGG-2, AGG-3, AGG-12: the user plane advertises
     ...    port_aggregation; VPP holds a bond named by each role with
-    ...    its members named by the role and their position, and the
-    ...    circuit's sub-interface rides the bond.
+    ...    its members named by the role and their position (its bond
+    ...    listing keeps VPP's own name for the bond, so the members
+    ...    say which it is), and the circuit's sub-interface rides the
+    ...    bond.
     Wait For Audit Clean    ${cp}    up-lab-1
     State Leaf Should Be    ${cp}    ${up}/state/capabilities/port-aggregation    True
     ${bonds} =    Execute VPP Command    ${up1}    show bond details
     FOR    ${role}    IN    access0    core0
-        Should Match Regexp    ${bonds}    (?s)${role}\\n\\s+mode: lacp\\n\\s+load balance: l34.*?number of members: 2\\n\\s+${role}-m0\\n\\s+${role}-m1
+        Should Match Regexp    ${bonds}    mode: lacp\\n\\s+load balance: l34\\n\\s+number of active members: \\d(\\n\\s+${role}-m\\d)*\\n\\s+number of members: 2\\n\\s+${role}-m0\\n\\s+${role}-m1
         ${port} =    VPP Interface    ${up1}    ${role}
         Should Be Equal    ${port}[state]    up    ${role} is down
     END
@@ -71,11 +73,11 @@ Both Members Of Each Port Agree LACP With The Kernel's Bond
     ...    partner, in the model's state by the member's position; the
     ...    kernel names the user plane's bond as its partner in turn.
     FOR    ${port}    ${peer}    IN    ${access0}    ${sw}    ${core0}    ${core}
-        ${peer-mac} =    Docker Exec Should Succeed    ${peer}    cat /sys/class/net/bond0/address
+        ${peermac} =    Docker Exec Should Succeed    ${peer}    cat /sys/class/net/bond0/address
         FOR    ${index}    IN    0    1
             Wait For State Leaf    ${cp}    ${port}/aggregation/members/member[index=${index}]/state/in-aggregate    True
             State Leaf Should Be    ${cp}    ${port}/aggregation/members/member[index=${index}]/state/link-up    True
-            State Leaf Should Be    ${cp}    ${port}/aggregation/members/member[index=${index}]/state/partner-system-id    ${peer-mac.strip()}
+            State Leaf Should Be    ${cp}    ${port}/aggregation/members/member[index=${index}]/state/partner-system-id    ${peermac.strip()}
         END
         Wait For State Leaf    ${cp}    ${port}/state/link-up    True
     END
@@ -117,6 +119,7 @@ A Member Lost Leaves The Port Up And The Subscriber Online
     ...    switch the member leaves the aggregate, the port's link
     ...    stays up, the session does not flap and its traffic moves
     ...    on the other member; the link back, the member returns.
+    [Teardown]    Docker Exec    ${sw}    ip link set eth1 up
     ${flapped} =    Sessions Flapped    ${subscribers}
     Docker Exec Should Succeed    ${sw}    ip link set eth1 down
     Wait For State Leaf    ${cp}    ${access0}/aggregation/members/member[index=0]/state/in-aggregate    False
@@ -135,6 +138,8 @@ Below Min-Links The Port's Link Is Down And Its Group Withdraws
     ...    takes the port's link down though the bond still forwards,
     ...    and the group that tracks the port stops advertising its
     ...    pool; the member back, the link and the pool return.
+    [Teardown]    Run Keywords    Docker Exec    ${sw}    ip link set eth2 up
+    ...    AND    Configure CP    ${cp}    ${CURDIR}/config/cp/min-links-1.json
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/min-links-2.json
     Wait For Audit Clean    ${cp}    up-lab-1
     State Leaf Should Be    ${cp}    ${up}/state/pending-dataplane-restart    False
@@ -183,14 +188,14 @@ A Change Of The Hash Waits For A Dataplane Restart And Keeps The Bond's MAC
     Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/hash-l2.json    dataplane-restart
     Wait For State Leaf    ${cp}    ${up}/state/pending-dataplane-restart    True
     ${bonds} =    Execute VPP Command    ${up1}    show bond details
-    Should Match Regexp    ${bonds}    (?s)access0\\n\\s+mode: lacp\\n\\s+load balance: l34
+    Should Match Regexp    ${bonds}    load balance: l34\\n\\s+number of active members: \\d(\\n\\s+access0-m\\d)*\\n\\s+number of members
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
     Invoke Action    ${cp}    ${up}/restart-dataplane    {"acknowledge-disruption": true, "message": "the hash of access0"}
     Wait For New Dataplane Epoch    ${up1}    ${epochs}    90s
     Wait For Audit Clean    ${cp}    up-lab-1
     Wait For State Leaf    ${cp}    ${up}/state/pending-dataplane-restart    False
     ${bonds} =    Execute VPP Command    ${up1}    show bond details
-    Should Match Regexp    ${bonds}    (?s)access0\\n\\s+mode: lacp\\n\\s+load balance: l2\\n
+    Should Match Regexp    ${bonds}    load balance: l2\\n\\s+number of active members: \\d(\\n\\s+access0-m\\d)*\\n\\s+number of members
     ${after} =    Bond MAC    access0
     Should Be Equal    ${after}    ${mac}    the bond's MAC moved with the dataplane's life
     FOR    ${index}    IN    0    1
