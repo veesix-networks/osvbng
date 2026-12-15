@@ -747,3 +747,35 @@ func TestTheCommandRefusesBadInvocationsAndFiles(t *testing.T) {
 	}
 	_ = base64.StdEncoding
 }
+
+// ADR 0111 point 1: a role given to several devices of one kind is
+// one port, written as one binding with its devices joined in the
+// order the answers give them; the devices of one port are of one
+// kind.
+func TestARoleOnSeveralDevicesIsOneBinding(t *testing.T) {
+	w := newWorld(t)
+	a := boxAnswers
+	a.Ports = []Port{
+		{Role: "access0", Device: "0000:03:00.0", Kind: KindDPDK},
+		{Role: "core0", Device: "ens4", Kind: KindKernel},
+		{Role: "access0", Device: "0000:01:00.0", Kind: KindDPDK},
+		{Role: "core0", Device: "ens5", Kind: KindKernel},
+	}
+	ens5 := filepath.Join(w.root, "sys/class/net/ens5")
+	os.MkdirAll(ens5, 0o755)
+	os.WriteFile(filepath.Join(ens5, "operstate"), []byte("up\n"), 0o644)
+	if code, _, stderr := w.install("", "--answers", w.answers(a)); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	env := w.read("/etc/osvbng/up.env")
+	for _, want := range []string{"OSVBNG_DPDK_PORTS=access0:0000:03:00.0+0000:01:00.0\n", "OSVBNG_HOST_PORTS=ens4+ens5:core0\n"} {
+		if !strings.Contains(env, want) {
+			t.Fatalf("up.env lacks %q:\n%s", want, env)
+		}
+	}
+	mixed := boxAnswers
+	mixed.Ports = []Port{{Role: "access0", Device: "0000:03:00.0", Kind: KindDPDK}, {Role: "access0", Device: "ens4", Kind: KindKernel}}
+	if err := mixed.Validate(); err == nil || !strings.Contains(err.Error(), "of one kind") {
+		t.Fatalf("a port of both kinds: %v", err)
+	}
+}
