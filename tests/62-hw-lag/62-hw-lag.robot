@@ -142,7 +142,8 @@ A Far End That Stops Speaking LACP On A Live Link Is Taken Out By LACP Alone
     ${after} =    Member TX Packets    core0-m1
     # LACP's own PDUs still leave by the member, a second apart; the
     # five pings would be five more.
-    Should Be True    ${after} - ${before} < 4    ${after - before} frames left by a member that is out of the aggregate
+    ${sent} =    Evaluate    ${after} - ${before}
+    Should Be True    ${sent} < 4    ${sent} frames left by a member that is out of the aggregate
     Host Should Succeed    ${peer} bonded ${pf1} yes
     Wait For State Leaf    ${cp}    ${core0}/aggregation/members/member[index=1]/state/in-aggregate    True
 
