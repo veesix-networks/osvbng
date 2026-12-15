@@ -389,12 +389,22 @@ Consequences that bind every design:
   anything distro-specific.
 - UP survivability while the CP is unreachable is a first-class requirement,
   because a WAN will eventually sit between them.
-- Not built yet, and open work, not a plan to assume: CP failover
-  without Kubernetes. Leader election has one backend today, a
-  Kubernetes Lease (ADR 0055), and two boxes cannot hold a quorum by
-  themselves, so the compact pair's CP failover needs its research note
-  and ADR before any code. The UP side of the pair exists (a resilience
-  group across two UPs).
+- CP failover has two locks behind one surface (`replica.Leader`): a
+  Kubernetes Lease (ADR 0055) and, without Kubernetes, the pair's
+  lease from two of three voters (ADR 0090): `-lease pair` with the
+  other CP and a witness, `osvbng-cp -lease-witness`, as voters, since
+  two boxes cannot hold a quorum by themselves. tests/50-cp-pair and
+  ACC-2 prove it; the UP side of the pair is a resilience group across
+  the two UPs. A box and the witness lost together is the operator's
+  `-lease none`.
+- A host without containers is Debian 13 packages (ADR 0098,
+  `deploy/deb`): systemd units for the CP and the UP, installed by
+  `osvbng install` and updated in place from a signed bundle by
+  `osvbng update plan`, `apply` and `rollback` (tests/56-host-packages,
+  ACC-13). The VM image (ADR 0100, `deploy/image/build.sh`) is
+  Debian's cloud image with a release's packages in it, one qcow2 for
+  every role, and whoever boots it runs `osvbng install` there. Read
+  `docs/deploy/` before saying what is or is not packaged.
 
 ## Conventions
 

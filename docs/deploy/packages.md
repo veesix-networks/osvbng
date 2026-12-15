@@ -320,6 +320,14 @@ update that promised not to touch it, VPP still the same process. If
 any of that fails it puts the previous release back by itself and
 says so.
 
+A bundle is a whole release, not a patch on the one before it. `plan`
+compares it with whatever release the host has, so there is no chain
+of updates to apply in order, and a control plane reads the data of
+every earlier format ([Going back](upgrades.md#going-back)). What is
+tested before each release is the update from the release before it;
+a jump over several releases is not, so read the release notes of the
+ones you skip.
+
 The control plane tells systemd when it is ready, and
 `osvbng-cp.service` is active only from then: a control plane that
 leads is ready once its configuration is applied, one that follows on
