@@ -95,6 +95,7 @@ nav:
   - Reference:
     - Hardware: hardware/index.md
     - Measured scale: hardware/scale.md
+    - Measured throughput: hardware/throughput.md
     - Testing: project/testing.md
   - Project:
     - Contributing: project/contributing.md

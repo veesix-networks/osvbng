@@ -130,6 +130,7 @@ up.
 | 63-lag-switchover | A resilience group whose members' ports are each two links with LACP: a switchover both ways within a second, a link lost on the active's port moving nothing, and a port below its min-links handing the group to the other member |
 | 64-l2gw-lag | The layer 2 gateway with its access and handoff ports each two links with LACP: every line through the aggregates, each link alone carrying all of them on both sides, a switchover both ways |
 | 65-k3s-lag | The charts on k3s with each port given two of the node's devices as members: an attachment per member, a bond per role in an unprivileged pod, LACP with the kernel's bond, a subscriber and the routing stack over the aggregates, a link lost |
+| 66-load-mlx5 | What one box forwards: IPoE subscribers brought up by TRex and a mix of packet sizes both ways over two 100G ports, held steady, stepped up, searched for the highest rate without loss, across 30,000 subscribers and while subscribers come and go, each run a result file and a report |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See
@@ -142,7 +143,10 @@ Every suite runs on any Linux host with Docker, containerlab and
   proxied from a PPPoE session are measured at 50,000 subscribers on
   one box, with local authentication and with RADIUS and accounting,
   and with no subscriber traffic
-  ([Measured scale](../hardware/scale.md)). EVPN, the L2 gateway and
+  ([Measured scale](../hardware/scale.md)). What a box forwards is
+  measured for IPoE over IPv4 only
+  ([Measured throughput](../hardware/throughput.md)); PPPoE, L2TP,
+  IPv6 and CGNAT have no throughput figure. EVPN, the L2 gateway and
   CGNAT under traffic work in the lab suites, at a handful of
   subscribers, and have not been load tested.
 - Soak. The longest run is two hours: 20,000 subscribers whose

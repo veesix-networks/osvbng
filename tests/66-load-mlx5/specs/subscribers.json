@@ -1,0 +1,2 @@
+{"name": "IMIX held across a large population", "profile": "steady", "subscribers": 30000, "vlans": [200], "mix": "imix",
+ "phases": [{"name": "steady", "gbps": 10, "seconds": 120}]}

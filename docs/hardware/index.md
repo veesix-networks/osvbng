@@ -110,4 +110,5 @@ pool of the PF's.
 ## Scale
 
 How many subscribers one box holds and how fast they come up is on
-[Measured scale](scale.md).
+[Measured scale](scale.md). What it forwards is on
+[Measured throughput](throughput.md).

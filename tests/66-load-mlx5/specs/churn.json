@@ -1,0 +1,3 @@
+{"name": "IMIX held while subscribers come and go", "profile": "churn", "subscribers": 1000, "vlans": [200], "mix": "imix",
+ "churn": {"subscribers": 200, "per_second": 100, "hold_seconds": 2},
+ "phases": [{"name": "no churn", "gbps": 10, "seconds": 60, "churn": false}, {"name": "with churn", "gbps": 10, "seconds": 60}]}

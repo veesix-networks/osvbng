@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The box node's CPUs for a load run (design/load.md, LOAD-10): the
+# user plane's CPUs are cleared of everything else for as long as the
+# run lasts, and given back afterwards. An installed host isolates them
+# on its kernel command line (docs/deploy/packages.md); a lab node is
+# shared with other suites and the runners, so the rig does what can be
+# undone without a reboot: every other process is confined to the
+# remaining CPUs, unit by unit, and device interrupts are
+# steered off the user plane's. Kernel threads bound to a CPU and the
+# timer tick stay, which a run's context records as "runtime".
+#
+#   node.sh isolate <cpulist> [siblings-off]     e.g. 1-13, before the user plane starts
+#   node.sh restore
+#   node.sh context               the node's facts for a result file, as JSON
+
+set -euo pipefail
+
+state=/run/osvbng-load-node
+
+expand() { # a kernel CPU list as one number a line
+  echo "$1" | tr ',' '\n' | while IFS=- read -r a b; do seq "$a" "${b:-$a}"; done
+}
+
+units() { # every running service and scope but the user plane's own
+  systemctl list-units --type=service,scope --state=running --no-legend --plain | awk '{print $1}' | grep -v -F "$1" || true
+}
+
+case "${1:-}" in
+isolate)
+  want=$2
+  all=$(cat /sys/devices/system/cpu/online)
+  # The hyperthreads beside the user plane's CPUs go with them: a
+  # sibling at work takes cycles from the core it shares.
+  sibs=$(for c in $(expand "$want"); do expand "$(cat /sys/devices/system/cpu/cpu"$c"/topology/thread_siblings_list)"; done | sort -un | paste -sd,)
+  rest=$(comm -23 <(expand "$all" | sort) <(expand "$sibs" | sort) | sort -n | paste -sd,)
+  [ -n "$rest" ] || { echo "no CPU would be left for the system" >&2; exit 1; }
+  echo "$want" > "$state"
+  # Unit by unit, never the slice: the user plane's container will be
+  # a scope of system.slice, and a limit on the slice would take its
+  # threads off the very CPUs being cleared for them. This runs
+  # before the user plane starts, so every unit running now is one to
+  # move away.
+  for unit in $(units none); do
+    systemctl set-property --runtime "$unit" AllowedCPUs="$rest" 2>/dev/null || true
+  done
+  systemctl set-property --runtime user.slice AllowedCPUs="$rest"
+  # Interrupts that may move are moved; one bound to its CPU by its
+  # driver refuses the write and is left.
+  for irq in /proc/irq/[0-9]*; do
+    echo "$rest" > "$irq/smp_affinity_list" 2>/dev/null || true
+  done
+  # The kernel's own periodic work stays where it was first queued and
+  # re-arms itself there: on this node the video output's polling
+  # (drm_kms_helper output_poll_execute, up to 8 ms every 10 s) and the
+  # disk event polling sat on the first worker's CPU and took it for
+  # milliseconds at a time, which a worker at 3 million packets a
+  # second loses frames to (measured 2026-12-15, design/load.md).
+  # Neither a cpuset nor an affinity moves a queued work or a timer; a
+  # CPU going offline does, and it comes back with nothing on it.
+  # And nothing drifts back. The kernel has the timers of its idle
+  # CPUs expired by one that is awake (kernel/time/timer_migration.c),
+  # and a polling worker is always awake: the first worker's CPU
+  # became that one, and every delayed work in the system was queued
+  # on it. Traced there on 2026-12-15: conntrack's gc_worker for 5.4
+  # ms every 61 s and the video output's polling for 1.1 ms every 10
+  # s, each a burst of missed frames. So one of the system's own CPUs
+  # is kept awake from before the user plane starts, at the lowest
+  # priority, and holds the role for as long as the run lasts. The
+  # sysctl is turned off as well; on this kernel it does not stop
+  # the hand-over by itself.
+  first=${rest%%,*}
+  nohup taskset -c "$first" nice -n 19 sh -c 'while :; do :; done' >/dev/null 2>&1 &
+  echo $! > "$state.awake"
+  cat /proc/sys/kernel/timer_migration > "$state.timer_migration"
+  echo 0 > /proc/sys/kernel/timer_migration
+  # The kernel's unbound work (conntrack's garbage collection, eight
+  # milliseconds at a time, among others) runs on any CPU its work
+  # queues allow, a worker's included: a stall on both ports every
+  # sixty seconds came from that. They are given the system's CPUs.
+  cat /sys/devices/virtual/workqueue/cpumask > "$state.wq"
+  # A mask in the kernel's form: 32 bits a group, commas between.
+  python3 -c "import sys; h = '%x' % sum(1 << int(c) for c in sys.argv[1].split(',')); h = h.zfill((len(h) + 7) // 8 * 8); print(','.join(h[i:i + 8] for i in range(0, len(h), 8)))" "$rest" > /sys/devices/virtual/workqueue/cpumask
+  # All of them down before any comes back: what one sheds must land
+  # on a CPU of the system's, not on its neighbour in the set.
+  for c in $(expand "$sibs"); do echo 0 > /sys/devices/system/cpu/cpu"$c"/online; done
+  for c in $(expand "$sibs"); do echo 1 > /sys/devices/system/cpu/cpu"$c"/online; done
+  # Asked for by name, the sibling hyperthreads are left offline for
+  # the run, so a worker has its core's whole pipeline to itself.
+  if [ "${3:-}" = siblings-off ]; then
+    for c in $(comm -23 <(expand "$sibs" | sort) <(expand "$want" | sort)); do
+      echo 0 > /sys/devices/system/cpu/cpu"$c"/online
+    done
+    echo "siblings-off" >> "$state"
+  fi
+  echo "isolated cpus $want with their siblings ($sibs), the system on $rest"
+  ;;
+restore)
+  for f in /sys/devices/system/cpu/cpu[0-9]*/online; do
+    [ "$(cat "$f")" = 1 ] || echo 1 > "$f"
+  done
+  all=$(cat /sys/devices/system/cpu/online)
+  for unit in $(units none) user.slice system.slice init.scope; do
+    systemctl set-property --runtime "$unit" AllowedCPUs="$all" 2>/dev/null || true
+  done
+  for irq in /proc/irq/[0-9]*; do
+    echo "$all" > "$irq/smp_affinity_list" 2>/dev/null || true
+  done
+  if [ -f "$state.awake" ]; then
+    kill "$(cat "$state.awake")" 2>/dev/null || true
+    rm -f "$state.awake"
+  fi
+  if [ -f "$state.wq" ]; then
+    cat "$state.wq" > /sys/devices/virtual/workqueue/cpumask
+    rm -f "$state.wq"
+  fi
+  if [ -f "$state.timer_migration" ]; then
+    cat "$state.timer_migration" > /proc/sys/kernel/timer_migration
+    rm -f "$state.timer_migration"
+  fi
+  rm -f "$state"
+  echo "restored"
+  ;;
+context)
+  python3 - "$state" <<'PY'
+import json, os, re, subprocess, sys
+def sh(c):
+    return subprocess.run(c, shell=True, capture_output=True, text=True).stdout.strip()
+def pair(rx, text):
+    m = re.search(rx, text)
+    return [m.group(1).strip(), m.group(2)] if m else None
+lscpu = dict(l.split(':', 1) for l in sh('lscpu').splitlines() if ':' in l)
+lscpu = {k.strip(): v.strip() for k, v in lscpu.items()}
+out = {
+    'hostname': sh('hostname'),
+    'cpu_model': lscpu.get('Model name'),
+    'sockets': lscpu.get('Socket(s)'), 'cores_per_socket': lscpu.get('Core(s) per socket'),
+    'threads_per_core': lscpu.get('Thread(s) per core'),
+    'cpu_max_mhz': lscpu.get('CPU max MHz'), 'bogomips': lscpu.get('BogoMIPS'),
+    'tsc_khz': sh("dmesg 2>/dev/null | grep -m1 -o 'tsc: Refined TSC clocksource calibration: [0-9.]* MHz' | grep -o '[0-9.]* MHz'") or None,
+    'kernel': sh('uname -r'), 'cmdline': sh('cat /proc/cmdline'),
+    'governor': sh('cat /sys/devices/system/cpu/cpu1/cpufreq/scaling_governor 2>/dev/null') or None,
+    'hugepages_2m': sh('cat /sys/kernel/mm/hugepages/hugepages-2048kB/nr_hugepages'),
+    'isolation': ('runtime, cpus ' + ', '.join(open(sys.argv[1]).read().split())) if os.path.exists(sys.argv[1]) else 'none',
+    'nics': [],
+}
+for pci in ('0000:12:00.0', '0000:12:00.1'):
+    if not os.path.exists('/sys/bus/pci/devices/' + pci):
+        continue
+    lnk = sh("lspci -vv -s %s 2>/dev/null | grep -E 'LnkCap:|LnkSta:'" % pci)
+    out['nics'].append({
+        'pci': pci, 'device': sh('lspci -s %s | cut -d: -f3-' % pci).strip(),
+        'numa': sh('cat /sys/bus/pci/devices/%s/numa_node' % pci),
+        'link_capable': pair(r'LnkCap:.*?Speed ([^,]+), Width (x\d+)', lnk),
+        'link_now': pair(r'LnkSta:\s*Speed ([^,(]+).*?Width (x\d+)', lnk),
+    })
+print(json.dumps(out))
+PY
+  ;;
+*)
+  echo "usage: $0 isolate <cpulist> | restore | context" >&2
+  exit 1
+  ;;
+esac

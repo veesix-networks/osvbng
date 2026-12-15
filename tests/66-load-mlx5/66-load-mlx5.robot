@@ -1,0 +1,244 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+*** Comments ***
+Load: what a box forwards, and what its hardware lets it (ADR 0112,
+research/load-imix.md ledger LOAD, design/load.md). The box is
+deploy/box's compose file on this node with both ports of the
+ConnectX-5 under DPDK; the generator is TRex on the peer node, on the
+far ends of the two 100G links, bringing IPoE subscribers up itself
+and offering a mix of packet sizes through the box both ways at once.
+
+Every case is one run of tests/lib/load/run.sh with a spec from
+specs/: the generator's trials, the box's own counters sampled from
+VPP's statistics through the run, and the two nodes' facts, merged
+into one result file with its report under tests/out/load/<profile>/.
+A run is the box's figure only where the generator, the box's ports
+and the box's graph agree where every frame went; a case fails on a
+run that is not valid before it looks at any figure.
+
+The figures belong to the hardware as much as to the software, which
+is what the suite is for: run on another box it qualifies that box.
+What a case asserts is therefore what must hold anywhere (a rate the
+suite's own ramp starts at is forwarded without loss, a search ends
+with a confirmed trial); the rates are the spec files', and the page
+docs/hardware/throughput.md is written from the result files.
+
+Run by hand, never on a schedule, as tests/55 is:
+
+    make lab suite=66-load-mlx5 ROBOT_ARGS="-v workers:8"
+
+*** Settings ***
+Library             OperatingSystem
+Library             String
+Library             Process
+Library             Collections
+Resource            ../common.robot
+Resource            ../osvbng.robot
+Resource            ../gnmi.robot
+Resource            ../hw.robot
+
+Suite Setup         Deploy Box
+Suite Teardown      Destroy Box
+
+*** Variables ***
+${lab-name}         osvbng-load-mlx5
+${box}              ${CURDIR}/../../deploy/box
+${compose}          docker compose --env-file ${CURDIR}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml
+${cp}               osvbng-cp-1
+${up}               osvbng-up-1
+${redis}            osvbng-redis-1
+${logical-up}       up-box-1
+${load}             ${CURDIR}/../lib/load
+${peer}             ${CURDIR}/../lib/peer.sh
+# The user plane's CPUs, as box.env has them, and how many of them
+# forward; one more is VPP's main thread.
+${cpus}             1-13
+${workers}          8
+# The workers' sibling hyperthreads: idle as the node keeps them, or
+# offline for the run with -v siblings:siblings-off.
+${siblings}         ${EMPTY}
+# The half-hour soak is asked for by name: -v soak:yes.
+${soak}             no
+
+*** Test Cases ***
+The Box Comes Up On Both Ports With Nothing Set For Its Buffers
+    [Documentation]    ADR 0052 amendment of 2026-12-15, osvbng #690 and
+    ...    #692: the user plane's CPUs are cleared before it starts
+    ...    (node.sh), it launches VPP once with the workers asked for
+    ...    and a buffer pool sized beside the two ports' receive rings,
+    ...    and each worker has a CPU of its own.
+    Compose Should Succeed    up -d cp redis
+    Wait For Log Line    ${cp}    "msg":"gnmi serving"    30s
+    ${config} =    Config With Workers
+    Configure CP Should Succeed    ${cp}    ${config}
+    Host Should Succeed    ${load}/node.sh isolate ${cpus} ${siblings}
+    Compose Should Succeed    up -d up
+    Wait For UP Attached    ${up}    120s
+    Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
+    ${launched} =    Count Log Lines    ${up}    "msg":"vpp launched"
+    Should Be Equal As Integers    ${launched}    1    VPP was launched ${launched} times
+    ${pool} =    Evaluate    16384 + 2 * ${workers} * 8192
+    Log Line Present    ${up}    "msg":"vpp launch settings"    "workers":${workers},"packet_buffers":${pool}
+    ${threads} =    Execute VPP Command    ${up}    show threads
+    ${lcores} =    Get Regexp Matches    ${threads}    vpp_wk_\\d+\\s+workers\\s+\\d+\\s+\\S+ \\(\\d+\\)\\s+(\\d+)    1
+    Length Should Be    ${lcores}    ${workers}
+    ${distinct} =    Remove Duplicates    ${lcores}
+    Length Should Be    ${distinct}    ${workers}    two workers share a CPU: ${lcores}
+
+The Generator Takes Both Links At 100G
+    [Documentation]    LOAD-13's ground: TRex on the peer node with both
+    ...    ports of its ConnectX-5 up at 100G.
+    Host Should Succeed    ${peer} take load-mlx5
+    Host Should Succeed    ${load}/run.sh generator-up
+
+IMIX Held Steady Loses Nothing
+    [Documentation]    LOAD-1, LOAD-7, LOAD-8, LOAD-11, LOAD-18: a
+    ...    thousand IPoE subscribers bound by the generator, the mix at
+    ...    10 Gb/s each way for five minutes. Nothing is lost by the
+    ...    ports' count or by the probes', the box's ports missed
+    ...    nothing, and every worker carried its share to within a
+    ...    tenth of the mean.
+    [Tags]    slow
+    ${r} =    Load Run    steady
+    Trial Should Lose Nothing    ${r}[phases][0]
+    Workers Should Share The Load    ${r}
+
+IMIX Stepped Up A Minute A Step
+    [Documentation]    LOAD-2, LOAD-9: 10, 20, 30, 40 and 45 Gb/s each
+    ...    way, a minute each. The first step loses nothing; what the
+    ...    later ones lose is the result, read from the report.
+    [Tags]    slow
+    ${r} =    Load Run    ramp
+    Trial Should Lose Nothing    ${r}[phases][0]
+
+The Throughput Search Ends On A Confirmed Trial
+    [Documentation]    LOAD-1, LOAD-3, LOAD-4, LOAD-9: a binary search
+    ...    for the highest rate with no loss and for the highest within
+    ...    half a percent, each answer confirmed by a trial of a full
+    ...    minute.
+    [Tags]    slow
+    ${r} =    Load Run    search
+    FOR    ${goal}    IN    @{r}[search]
+        Should Be True    ${goal}[throughput_gbps] > 0    no rate held for the loss goal ${goal}[loss_goal]
+        Should Be True    ${goal}[confirmed_by][passed]    the answer for ${goal}[loss_goal] was not confirmed
+    END
+    Should Be True    ${r}[search][1][throughput_gbps] >= ${r}[search][0][throughput_gbps]
+
+IMIX Held Across A Large Population
+    [Documentation]    LOAD-11: thirty thousand subscribers bound by the
+    ...    generator, every one carrying traffic, the mix at 10 Gb/s
+    ...    each way for two minutes with nothing lost.
+    [Tags]    slow
+    ${r} =    Load Run    subscribers
+    Should Be Equal As Integers    ${r}[subscribers][bound]    30000
+    Trial Should Lose Nothing    ${r}[phases][0]
+
+IMIX Held While Subscribers Come And Go
+    [Documentation]    LOAD-14: the mix at 10 Gb/s each way for a
+    ...    minute alone and a minute while other subscribers are bound
+    ...    and released, a hundred a second. Every one asked for is
+    ...    bound, and the subscribers carrying traffic lose nothing by
+    ...    the probes' count or the box's ports'. TRex passes DHCP to
+    ...    its services beside the load only in its software mode, so
+    ...    the generator is restarted in it for this case.
+    [Tags]    slow
+    [Setup]    Host Should Succeed    TREX_FLAGS=--software ${load}/run.sh generator-up
+    [Teardown]    Host Should Succeed    ${load}/run.sh generator-up
+    ${r} =    Load Run    churn
+    ${churned} =    Set Variable    ${r}[phases][1][churn]
+    Should Be True    ${churned}[cycles] > 0    no subscriber was churned: ${churned}
+    Should Be Equal As Integers    ${churned}[bound]    ${churned}[asked]    ${churned}
+    FOR    ${phase}    IN    @{r}[phases]
+        FOR    ${direction}    IN    upstream    downstream
+            # TRex in software mode does not count the probe that
+            # arrives tagged (downstream); the box's ports are the
+            # count there.
+            ${probe} =    Set Variable    ${phase}[${direction}][probe]
+            IF    'uncounted' not in $probe
+                Should Be Equal As Integers    ${probe}[lost]    0    ${phase}[name] ${direction}: probes lost
+            END
+            Should Be Equal As Integers    ${phase}[${direction}][box_missed]    0    ${phase}[name] ${direction}: the box's ports missed frames
+        END
+    END
+
+IMIX Held For Half An Hour
+    [Documentation]    The soak, asked for by name (-v soak:yes): the mix at
+    ...    10 Gb/s each way for thirty minutes with nothing lost.
+    [Tags]    slow
+    Skip If    '${soak}' != 'yes'    asked for with -v soak:yes
+    ${r} =    Load Run    soak
+    Trial Should Lose Nothing    ${r}[phases][0]
+
+*** Keywords ***
+Config With Workers
+    [Documentation]    The suite's configuration with the worker count
+    ...    asked for, written beside the run's output.
+    ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load")    modules=os
+    Create Directory    ${out}
+    ${text} =    Get File    ${CURDIR}/config/cp/config.json
+    ${doc} =    Evaluate    json.loads($text)    modules=json
+    Set To Dictionary    ${doc}[user-planes][user-plane][0][dataplane][config]    workers=${${workers}}
+    ${path} =    Set Variable    ${out}/config.json
+    ${dump} =    Evaluate    json.dumps($doc)    modules=json
+    Create File    ${path}    ${dump}
+    RETURN    ${path}
+
+Load Run
+    [Documentation]    One run of a profile: its result file as a
+    ...    dictionary, after the run itself was judged valid (the three
+    ...    counts agree and the generator kept every rate it was asked
+    ...    for, except where a profile's later steps are meant to pass
+    ...    what it can offer).
+    [Arguments]    ${profile}
+    ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load", $profile)    modules=os
+    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/run.sh run ${CURDIR}/specs/${profile}.json ${out} ${up} 2>&1
+    Should Be Equal As Integers    ${rc}    0    the ${profile} run failed: ${log}
+    ${text} =    Get File    ${out}/result.json
+    ${r} =    Evaluate    json.loads($text)    modules=json
+    Should Be True    ${r}[valid][ok]    the ${profile} run is not the box's figure: ${r}[valid][reason]
+    Log    report: ${out}/report.html    console=yes
+    RETURN    ${r}
+
+Trial Should Lose Nothing
+    [Arguments]    ${phase}
+    FOR    ${direction}    IN    upstream    downstream
+        Should Be True    ${phase}[${direction}][lost] <= 0    ${phase}[name] ${direction}: ${phase}[${direction}][lost] frames lost
+        Should Be Equal As Integers    ${phase}[${direction}][probe][lost]    0    ${phase}[name] ${direction}: probes lost
+        Should Be Equal As Integers    ${phase}[${direction}][box_missed]    0    ${phase}[name] ${direction}: the box's ports missed frames
+    END
+
+Workers Should Share The Load
+    [Documentation]    LOAD-8: the NIC's hash spread the flows, so each
+    ...    worker took in a share of the packets within a tenth of the
+    ...    mean over the trial.
+    [Arguments]    ${r}
+    ${shares} =    Evaluate    (lambda a, b: [b["threads"][t]["rx_packets"] - a["threads"][t]["rx_packets"] for t in b["threads"] if t != "0"])([s for s in $r["box"]["samples"] if s["t"] <= $r["phases"][0]["t_start"]][-1], [s for s in $r["box"]["samples"] if s["t"] >= $r["phases"][0]["t_end"] + 2][0])
+    ${mean} =    Evaluate    sum($shares) / len($shares)
+    FOR    ${share}    IN    @{shares}
+        Should Be True    abs(${share} - ${mean}) <= 0.1 * ${mean}    a worker took ${share} packets, the mean is ${mean}: ${shares}
+    END
+
+Compose Should Succeed
+    [Arguments]    ${command}
+    ${rc}    ${out} =    Run And Return Rc And Output    ${compose} ${command} 2>&1
+    Should Be Equal As Integers    ${rc}    0    docker compose ${command}: ${out}
+    RETURN    ${out}
+
+Deploy Box
+    Run And Return Rc And Output    ${compose} down -v
+    Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
+    Run And Return Rc And Output    sudo ${load}/node.sh restore
+
+Destroy Box
+    ${keep} =    Lab Is Kept
+    Create Directory    ${TEST_LOG_DIR}
+    FOR    ${container}    IN    ${cp}    ${up}    ${redis}
+        Run And Return Rc And Output    docker logs ${container} > ${TEST_LOG_DIR}/${lab-name}-${container}.log 2>&1
+    END
+    IF    ${keep}    RETURN
+    Run And Return Rc And Output    sudo ${load}/run.sh generator-down
+    Run And Return Rc And Output    sudo ${peer} release
+    Run And Return Rc And Output    ${compose} down -v
+    Run And Return Rc And Output    sudo ${load}/node.sh restore
