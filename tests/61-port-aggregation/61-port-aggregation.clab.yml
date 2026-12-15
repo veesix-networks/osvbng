@@ -94,7 +94,7 @@ topology:
       image-pull-policy: Never
       cap-add: [NET_ADMIN, SYS_ADMIN]
       env:
-        LAG_MEMBERS: eth1 eth2
+        LAG_BONDS: bond0:eth1,eth2
         LAG_PORTS: eth3
         LAG_MTU: "1600"
       binds:
