@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -46,12 +47,95 @@ type staticEntry struct {
 		OutsideAddress  string  `json:"outside-address"`
 		PortStart       *uint32 `json:"port-start"`
 	} `json:"config"`
+	// prefix is the static-prefix this entry was made from, empty for
+	// an entry of the tree's own (static-prefixes below).
+	prefix string
+}
+
+// nat/static-prefixes (ADR 0062 point 13 as amended 2026-12-15, osvbng
+// #681): an inside prefix whose every host address is a static mapping
+// of its pool. A routed network behind a standalone user plane has no
+// session to name its hosts, and one entry an address does not scale
+// past a handful. The prefix is expanded here, where the tree is
+// read, so the verifier and the reconciler see its addresses as the
+// mappings they are and nothing after this knows the difference: the
+// same key, the same allocation, the same entity. An address that has
+// its own static-mapping keeps it, pin and pool, and the prefix adds
+// nothing for it.
+type staticPrefixTree struct {
+	StaticPrefix []staticPrefixEntry `json:"static-prefix"`
+}
+
+type staticPrefixEntry struct {
+	Config struct {
+		NetworkInstance string `json:"network-instance"`
+		Prefix          string `json:"prefix"`
+		Pool            string `json:"pool"`
+	} `json:"config"`
+}
+
+// minStaticPrefixLen bounds what one prefix expands to: a /16 is
+// 65,534 mappings, each an entity on every user plane of the instance
+// and a block of the pool. A shorter one is refused by the verifier
+// and expands to nothing.
+const minStaticPrefixLen = 16
+
+var staticPrefixesPath = config.MustParsePath("/nat/static-prefixes")
+
+func decodeStaticPrefixes(t *config.Tree) ([]staticPrefixEntry, error) {
+	var cfg staticPrefixTree
+	if err := t.Decode(staticPrefixesPath, &cfg); err != nil && !errors.Is(err, config.ErrNoNode) && !errors.Is(err, config.ErrNoSchemaNode) { // covskip: as decodeStatics
+		return nil, err
+	}
+	return cfg.StaticPrefix, nil
+}
+
+// staticPrefixHosts is the addresses a static prefix translates: every
+// host address, which for a /31 and a /32 is every address (rfc3021)
+// and otherwise leaves out the network's own and its broadcast.
+func staticPrefixHosts(pfx netip.Prefix) []netip.Addr {
+	pfx = pfx.Masked()
+	if pfx.Bits() < minStaticPrefixLen {
+		return nil
+	}
+	var out []netip.Addr
+	for a := pfx.Addr(); pfx.Contains(a); a = a.Next() {
+		out = append(out, a)
+	}
+	if pfx.Bits() < 31 {
+		out = out[1 : len(out)-1]
+	}
+	return out
 }
 
 func decodeStatics(t *config.Tree) (staticTree, error) {
 	var cfg staticTree
 	if err := t.Decode(staticsPath, &cfg); err != nil && !errors.Is(err, config.ErrNoNode) && !errors.Is(err, config.ErrNoSchemaNode) { // covskip: the only decode failures on this path are the two handled here
 		return cfg, err
+	}
+	prefixes, err := decodeStaticPrefixes(t)
+	if err != nil { // covskip: decode only fails in the marked way
+		return cfg, err
+	}
+	own := map[string]bool{}
+	for _, e := range cfg.StaticMapping {
+		own[e.Config.NetworkInstance+"/"+e.Config.InsideAddress] = true
+	}
+	for _, p := range prefixes {
+		pfx, err := netip.ParsePrefix(p.Config.Prefix)
+		if err != nil { // covskip: vt:ipv4-prefix admits only what ParsePrefix parses
+			continue
+		}
+		for _, a := range staticPrefixHosts(pfx) {
+			if own[p.Config.NetworkInstance+"/"+a.String()] {
+				continue
+			}
+			own[p.Config.NetworkInstance+"/"+a.String()] = true
+			var e staticEntry
+			e.Config.NetworkInstance, e.Config.InsideAddress, e.Config.Pool = p.Config.NetworkInstance, a.String(), p.Config.Pool
+			e.prefix = pfx.String()
+			cfg.StaticMapping = append(cfg.StaticMapping, e)
+		}
 	}
 	slices.SortFunc(cfg.StaticMapping, func(a, b staticEntry) int {
 		if c := strings.Compare(a.Config.NetworkInstance, b.Config.NetworkInstance); c != 0 {
@@ -105,6 +189,17 @@ func (s *Static) verify(t *config.Tree) error {
 	if err != nil { // covskip: decode only fails in the marked way
 		return err
 	}
+	// A prefix too large to map expands to nothing (staticPrefixHosts),
+	// so it is refused here by itself, before the mappings are read.
+	prefixes, err := decodeStaticPrefixes(t)
+	if err != nil { // covskip: decode only fails in the marked way
+		return err
+	}
+	for _, p := range prefixes {
+		if pfx, err := netip.ParsePrefix(p.Config.Prefix); err == nil && pfx.Bits() < minStaticPrefixLen {
+			return fmt.Errorf("static-prefix %s/%s: a /%d is more addresses than one prefix maps, no shorter than a /%d", p.Config.NetworkInstance, p.Config.Prefix, pfx.Bits(), minStaticPrefixLen)
+		}
+	}
 	if len(cfg.StaticMapping) == 0 {
 		return nil
 	}
@@ -130,9 +225,20 @@ func (s *Static) verify(t *config.Tree) error {
 		start uint32
 	}
 	pins := map[pinKey]string{}
+	// Every static mapping holds a block from the commit on, a
+	// prefix's addresses included, so a pool with fewer blocks than
+	// the mappings drawn from it is refused here with the arithmetic,
+	// not left to fail one address at a time in the reconciler. A
+	// deterministic pool's ranges are computed from its inside
+	// prefixes and its own verifier sizes them.
+	drawn := map[string]int{}
 	for _, e := range cfg.StaticMapping {
 		c := e.Config
 		name := fmt.Sprintf("static-mapping %s/%s", c.NetworkInstance, c.InsideAddress)
+		if e.prefix != "" {
+			name = fmt.Sprintf("static-prefix %s/%s: address %s", c.NetworkInstance, e.prefix, c.InsideAddress)
+		}
+		drawn[c.Pool]++
 		if !known[c.NetworkInstance] {
 			return fmt.Errorf("%s: network-instance %q does not exist", name, c.NetworkInstance)
 		}
@@ -198,6 +304,12 @@ func (s *Static) verify(t *config.Tree) error {
 			if holder, held := alloc.Holder(inst, c.InsideAddress); held && !strings.HasPrefix(holder, staticPrefix) {
 				return fmt.Errorf("%s: %s is held by live session %s", name, inside, holder)
 			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(drawn)) {
+		p := pools[name]
+		if blocks := len(p.Addresses) * p.BlocksPerAddress; p.Det == nil && drawn[name] > blocks {
+			return fmt.Errorf("pool %s: %d static mappings, its static-prefixes' addresses among them, and the pool has %d blocks (%d outside addresses of %d blocks each): every static mapping holds one", name, drawn[name], blocks, len(p.Addresses), p.BlocksPerAddress)
 		}
 	}
 	return nil
