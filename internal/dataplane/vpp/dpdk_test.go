@@ -92,6 +92,37 @@ func TestMlx5PortGetsItsReceiveRing(t *testing.T) {
 	}
 }
 
+// A box with two mlx5 ports must start: the rings of two such ports
+// fill the default pool by themselves, and the launch settings that
+// size the pool reach the agent only once it has associated, so the
+// defaults are not held against the rings when the agent opens
+// (osvbng #689). The launch is where a pool the rings fill is refused.
+func TestTwoMlx5PortsOpenWithTheDefaultPool(t *testing.T) {
+	saved, savedCPU := bufferNodes, cpuNodes
+	t.Cleanup(func() { bufferNodes, cpuNodes = saved, savedCPU })
+	bufferNodes = func() int { return 1 }
+	cpuNodes = func() int { return 1 }
+	fakeKernelDrivers(t, map[string]string{"0000:12:00.0": "mlx5_core", "0000:12:00.1": "mlx5_core"})
+	d, err := open(t, "launch=true,dpdk-ports=access0:0000:12:00.0;core0:0000:12:00.1,hugepage-size=2M,hugepages=1G")
+	if err != nil {
+		t.Fatalf("two mlx5 ports with the default pool: %v", err)
+	}
+	lc := d.cfg.Launch
+	if got := rxRingBuffers(lc.DPDK, 0); got != defaultPacketBuffers {
+		t.Fatalf("the rings hold %d buffers, the case needs them to fill the default pool of %d", got, defaultPacketBuffers)
+	}
+	if err := lc.checkRings(settingsOf(nil)); !errors.Is(err, errRingsFill) {
+		t.Errorf("the default pool at a launch: %v, want the rings' refusal", err)
+	}
+	d.cfg.Launch.RunDir = t.TempDir()
+	if err := d.launchVPP(); !errors.Is(err, errRingsFill) {
+		t.Errorf("a launch with the default pool: %v, want the rings' refusal", err)
+	}
+	if err := lc.checkRings(launchSettings{Workers: 2, PacketBuffers: 65536}); err != nil {
+		t.Errorf("a pool sized by the operator: %v", err)
+	}
+}
+
 // The kernel driver is the base name of the device's driver link, and
 // a device sysfs does not hold has none.
 func TestPCIKernelDriver(t *testing.T) {

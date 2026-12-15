@@ -288,15 +288,31 @@ func (lc launchConfig) checkLaunch(ls launchSettings) error {
 				ls.Workers, ls.Workers, n, formatCPUList(cpus))
 		}
 	}
-	// The receive rings of the mlx5 ports own a buffer per descriptor
-	// from the first moment (rxRingBuffers, MLX-15). A pool they do
-	// not fit in fails the port's queue setup inside VPP; what the
-	// workers need beyond the rings is the operator's sizing, as it
-	// was before, and no margin is invented here.
-	if rings := rxRingBuffers(lc.DPDK, ls.Workers); rings >= ls.PacketBuffers {
-		return fmt.Errorf("launch settings refused: the receive rings of the mlx5 ports hold %d packet buffers (%d descriptors a queue, a queue a worker), packet-buffers is %d",
-			rings, mlx5RxDesc, ls.PacketBuffers)
+	if err := lc.checkRings(ls); err != nil {
+		return err
 	}
+	return lc.checkBudget(ls)
+}
+
+// errRingsFill is checkRings' refusal, so the agent's start can tell
+// it from a setting no life could run with (Open).
+var errRingsFill = errors.New("launch settings refused")
+
+// checkRings refuses a buffer pool the receive rings alone fill. The
+// rings of the mlx5 ports own a buffer per descriptor from the first
+// moment (rxRingBuffers, MLX-15), and a pool they do not fit in fails
+// the port's queue setup inside VPP; what the workers need beyond the
+// rings is the operator's sizing, and no margin is invented here.
+func (lc launchConfig) checkRings(ls launchSettings) error {
+	if rings := rxRingBuffers(lc.DPDK, ls.Workers); rings >= ls.PacketBuffers {
+		return fmt.Errorf("%w: the receive rings of the mlx5 ports hold %d packet buffers (%d descriptors a queue, a queue a worker), packet-buffers is %d",
+			errRingsFill, rings, mlx5RxDesc, ls.PacketBuffers)
+	}
+	return nil
+}
+
+// checkBudget refuses a buffer pool beyond the hugepage budget.
+func (lc launchConfig) checkBudget(ls launchSettings) error {
 	if lc.Hugepages > 0 {
 		if len(lc.DPDK) == 0 {
 			need := bufferPoolBytes(ls.PacketBuffers, lc.HugepageSize, bufferStride, bufferNodes())
@@ -712,6 +728,12 @@ func (d *Driver) launchVPP() error {
 	d.launchMu.Lock()
 	ls := d.desiredSettings()
 	d.launchMu.Unlock()
+	// The defaults pass the agent's start unchecked against the rings
+	// (Open), so a life with no DataplaneLaunch entity is refused
+	// here, by name, before a VPP whose ports would fail inside it.
+	if err := lc.checkRings(ls); err != nil {
+		return err
+	}
 	rec, _ := json.Marshal(ls)
 	if err := os.WriteFile(filepath.Join(lc.RunDir, launchRecord), rec, 0o644); err != nil {
 		return fmt.Errorf("launch: %w", err)
