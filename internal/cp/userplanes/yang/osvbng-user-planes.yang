@@ -92,7 +92,12 @@ module osvbng-user-planes {
     leaf packet-buffers {
       type uint32 { range "1024..4194304"; }
       osvbng:help "Packet buffers per NUMA node";
-      description "Packet buffers per NUMA node. Unset is 16384.";
+      description
+        "Packet buffers per NUMA node. Unset is 16384, and on a user
+         plane with Mellanox ConnectX ports as many more as their
+         receive rings hold (8192 a port for each worker, or for the
+         main thread with no workers). A value set here is used as it
+         is, and refused when those rings alone fill it.";
     }
     leaf heap-size {
       type uint32 { range "64..1048576"; }

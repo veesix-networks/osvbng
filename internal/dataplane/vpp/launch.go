@@ -92,7 +92,7 @@ type launchSettings struct {
 // DataplaneLaunch, or the defaults, and every aggregated role's held
 // aggregation. Called with launchMu held.
 func (d *Driver) desiredSettings() launchSettings {
-	s := settingsOf(d.desired)
+	s := d.cfg.Launch.settings(d.desired)
 	s.Aggregations = d.desiredAggregations()
 	return s
 }
@@ -115,6 +115,21 @@ const (
 	defaultHeapSizeMB    = 512
 	defaultStatsSizeMB   = 256
 )
+
+// settings is the entity's settings on this node: settingsOf, and an
+// unset packet-buffers grown by what the receive rings of the node's
+// mlx5 ports hold (rxRingBuffers, MLX-15). The rings own their buffers
+// from the first moment, so the default is the 16384 the workers had
+// before, beside the rings, and a box with ConnectX ports starts with
+// no setting at all (ADR 0052 amendment of 2026-12-15). A value the
+// operator set is theirs and is never grown.
+func (lc launchConfig) settings(e *upv1.DataplaneLaunch) launchSettings {
+	s := settingsOf(e)
+	if e.GetPacketBuffers() == 0 {
+		s.PacketBuffers += rxRingBuffers(lc.DPDK, s.Workers)
+	}
+	return s
+}
 
 // settingsOf fills the entity's zeros with the defaults; nil is all
 // defaults (no entity held).
@@ -343,7 +358,7 @@ func (d *Driver) applyLaunch(e *upv1.DataplaneLaunch) error {
 	if !d.cfg.LaunchVPP {
 		return fmt.Errorf("launch settings refused: this driver attaches to a vpp it does not launch")
 	}
-	if err := d.cfg.Launch.checkLaunch(settingsOf(e)); err != nil {
+	if err := d.cfg.Launch.checkLaunch(d.cfg.Launch.settings(e)); err != nil {
 		return err
 	}
 	d.launchMu.Lock()
