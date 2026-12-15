@@ -7,9 +7,11 @@ package kernelnet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -464,5 +466,63 @@ func TestTakeFromStackSteps(t *testing.T) {
 		if got := strings.Join(f.calls, " "); got != after {
 			t.Fatalf("a refused %s went on: %s", step, got)
 		}
+	}
+}
+
+// osvbng #677: a kernel interface taken as a port has generic receive
+// offload turned off and, when the device has it on, large receive
+// offload, the device's other flags written back as they were. A
+// feature the device cannot change is not a failure; any other
+// refusal names the interface.
+func TestReceiveOffloadsOff(t *testing.T) {
+	saved := ethtool
+	defer func() { ethtool = saved }()
+	var calls []string
+	flags := uint32(lroFlag | 0x5)
+	fail := map[uint32]error{}
+	ethtool = func(ifname string, v *ethtoolValue) error {
+		calls = append(calls, fmt.Sprintf("%s %#x %#x", ifname, v.cmd, v.data))
+		if err := fail[v.cmd]; err != nil {
+			return err
+		}
+		if v.cmd == unix.ETHTOOL_GFLAGS {
+			v.data = flags
+		}
+		return nil
+	}
+	if err := receiveOffloadsOff("eth9"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		fmt.Sprintf("eth9 %#x 0x0", unix.ETHTOOL_SGRO),
+		fmt.Sprintf("eth9 %#x 0x0", unix.ETHTOOL_GFLAGS),
+		fmt.Sprintf("eth9 %#x 0x5", unix.ETHTOOL_SFLAGS),
+	}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("calls %q, want %q", calls, want)
+	}
+	// LRO already off: nothing is written.
+	calls, flags = nil, 0x5
+	if err := receiveOffloadsOff("eth9"); err != nil || len(calls) != 2 {
+		t.Fatalf("calls %q: %v", calls, err)
+	}
+	// A device with no such feature, or one it cannot change.
+	flags = lroFlag
+	for _, cmd := range []uint32{unix.ETHTOOL_SGRO, unix.ETHTOOL_GFLAGS, unix.ETHTOOL_SFLAGS} {
+		for _, errno := range []error{unix.EOPNOTSUPP, unix.EINVAL} {
+			fail = map[uint32]error{cmd: errno}
+			if err := receiveOffloadsOff("eth9"); err != nil {
+				t.Errorf("command %#x answering %v failed the port: %v", cmd, errno, err)
+			}
+		}
+		fail = map[uint32]error{cmd: unix.EPERM}
+		if err := receiveOffloadsOff("eth9"); err == nil || !strings.Contains(err.Error(), "interface eth9") {
+			t.Errorf("command %#x refused: %v", cmd, err)
+		}
+	}
+	// The real call against an interface that is not there.
+	ethtool = saved
+	if err := receiveOffloadsOff("osvbng-test-absent"); err == nil || !strings.Contains(err.Error(), "osvbng-test-absent") {
+		t.Fatalf("a missing interface: %v", err)
 	}
 }
