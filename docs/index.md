@@ -42,7 +42,9 @@ sites.
 - BGP, OSPF, OSPFv3 and LDP through FRR
 - Configuration as a YANG datastore with transactional commits, over
   NETCONF, gNMI and the `osvbng` CLI
-- Docker Compose for one box or a pair, Helm charts for Kubernetes
+- Debian 13 packages with an installer and in-place updates, a VM
+  image, Docker Compose for one box or a pair, Helm charts for
+  Kubernetes
 - Free software under the AGPL-3.0-or-later, with optional paid support
 
 ## Measured scale
@@ -100,6 +102,14 @@ The full guide is [One box](https://docs.osvbng.v6n.io/deploy/one-box/);
 two boxes with control plane failover is
 [A pair](https://docs.osvbng.v6n.io/deploy/pair/).
 
+### Debian packages and the VM image
+
+Releases after 1.0.0 publish a signed bundle of Debian 13 packages
+and a VM image (qcow2) with those packages in it. `osvbng install` asks the
+node's settings and sets the host up under systemd, with no Docker;
+`osvbng update` moves it to a later release in place and rolls back.
+See [Packages on Debian 13](https://docs.osvbng.v6n.io/deploy/packages/).
+
 ### Kubernetes with Helm
 
 The `osvbng-cp` and `osvbng-up` charts install the control plane as a
@@ -121,27 +131,28 @@ module is in the
 
 What is proven and what is not:
 
-- IPoE, PPPoE, a CGNAT mapping a subscriber, L2TP as a LAC, VXLAN
-  access and DHCP relay are measured at 50,000 subscribers on one box,
-  with local authentication and no subscriber traffic
+- IPoE, PPPoE, a CGNAT mapping a subscriber, L2TP as a LAC and as an
+  LNS, VXLAN access and DHCP relay are measured at 50,000 subscribers
+  on one box, with local authentication and with RADIUS and
+  accounting, and with no subscriber traffic
   ([Measured scale](https://docs.osvbng.v6n.io/hardware/scale/)).
-  RADIUS, the L2TP LNS side, EVPN, the L2 gateway and CGNAT under
-  traffic work in the lab suites, at a handful of subscribers each,
-  and are not load tested.
-- There is no soak test: nothing has run for days under load, so slow
-  leaks and timer drift are not ruled out.
+  EVPN, the L2 gateway and CGNAT under traffic work in the lab suites,
+  at a handful of subscribers each, and are not load tested.
+- The longest run under churn is two hours, 20,000 subscribers ended
+  and restarted at random throughout. Nothing has run for days, so a
+  slower leak and timer drift are not ruled out.
 - The distribution packages are for Debian 13 on x86-64 only, and are
-  proven on a virtual machine, with kernel interfaces as ports and with
-  one VF of an Intel X520 on vfio-pci: a physical function on bare
-  metal and a ConnectX port on a host installed from them are not
-  proven
+  proven on virtual machines: with kernel interfaces as ports, and
+  with virtual functions of a ConnectX-5, an Intel X520 and an X710
+  passed through to them. A host installed from them on bare metal,
+  with a physical function, is not proven
   ([Packages on Debian 13](deploy/packages.md)).
 - Under Docker Compose, a port on vfio-pci (the Intel families) is not
   proven on hardware; a ConnectX port and a kernel interface are. Under
   the Helm charts vfio-pci ports are proven on an Intel X520.
-- The compose file for a pair (`pair.yml`) has not run on two hosts;
-  the pair's control plane failover is proven with the same programs
-  and flags under containerlab.
+- A pair on two hosts is proven installed from the VM image, with
+  real NIC ports. The compose file for a pair (`pair.yml`) has not run
+  on two hosts; its programs and flags are proven under containerlab.
 
 Every lab suite and what it proves is on
 [Testing](https://docs.osvbng.v6n.io/project/testing/).

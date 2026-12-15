@@ -40,11 +40,18 @@ installer turns the IOMMU on and binds nothing; after the reboot the
 user plane's unit binds the port to vfio-pci, VPP takes it with its
 link up, and an IPoE and a PPPoE subscriber come online over the wire.
 
+[tests/60-acceptance](https://github.com/veesix-networks/osvbng/tree/main/tests/60-acceptance)
+runs two boxes installed from the VM image as [a pair](pair.md#on-hosts-installed-from-the-packages),
+each on its own node with virtual functions of a ConnectX-5, an Intel
+X520 and an X710 passed through as its ports: the install, the pair
+with its witness, subscribers of every kind online, a box powered
+off, and one box updated and rolled back with subscribers online, in
+the role it leads in and the role it follows in.
+
 Not proven yet, and so not described here: a physical function bound
-on bare metal (the suite's port is a VF inside a virtual machine), a
-ConnectX port on a host installed this way, the i40e and ice families,
-an update under load, an update that changes the dataplane packages
-with subscribers online, and a second box.
+on bare metal (every suite's port is a VF inside a virtual machine),
+the ice family, an update under load, and an update that changes the
+dataplane packages with subscribers online.
 
 ## What a release publishes
 

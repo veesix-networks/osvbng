@@ -120,6 +120,11 @@ up.
 | 53-l2gw | The layer 2 wholesale gateway on ports |
 | 54-l2gw-vxlan | The wholesale gateway with both sides inside VXLAN |
 | 55-scale-mlx5 | How many subscribers one box holds and how fast they come up |
+| 56-host-packages | A Debian 13 host installed from the packages with `osvbng install`, updated in place and rolled back |
+| 57-host-packages-x520 | A host installed from the packages with a DPDK port on `vfio-pci`, on an Intel X520 |
+| 58-host-image | The release's VM image booted as a download is, and installed from |
+| 59-ipoe-bfd | Liveness of an IPoE subscriber by BFD, run by the user plane |
+| 60-acceptance | One ISP's day on an installed pair: every acceptance case, in order, on one configuration |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See
