@@ -5,6 +5,7 @@
 package vpp
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -205,7 +206,13 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 		if lc.MainCore < 0 || lc.MainCore >= len(cpus) {
 			return nil, fmt.Errorf("setting \"main-core\": %d is not an index into cpus %s", lc.MainCore, formatCPUList(cpus))
 		}
-		if err := lc.checkLaunch(settingsOf(nil)); err != nil {
+		// The defaults against the receive rings are not such a
+		// setting: two mlx5 ports fill the default pool with their
+		// rings alone, and the launch settings that size the pool
+		// arrive only once the agent has associated. Failing here
+		// would leave such a box unable to ever start (osvbng #689);
+		// the launch itself refuses a pool the rings fill.
+		if err := lc.checkLaunch(settingsOf(nil)); err != nil && !errors.Is(err, errRingsFill) {
 			return nil, err
 		}
 	}
