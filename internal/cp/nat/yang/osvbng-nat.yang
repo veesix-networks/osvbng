@@ -25,7 +25,11 @@ module osvbng-nat {
      carries its mapping and the user plane's counters for it; the
      pool's state the allocator's occupancy (rfc7659 3.3.6) and each
      user plane's last report.";
-  osvbng:version "0.3.0";
+  osvbng:version "0.4.0";
+  revision 2026-12-15 {
+    description "osvbng #681: nat/static-prefixes, an inside prefix whose every address is translated as a static mapping.";
+    reference "ADR 0062 point 13, amended 2026-12-15";
+  }
   revision 2026-11-24 {
     description "Issue #458: nat/logging (the observation domain id, the retention, the IPFIX collectors over UDP and TCP), nat/static-mappings (the standalone user plane's mappings, pinned or allocated), the collector and static mapping state.";
     reference "ADR 0062 points 12, 13; research/cgnat.md CGN-39, CGN-76 to CGN-88, CGN-95; rfc7011 sections 3.1, 8.4, 10.3, 10.4; rfc8158 sections 4.6, 5; rfc7422 section 3";
@@ -668,6 +672,33 @@ module osvbng-nat {
     }
   }
 
+  grouping static-prefix-config {
+    description "An inside prefix whose every host address is translated as a static mapping (ADR 0062 point 13 as amended 2026-12-15): what a routed network behind a standalone user plane needs, where no session names its hosts one at a time.";
+    leaf network-instance {
+      type vt:name;
+      osvbng:validate "nat-static-mapping";
+      osvbng:help "The prefix's network instance";
+      description "The network instance the prefix is routed in. A name, not a leafref, because it is a list key; the verifier refuses one no network-instance holds, and the pool's outside instance.";
+    }
+    leaf prefix {
+      type vt:ipv4-prefix;
+      osvbng:validate "nat-static-mapping";
+      osvbng:help "The inside prefix, every host address of which is translated";
+      description "The inside prefix, inside one of the pool's inside prefixes in that instance. Each host address of it (every address of a /31 or a /32) holds a block of the pool from the commit on, whether it sends or not, so the pool must have a block for each: one that has not is refused. No shorter than a /16.";
+    }
+    leaf pool {
+      type leafref { path "/osvbng-nat:nat/osvbng-nat:pools/osvbng-nat:pool/osvbng-nat:config/osvbng-nat:name"; }
+      mandatory true;
+      osvbng:validate "nat-static-mapping";
+      osvbng:help "The pool the blocks come from";
+      description "The pool every address's block is allocated from. An address of the prefix that also has a static-mapping keeps that mapping, its pool and its pin.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+  }
+
   grouping static-mapping-state {
     description "The mapping as allocated and where it is placed.";
     container blocks {
@@ -960,6 +991,30 @@ module osvbng-nat {
           description "The applied settings, the block allocated and the user planes it is placed on.";
           uses static-mapping-config;
           uses static-mapping-state;
+        }
+      }
+    }
+    container static-prefixes {
+      description "Inside prefixes translated whole (ADR 0062 point 13 as amended 2026-12-15): every host address of each is a static mapping of its pool.";
+      list static-prefix {
+        key "network-instance prefix";
+        description "One inside prefix.";
+        leaf network-instance {
+          type leafref { path "../config/network-instance"; }
+          description "The instance.";
+        }
+        leaf prefix {
+          type leafref { path "../config/prefix"; }
+          description "The prefix.";
+        }
+        container config {
+          description "Configuration of the prefix.";
+          uses static-prefix-config;
+        }
+        container state {
+          config false;
+          description "The applied settings.";
+          uses static-prefix-config;
         }
       }
     }
