@@ -128,6 +128,7 @@ up.
 | 61-port-aggregation | A port carried by two links with LACP against the kernel's bond: a subscriber and the routing stack over aggregates, a link lost, min-links, an agent restart, a change of the hash |
 | 62-hw-lag | LACP through real NICs: two Intel X520 ports on vfio-pci under Docker Compose as one port, against the kernel's bond on an X710; a carrier lost, a far end that stops speaking LACP, an agent restart |
 | 63-lag-switchover | A resilience group whose members' ports are each two links with LACP: a switchover both ways within a second, a link lost on the active's port moving nothing, and a port below its min-links handing the group to the other member |
+| 64-l2gw-lag | The layer 2 gateway with its access and handoff ports each two links with LACP: every line through the aggregates, each link alone carrying all of them on both sides, a switchover both ways |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See
