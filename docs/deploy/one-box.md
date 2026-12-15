@@ -103,7 +103,10 @@ hugepages, and it is slower than DPDK. The port answers with the
 interface's own MAC, which stays the same across restarts.
 
 The interface becomes the UP's alone: the host's network stack no
-longer receives anything on it and makes no IPv6 address for it. Never
+longer receives anything on it and makes no IPv6 address for it. The
+UP also turns generic and large receive offload off on it, since a
+frame the kernel has glued together from several is larger than the
+port's MTU and would be dropped. Never
 name the interface you manage the host through. This stays in place
 after the UP stops. To give the interface back to the host:
 

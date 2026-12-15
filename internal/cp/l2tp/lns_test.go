@@ -1134,6 +1134,15 @@ func TestACdnFromTheLacEndsTheLnsSessionWithAStop(t *testing.T) {
 	// member still holds the session's counters, so its Stop waits for
 	// the final report like any other ending's and goes once (ADR 0033
 	// point 5 as its amendment of 2026-12-14 reads it; osvbng #664).
+	// The report is the member's answer to the session leaving it, so
+	// the test waits for that as the first ending above does: sent
+	// before the routine holds the record STOP_PENDING, the report
+	// finds no Stop to complete and the Stop waits for the ten second
+	// bound, which failed this case under a loaded `make ci`.
+	st.eventually("the session under the tunnel is off the members", func() bool {
+		return st.lnsFe.held(last.entity) == nil && st.plane.l2tpSession(last.entity) == nil &&
+			st.record(last.key).GetAccountingState() == journalv1.AccountingState_ACCOUNTING_STATE_STOP_PENDING
+	})
 	st.settled()
 	if _, stops := acct.of(last.key); len(stops) != 0 {
 		t.Fatalf("%d Stops before the member's final report", len(stops))
