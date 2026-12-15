@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"go.fd.io/govpp/api"
+
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 )
 
 // fakeEnv stands in for the pod's environment for the test.
@@ -111,15 +113,30 @@ func TestTwoMlx5PortsOpenWithTheDefaultPool(t *testing.T) {
 	if got := rxRingBuffers(lc.DPDK, 0); got != defaultPacketBuffers {
 		t.Fatalf("the rings hold %d buffers, the case needs them to fill the default pool of %d", got, defaultPacketBuffers)
 	}
-	if err := lc.checkRings(settingsOf(nil)); !errors.Is(err, errRingsFill) {
-		t.Errorf("the default pool at a launch: %v, want the rings' refusal", err)
+	// Unset, the pool is the default beside the rings, whatever the
+	// workers (ADR 0052 amendment of 2026-12-15): two ports with no
+	// workers, then with four.
+	if got := lc.settings(nil).PacketBuffers; got != 2*defaultPacketBuffers {
+		t.Errorf("the default pool on two mlx5 ports = %d, want %d", got, 2*defaultPacketBuffers)
 	}
-	d.cfg.Launch.RunDir = t.TempDir()
-	if err := d.launchVPP(); !errors.Is(err, errRingsFill) {
-		t.Errorf("a launch with the default pool: %v, want the rings' refusal", err)
+	four := &upv1.DataplaneLaunch{Workers: 4}
+	if got, want := lc.settings(four).PacketBuffers, uint32(defaultPacketBuffers+2*4*mlx5RxDesc); got != want {
+		t.Errorf("the default pool with four workers = %d, want %d", got, want)
 	}
-	if err := lc.checkRings(launchSettings{Workers: 2, PacketBuffers: 65536}); err != nil {
-		t.Errorf("a pool sized by the operator: %v", err)
+	if err := lc.checkRings(lc.settings(four)); err != nil {
+		t.Errorf("the default pool with four workers: %v", err)
+	}
+	// A value the operator set is never grown, and one the rings fill
+	// is refused by name, when it arrives and at a launch.
+	set := &upv1.DataplaneLaunch{PacketBuffers: 16384}
+	if got := lc.settings(set).PacketBuffers; got != 16384 {
+		t.Errorf("a set pool = %d, want it as set", got)
+	}
+	if err := d.applyLaunch(set); !errors.Is(err, errRingsFill) {
+		t.Errorf("a set pool the rings fill: %v, want the rings' refusal", err)
+	}
+	if err := lc.checkRings(launchSettings{PacketBuffers: 16384}); !errors.Is(err, errRingsFill) {
+		t.Errorf("a pool the rings fill at a launch: %v, want the rings' refusal", err)
 	}
 }
 
