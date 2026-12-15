@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# One load run from the box node (design/load.md): the generator on
+# the peer node, the box's counters sampled here, and the parts merged
+# into one result file with its report.
+#
+#   run.sh generator-up            TRex on the peer, in its container
+#                                  (TREX_FLAGS=--software for the churn profile:
+#                                  TRex passes DHCP to its services beside the
+#                                  load only in that mode)
+#   run.sh generator-down
+#   run.sh run <spec.json> <out-dir> <up-container>
+#
+# The peer is reached as `ssh peer` (osvbng-dut, tests/lib/peer.sh).
+# TRex's release archive is on the peer under /srv/trex (the image is
+# built from trex.Dockerfile here on first use).
+
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+PEER=${PEER:-peer}
+TREX_VERSION=${TREX_VERSION:-v3.08}
+TREX_CORES=${TREX_CORES:-10}
+
+# Whose `ssh peer` it is: the user who ran sudo. A suite started under
+# sudo runs its keywords' own sudo as root, so SUDO_USER is root there,
+# and root has no peer alias: the user is then this checkout's owner
+# (tests/lib/peer.sh does the same).
+user=${SUDO_USER:-$(id -un)}
+if [ "$user" = root ]; then
+  user=$(stat -c %U "$here")
+fi
+as_user() { if [ "$(id -un)" = "$user" ]; then "$@"; else sudo -u "$user" "$@"; fi; }
+peer() { as_user ssh -o BatchMode=yes "$PEER" "$@"; }
+
+push() { # the rig's files to the peer and into the container
+  peer 'mkdir -p /srv/trex/load'
+  as_user scp -q "$here"/loadrig.py "$here"/trex_ipoe.py "$here"/trex.Dockerfile "$here"/trex_cfg.yaml "$here"/node.sh "$PEER":/srv/trex/load/
+}
+
+case "${1:-}" in
+generator-up)
+  push
+  peer "set -e
+    cd /srv/trex
+    [ -d $TREX_VERSION ] || { curl -fsS -o $TREX_VERSION.tar.gz https://trex-tgn.cisco.com/trex/release/$TREX_VERSION.tar.gz && tar xzf $TREX_VERSION.tar.gz; }
+    sudo docker image inspect osvbng-trex:$TREX_VERSION >/dev/null 2>&1 || sudo docker build -q -t osvbng-trex:$TREX_VERSION -f load/trex.Dockerfile load
+    # The ports' own MACs: the card delivers nothing addressed to another.
+    m0=\$(cat /sys/bus/pci/devices/0000:12:00.0/net/*/address); m1=\$(cat /sys/bus/pci/devices/0000:12:00.1/net/*/address)
+    sed -e \"s/@MAC0@/\$m0/\" -e \"s/@MAC1@/\$m1/\" load/trex_cfg.yaml > trex_cfg.yaml
+    sudo docker rm -f trex >/dev/null 2>&1 || true
+    sudo docker run -d --name trex --privileged --network host \
+      -v /srv/trex/$TREX_VERSION:/opt/trex -v /srv/trex/trex_cfg.yaml:/etc/trex_cfg.yaml:ro -v /srv/trex/load:/opt/load:ro \
+      -v /dev/hugepages:/dev/hugepages -v /sys:/sys -v /lib/modules:/lib/modules:ro -v /dev/infiniband:/dev/infiniband \
+      osvbng-trex:$TREX_VERSION ./t-rex-64 -i -c $TREX_CORES --no-ofed-check --no-scapy-server ${TREX_FLAGS:-} >/dev/null
+    for i in \$(seq 1 60); do sudo docker logs trex 2>&1 | grep -q 'Link Up' && break; sleep 2; done
+    sudo docker logs trex 2>&1 | grep -c 'Link Up - speed 100000' | grep -qx 2"
+  echo "generator up"
+  ;;
+generator-down)
+  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true'
+  echo "generator down"
+  ;;
+run)
+  spec=$2 out=$3 up=$4
+  mkdir -p "$out"
+  push
+  as_user scp -q "$spec" "$PEER":/srv/trex/load/spec.json
+  # The two nodes' clocks, so the box's samples sit on the generator's
+  # time line: the box's clock less the peer's, the ssh round trip halved.
+  a=$(date +%s.%N); g=$(peer 'date +%s.%N'); b=$(date +%s.%N)
+  offset=$(python3 -c "print(round(($a + $b) / 2 - $g, 4))")
+  rm -f "$out/sampler.jsonl"
+  python3 "$here/vpp_sampler.py" "$up" "$out/sampler.jsonl" 1 &
+  sampler=$!
+  trap 'kill $sampler 2>/dev/null || true' EXIT
+  sleep 4
+  rc=0
+  peer 'sudo docker exec trex python3 -W ignore /opt/load/loadrig.py /opt/load/spec.json' > "$out/generator.json" 2> "$out/generator.log" || rc=$?
+  sleep 6
+  kill "$sampler" 2>/dev/null || true
+  wait "$sampler" 2>/dev/null || true
+  trap - EXIT
+  "$here/node.sh" context > "$out/node.json"
+  peer 'bash /srv/trex/load/node.sh context' > "$out/generator-node.json"
+  # As the checkout's owner: git refuses a tree another user owns.
+  commit=$(as_user git -C "$here" describe --always --dirty 2>/dev/null || echo unknown)
+  python3 "$here/merge.py" "$out/generator.json" "$out/sampler.jsonl" "$out/node.json" "$out/generator-node.json" "$commit" "$offset" "$out/result.json"
+  python3 "$here/report.py" "$out/result.json" "$out/report.html"
+  exit $rc
+  ;;
+*)
+  echo "usage: $0 generator-up | generator-down | run <spec.json> <out-dir> <up-container>" >&2
+  exit 1
+  ;;
+esac

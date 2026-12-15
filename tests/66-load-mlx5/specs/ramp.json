@@ -1,0 +1,4 @@
+{"name": "IMIX stepped up, a minute a step", "profile": "ramp", "subscribers": 1000, "vlans": [200], "mix": "imix",
+ "phases": [{"name": "10 Gb/s", "gbps": 10, "seconds": 60}, {"name": "20 Gb/s", "gbps": 20, "seconds": 60},
+            {"name": "30 Gb/s", "gbps": 30, "seconds": 60}, {"name": "40 Gb/s", "gbps": 40, "seconds": 60},
+            {"name": "45 Gb/s", "gbps": 45, "seconds": 60}]}

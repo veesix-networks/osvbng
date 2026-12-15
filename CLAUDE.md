@@ -581,6 +581,19 @@ needs: tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is
 the X520's and the nightly skips it. A new node is a Debian 13
 install, an entry in osvbng-dut's inventory and one playbook run.
 
+**Load is tests/66-load-mlx5, by hand** (ADR 0112, osvbng-context
+design/load.md, docs/hardware/throughput.md). The box is deploy/box
+on both ports of a node's ConnectX-5; the generator is TRex on the
+peer node (`tests/lib/load/run.sh generator-up`), which brings IPoE
+subscribers up through its own service (`trex_ipoe.py`). A figure is
+believed only where the generator, the box's ports and the box's
+graph agree (`merge.py`), and never without `tests/lib/load/node.sh
+isolate` before the user plane starts: on a lab node the kernel's
+periodic work lands on a polling worker's CPU and costs frames. Never
+read `show runtime` while a trial runs: it stops the workers. The
+profiles are `tests/66-load-mlx5/specs/*.json`; each run writes
+`result.json` and `report.html` under `tests/out/load/<profile>/`.
+
 **One holder of a test host at a time** (Brandon, 2026-12-09, after a
 day in which a build retagged the image under a running suite, a suite
 removed the CP data of the lab beside it and a nightly lost four suites

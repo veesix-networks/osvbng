@@ -47,6 +47,17 @@ if grep -q 'hw-lag\.sh' "$suite"/*.robot 2>/dev/null; then
   echo "lab $(basename "$suite") down"
   exit 0
 fi
+# tests/66-load-mlx5 is the same compose project on the ConnectX-5's
+# two ports, with the generator on the peer and this node's CPUs
+# cleared for the run (tests/lib/load): all three are given back.
+if grep -q 'lib/load' "$suite"/*.robot 2>/dev/null; then
+  sudo docker compose --env-file "$suite/box.env" -f deploy/box/docker-compose.yml -f deploy/box/nic-mlx5.yml down -v || true
+  sudo tests/lib/load/run.sh generator-down || true
+  sudo tests/lib/peer.sh release || true
+  sudo tests/lib/load/node.sh restore || true
+  echo "lab $(basename "$suite") down"
+  exit 0
+fi
 [ -n "$topology" ] || { echo "no topology under $suite" >&2; exit 1; }
 
 # A suite whose product is deploy/box's compose project (tests/49)
