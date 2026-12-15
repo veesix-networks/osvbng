@@ -180,7 +180,9 @@ A Change Of The Hash Waits For A Dataplane Restart And Keeps The Bond's MAC
     ...    acknowledge dataplane-restart, the user plane reports the
     ...    restart pending and the running bond keeps its hash; the
     ...    operator's restart makes the bond with the new one, under
-    ...    the same MAC, and both members agree LACP again.
+    ...    the same MAC, and both members agree LACP again. The
+    ...    teardown puts the hash back the same way.
+    [Teardown]    Restore The Hash
     ${mac} =    Bond MAC    access0
     ${rc}    ${out} =    Configure CP    ${cp}    ${CURDIR}/config/cp/hash-l2.json
     Should Not Be Equal As Integers    ${rc}    0    a change of the hash committed without its acknowledgement
@@ -212,6 +214,21 @@ Destroy Aggregation Lab
     Stop BNG Blaster    ${subscribers}
     Destroy Topology    ${lab-file}    ${cp}    ${up1}
     Harvest Coverage    61-port-aggregation    ${cover-nodes}
+
+Restore The Hash
+    [Documentation]    The hash back at its default and a dataplane
+    ...    made with it, so the suite finds on a standing lab what a
+    ...    new one starts with; nothing to do when the case never
+    ...    changed it.
+    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/hash-l34.json    dataplane-restart
+    Wait For Audit Clean    ${cp}    up-lab-1
+    ${pending} =    State Leaf    ${cp}    ${up}/state/pending-dataplane-restart
+    IF    not ${pending}    RETURN
+    ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    Invoke Action    ${cp}    ${up}/restart-dataplane    {"acknowledge-disruption": true, "message": "the hash of access0 back"}
+    Wait For New Dataplane Epoch    ${up1}    ${epochs}    90s
+    Wait For Audit Clean    ${cp}    up-lab-1
+    Wait For Sessions Established    ${subscribers}    1
 
 Bond MAC
     [Documentation]    The MAC of a role's bond in VPP, which with LACP
