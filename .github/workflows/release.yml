@@ -47,7 +47,7 @@ jobs:
   # which is the point: the cycle is of the commit that is released.
   gate:
     if: github.event_name == 'push' || inputs.publish
-    runs-on: [self-hosted, vbng-ci]
+    runs-on: [self-hosted, vbng-trusted]
     timeout-minutes: 5
     permissions:
       contents: read
