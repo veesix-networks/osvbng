@@ -70,7 +70,8 @@ func (d *Driver) seedLink(ifname, role string) error {
 // goroutine; the listing the watch starts with re-seeds every port, so
 // a change between the seed and the subscription is not missed.
 func (d *Driver) watchLinks(ctx context.Context) {
-	if len(d.cfg.HostPorts) == 0 {
+	hostMembers := slices.ContainsFunc(d.cfg.Aggregates, func(a aggregate) bool { return !a.DPDK })
+	if len(d.cfg.HostPorts) == 0 && !hostMembers {
 		return
 	}
 	src, err := openLinks()
@@ -83,7 +84,11 @@ func (d *Driver) watchLinks(ctx context.Context) {
 		src.WatchLinks(ctx, func(ev kernelnet.LinkEvent) {
 			if role, ok := d.cfg.HostPorts[ev.Name]; ok {
 				d.portLinkChanged(role, ev.Up)
+				return
 			}
+			// A kernel interface that is a member of an aggregated
+			// role: its carrier feeds the port's link (aggregate.go).
+			d.aggHostLink(ev.Name, ev.Up)
 		})
 	}()
 }
@@ -145,6 +150,10 @@ func (d *Driver) PortStatuses() []*upv1.PortStatus {
 		out = append(out, &upv1.PortStatus{Port: p, LinkUp: up})
 	}
 	d.linkMu.RUnlock()
+	// An aggregated port's members, by position (ADR 0111, AGG-11).
+	for _, ps := range out {
+		ps.Members = d.aggMembers(ps.Port)
+	}
 	out = append(out, d.circuits.terminatorStatuses(d.evpnIDs())...)
 	slices.SortFunc(out, func(a, b *upv1.PortStatus) int { return strings.Compare(a.Port, b.Port) })
 	return out

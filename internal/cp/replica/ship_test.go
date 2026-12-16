@@ -368,35 +368,44 @@ func TestMetadataArrivesInItsPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	leader.Sync()
+	var sent uint64
+	placed := map[string]uint64{}
+	var order []string
+	read := func(metas int) {
+		t.Helper()
+		for len(placed) < metas {
+			msg := r.next(t, 2*time.Second)
+			if msg == nil {
+				t.Fatalf("stream went quiet after %v", order)
+			}
+			switch b := msg.GetBody().(type) {
+			case *shipv1.LeaderMessage_Records:
+				for _, rec := range b.Records.GetRecords() {
+					if rec.GetGeneration() != sent+1 {
+						t.Fatalf("record %d after %d", rec.GetGeneration(), sent)
+					}
+					sent = rec.GetGeneration()
+				}
+				order = append(order, fmt.Sprintf("records..%d", sent))
+				r.ack(t, sent)
+			case *shipv1.LeaderMessage_Meta:
+				placed[b.Meta.GetName()] = sent
+				order = append(order, b.Meta.GetName())
+			default:
+				t.Fatalf("unexpected %v", msg)
+			}
+		}
+	}
+	// The follower holds the five records before the leader compacts
+	// them: a compaction that overtakes the stream ends it below the
+	// floor, which is the snapshot's case and not this one's. The test
+	// compacted at once and lost that race on a loaded box.
+	read(2)
 	if err := leader.Compact(); err != nil {
 		t.Fatal(err)
 	}
 	appendN(t, leader, 1, "c")
-	var sent uint64
-	placed := map[string]uint64{}
-	var order []string
-	for len(placed) < 3 {
-		msg := r.next(t, 2*time.Second)
-		if msg == nil {
-			t.Fatalf("stream went quiet after %v", order)
-		}
-		switch b := msg.GetBody().(type) {
-		case *shipv1.LeaderMessage_Records:
-			for _, rec := range b.Records.GetRecords() {
-				if rec.GetGeneration() != sent+1 {
-					t.Fatalf("record %d after %d", rec.GetGeneration(), sent)
-				}
-				sent = rec.GetGeneration()
-			}
-			order = append(order, fmt.Sprintf("records..%d", sent))
-			r.ack(t, sent)
-		case *shipv1.LeaderMessage_Meta:
-			placed[b.Meta.GetName()] = sent
-			order = append(order, b.Meta.GetName())
-		default:
-			t.Fatalf("unexpected %v", msg)
-		}
-	}
+	read(3)
 	if placed["association_epoch"] != 3 || placed["up_last_seen"] != 5 || placed[journal.CompactedMetaKey] != 5 {
 		t.Fatalf("placed %v in %v", placed, order)
 	}

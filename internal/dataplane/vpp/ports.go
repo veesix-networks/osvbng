@@ -36,6 +36,11 @@ import (
 // default itself; this covers a zero on the wire.
 const defaultPortMTU = 1500
 
+// kernelTagRoom is what an af_packet port's kernel interface carries
+// above the port's MTU: two 802.1Q or 802.1ad tags, the most a
+// circuit's handover stacks.
+const kernelTagRoom = 8
+
 func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 	name := e.GetName()
 	if name == "" {
@@ -68,6 +73,22 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 		return fmt.Errorf("dataplane_port %s: mtu %d beyond a device mtu", id, mtu)
 	}
 
+	// A role the node binds to several devices (aggregate.go, ADR
+	// 0111): its aggregation is held for the next dataplane start and
+	// its min-links applied, before anything is programmed, so a
+	// refusal leaves the port as it was. One the node binds to a single
+	// device has nothing to aggregate, and an entity that asks for it
+	// is refused rather than half honoured.
+	agg := d.aggOf(name)
+	if agg == nil && e.GetAggregation() != nil {
+		return fmt.Errorf("dataplane_port %s: an aggregation is set and this node binds one device to %q", id, name)
+	}
+	if agg != nil {
+		if err := d.applyAggregation(id, agg, e.GetAggregation()); err != nil {
+			return err
+		}
+	}
+
 	api, err := d.api()
 	if err != nil {
 		return err
@@ -92,10 +113,22 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 		// point 4). The outer layer grows before VPP's interfaces and
 		// shrinks after them, so it never drops what VPP sends.
 		var sizeOuter func() error
-		if ifname, ok := d.hostIfOf(name); ok {
+		if agg != nil {
+			// Every member's device, since the bond sizes none of
+			// them (AGG-9).
+			sizeOuter = func() error { return d.sizeAggMembers(ctx, api, id, agg, mtu) }
+		} else if ifname, ok := d.hostIfOf(name); ok {
+			// The port's mtu is its circuits' L3 MTU, the tags the UP's
+			// to add (osvbng-user-planes.yang), but the kernel counts a
+			// frame's tags against its interface's MTU: af_packet's send
+			// refuses one longer than the MTU and one tag, so a QinQ
+			// circuit's full-size frame was dropped toward the subscriber
+			// (pings passed, downloads stalled). The kernel interface
+			// takes the port's MTU and room for two tags.
+			kernel := mtu + kernelTagRoom
 			sizeOuter = func() error {
-				if err := setHostInterfaceMTU(ifname, mtu); err != nil {
-					return fmt.Errorf("dataplane_port %s: the kernel interface refuses mtu %d: %w", id, mtu, err)
+				if err := setHostInterfaceMTU(ifname, kernel); err != nil {
+					return fmt.Errorf("dataplane_port %s: the kernel interface refuses mtu %d (the port's %d and two tags): %w", id, kernel, mtu, err)
 				}
 				return nil
 			}

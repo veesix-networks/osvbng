@@ -8,10 +8,12 @@
 # rfc4818 3, rfc6911 3.1): the Accept names the IA_NA address, the
 # delegated prefix and the DNS server the DHCPv6 Reply carries, over
 # the ipoe profile's list (design/subscriber-management.md,
-# precedence).
+# precedence). The Framed-IPv6-Prefix shorter than /128 is the
+# subscriber's own /64 for SLAAC (rfc3162 2.3, rfc8273; ADR 0104).
 DEFAULT	Cleartext-Password := "secret"
 	Framed-Pool := "radius-pool",
 	Framed-IPv6-Address := 2001:db8:2::100,
+	Framed-IPv6-Prefix := 2001:db8:4:1::/64,
 	Delegated-IPv6-Prefix := 2001:db8:100:aa00::/56,
 	DNS-Server-IPv6-Address := 2001:db8::53,
 	Session-Timeout := 86400,

@@ -59,6 +59,20 @@ The Image Holds The Release's Packages And Nothing Runs
     ${status} =    In The Guest Should Succeed    osvbng update status
     Should Contain    ${status}    last update: none
 
+The Image Boots Debian's Generic Kernel With The NICs' Drivers
+    [Documentation]    The cloud kernel Debian's image boots has no
+    ...    driver for most real NICs, and the installer refuses a port
+    ...    on none (osvbng #621): the image runs the generic kernel,
+    ...    alone, with the drivers of every NIC family the installer
+    ...    takes.
+    ${kernel} =    In The Guest Should Succeed    uname -r
+    Should Not Contain    ${kernel}    cloud
+    ${cloud} =    In The Guest Should Succeed    ls /boot | grep -c cloud || true
+    Should Be Equal As Integers    ${cloud}    0
+    FOR    ${module}    IN    mlx5_core    ixgbe    ixgbevf    i40e    iavf    ice    vfio-pci
+        In The Guest Should Succeed    modinfo -n ${module}
+    END
+
 The Image Carries Nothing Of The Guest It Was Built In
     [Documentation]    What the build copied in is gone, the only key
     ...    that logs in is this boot's, and the identity is this
@@ -81,7 +95,7 @@ The Image's Login Is osvbng On The Console, To Be Changed At Once, And Not Over 
     ${same} =    In The Guest Should Succeed    perl -e 'my $h = (getpwnam("osvbng"))[1]; print crypt("osvbng", $h) eq $h ? "yes" : "no"'
     Should Be Equal    ${same}    yes    the image's password is not the documented one
     ${age} =    In The Guest Should Succeed    chage -l osvbng
-    Should Match Regexp    ${age}    Last password change\s*: password must be changed
+    Should Match Regexp    ${age}    Last password change\\s*: password must be changed
     ${groups} =    In The Guest Should Succeed    id -nG osvbng
     Should Contain    ${groups.split()}    sudo
     In The Guest Should Succeed    command -v sudo

@@ -185,7 +185,7 @@ func (f *Frontend) relay(fctx *pipeline.FrameContext, m *dhcpv4.Message, d Deliv
 			for _, s := range d.Servers {
 				tx.Servers = append(tx.Servers, s.String())
 			}
-			timedOut, err := f.tx.begin(context.Background(), tx, d.TransactionTimeout, d.TransactionTimeout)
+			timedOut, err := f.tx.begin(context.Background(), tx, recordLife(d.TransactionTimeout), d.TransactionTimeout)
 			if err != nil {
 				// Redis away: no forward, the client retransmits (the
 				// stance of the lock, ADR 0016).
@@ -355,23 +355,39 @@ func (f *Frontend) upstream(fctx *pipeline.FrameContext) {
 		drop("reply for a foreign giaddr")
 		return
 	}
-	tx, err := f.tx.get(context.Background(), m.GatewayIP, m.ClientMAC, m.Xid)
-	if err != nil {
+	lookup := func() (*transaction, bool) {
+		tx, err := f.tx.get(context.Background(), m.GatewayIP, m.ClientMAC, m.Xid)
+		if err == nil {
+			return tx, true
+		}
 		if err == errNoTransaction {
 			f.drop("reply for an unknown transaction")
 			if f.log.Enabled(context.Background(), slog.LevelDebug) {
 				f.log.Debug("dhcpv4 reply for an unknown transaction", "mac", m.ClientMAC.String(), "type", m.Type, "xid", m.Xid, "server", m.SourceIP)
 			}
-			return
+			return nil, false
 		}
 		f.drop("refused: transaction store")
 		f.sample.Warn("dhcpv4 reply refused, transaction store", "err", err)
+		return nil, false
+	}
+	tx, ok := lookup()
+	if !ok {
 		return
 	}
 	key := tx.Key
 	server := m.SourceIP.String()
 	now := f.now()
 	err = fctx.Serialize(key, func() {
+		// The record again, as the key's one holder. The read above was
+		// for the key alone: two servers answer one request at once and
+		// their replies run on two punt workers (ADR 0010's amendment of
+		// 2026-12-10, point 17), so each read the record before the
+		// other wrote its offer into it, and the later write took the
+		// earlier offer out (tests/14, the proxied sessions).
+		if tx, ok = lookup(); !ok {
+			return
+		}
 		// Stage 2b for a reply from the core side: the attempt's or the
 		// session's group from the record, so the reply leaves through
 		// that group's active member (ADR 0065 point 3). An attempt
@@ -384,6 +400,12 @@ func (f *Frontend) upstream(fctx *pipeline.FrameContext) {
 		if reason != "" {
 			f.drop("refused: " + reason)
 			f.sample.Warn("dhcpv4 reply refused", "ac", tx.AC, "reason", reason)
+			return
+		}
+		// The record outlives its timeout to be read as timed out
+		// (recordLife); a reply does not.
+		if tx.late(now, d.TransactionTimeout) {
+			f.drop("reply after the transaction's timeout")
 			return
 		}
 		// 2. Counters per server (DH4-64).
@@ -475,13 +497,20 @@ func (f *Frontend) upstream(fctx *pipeline.FrameContext) {
 			if adm.Evidence.CircuitID != "" || adm.Evidence.RemoteID != "" {
 				ev.AgentCircuitID, ev.AgentRemoteID, ev.Hostname = adm.Evidence.CircuitID, adm.Evidence.RemoteID, adm.Evidence.Hostname
 			}
+			var drew uint32
 			fill := func(sc *journalv1.SessionContext) {
 				sc.AccessProtocol = "IPOE"
 				sc.Evidence = &journalv1.SessionContext_Dhcpv4{Dhcpv4: &journalv1.Dhcpv4Evidence{
 					Profile: d.Profile, Hostname: ev.Hostname, AgentCircuitId: ev.AgentCircuitID, AgentRemoteId: ev.AgentRemoteID,
 				}}
+				// The router is the server's to name (rfc2132 3.5), and
+				// the proxy rewrites none of it: the session can hold a
+				// BFD session only when the one the client will use is
+				// an address of this circuit's interface (bfd.go).
+				drew = f.bfdIdentity(sc, d.ownGateway(m.Router))
 			}
-			if err := fctx.Commit(adm, bound, fill); err != nil {
+			if err := fctx.Commit(adm, f.slaacArm(fctx, key, tx.AC, adm, d, bound), fill); err != nil {
+				f.bfdUnclaim(fctx, key, drew)
 				f.count("install-failures")
 				f.sample.Error("session install failed", "key", key, "err", err)
 				return

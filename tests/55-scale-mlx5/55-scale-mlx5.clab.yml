@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # What stands around the box of tests/55-scale-mlx5: tests/49-box-compose's
-# shape (deploy/box's compose file on the mlx5 host, access0 the
+# shape (deploy/box's compose file on an osvbng-dut node, access0 the
 # ConnectX-5's port 0 through DPDK, bngblaster on the access bridge
-# beside port 1), with bngblaster's configurations written per wave by
+# beside the 10G port its far end comes back on), with bngblaster's configurations written per wave by
 # the suite into the waves directory. The core router is there for the
 # box's static routes; the waves carry no traffic.
 
@@ -53,7 +53,7 @@ topology:
       image-pull-policy: Never
       cap-add: [NET_ADMIN, SYS_ADMIN]
       env:
-        CORE_LINKS: eth1 eth2
+        CORE_LINKS: eth1 eth2 eth3
       binds:
         - ../lib/frr-core.sh:/lib/frr-core.sh:ro
         - ../lib/frr-core-daemons:/etc/frr/daemons:ro
@@ -71,6 +71,31 @@ topology:
         - config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
         - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
 
+    # The relay wave's upstream server: Kea 3 from tests/kea, kea-dhcp4
+    # and kea-dhcp6 behind the core, its leases in memory alone so the
+    # wave measures the box and not the server's disk. Each subnet is
+    # chosen by the relay's address (the group's gateways, giaddr
+    # 10.1.1.1 and the link-address 2001:db8:1::1).
+    # It delegates /60s, a million of them: a PPPoE client whose link
+    # goes down sends no Release and a relay is not the client (ADR
+    # 0106), so a relayed PPPoE wave's prefixes stay leased at the
+    # server for their lifetime while the next waves ask for theirs.
+    kea:
+      kind: linux
+      image: osvbng-kea:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN]
+      binds:
+        - config/kea/kea-dhcp4.conf:/etc/kea/kea-dhcp4.conf:ro
+        - config/kea/kea-dhcp6.conf:/etc/kea/kea-dhcp6.conf:ro
+      exec:
+        - ip addr add 10.100.4.2/24 dev eth1
+        - ip link set eth1 up
+        - ip route add 10.0.0.0/8 via 10.100.4.1
+        - ip route add 100.64.0.0/10 via 10.100.4.1
+        - ip -6 addr add 2001:db8:fe:4::2/64 dev eth1
+        - ip -6 route add 2001:db8::/32 via 2001:db8:fe:4::1
+
     osvbng-acc-scl:
       kind: bridge
 
@@ -80,4 +105,6 @@ topology:
     - endpoints: [core:eth1, host:box-core0]
       mtu: 1500
     - endpoints: [subscribers:eth2, core:eth2]
+      mtu: 1500
+    - endpoints: [kea:eth1, core:eth3]
       mtu: 1500

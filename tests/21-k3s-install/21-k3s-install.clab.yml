@@ -71,8 +71,13 @@ topology:
         - ../01-ipoe-punt/config/subscribers/config-ipoe.json:/config/config.json:ro
 
   links:
+    # As tests/01's: the access link carries the subscribers' full-size
+    # stream, 1500 bytes of IP and two tags. At 1500 the far end of the
+    # veth refuses those frames, the kernel leaves the refused frame at
+    # the head of the port's af_packet transmit ring, and nothing leaves
+    # the port after it.
     - endpoints: [k3s:eth1, subscribers:eth1]
-      mtu: 1500
+      mtu: 1600
     - endpoints: [k3s:eth2, core:eth1]
       mtu: 1500
     - endpoints: [core:eth2, subscribers:eth2]

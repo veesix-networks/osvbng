@@ -869,6 +869,17 @@ func readRequest(v *view, cl dasClientConfig, req *radius.Packet) (dasRequest, r
 							bps := uint64(*n) * kbps
 							*dst = &bps
 						}
+					case veesixBfd:
+						// Veesix-BFD (ADR 0109 point 5, in the CoA-mutable
+						// set): 0 turns the session's BFD off and 1 on;
+						// another length, another value or a second
+						// instance is 407 like any mutable integer that
+						// cannot be applied.
+						if on, ok := bfdValue(body); !ok {
+							cannotApply = true
+						} else if onceValue("veesix-bfd") {
+							r.change.Bfd = &on
+						}
 					default:
 						unsupported = true
 					}

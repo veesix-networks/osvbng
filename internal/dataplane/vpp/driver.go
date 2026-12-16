@@ -118,6 +118,12 @@ type Config struct {
 	// created over binapi at epoch start.
 	HostPorts map[string]string
 
+	// Aggregates are the roles the node binds to several devices, each
+	// a bond the driver makes of them at epoch start (aggregate.go, ADR
+	// 0111). Their members are in neither HostPorts nor ports of their
+	// own; a DPDK member is in Launch.DPDK under its member name.
+	Aggregates []aggregate
+
 	// UnboundPorts are the DPDK roles whose device plugin resource gave
 	// the pod no single address, with the reason their DataplanePort is
 	// refused (dpdk.go, ADR 0052 point 2). The bound DPDK ports are in
@@ -218,12 +224,29 @@ type Driver struct {
 	// l2tpGated is bng_l2tp's half of the same gate (gateL2tpGroup),
 	// written under groupMu.
 	l2tpGated map[string]bool
+	// ipoeGated is bng_ipoe's gate of its sessions' BFD (bfd.go
+	// gateIpoeGroup; ADR 0109 point 4), written under groupMu.
+	ipoeGated map[string]bool
+	// restoringLost is true while the agent puts its mirror back into
+	// a dataplane that came to this attachment holding no session: a
+	// new VPP life, whose forwarding state the subscribers can no
+	// longer rely on. An IPoE session with BFD that is added meanwhile
+	// starts with Diag 4 (bfd.go, rfc5880 6.8.15).
+	restoringLost atomic.Bool
 
 	// What bng_l2tp holds for this VPP life (l2tp.go): the entities, the
 	// handles the punt path resolves, adoption's orphans. Reset with
 	// every new VPP, since its indices are that life's.
 	l2tpMu sync.Mutex
 	l2tp   *l2tpState
+
+	// Frames held for an L2TP tunnel or session not applied yet
+	// (l2tp_held.go), by entity id. heldMu comes after d.mu and before
+	// l2tpMu.
+	heldMu    sync.Mutex
+	held      map[string][]heldFrame
+	heldCount int
+	heldSwept time.Time
 
 	// natSyncMu orders syncNat: the agent applies a batch's mappings
 	// several at a time, and each asks whether its circuit or instance
@@ -237,6 +260,20 @@ type Driver struct {
 	launchMu sync.Mutex
 	desired  *upv1.DataplaneLaunch
 	launched *launchSettings
+	// hostFindings is what the host lacks for this life's polling
+	// CPUs (host.go, ADR 0113 point 5). Under launchMu.
+	hostFindings []string
+	// desiredAgg is each aggregated role's aggregation as its
+	// DataplanePort last held it, for the next launch (aggregate.go,
+	// ADR 0111 point 4); a role absent from it launches with the
+	// defaults. Under launchMu with the rest.
+	desiredAgg map[string]aggSettings
+
+	// aggs is this dataplane life's aggregated roles (aggregate.go):
+	// their members' indices, links and LACP state, from which the
+	// port's link is derived.
+	aggMu sync.Mutex
+	aggs  map[string]*aggState
 	// niced is the scheduling priority the agent runs at for this
 	// dataplane (yield.go), 0 for the default.
 	niced int
@@ -256,7 +293,10 @@ type Driver struct {
 	translateFail atomic.Uint64
 	injected      atomic.Uint64
 	injectDrops   atomic.Uint64
-	backupDrops   atomic.Uint64
+	// injectHeld counts frames held for an L2TP entity not applied yet
+	// (l2tp_held.go); one that outlives its bound is an inject drop.
+	injectHeld  atomic.Uint64
+	backupDrops atomic.Uint64
 	// l2tpUnresolved counts arrivals inside a tunnel whose handle names
 	// nothing this life programmed (rule 5: dropped, never guessed).
 	l2tpUnresolved atomic.Uint64
@@ -408,6 +448,13 @@ func (d *Driver) Run(ctx context.Context) error {
 			caps.L2gw = p
 			d.log.Info("bng_l2gw capabilities", "api_version", p.APIVersion, "punt", p.Punt)
 		}
+		// VPP's lacp plugin the same way (ADR 0111): without it a role
+		// bound to several devices cannot be made a port.
+		if ok, err := queryBounded(ctx, conn, queryAggregation); err != nil {
+			d.log.Warn("the lacp plugin is not available, a port of several devices will be refused", "err", err)
+		} else {
+			caps.Aggregation = ok
+		}
 		d.mu.Lock()
 		d.caps = caps
 		d.mu.Unlock()
@@ -458,6 +505,7 @@ func (d *Driver) Run(ctx context.Context) error {
 	d.groupMu.Lock()
 	d.gated = nil
 	d.l2tpGated = nil
+	d.ipoeGated = nil
 	d.groupMu.Unlock()
 	// And bng_l2tp's handles: they are the last life's indices, and a
 	// punt resolved through one would name the wrong entity.
@@ -480,12 +528,26 @@ func (d *Driver) Run(ctx context.Context) error {
 		"nat_pools", rep.NatPools, "nat_mappings", rep.NatMappings, "l2tp", rep.L2tp,
 		"vxlan_terminators", rep.Terminators, "unknown", rep.Unknown)
 	if d.cfg.OnEpoch != nil {
+		// The callback is the agent's restore of its mirror. Into a
+		// dataplane that held no session it is the reprogramming after
+		// a forwarding plane reset, and the sessions it puts back say
+		// so to their BFD peers (rfc5880 6.8.15). A dataplane an agent
+		// restart found running holds its sessions, adoption claims
+		// them and nothing is added.
+		d.restoringLost.Store(rep.Sessions == 0)
 		d.cfg.OnEpoch(att.identity())
+		d.restoringLost.Store(false)
 	}
 	// The keepalive timeouts of this epoch's sessions, for as long as
 	// the attachment lives (the watch ends with ctx).
 	if client != nil && d.PuntCapabilities().Pppoe != nil {
 		d.watchKeepalives(ctx, client)
+	}
+	if client != nil && d.ipoeBfd() {
+		d.watchIpoeBfd(ctx, client)
+	}
+	if srg := d.PuntCapabilities().Srg; client != nil && srg != nil && srg.NdProbe {
+		d.watchUnreachable(ctx, client)
 	}
 	if l2tp := d.PuntCapabilities().L2tp; client != nil && l2tp != nil && l2tp.LcpEchoOffload {
 		d.watchL2tpKeepalives(ctx, client)
@@ -502,6 +564,7 @@ func (d *Driver) Run(ctx context.Context) error {
 	defer endAttach()
 	d.watchLinks(attachCtx)
 	d.watchDPDKLinks(attachCtx, client)
+	d.watchAggregates(attachCtx, client)
 	d.mu.Lock()
 	d.endAttach = endAttach
 	d.mu.Unlock()
@@ -584,7 +647,7 @@ func (d *Driver) Run(ctx context.Context) error {
 // of the name-to-handle map; the static Parents map registers a
 // hand-pointed VPP's interfaces as they are.
 func (d *Driver) establishPorts(ctx context.Context, client apiClient) error {
-	if len(d.cfg.HostPorts) > 0 || len(d.cfg.Launch.DPDK) > 0 {
+	if len(d.cfg.HostPorts) > 0 || len(d.cfg.Launch.DPDK) > 0 || len(d.cfg.Aggregates) > 0 {
 		if client == nil {
 			return errors.New("vpp driver: host-ports and dpdk ports need the api socket")
 		}
@@ -693,7 +756,23 @@ func (d *Driver) Capabilities() *upv1.Capabilities {
 		// Contract v0.15 (ADR 0069 point 9): bng_srg's own answer, so a
 		// member whose plugin lacks it refuses the group by name.
 		caps.SrgLocalAddresses = p.LocalAddress
+		// Contract v0.21 (ADR 0104): a prefix of its own to one IPoE
+		// subscriber needs the RA to that subscriber alone (bng_srg)
+		// and the prefix routed to its session and admitted as its
+		// source (bng_ipoe's framed routes, in IPv6).
+		caps.IpoeSlaac = p.RaSender && p.RaEtherLink && d.caps.Ipoe != nil && d.caps.Ipoe.IPv6 && d.caps.Ipoe.FramedRoutes
+		// Contract v0.22 (ADR 0105): a Router Solicitation as a
+		// session's start needs its copy punted (bng_srg toward a
+		// bng_punt that knows the protocol), and the probe that ends
+		// such a session.
+		caps.IpoeRsTrigger = caps.IpoeSlaac && p.RsPunt && p.NdProbe && d.caps.Supports(protoNDRS)
 	}
+	// Contract v0.23 (ADR 0109): a BFD session per IPoE subscriber is
+	// bng_ipoe's own, with the per-group gate it is held by.
+	caps.IpoeBfd = d.caps.Ipoe != nil && d.caps.Ipoe.Bfd && d.caps.Ipoe.GroupGate
+	// Contract v0.24 (ADR 0111): a port of several devices is VPP's
+	// bond with its lacp plugin.
+	caps.PortAggregation = d.caps.Aggregation
 	if p := d.caps.Pppoe; p != nil {
 		caps.PluginVersions["bng_pppoe"] = fmt.Sprintf("%d.%d", p.APIVersion>>16, p.APIVersion&0xffff)
 		caps.AccessTechnologies = append(caps.AccessTechnologies, upv1.AccessTechnology_ACCESS_TECHNOLOGY_PPPOE)
@@ -940,9 +1019,19 @@ func (d *Driver) Inject(frame *cpriv1.CpFrame) error {
 		// Contract v0.15 (ADR 0073 point 6, ADR 0080 point 6): the
 		// payload as the CP wrote it, addressed by the handle of the
 		// tunnel or session it named; bng_l2tp builds everything
-		// outside it. An entity this driver does not hold is refused by
-		// name.
+		// outside it. An entity this driver does not hold yet has its
+		// frame held until the apply lands (l2tp_held.go); anything
+		// else is refused by name.
 		swIfIndex, flags, err = d.l2tpInject(frame)
+		if errors.Is(err, errL2tpNotHeld) {
+			kept, retry := d.hold(frame, time.Now())
+			if kept {
+				return nil
+			}
+			if retry {
+				swIfIndex, flags, err = d.l2tpInject(frame)
+			}
+		}
 		if err != nil {
 			d.injectDrops.Add(1)
 			return err
@@ -1103,6 +1192,10 @@ type Stats struct {
 	TranslateFail uint64 `json:"translate_failed"`
 	Injected      uint64 `json:"injected"`
 	InjectDrops   uint64 `json:"inject_drops"`
+	// InjectHeld counts frames held for an L2TP tunnel or session
+	// whose apply had not landed yet; a held frame that outlives its
+	// two seconds is counted in InjectDrops as well.
+	InjectHeld uint64 `json:"inject_held"`
 	// BackupDrops counts punts dropped because the port's resilience
 	// group is backup here (R-108).
 	BackupDrops uint64 `json:"backup_drops"`
@@ -1130,6 +1223,7 @@ func (d *Driver) Stats() Stats {
 		TranslateFail:      d.translateFail.Load(),
 		Injected:           d.injected.Load(),
 		InjectDrops:        d.injectDrops.Load(),
+		InjectHeld:         d.injectHeld.Load(),
 		BackupDrops:        d.backupDrops.Load(),
 		L2tpUnresolved:     d.l2tpUnresolved.Load(),
 		EventsForwarded:    d.eventsForwarded.Load(),

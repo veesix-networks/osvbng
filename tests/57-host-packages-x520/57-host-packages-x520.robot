@@ -4,10 +4,11 @@
 
 *** Comments ***
 A DPDK port on vfio-pci on a host installed from the packages (ADR
-0098 point 9, osvbng #549), on the X520 host's X520 (context design/
-test-hosts.md), run by hw.yml on the hw-x520 runner. The packages are
-Debian 13's and the host is not, so the box is the Debian 13 guest of
-tests/56-host-packages (tests/lib/host-vm.sh) with a real function of
+0098 point 9, osvbng #549), on the X520 of an osvbng-dut node (ADR
+0107, context design/test-hosts.md), run by hw.yml on a nic-x520
+runner. The install reboots its host and rewrites its kernel command
+line, so the box is the Debian 13 guest of tests/56-host-packages
+(tests/lib/host-vm.sh), not the node, with a real function of
 the card: the node unit of the Helm charts makes one VF of ens2f0 and
 puts it on vfio-pci on the host, and QEMU gives it whole to the guest
 behind a virtual IOMMU. In the guest it is an 82599 VF on ixgbevf, as
@@ -17,9 +18,9 @@ on any host that holds one.
 port. It binds nothing itself: it turns the IOMMU on on the kernel
 command line and loads vfio-pci at boot, and after the reboot the user
 plane's unit binds the port before VPP starts (deploy/deb/
-bind-dpdk-ports.sh). bngblaster sits on ens2f1, the far end of the
-card's loop, and an IPoE and a PPPoE subscriber come online over the
-wire. There is no core port: the sessions are established and no
+bind-dpdk-ports.sh). bngblaster sits on ens2f1, which the peer node
+patches to the far end of ens2f0's cable (tests/lib/peer.sh), and an
+IPoE and a PPPoE subscriber come online over the wire. There is no core port: the sessions are established and no
 traffic is forwarded beyond the box.
 
 Not proven here: a physical function bound on bare metal (the same
@@ -125,7 +126,7 @@ Deploy Box
     Make Host Work Directory
     ${result} =    Run Process    ${HOST_BUNDLES}    ${bundles}    stderr=STDOUT    timeout=20min
     Should Be Equal As Integers    ${result.rc}    0    the releases did not build: ${result.stdout}
-    # The X520 as host-setup.sh leaves it, whatever a cancelled run
+    # The X520 as osvbng-dut keeps it, whatever a cancelled run
     # left behind, then one VF on vfio-pci here for QEMU to hand over.
     Host Should Succeed    ${hw} reset
     Host Should Succeed    ${hw} node ${CURDIR}/config/node/dpdk-ports.conf

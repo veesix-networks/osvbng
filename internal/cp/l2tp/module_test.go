@@ -206,10 +206,11 @@ func TestHostNameIsMandatory(t *testing.T) {
 // ADR 0075 point 3 and design/l2tp.md "The tree": a profile that
 // chooses nothing but its name runs on the protocol's values, Hello
 // 60 s (rfc2661 6.5; L2TP-115, L2TP-139), retransmission 1 s capped at
-// 16 s with both counts 5 (5.8), receive window 4 (4.4.3; L2TP-61,
-// L2TP-129), data checksum on (8.1; L2TP-187), and on the three
-// product defaults: a dead time of 60 s, DF clear and hiding of the
-// proxy authentication AVPs. What has no default is unset: the limits
+// 16 s with both counts 5 (5.8), data checksum on (8.1; L2TP-187), and
+// on the four product defaults: a dead time of 60 s, DF clear, hiding
+// of the proxy authentication AVPs and a receive window of 16 (ADR
+// 0075's amendment of 2026-12-10, LSC-8; 4.4.3's 4 is what a peer
+// assumes of one that sends none). What has no default is unset: the limits
 // are the protocol's 65535, an empty tunnel closes at once, no DS AVP,
 // no rate level, no number AVP, no connect speed, every Access Line
 // AVP. The ranges refuse what the specs forbid (a receive window of 0,
@@ -229,7 +230,7 @@ func TestTunnelProfileDefaultsAreTheSpecs(t *testing.T) {
 		name: "tp", hostName: "osvbng-lac",
 		helloInterval: 60e9, retransmissionInterval: 1e9, retransmissionCap: 16e9,
 		maxRetransmissions: 5, maxRetransmissionsNotEstablished: 5,
-		receiveWindow: 4, sessionLimit: 65535, tunnelLimit: 65535,
+		receiveWindow: 16, sessionLimit: 65535, tunnelLimit: 65535,
 		deadTime: 60e9, dataChecksum: true, hideProxyAuthentication: true,
 		sendProxyLCP: true, sendProxyAuthentication: true, sendLCPOptions: true,
 	}
@@ -577,7 +578,9 @@ func TestEveryChangeIsHitless(t *testing.T) {
 // One more is no refusal: the nine counters after inject-failures are
 // the LNS's (vbng #561), the PPP engine's own, which are the same for
 // every frontend and counted by leaf name, and the installs. The
-// design's print predates the frontend that counts them.
+// design's print predates the frontend that counts them. The six
+// after dhcpv6-declines are the PPP relay's (ADR 0106), and so are the
+// mode and the relay leaves of a profile's ipv6 container.
 func TestTheModulePrintsTheDesignsTree(t *testing.T) {
 	mods := config.BaseModules()
 	for _, r := range registrations() {
@@ -742,6 +745,12 @@ module: osvbng-l2tp
        |        +--ro ncp-finished?                uint64
        |        +--ro dhcpv6-releases?             uint64
        |        +--ro dhcpv6-declines?             uint64
+       |        +--ro dhcpv6-relay-forwards?       uint64
+       |        +--ro dhcpv6-forward-failures?     uint64
+       |        +--ro dhcpv6-relayed-advertises?   uint64
+       |        +--ro dhcpv6-relayed-replies?      uint64
+       |        +--ro dhcpv6-proxy-answered-locally? uint64
+       |        +--ro dhcpv6-proxy-retired?        uint64
        +--ro drops
        |  +--ro drop* [reason]
        |     +--ro reason   -> ../state/reason

@@ -81,6 +81,9 @@ type tree struct {
 					Name string  `json:"name"`
 					MTU  *uint32 `json:"mtu"`
 				} `json:"config"`
+				Aggregation struct {
+					Config *aggregationConfig `json:"config"`
+				} `json:"aggregation"`
 			} `json:"port"`
 		} `json:"ports"`
 		PuntPolicers struct {

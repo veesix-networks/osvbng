@@ -143,6 +143,21 @@ Inform From An Unknown Client Reaches The CP And Is Answered With Silence
     Should Be True    ${after} > ${before}    the UP did not pass the INFORM to the punt (${before} before, ${after} after)
     Wait For New Log Line    ${cp}    inform from a client we do not hold    ${seen}    5s
 
+A Client Message With A Wrong UDP Checksum Is Dropped And Counted
+    [Documentation]    rfc768 (RLS-4): bng_ipoe hands a DHCPv4 client
+    ...    message to the punt itself, past ip4-local, so it checks
+    ...    the UDP checksum ip4-local would have. The same INFORM with
+    ...    a checksum that is not its own is dropped there, counted,
+    ...    and never reaches the control plane.
+    ${before} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    dhcp_bad
+    ${seen} =    Count Log Lines    ${cp}    inform from a client we do not hold
+    ${reply} =    Client Inform    ${subscribers}    ${iface}    ${mac-b}    10.1.1.50    ${opt82} --bad-udp-checksum
+    Reply Should Be Silence    ${reply}
+    ${after} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    dhcp_bad
+    Should Be True    ${after} > ${before}    the UP did not count the wrong checksum (${before} before, ${after} after)
+    ${now} =    Count Log Lines    ${cp}    inform from a client we do not hold
+    Should Be Equal As Integers    ${now}    ${seen}    the INFORM with a wrong checksum reached the control plane
+
 Decline Withholds The Address And Ends The Session
     [Documentation]    4.3.3 (DH4-13): the client found its address in
     ...    use; the server answers nothing, warns the operator, ends

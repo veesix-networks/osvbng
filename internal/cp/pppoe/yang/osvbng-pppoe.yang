@@ -24,7 +24,16 @@ module osvbng-pppoe {
      section cited; a circuit with no profile, or a profile with no
      ac-name, refuses every PADI with a counter rather than inventing
      one (rule 8a).";
-  osvbng:version "0.4.0";
+  osvbng:version "0.5.0";
+  revision 2026-12-11 {
+    description
+      "The counters of DHCPv6 relayed or proxied from inside a session
+       (dhcpv6-relay-forwards, dhcpv6-forward-failures,
+       dhcpv6-relayed-advertises, dhcpv6-relayed-replies,
+       dhcpv6-proxy-answered-locally, dhcpv6-proxy-retired); the mode
+       and the relay leaves are osvbng-ppp's ipv6 grouping's.";
+    reference "ADR 0106, research/ppp-dhcpv6-relay.md";
+  }
   revision 2026-12-03 {
     description
       "Issue #554: the PPP leaves of a profile (authentication, the
@@ -338,6 +347,30 @@ module osvbng-pppoe {
       leaf dhcpv6-declines {
         type uint64;
         description "DHCPv6 Declines over PPP acted on (rfc9915 18.3.8).";
+      }
+      leaf dhcpv6-relay-forwards {
+        type uint64;
+        description "Relay-forwards sent to an upstream server for a message of a PPP link under RELAY or PROXY, one per server (rfc9915 19.1.1; ADR 0106).";
+      }
+      leaf dhcpv6-forward-failures {
+        type uint64;
+        description "Relay-forwards the user plane refused to send toward a server.";
+      }
+      leaf dhcpv6-relayed-advertises {
+        type uint64;
+        description "Upstream Advertises delivered into a PPP link (rfc9915 19.2).";
+      }
+      leaf dhcpv6-relayed-replies {
+        type uint64;
+        description "Upstream Replies delivered into a PPP link (rfc9915 19.2).";
+      }
+      leaf dhcpv6-proxy-answered-locally {
+        type uint64;
+        description "Renews and Rebinds under PROXY answered from the lease record (ADR 0040 point 10).";
+      }
+      leaf dhcpv6-proxy-retired {
+        type uint64;
+        description "Leases under PROXY ended with lifetimes 0 because the upstream stopped answering renewals (ADR 0040 point 10).";
       }
     }
   }

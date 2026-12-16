@@ -7,4 +7,7 @@
 VENDOR		Veesix			66471
 BEGIN-VENDOR	Veesix
 ATTRIBUTE	Veesix-Service-Profile	1	string
+# BFD for this subscriber over the service profile's bfd/enabled (ADR
+# 0109 point 5): 0 off, 1 on.
+ATTRIBUTE	Veesix-BFD		8	integer
 END-VENDOR	Veesix

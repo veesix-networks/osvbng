@@ -49,6 +49,12 @@ images and the charts into its own registry and sets `image.registry`
 
 Every UP node needs, before the UP chart is installed:
 
+0. **The host [prepared](host.md)** for the CPUs the UP pod will be
+   given: `osvbng host prepare --cpus 2-7`, then a reboot. The static
+   CPU manager below keeps other pods off those CPUs; this keeps the
+   kernel's own work off them. The CPUs prepared are every CPU that is
+   not in `reserved-cpus`.
+
 1. **The static CPU manager**, so the UP pod's whole CPUs are its own,
    with at least one CPU reserved for the system:
 
@@ -115,6 +121,29 @@ node's hardware there and nowhere else:
 | `device` | af_packet over a kernel interface, moved into the pod by Multus | Nothing beyond Multus |
 | `resource` | DPDK over a physical function or an SR-IOV VF on vfio-pci | The node unit and the SR-IOV network device plugin |
 | `resource` and `device` | DPDK over a Mellanox ConnectX port, which stays on mlx5_core | The kernel modules and an `isRdma` device plugin resource |
+
+A port carried by several links lists them as `members` in place of
+its own keys, in order, each bound as a port is and all of one kind:
+
+```yaml
+ports:
+  - role: access0
+    members:
+      - resource: veesix.net/access0a
+      - resource: veesix.net/access0b
+  - role: core0
+    members:
+      - device: ens1f0
+      - device: ens1f1
+```
+
+The user plane aggregates a role's members into one port, with LACP
+unless the configuration says otherwise
+([Aggregation](../config/user-planes.md#aggregation)). Each DPDK
+member is a device plugin resource of its own that gives the pod one
+device; each kernel member is its own Multus attachment, named
+`<role>-<n>` in the pod, so a role with kernel members is at most 13
+characters.
 
 vfio-pci supports the Intel ixgbe, i40e and ice families and their
 VFs, and virtio-net in a VM. An 82599 VF carries every circuit shape;

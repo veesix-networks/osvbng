@@ -283,7 +283,6 @@ func TestGovppClientWrapsEveryUnaryFailure(t *testing.T) {
 		{"cgnat_mapping_del", func() error { return c.NatMappingDel(ctx, natKey{1, "100.64.0.10"}) }},
 		{"cgnat_interface_enable_disable", func() error { return c.NatInterfaceEnableDisable(ctx, 5, true, false) }},
 		{"ip_reassembly_set", func() error { return c.IP4ShallowReassemblySet(ctx, 1024, 100) }},
-		{"cgnat_mapping_counters", func() error { _, err := c.NatMappingCounters(ctx, natKey{1, "100.64.0.10"}); return err }},
 		{"cgnat_capabilities_get", func() error { _, err := queryNatCapabilities(ctx, c.conn); return err }},
 		{"bng_punt_policer_configure", func() error { return c.PuntPolicerConfigure(ctx, protoPPP, 15000, 0) }},
 		{"bng_l2gw_capabilities_get", func() error { _, err := queryL2gwCapabilities(ctx, c.conn); return err }},
@@ -509,6 +508,7 @@ func dumps(c *govppClient) map[string]func() error {
 		"bng_qos_port_dump":               func() error { _, err := c.QosPortDump(ctx); return err },
 		"cgnat_pool_dump":                 func() error { _, err := c.NatPoolDump(ctx); return err },
 		"cgnat_mapping_dump":              func() error { _, err := c.NatMappingDump(ctx); return err },
+		"cgnat_mapping_counters_dump":     func() error { _, err := c.NatMappingCounters(ctx, []natKey{{1, "100.64.0.10"}}); return err },
 		"bng_l2tp_tunnel_dump":            func() error { _, err := c.L2tpTunnelDump(ctx); return err },
 		"bng_l2tp_session_dump":           func() error { _, err := c.L2tpSessionDump(ctx); return err },
 		"bng_l2tp_session_dump counters":  func() error { _, err := c.L2tpSessionCounters(ctx, []uint32{8}); return err },
@@ -571,7 +571,7 @@ func TestGovppClientCgnat(t *testing.T) {
 	if err := c.NatMappingDel(ctx, natKey{1, "x"}); err == nil || !strings.Contains(err.Error(), "cgnat_mapping_del") {
 		t.Fatalf("bad key del: %v", err)
 	}
-	if _, err := c.NatMappingCounters(ctx, natKey{1, "x"}); err == nil || !strings.Contains(err.Error(), "cgnat_mapping_counters") {
+	if _, err := c.NatMappingCounters(ctx, []natKey{{1, "x"}}); err == nil || !strings.Contains(err.Error(), "cgnat_mapping_counters_dump") {
 		t.Fatalf("bad key counters: %v", err)
 	}
 	if err := c.NatPoolUpsert(ctx, natPoolArgs{OutsidePrefixes: []string{"nope"}}); err == nil || !strings.Contains(err.Error(), "cgnat_pool_upsert") {
@@ -582,13 +582,19 @@ func TestGovppClientCgnat(t *testing.T) {
 	}
 
 	// The dumps and the counters decode into the driver's types.
+	var counterRequest []api.Message
 	conn := &fakeConn{
 		streams: []fakeStream{{msgs: []api.Message{details}}, {msgs: []api.Message{&cgnat.CgnatMappingDetails{PoolID: 7, VrfID: 1,
-			InsideAddress: mreq.InsideAddress, NBlocks: 2, Blocks: mreq.Blocks, OwnerThread: 3, Installed: true}}}},
+			InsideAddress: mreq.InsideAddress, NBlocks: 2, Blocks: mreq.Blocks, OwnerThread: 3, Installed: true}}},
+			// The counters of three mappings named: the plugin answers
+			// the third and the first by their positions, nothing for
+			// the second, and one position outside the request.
+			{sent: &counterRequest, msgs: []api.Message{
+				&cgnat.CgnatMappingCountersDetails{Index: 2, ActiveSessions: 7},
+				&cgnat.CgnatMappingCountersDetails{Index: 0, ActiveSessions: 3, PortsInUse: 5, In2outPackets: 100, Out2inPackets: 90, PortExhaustionDrops: 2, SessionLimitDrops: 1},
+				&cgnat.CgnatMappingCountersDetails{Index: 9, ActiveSessions: 99}}}},
 		reply: func(_, reply api.Message) {
 			switch r := reply.(type) {
-			case *cgnat.CgnatMappingCountersReply:
-				r.ActiveSessions, r.PortsInUse, r.In2outPackets, r.Out2inPackets, r.PortExhaustionDrops, r.SessionLimitDrops = 3, 5, 100, 90, 2, 1
 			case *cgnat.CgnatCapabilitiesGetReply:
 				r.APIVersion, r.CpCentric, r.MaxPools, r.MaxMappings, r.FilteringEif, r.FilteringAdf, r.Replace, r.ExhaustedEvent = 1<<16, true, 64, 1<<20, true, true, true, true
 			}
@@ -608,9 +614,18 @@ func TestGovppClientCgnat(t *testing.T) {
 	if err != nil || len(mappings) != 1 || !mappings[0].equal(natMappingArgs{PoolID: 7, Table: 1, InsideIP: "100.64.0.10", Blocks: mapping.Blocks}) {
 		t.Fatalf("mapping dump %+v %v", mappings, err)
 	}
-	counters, err := c.NatMappingCounters(ctx, natKey{1, "100.64.0.10"})
-	if err != nil || counters != (natMappingCounters{ActiveSessions: 3, PortsInUse: 5, In2outPackets: 100, Out2inPackets: 90, PortExhaustionDrops: 2, SessionLimitDrops: 1}) {
+	counters, err := c.NatMappingCounters(ctx, []natKey{{1, "100.64.0.10"}, {1, "100.64.0.11"}, {2, "100.64.0.12"}})
+	if err != nil || len(counters) != 2 || counters[2].ActiveSessions != 7 ||
+		counters[0] != (natMappingCounters{ActiveSessions: 3, PortsInUse: 5, In2outPackets: 100, Out2inPackets: 90, PortExhaustionDrops: 2, SessionLimitDrops: 1}) {
 		t.Fatalf("counters %+v %v", counters, err)
+	}
+	// The request names each mapping by its table and inside address.
+	if len(counterRequest) == 0 {
+		t.Fatal("no counters request was sent")
+	}
+	if req, ok := counterRequest[0].(*cgnat.CgnatMappingCountersDump); !ok || len(req.Mappings) != 3 ||
+		req.Mappings[2].VrfID != 2 || req.Mappings[2].InsideAddress.String() != "100.64.0.12" {
+		t.Fatalf("counters request %+v", counterRequest[0])
 	}
 	caps, err := queryNatCapabilities(ctx, conn)
 	if err != nil || *caps != (NatCapabilities{APIVersion: 1 << 16, CpCentric: true, MaxPools: 64, MaxMappings: 1 << 20,

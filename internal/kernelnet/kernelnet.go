@@ -237,7 +237,12 @@ func (k *Handle) SetMTU(ifname string, mtu int) error {
 const addrGenModeNone = 1
 
 func (k *Handle) TakeFromStack(ifname string) error {
-	return takeFromStack(k.h, ifname)
+	if err := takeFromStack(k.h, ifname); err != nil {
+		return err
+	}
+	// And the frames reach the dataplane as they came off the wire,
+	// not coalesced past the port's MTU (offloads.go, osvbng #677).
+	return k.inNamespace(func() error { return receiveOffloadsOff(ifname) })
 }
 
 // stackLink is the netlink calls the three steps make, which

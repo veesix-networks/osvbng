@@ -178,6 +178,8 @@ message SubscriberAddressing {
   // link, advertised with A=1 on the link's RA (PppoeSession.ipv6_ra),
   // routed to the session and admitted whole as its source (a PPP peer
   // forms its addresses with identifiers of its own, rfc5072 sec 5).
+  // Contract v0.21 (ADR 0104): an IPoE session's too, advertised to
+  // the one subscriber by IpoeSession.slaac.
   string slaac_prefix = 7;
 }
 
@@ -205,6 +207,64 @@ message IpoeSession {
   // circuit's one group, as before this field; a UP holding the circuit
   // in several groups refuses an empty one by name.
   string srg_id = 7;
+  // Contract v0.21 (ADR 0104; rfc8273): the session's SLAAC prefix as
+  // the Prefix Information option of a Router Advertisement the UP
+  // sends to this subscriber alone, at its link-layer address, with
+  // the circuit's own RA parameters (AttachmentCircuit.ipv6_ra) around
+  // it. The prefix is addressing.slaac_prefix, routed to the session
+  // and admitted whole as its source; on_link is false and autonomous
+  // true (rfc8273 section 4). Absent: the session has no SLAAC prefix
+  // and is a listener of the circuit's RA, as before this field. Set
+  // only toward a UP that advertises Capabilities.ipoe_slaac.
+  Ipv6RaPrefix slaac = 8;
+  // Contract v0.22 (ADR 0105): the neighbour probe of a session that
+  // has no lease to end it, one a Router Solicitation started. The UP
+  // sends a Neighbor Solicitation for addressing.ipv6_next_hop, the
+  // subscriber's link-local, unicast to client_mac every
+  // interval_seconds (rfc4861 7.2.2) and reports the session with
+  // SessionEvent KEEPALIVE_TIMEOUT when max_missed in a row went
+  // unanswered, on the member whose group is active. Absent: no probe.
+  // Set only beside slaac and only toward a UP that advertises
+  // Capabilities.ipoe_rs_trigger.
+  NeighborProbe neighbor_probe = 9;
+  // Contract v0.23 (ADR 0109): the session's BFD session, run whole by
+  // the UP as the Passive end (rfc5880 6.1). Absent: the UP runs none
+  // for this session and a BFD packet from its subscriber takes the
+  // path it took before this field. Set only toward a UP that
+  // advertises Capabilities.ipoe_bfd.
+  SubscriberBfd bfd = 10;
+}
+
+// SubscriberBfd is a single-hop BFD session (rfc5880, rfc5881) between
+// a subscriber's gateway and the BNG, the gateway speaking first. It
+// belongs to the session's group: every member holds it, the member
+// whose group is active runs it, a member whose group is backup sends
+// nothing, counts no detection time and reports nothing, and a member
+// whose group becomes active resumes it from the gateway's next packet
+// (ADR 0109 point 4). The UP creates no BFD state from a packet.
+message SubscriberBfd {
+  // bfd.LocalDiscr (rfc5880 6.8.1), chosen by the CP: nonzero, unique
+  // in the shard, the same on every member, so the gateway's packets
+  // name the session whichever member receives them. The UDP source
+  // port every member sends from is 49152 plus this value modulo 16384
+  // (rfc5881 section 4: one port for the session's life).
+  uint32 local_discriminator = 1;
+  // The address the subscriber sends BFD to and the UP answers from:
+  // the gateway address its DHCP lease named, IPv4.
+  string local_address = 2;
+  // bfd.DesiredMinTxInterval and bfd.RequiredMinRxInterval once Up, in
+  // milliseconds, never below 1000; while not Up the UP sends no
+  // faster than once a second whatever these say (rfc5880 6.8.3). A
+  // change on an installed session is a Poll sequence, not a restart.
+  uint32 desired_min_tx_ms = 3;
+  uint32 required_min_rx_ms = 4;
+  // bfd.DetectMult, nonzero.
+  uint32 detect_multiplier = 5;
+}
+
+message NeighborProbe {
+  uint32 interval_seconds = 1;
+  uint32 max_missed = 2;
 }
 
 message PppoeSession {

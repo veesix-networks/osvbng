@@ -45,17 +45,19 @@ VPP Runs Inside The Cpuset With The Agent And FRR On Its Main Core
     ...    cpuset is 2,12,14, without CPU 0. The rendered `cpu {
     ...    relative main-core 0 }` puts VPP's main thread on 2, the
     ...    set's first CPU, where an absolute main-core 0 aborted;
-    ...    the agent and FRR's daemons may run on 2 alone, never on a
-    ...    core a worker polls; the driver launched VPP over the whole
-    ...    set although the agent itself sees one CPU.
+    ...    FRR's daemons may run on 2 alone, never on a core a worker
+    ...    polls. This VPP has no workers, so the agent that launched
+    ...    it over the whole set runs on the two CPUs it leaves spare,
+    ...    at its own priority (ADR 0102).
     ${conf} =    Docker Exec Should Succeed    ${up1}    cat /run/vpp/startup.conf
     Should Contain    ${conf}    cpu { relative main-core 0 }
     ${main} =    VPP Thread CPU    ${up1}    vpp_main
     Should Be Equal    ${main}    2
-    FOR    ${process}    IN    osvbng-up    zebra    bgpd    ospfd    watchfrr
+    FOR    ${process}    IN    zebra    bgpd    ospfd    watchfrr
         ${cpus} =    Process CPUs    ${up1}    ${process}
         Should Be Equal    ${cpus}    2    ${process} may run on ${cpus}
     END
+    Wait Until Keyword Succeeds    30s    2s    Agent Threads Should Run On    ${up1}    12,14    0
     Log Line Present    ${up1}    vpp launch settings    "cpus":"2,12,14"
 
 The Buffer Pool Is On The Requested Hugepages
@@ -192,6 +194,18 @@ Session Programmed At The UP
     Should Contain    ${sessions}    10.1.1.    no subscriber session in bng_ipoe
     ${fib} =    Execute VPP Command    ${up1}    show ip fib 10.1.1.10/32
     Should Contain    ${fib}    bng-ipoe-session    the subscriber host route does not resolve to bng_ipoe's DPO
+
+A Full-Size Packet Crosses The QinQ Circuit Both Ways
+    [Documentation]    ADR 0052 point 4 as amended 2026-12-13: the
+    ...    port's mtu is its circuits' L3 MTU, so a 1500 byte packet
+    ...    of the QinQ subscriber crosses access0 at the unset 1500,
+    ...    eight bytes of tags above it. The kernel interface under the
+    ...    af_packet port is sized to 1508; at 1500, af_packet's send
+    ...    dropped the downstream frame, so pings passed and downloads
+    ...    stalled.
+    ${mtu} =    Docker Exec Should Succeed    ${up1}    cat /sys/class/net/eth1/mtu
+    Should Be Equal    ${mtu.strip()}    1508    access0's kernel interface
+    Wait For Stream Flows Verified    ${subscribers}    2
 
 Session Traffic Forwards Both Ways
     [Documentation]    The M0 forwarding assertion: access to core and

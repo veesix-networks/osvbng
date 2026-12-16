@@ -21,11 +21,13 @@ import (
 	bngpunt "github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_punt"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_qos"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_srg"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bond"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/cgnat"
 	interfaces "github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface_types"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/ip"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/ip_types"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/lacp"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/lcp"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/mpls"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/vxlan"
@@ -64,6 +66,11 @@ type apiClient interface {
 	WatchInterfaceEvents(ctx context.Context) (<-chan ifEvent, error)
 	CreateHostInterface(ctx context.Context, hostIfName string, mac net.HardwareAddr) (uint32, error)
 	InterfaceMAC(ctx context.Context, swIfIndex uint32) (net.HardwareAddr, error)
+	// A port carried by several devices (client_bond.go, ADR 0111).
+	CreateBond(ctx context.Context, s aggSettings, mac net.HardwareAddr) (uint32, error)
+	AddBondMember(ctx context.Context, bondIdx, member uint32, passive, longTimeout bool) error
+	DumpBondMembers(ctx context.Context, bondIdx uint32) (map[string]uint32, error)
+	DumpLACP(ctx context.Context) ([]lacpMember, error)
 	SetUnnumbered(ctx context.Context, numbered, borrower uint32, isAdd bool) error
 	SetInterfaceTag(ctx context.Context, swIfIndex uint32, tag string) error
 
@@ -86,6 +93,11 @@ type apiClient interface {
 	IpoeInterfaceEnableDisable(ctx context.Context, swIfIndex uint32, enable bool) error
 	IpoeInterfaceDump(ctx context.Context) ([]uint32, error)
 	IpoeSessionDump(ctx context.Context) ([]ipoeHeld, error)
+	// bng_ipoe 1.10 (ADR 0109): the gate of a group's BFD sessions, the
+	// groups it holds backup, and the BFD state events.
+	IpoeSetGroupBackup(ctx context.Context, group string, backup bool) error
+	IpoeGroupDump(ctx context.Context) ([]string, error)
+	WatchIpoeBfd(ctx context.Context) (<-chan ipoeBfdEvent, error)
 
 	// bng_qos's own binapi (ADR 0060 point 5): a port's tree, set in
 	// place or removed, and the dump for adoption. The policers and the
@@ -119,6 +131,7 @@ type apiClient interface {
 	SrgNdEnableDisable(ctx context.Context, swIfIndex uint32, enable bool) error
 	SrgRaConfig(ctx context.Context, t raTarget, ra *raParams, isAdd bool) error
 	SrgRaListenerAddDel(ctx context.Context, l raListener, isAdd bool) error
+	WatchSrgUnreachable(ctx context.Context) (<-chan srgUnreachable, error)
 	SrgNdDump(ctx context.Context) ([]ndDetail, error)
 
 	// bng_pppoe (ADR 0034): a session by its wire identity, the per
@@ -168,7 +181,10 @@ type apiClient interface {
 	NatMappingUpsert(ctx context.Context, a natMappingArgs) error
 	NatMappingDel(ctx context.Context, k natKey) error
 	NatMappingDump(ctx context.Context) ([]natMappingArgs, error)
-	NatMappingCounters(ctx context.Context, k natKey) (natMappingCounters, error)
+	// NatMappingCounters reads the counters of the mappings named in
+	// one call (cgnat 1.4), answered by each key's position in keys; a
+	// key the plugin holds no mapping for is absent.
+	NatMappingCounters(ctx context.Context, keys []natKey) (map[int]natMappingCounters, error)
 	// NatInterfaceEnableDisable runs cgnat-in2out on an interface or
 	// stops it; dropUnmapped makes a source with no mapping a drop
 	// rather than a pass, the routed inside interface's rule.
@@ -246,6 +262,8 @@ type govppClient struct {
 	l2tp  bng_l2tp.RPCService
 	vxlan vxlan.RPCService
 	l2gw  bng_l2gw.RPCService
+	bond  bond.RPCService
+	lacp  lacp.RPCService
 }
 
 func newGovppClient(conn api.Connection) *govppClient {
@@ -265,6 +283,8 @@ func newGovppClient(conn api.Connection) *govppClient {
 		l2tp:  bng_l2tp.NewServiceClient(conn),
 		vxlan: vxlan.NewServiceClient(conn),
 		l2gw:  bng_l2gw.NewServiceClient(conn),
+		bond:  bond.NewServiceClient(conn),
+		lacp:  lacp.NewServiceClient(conn),
 	}
 }
 

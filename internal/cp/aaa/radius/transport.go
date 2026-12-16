@@ -56,8 +56,11 @@ type server struct {
 	ids chan byte
 	// Dead marking: since when, and until when it is skipped.
 	deadSince, deadUntil time.Time
-	probing              bool
-	counters             map[string]uint64
+	// replies counts the valid replies received (markAlive), so a
+	// timeout can tell a silent server from one that lost a request.
+	replies  uint64
+	probing  bool
+	counters map[string]uint64
 }
 
 // group is one server group as the running configuration has it, its
@@ -219,14 +222,26 @@ func finish(p *radius.Packet) ([]byte, error) {
 // Identifier); otherwise a retransmission is the same bytes.
 func (pr *Provider) exchange(g *group, kind int, rebuild bool, build builder) (*radius.Packet, *server, error) {
 	now := pr.now()
+	unanswered := false
 	for _, s := range g.servers {
 		if s.dead(now) {
 			continue
 		}
+		before := s.replied()
 		reply, err := pr.send(g, s, kind, rebuild, build)
 		switch {
 		case err == nil:
 			return reply, s, nil
+		case errors.Is(err, errTimeout) && s.replied() != before:
+			// The server answered other requests while this one ran
+			// out its schedule: it is alive and this request was lost
+			// (Brandon, 2026-12-10; research/radius-at-scale.md M6).
+			// One Accounting-Request unanswered in 3.6 million marked
+			// a group's only server dead and refused every
+			// authentication for the dead time. The request fails by
+			// itself, counted, and the next server is tried.
+			s.count("timeouts-while-answering")
+			unanswered = true
 		case errors.Is(err, errTimeout), errors.Is(err, errUnreachable):
 			pr.markDead(g, s)
 		case errors.Is(err, errSocket):
@@ -241,7 +256,19 @@ func (pr *Provider) exchange(g *group, kind int, rebuild bool, build builder) (*
 	if kind == kindAuth {
 		pr.countGroup(g.name, "refused")
 	}
+	if unanswered {
+		return nil, nil, fmt.Errorf("radius: %w: %s", errTimeout, g.name)
+	}
 	return nil, nil, fmt.Errorf("radius: %w: %s", errAllDead, g.name)
+}
+
+// replied is how many valid replies the server has given: a request
+// that times out reads it before and after, and a server that moved it
+// meanwhile is answering.
+func (s *server) replied() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.replies
 }
 
 // markDead starts the server's dead time; a server already dead is
@@ -265,6 +292,7 @@ func (pr *Provider) markDead(g *group, s *server) {
 // 4.1: any such response returns the server to rotation).
 func (pr *Provider) markAlive(g *group, s *server) {
 	s.mu.Lock()
+	s.replies++
 	wasDead := !s.deadSince.IsZero()
 	s.deadSince, s.deadUntil = time.Time{}, time.Time{}
 	s.mu.Unlock()

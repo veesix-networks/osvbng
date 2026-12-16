@@ -213,8 +213,8 @@ subscriber profile's choice.
 | `ipv6-pool` | IPv6 pool | - | The IA_NA pool (Stateful-IPv6-Address-Pool). |
 | `delegated-prefix` | IPv6 prefix | - | A static delegated prefix (Delegated-IPv6-Prefix). |
 | `pd-pool` | PD pool | - | The IA_PD pool (Delegated-IPv6-Prefix-Pool). |
-| `slaac-prefix` | IPv6 prefix | - | A static /64 a PPP session advertises for SLAAC (Framed-IPv6-Prefix). PPPoE only. |
-| `slaac-pool` | PD pool | - | A pd-pool of delegated length 64 the PPP SLAAC prefix comes from (Framed-IPv6-Pool). |
+| `slaac-prefix` | IPv6 prefix | - | A static /64 the session is advertised for SLAAC (Framed-IPv6-Prefix). |
+| `slaac-pool` | PD pool | - | A pd-pool of delegated length 64 the SLAAC prefix comes from (Framed-IPv6-Pool). |
 | `ipv6-dns-server` | IPv6 addresses, ordered | - | DHCPv6 DNS servers, ahead of the profile's. |
 | `password` | string, 1..255, sensitive | - | The PAP password and the CHAP secret. Unset, PAP is admitted whatever password the peer sent, and CHAP is refused since nothing can verify it. DHCP never reads it. Stored as given. |
 | `tunnel-set` | L2TP tunnel set | - | Hand the session to an LNS through this tunnel set (see [L2TP](l2tp.md)). |
@@ -229,7 +229,7 @@ the next is tried after the first runs out its retransmit schedule.
 | --- | --- | --- | --- |
 | `server-group/config/name` | name | - | The name a policy selects. |
 | `nas-identifier` | string, 1..253 | mandatory | NAS-Identifier of every Access-Request, Accounting-Request and Status-Server. It is the identity the server keys sessions by, since a CP's address is not stable across a failover. |
-| `dead-time` | uint32, seconds | 30 | A server that answered nothing through its whole schedule is skipped for this long. The next real request after it is the probe, or a Status-Server when the server has `status-server` set. |
+| `dead-time` | uint32, seconds | 30 | A server that answered nothing through a request's whole schedule, not that request nor any other, is skipped for this long. A request that goes unanswered while the server answers others fails by itself and is counted (`timeouts-while-answering`). The next real request after it is the probe, or a Status-Server when the server has `status-server` set. |
 | `require-message-authenticator` | boolean | true | Discard an Access-Accept, Reject or Challenge with no Message-Authenticator (rfc2869 5.14, the Blast-RADIUS fix). A server older than FreeRADIUS 3.2.5 needs this false. |
 
 Each server, under `servers/server`; a group has at least one:
@@ -289,6 +289,7 @@ ATTRIBUTE       Veesix-Nat-Pool                 4       string
 ATTRIBUTE       Veesix-L2GW-Handoff-Group       5       string
 ATTRIBUTE       Veesix-L2GW-SVLAN               6       integer
 ATTRIBUTE       Veesix-L2GW-CVLAN               7       integer
+ATTRIBUTE       Veesix-BFD                      8       integer
 END-VENDOR      Veesix
 ```
 
@@ -328,7 +329,7 @@ profile the configuration lacks is treated as a reject, by name.
 | Framed-IPv6-Route (99) | An IPv6 route to the session; the prefix length is required. |
 | MS-Primary-DNS-Server, MS-Secondary-DNS-Server (Microsoft 311, 28 and 29) | IPv4 DNS servers. |
 | Framed-IPv6-Address (168) | A static IA_NA address. |
-| Framed-IPv6-Prefix (97) | A /128 is a static IA_NA address; a shorter prefix is the PPP SLAAC prefix. |
+| Framed-IPv6-Prefix (97) | A /128 is a static IA_NA address; a shorter prefix is the session's SLAAC prefix, PPP or IPoE. |
 | Framed-Interface-Id (96) | The interface identifier IPv6CP suggests. |
 | Delegated-IPv6-Prefix (123) | A static delegated prefix. |
 | Stateful-IPv6-Address-Pool (172) | The IPv6 pool. |
@@ -340,6 +341,7 @@ profile the configuration lacks is treated as a reject, by name.
 | Veesix-Upstream-Rate, Veesix-Downstream-Rate (2, 3) | kbit/s, overriding the rate of the service profile's policer in that direction (see [QoS](qos.md)). |
 | Veesix-Nat-Pool (4) | The CGNAT pool, over the service profile's (see [CGNAT](cgnat.md)). |
 | Veesix-L2GW-Handoff-Group, -SVLAN, -CVLAN (5, 6, 7) | Where a wholesale line leaves (see [L2GW](l2gw.md)). A VLAN outside 1 to 4094 is a reject. |
+| Veesix-BFD (8) | 0 turns the session's BFD off, 1 on, over the service profile's `bfd` `enabled` (see [IPoE subscriber liveness](subscriber-bfd.md)). Any other value is counted and ignored. |
 | Session-Timeout (27) | The session's lifetime in seconds. |
 | Idle-Timeout (28) | Seconds without traffic before the session ends. |
 | Acct-Interim-Interval (85) | Interim interval; below 60 is raised to 60. |
@@ -411,6 +413,8 @@ A CoA-Request may change:
 - Veesix-Upstream-Rate and Veesix-Downstream-Rate, in kbit/s, 0
   lifting an earlier override;
 - Veesix-Nat-Pool;
+- Veesix-BFD, 0 turning the session's BFD off and 1 on; any other
+  value refuses the request (407);
 - Session-Timeout, as seconds from the request's receipt, 0 lifting
   the limit;
 - Idle-Timeout, 0 lifting the limit;
@@ -509,12 +513,14 @@ The reply, with status 200:
   "ipv6_dns_servers": ["2001:db8::53"],
   "slaac_prefix": "2001:db8:3::/64",
   "slaac_pool": "slaac",
-  "interface_id": "0011223344556677"
+  "interface_id": "0011223344556677",
+  "bfd": true
 }
 ```
 
 `version` and `accept` are required; everything else is optional and
-means what the RADIUS attribute of the same name means. `{"version":
+means what the RADIUS attribute of the same name means; `bfd` is
+Veesix-BFD as a boolean. `{"version":
 1, "accept": true}` is a plain accept. An unknown field is counted in
 `/subscriber-management/aaa/http/drops` and skipped. A field that
 does not parse, or names a pool or profile the configuration lacks,

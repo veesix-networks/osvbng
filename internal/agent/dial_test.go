@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 	"github.com/veesix-networks/osvbng/internal/cp"
 	"github.com/veesix-networks/osvbng/internal/journal"
 )
@@ -40,7 +42,7 @@ func serveCP(t *testing.T, live bool) (string, *cp.Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := grpc.NewServer(grpc.WaitForHandlers(true))
+	g := grpc.NewServer(grpc.WaitForHandlers(true), contract.ServerKeepalive())
 	srv.Register(g)
 	go g.Serve(lis)
 	t.Cleanup(g.Stop)
@@ -138,7 +140,93 @@ func TestAgentFindsAReturnedCPWithinTheReconnectCap(t *testing.T) {
 	_, srv2 := serve(lis2)
 	back := time.Now()
 	waitFor(t, "the re-association", func() bool { return srv2.Associated("up-lab-1") })
-	if took := time.Since(back); took > ReconnectCap+2*time.Second {
+	if took := time.Since(back); took > contract.ReconnectCap+2*time.Second {
 		t.Fatalf("re-associated %s after the CP returned", took)
+	}
+}
+
+// silentRelay forwards TCP to a CP until it is silenced, then keeps
+// every connection open and carries nothing either way, and accepts no
+// new one: what a CP's host is to its peers once it has lost power.
+type silentRelay struct {
+	lis    net.Listener
+	silent atomic.Bool
+}
+
+func newSilentRelay(t *testing.T, backend string) *silentRelay {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &silentRelay{lis: lis}
+	t.Cleanup(func() { lis.Close() })
+	pipe := func(dst, src net.Conn) {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := src.Read(buf)
+			if err != nil {
+				return
+			}
+			if r.silent.Load() {
+				continue
+			}
+			if _, err := dst.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			b, err := net.Dial("tcp", backend)
+			if err != nil {
+				c.Close()
+				continue
+			}
+			t.Cleanup(func() { c.Close(); b.Close() })
+			go pipe(b, c)
+			go pipe(c, b)
+		}
+	}()
+	return r
+}
+
+func (r *silentRelay) silence() {
+	r.silent.Store(true)
+	r.lis.Close()
+}
+
+// ADR 0010, Heartbeats (the transport's keepalive): a CP whose host
+// lost power closes nothing, and the agent must still leave it for the
+// next address. Without the keepalive the stream waited in Recv until
+// the kernel gave the connection up, and the UP of the surviving box
+// never associated with the CP that took over (tests/60-acceptance
+// ACC-11).
+func TestAgentLeavesASilentCPForTheNextAddress(t *testing.T) {
+	firstAddr, first := serveCP(t, true)
+	relay := newSilentRelay(t, firstAddr)
+	secondAddr, second := serveCP(t, true)
+	conn, err := Dial(relay.lis.Addr().String() + "," + secondAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	a := New(slog.Default(), "node-1", "up-lab-1", NewMock(), testMirror(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go Retry(ctx, slog.Default(), "sci", time.Second, func(ctx context.Context) error { return a.Run(ctx, conn) })
+	waitFor(t, "the association through the first address", func() bool { return first.Associated("up-lab-1") })
+	if second.Associated("up-lab-1") {
+		t.Fatal("the second address was dialled while the first answered")
+	}
+	relay.silence()
+	gone := time.Now()
+	waitFor(t, "the association with the second address", func() bool { return second.Associated("up-lab-1") })
+	if took, most := time.Since(gone), contract.Keepalive.Time+contract.Keepalive.Timeout+contract.ReconnectCap+2*time.Second; took > most {
+		t.Fatalf("left the silent CP after %s, want within %s", took, most)
 	}
 }

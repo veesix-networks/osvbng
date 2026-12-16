@@ -1,0 +1,25 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# TRex on the lab's generator node (design/load.md): both ports of the
+# ConnectX-5, the generating threads on the card's NUMA node. run.sh
+# fills in the ports' own MACs.
+#
+# port_mtu: without it TRex asks the port for the device's largest
+# receive length, 65518, and the kernel's mlx5 refuses an MTU beyond
+# 9978.
+- version: 2
+  interfaces: ["12:00.0", "12:00.1"]
+  port_mtu: 9000
+  port_info:
+    - dest_mac: "02:00:00:00:00:02"
+      src_mac: "@MAC0@"
+    - dest_mac: "02:00:00:00:00:01"
+      src_mac: "@MAC1@"
+  platform:
+    master_thread_id: 1
+    latency_thread_id: 2
+    dual_if:
+      - socket: 0
+        threads: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]

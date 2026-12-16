@@ -33,8 +33,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ARP and IPv6 ND are deliberately absent: they never ride the CPRi
-// (UP-local responder, drop pre-session; up-contract.md audit item 7).
+// ARP and IPv6 ND are answered by the UP and never ride the CPRi to be
+// answered (UP-local responder, drop pre-session; up-contract.md audit
+// item 7). The one ND message carried is the copy of a Router
+// Solicitation that may start a session (PROTOCOL_ND_RS).
 type Protocol int32
 
 const (
@@ -53,6 +55,10 @@ const (
 	// session today). The payload starts at the PPP protocol field in
 	// both directions; the UP strips and builds everything outside it.
 	Protocol_PROTOCOL_PPP Protocol = 7
+	// Contract v0.22 (ADR 0105): a Router Solicitation as it arrived on
+	// a circuit that punts it, from its Ethernet header. UP to CP only:
+	// the UP has answered it, and the CP sends no ND message.
+	Protocol_PROTOCOL_ND_RS Protocol = 8
 )
 
 // Enum value maps for Protocol.
@@ -66,6 +72,7 @@ var (
 		5: "PROTOCOL_L2TP",
 		6: "PROTOCOL_TRIGGER",
 		7: "PROTOCOL_PPP",
+		8: "PROTOCOL_ND_RS",
 	}
 	Protocol_value = map[string]int32{
 		"PROTOCOL_UNSPECIFIED":     0,
@@ -76,6 +83,7 @@ var (
 		"PROTOCOL_L2TP":            5,
 		"PROTOCOL_TRIGGER":         6,
 		"PROTOCOL_PPP":             7,
+		"PROTOCOL_ND_RS":           8,
 	}
 )
 
@@ -1145,7 +1153,7 @@ const file_osvbng_cpri_v1_cpri_proto_rawDesc = "" +
 	"client_mac\x18\x03 \x01(\tR\tclientMac\x124\n" +
 	"\bprotocol\x18\x04 \x01(\x0e2\x18.osvbng.cpri.v1.ProtocolR\bprotocol\x12\x15\n" +
 	"\x06srg_id\x18\x06 \x01(\tR\x05srgIdB\b\n" +
-	"\x06target*\xc3\x01\n" +
+	"\x06target*\xd7\x01\n" +
 	"\bProtocol\x12\x18\n" +
 	"\x14PROTOCOL_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fPROTOCOL_DHCPV4\x10\x01\x12\x13\n" +
@@ -1154,7 +1162,8 @@ const file_osvbng_cpri_v1_cpri_proto_rawDesc = "" +
 	"\x16PROTOCOL_PPPOE_SESSION\x10\x04\x12\x11\n" +
 	"\rPROTOCOL_L2TP\x10\x05\x12\x14\n" +
 	"\x10PROTOCOL_TRIGGER\x10\x06\x12\x10\n" +
-	"\fPROTOCOL_PPP\x10\a*m\n" +
+	"\fPROTOCOL_PPP\x10\a\x12\x12\n" +
+	"\x0ePROTOCOL_ND_RS\x10\b*m\n" +
 	"\tPuntClass\x12\x1a\n" +
 	"\x16PUNT_CLASS_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0ePUNT_CLASS_NEW\x10\x01\x12\x19\n" +

@@ -46,7 +46,9 @@
                 "ipv4-address": [
                   "100.64.0.1/16",
                   "100.65.0.1/16",
-                  "100.66.0.1/16"
+                  "100.66.0.1/16",
+                  "100.67.0.1/16",
+                  "10.1.1.1/24"
                 ],
                 "ipv6-address": [
                   "2001:db8:1::1/64"
@@ -325,6 +327,26 @@
               "homes-pd"
             ]
           }
+        },
+        {
+          "config": {
+            "name": "homes-relay",
+            "aaa-policy": "mac",
+            "service-profile": "basic"
+          }
+        },
+        {
+          "config": {
+            "name": "homes-ppp-relay",
+            "aaa-policy": "local",
+            "service-profile": "basic",
+            "ipv4-pool": [
+              "homes-ppp"
+            ],
+            "slaac-pool": [
+              "ppp-slaac"
+            ]
+          }
         }
       ]
     },
@@ -351,6 +373,86 @@
                 ]
               }
             }
+          },
+          {
+            "config": {
+              "name": "relay",
+              "mode": "RELAY"
+            },
+            "ipv4": {
+              "config": {
+                "enabled": true,
+                "address-model": "CONNECTED_SUBNET"
+              },
+              "servers": {
+                "server": [
+                  {
+                    "config": {
+                      "address": "10.100.4.2"
+                    }
+                  }
+                ]
+              }
+            },
+            "ipv6": {
+              "config": {
+                "enabled": true,
+                "server-duid": "box-bng",
+                "dns-server": [
+                  "2001:db8::53"
+                ]
+              },
+              "servers": {
+                "server": [
+                  {
+                    "config": {
+                      "address": "2001:db8:fe:4::2"
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "config": {
+              "name": "proxy",
+              "mode": "PROXY"
+            },
+            "ipv4": {
+              "config": {
+                "enabled": true,
+                "address-model": "CONNECTED_SUBNET",
+                "client-lease": 300
+              },
+              "servers": {
+                "server": [
+                  {
+                    "config": {
+                      "address": "10.100.4.2"
+                    }
+                  }
+                ]
+              }
+            },
+            "ipv6": {
+              "config": {
+                "enabled": true,
+                "server-duid": "box-bng",
+                "client-lease": 300,
+                "dns-server": [
+                  "2001:db8::53"
+                ]
+              },
+              "servers": {
+                "server": [
+                  {
+                    "config": {
+                      "address": "2001:db8:fe:4::2"
+                    }
+                  }
+                ]
+              }
+            }
           }
         ]
       }
@@ -372,6 +474,45 @@
                 ]
               }
             }
+          },
+          {
+            "config": {
+              "name": "ppp-relay",
+              "ac-name": "osvbng-scale"
+            },
+            "ipv6": {
+              "config": {
+                "enabled": true,
+                "server-duid": "box-bng",
+                "mode": "RELAY",
+                "dhcpv6-server": [
+                  "2001:db8:fe:4::2"
+                ],
+                "dns-server": [
+                  "2001:db8::53"
+                ]
+              }
+            }
+          },
+          {
+            "config": {
+              "name": "ppp-proxy",
+              "ac-name": "osvbng-scale"
+            },
+            "ipv6": {
+              "config": {
+                "enabled": true,
+                "server-duid": "box-bng",
+                "mode": "PROXY",
+                "dhcpv6-server": [
+                  "2001:db8:fe:4::2"
+                ],
+                "client-lease": 300,
+                "dns-server": [
+                  "2001:db8::53"
+                ]
+              }
+            }
           }
         ]
       }
@@ -385,6 +526,12 @@
               "host-name": "osvbng-lac",
               "tx-connect-speed": 100000000,
               "rx-connect-speed": 20000000
+            }
+          },
+          {
+            "config": {
+              "name": "lns",
+              "host-name": "osvbng-lns"
             }
           }
         ]
@@ -422,6 +569,16 @@
                   }
                 }
               ]
+            }
+          }
+        ]
+      },
+      "profiles": {
+        "profile": [
+          {
+            "config": {
+              "name": "lns-std",
+              "tunnel-profile": "lns"
             }
           }
         ]
@@ -626,6 +783,158 @@
               ]
             }
           }
+        },
+        {
+          "config": {
+            "id": "ac-ipoe-relay",
+            "punt-protocol": [
+              "DHCPV4",
+              "DHCPV6"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-relay",
+            "ipoe-profile": "relay"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 202
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-ipoe-proxy",
+            "punt-protocol": [
+              "DHCPV4",
+              "DHCPV6"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-relay",
+            "ipoe-profile": "proxy"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 203
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-pppoe-relay",
+            "punt-protocol": [
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-ppp-relay",
+            "pppoe-profile": "ppp-relay"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 100,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "vid": 9
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-pppoe-proxy",
+            "punt-protocol": [
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-ppp-relay",
+            "pppoe-profile": "ppp-proxy"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 100,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "vid": 10
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "tg-scale",
+            "unnumbered-interface": "ci-lo0",
+            "resilience-groups": [
+              "srg-lns"
+            ],
+            "subscriber-profile": "homes-ppp",
+            "l2tp-profile": "lns-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "L2TP",
+              "network-instance": "default"
+            },
+            "peers": {
+              "peer": [
+                {
+                  "config": {
+                    "prefix": "10.100.9.16/28"
+                  }
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -662,6 +971,32 @@
                     "access0",
                     "vx-scale"
                   ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "config": {
+            "name": "srg-lns",
+            "virtual-mac": "02:00:5e:00:01:02",
+            "active-member": "up-box-1"
+          },
+          "local-addresses": {
+            "local-address": [
+              {
+                "config": {
+                  "network-instance": "default",
+                  "address": "192.0.2.2"
+                }
+              }
+            ]
+          },
+          "members": {
+            "member": [
+              {
+                "config": {
+                  "user-plane": "up-box-1"
                 }
               }
             ]

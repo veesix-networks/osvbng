@@ -10,12 +10,13 @@ needs beyond a Linux x86-64 host; this page is about the user plane.
 - Hugepages reserved at boot for VPP's buffers and DPDK, for example
   `default_hugepagesz=2M hugepagesz=2M hugepages=1024` on the kernel
   command line.
-- CPUs the host leaves to VPP (`isolcpus=`, or a systemd
-  `CPUAffinity=` that excludes them). The first is VPP's main thread,
-  shared with FRR; each worker runs on one of the others at 100
-  percent; the agent runs on what is left, so count one CPU more than
-  the main thread and the workers. With none left the agent shares
-  the main thread's and sessions install more slowly.
+- CPUs the host leaves to VPP, by [preparing the
+  host](../deploy/host.md). The first
+  is VPP's main thread, shared with FRR; each worker runs on one of
+  the others at 100 percent; the agent runs on what is left, so count
+  one CPU more than the main thread and the workers. With none left
+  the agent shares the main thread's and sessions install more
+  slowly.
 - The kernel modules `tun`, `vhost_net` and `mpls_router`. VPP's taps
   to the kernel mirror FRR routes over need the first two; MPLS needs
   the third.
@@ -35,8 +36,8 @@ Every port has a role name the configuration uses (`access0`,
 | Any kernel interface | af_packet | nothing; slower than DPDK |
 
 Under the Helm charts all three are supported, and virtio-net in a VM.
-Under Docker Compose a ConnectX port and a kernel interface are
-proven; a port on vfio-pci is not proven there yet.
+Under Docker Compose a ConnectX port, a kernel interface and an
+Intel X520 port on vfio-pci are proven.
 
 ## Qualified NICs
 
@@ -110,4 +111,5 @@ pool of the PF's.
 ## Scale
 
 How many subscribers one box holds and how fast they come up is on
-[Measured scale](scale.md).
+[Measured scale](scale.md). What it forwards is on
+[Measured throughput](throughput.md).

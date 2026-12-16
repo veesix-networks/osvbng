@@ -27,6 +27,7 @@ type RPCService interface {
 	BngSrgRaConfig(ctx context.Context, in *BngSrgRaConfig) (*BngSrgRaConfigReply, error)
 	BngSrgRaListenerAddDel(ctx context.Context, in *BngSrgRaListenerAddDel) (*BngSrgRaListenerAddDelReply, error)
 	BngSrgSetState(ctx context.Context, in *BngSrgSetState) (*BngSrgSetStateReply, error)
+	WantBngSrgUnreachableEvents(ctx context.Context, in *WantBngSrgUnreachableEvents) (*WantBngSrgUnreachableEventsReply, error)
 }
 
 type serviceClient struct {
@@ -326,6 +327,15 @@ func (c *serviceClient) BngSrgRaListenerAddDel(ctx context.Context, in *BngSrgRa
 
 func (c *serviceClient) BngSrgSetState(ctx context.Context, in *BngSrgSetState) (*BngSrgSetStateReply, error) {
 	out := new(BngSrgSetStateReply)
+	err := c.conn.Invoke(ctx, in, out)
+	if err != nil {
+		return nil, err
+	}
+	return out, api.RetvalToVPPApiError(out.Retval)
+}
+
+func (c *serviceClient) WantBngSrgUnreachableEvents(ctx context.Context, in *WantBngSrgUnreachableEvents) (*WantBngSrgUnreachableEventsReply, error) {
+	out := new(WantBngSrgUnreachableEventsReply)
 	err := c.conn.Invoke(ctx, in, out)
 	if err != nil {
 		return nil, err

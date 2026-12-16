@@ -1,0 +1,2 @@
+{"name": "IMIX throughput, the most this box holds", "profile": "search", "subscribers": 1000, "vlans": [200], "mix": "imix",
+ "search": {"max_gbps": 45, "trial_seconds": 10, "final_seconds": 60, "loss_goals": [0, 0.005], "precision": 0.03}}

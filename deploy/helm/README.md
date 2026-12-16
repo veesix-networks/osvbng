@@ -95,6 +95,16 @@ access role whose circuits are QinQ, 802.1ad or inner-any on a PF
 there. On ixgbe the VFs' extra MACs (one per resilience group on a
 port) share one pool of the PF's, 128 less 16 less one per VF.
 
+A port carried by several links (ADR 0111) lists them as `members`
+in place of its own `device` and `resource`, in order, each bound as a
+port is and all of one kind. The user plane aggregates them, with LACP
+unless the CP's configuration says otherwise. A DPDK member is a
+resource of its own that gives the pod one device, so the device
+plugin's configuration names one resource per member
+(`veesix.net/access0a`, `veesix.net/access0b`); a kernel member is its
+own attachment, named `<role>-<n>` in the pod. tests/65-k3s-lag
+installs the chart with kernel members.
+
 1. **The IOMMU.** vfio isolates a device's DMA with the IOMMU, so it
    must be on: VT-d or AMD-Vi, and SR-IOV for VFs, enabled in the
    BIOS, and `intel_iommu=on iommu=pt` on the kernel command line for

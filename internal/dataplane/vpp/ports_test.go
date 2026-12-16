@@ -74,9 +74,10 @@ func TestPortNamedOrDown(t *testing.T) {
 	}
 }
 
-// ADR 0052 point 4 as amended 2026-11-06: an af_packet port's kernel
-// interface is sized to the port's MTU on every change and only then,
-// growing before VPP and shrinking after it.
+// ADR 0052 point 4 as amended 2026-11-06 and 2026-12-13: an af_packet
+// port's kernel interface is sized to the port's MTU and two tags on
+// every change and only then, growing before VPP and shrinking after
+// it; VPP's interfaces keep the port's L3 MTU.
 func TestPortSizesItsKernelInterface(t *testing.T) {
 	d, api, idx := newPortDriver(t)
 	saved := setHostInterfaceMTU
@@ -96,11 +97,11 @@ func TestPortSizesItsKernelInterface(t *testing.T) {
 		return out
 	}
 	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 9000))
-	assertCalls(t, sized(), []string{"kernel eth1 9000", fmt.Sprintf("mtu %d 9000", idx)})
+	assertCalls(t, sized(), []string{"kernel eth1 9008", fmt.Sprintf("mtu %d 9000", idx)})
 	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 9000))
 	assertCalls(t, sized(), nil)
 	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 1500))
-	assertCalls(t, sized(), []string{fmt.Sprintf("mtu %d 1500", idx), "kernel eth1 1500"})
+	assertCalls(t, sized(), []string{fmt.Sprintf("mtu %d 1500", idx), "kernel eth1 1508"})
 }
 
 // ADR 0052 points 4 and 5: the refusals, each by name.
@@ -112,7 +113,7 @@ func TestPortRefusals(t *testing.T) {
 	saved := setHostInterfaceMTU
 	defer func() { setHostInterfaceMTU = saved }()
 	setHostInterfaceMTU = func(_ string, mtu uint32) error { return fmt.Errorf("interface eth1: mtu %d: invalid argument", mtu) }
-	mustFail(t, d.ApplyEntity("dataplane_port", "access0", portEntity("access0", 9000)), "the kernel interface refuses mtu 9000")
+	mustFail(t, d.ApplyEntity("dataplane_port", "access0", portEntity("access0", 9000)), "the kernel interface refuses mtu 9008 (the port's 9000 and two tags)")
 	assertCalls(t, portCalls(api), nil)
 	if d.circuits.isNamed("access0") {
 		t.Fatal("a refused port is named")
@@ -122,7 +123,7 @@ func TestPortRefusals(t *testing.T) {
 	setHostInterfaceMTU = func(string, uint32) error { return nil }
 	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 1500))
 	setHostInterfaceMTU = func(_ string, mtu uint32) error { return fmt.Errorf("interface eth1: mtu %d: invalid argument", mtu) }
-	mustFail(t, d.ApplyEntity("dataplane_port", "access0", portEntity("access0", 1400)), "the kernel interface refuses mtu 1400")
+	mustFail(t, d.ApplyEntity("dataplane_port", "access0", portEntity("access0", 1400)), "the kernel interface refuses mtu 1408 (the port's 1400 and two tags)")
 	setHostInterfaceMTU = func(string, uint32) error { return nil }
 
 	// VPP refusing either call fails the entity.

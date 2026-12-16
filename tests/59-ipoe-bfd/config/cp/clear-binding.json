@@ -1,0 +1,1 @@
+{"subscriber-management": {"service-profiles": {"service-profile": [{"config": {"name": "basic"}, "bfd": {"config": {"enabled": true, "desired-min-tx": 1000, "required-min-rx": 1000, "detect-multiplier": 3, "down-action": "CLEAR_BINDING"}}}]}}}

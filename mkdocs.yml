@@ -40,6 +40,7 @@ nav:
     - Intro: index.md
     - Concepts: start/concepts.md
   - Deploy:
+    - Prepare the host: deploy/host.md
     - One box: deploy/one-box.md
     - A pair: deploy/pair.md
     - Kubernetes: deploy/kubernetes.md
@@ -60,6 +61,7 @@ nav:
     - Subscriber and service profiles: config/subscriber-profiles.md
     - Address pools: config/address-pools.md
     - IPoE and DHCP: config/ipoe.md
+    - IPoE subscriber liveness (BFD): config/subscriber-bfd.md
     - PPPoE and PPP: config/pppoe.md
     - AAA: config/aaa.md
     - L2TP: config/l2tp.md
@@ -94,6 +96,7 @@ nav:
   - Reference:
     - Hardware: hardware/index.md
     - Measured scale: hardware/scale.md
+    - Measured throughput: hardware/throughput.md
     - Testing: project/testing.md
   - Project:
     - Contributing: project/contributing.md

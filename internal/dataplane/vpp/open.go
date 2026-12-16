@@ -89,7 +89,7 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 		return nil, err
 	}
 
-	hostPorts, err := parseHostPorts(kv.String("host-ports", ""))
+	hostPorts, aggregates, err := parseHostPorts(kv.String("host-ports", ""))
 	if err != nil {
 		return nil, err
 	}
@@ -135,12 +135,37 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 		return nil, fmt.Errorf("setting \"dpdk-vdevs\": %w", err)
 	}
 	dpdk = append(dpdk, vdevs...)
-	// A role is one kind of port on one device (DPP-26).
+	// A role is one kind of port (DPP-26): one device, or the several
+	// of one binding (ADR 0111 point 1), never two bindings.
 	seen := map[string]bool{}
 	for _, role := range hostPorts {
 		seen[role] = true
 	}
+	for _, a := range aggregates {
+		if seen[a.Role] {
+			return nil, fmt.Errorf("port %q is bound twice: a role is one binding of one kind", a.Role)
+		}
+		seen[a.Role] = true
+	}
+	dpdkAggs := dpdkAggregates(dpdk)
+	for _, a := range dpdkAggs {
+		if seen[a.Role] {
+			return nil, fmt.Errorf("port %q is bound twice: a role is one binding of one kind", a.Role)
+		}
+		seen[a.Role] = true
+	}
+	aggregates = append(aggregates, dpdkAggs...)
+	pci := map[string]bool{}
 	for _, p := range dpdk {
+		if p.PCI != "" {
+			if pci[p.PCI] {
+				return nil, fmt.Errorf("device %s is bound twice", p.PCI)
+			}
+			pci[p.PCI] = true
+		}
+		if p.Of != "" {
+			continue // counted under its role above
+		}
 		if seen[p.Role] {
 			return nil, fmt.Errorf("port %q is bound twice: a role is one device of one kind", p.Role)
 		}
@@ -180,7 +205,10 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 		if lc.MainCore < 0 || lc.MainCore >= len(cpus) {
 			return nil, fmt.Errorf("setting \"main-core\": %d is not an index into cpus %s", lc.MainCore, formatCPUList(cpus))
 		}
-		if err := lc.checkLaunch(settingsOf(nil)); err != nil {
+		// The default pool is beside the rings of the node's mlx5
+		// ports (settings), so the rings never fill it; what can fail
+		// here is the hugepage budget under it.
+		if err := lc.checkLaunch(lc.settings(nil)); err != nil {
 			return nil, err
 		}
 	}
@@ -207,6 +235,7 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 		LaunchVPP:      launch,
 		Launch:         lc,
 		HostPorts:      hostPorts,
+		Aggregates:     aggregates,
 		UnboundPorts:   unbound,
 		Netns:          lc.Netns,
 	}
@@ -215,19 +244,43 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 
 // parseHostPorts reads "eth1:access0;eth2:core0": kernel interface to
 // port role name, each becoming a driver-created af_packet interface.
-func parseHostPorts(spec string) (map[string]string, error) {
+//
+// "eth1+eth2:access0" binds the role to several interfaces (ADR 0111
+// point 1): they are not ports of their own but the members of the
+// role's aggregate, returned apart in the binding's order.
+func parseHostPorts(spec string) (map[string]string, []aggregate, error) {
 	ports := map[string]string{}
+	var aggs []aggregate
 	if strings.TrimSpace(spec) == "" {
-		return ports, nil
+		return ports, nil, nil
 	}
+	taken := map[string]bool{}
 	for _, pair := range strings.Split(spec, ";") {
-		ifname, role, ok := strings.Cut(strings.TrimSpace(pair), ":")
-		if !ok || ifname == "" || role == "" {
-			return nil, fmt.Errorf("want host-if:port-name, got %q", pair)
+		ifnames, role, ok := strings.Cut(strings.TrimSpace(pair), ":")
+		if !ok || ifnames == "" || role == "" {
+			return nil, nil, fmt.Errorf("want host-if:port-name, got %q", pair)
 		}
-		ports[ifname] = role
+		members := splitMembers(ifnames)
+		for _, ifname := range members {
+			if ifname == "" {
+				return nil, nil, fmt.Errorf("want host-if+host-if:port-name, got %q", pair)
+			}
+			if taken[ifname] {
+				return nil, nil, fmt.Errorf("interface %q is bound twice", ifname)
+			}
+			taken[ifname] = true
+		}
+		if len(members) == 1 {
+			ports[members[0]] = role
+			continue
+		}
+		agg := aggregate{Role: role}
+		for n, ifname := range members {
+			agg.Members = append(agg.Members, aggMember{Name: memberName(role, n), HostIf: ifname})
+		}
+		aggs = append(aggs, agg)
 	}
-	return ports, nil
+	return ports, aggs, nil
 }
 
 // parsePorts reads "1:access0,2:access1". Semicolons are accepted as

@@ -111,7 +111,8 @@ func Ask(p *Prompter, a *Answers, h Host) error {
 	}
 	if len(a.Ports) == 0 {
 		fmt.Fprintln(p.Out, "The ports. Give each interface the user plane takes a role the configuration names")
-		fmt.Fprintln(p.Out, "(access0, core0), or press Enter to leave it to the host.")
+		fmt.Fprintln(p.Out, "(access0, core0), or press Enter to leave it to the host. The same role on two")
+		fmt.Fprintln(p.Out, "interfaces makes them one port, a link aggregate.")
 		for _, n := range h.NICs {
 			if n.Management {
 				fmt.Fprintf(p.Out, "  %s (%s, %s): the host's default route uses it, not offered\n", n.Name, n.Driver, n.State)

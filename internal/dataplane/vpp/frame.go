@@ -24,6 +24,7 @@ var puntProtocolToCPRi = map[uint8]cpriv1.Protocol{
 	protoL2TP:           cpriv1.Protocol_PROTOCOL_L2TP,
 	protoL2GWTrigger:    cpriv1.Protocol_PROTOCOL_TRIGGER,
 	protoPPP:            cpriv1.Protocol_PROTOCOL_PPP,
+	protoNDRS:           cpriv1.Protocol_PROTOCOL_ND_RS,
 }
 
 // puntClassToCPRi maps the plugin's class to the contract's (v0.20, ADR

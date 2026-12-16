@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -619,6 +620,64 @@ func TestSessionCountersCarryNat(t *testing.T) {
 	api.failDump = "nat_counters"
 	if c, ok := sessionCounters(d, "ipoe_session", "sess-1"); !ok || c.GetNat() != nil {
 		t.Fatalf("plugin not answering: %+v %v", c, ok)
+	}
+}
+
+// CAS-8 (research/cgnat-at-scale.md, the counter read with accounting
+// on): the NAT counters of the sessions of one read are read in one
+// call per countersChunk mappings, whatever the number of sessions,
+// each session carrying its own mapping's; a session without a mapping
+// names no key, and one whose mapping the plugin does not hold carries
+// none.
+func TestNatCountersOfManySessionsAreOneCallPerChunk(t *testing.T) {
+	d, api := withNat(t)
+	if err := d.ApplyEntity("nat_pool", "pool-1", poolEntity(cgnatPool())); err != nil {
+		t.Fatal(err)
+	}
+	const n = 2*countersChunk + 5
+	api.natCounters = map[natKey]natMappingCounters{}
+	var keys [][2]string
+	for i := 0; i < n; i++ {
+		id, ip := fmt.Sprintf("sess-%d", i), fmt.Sprintf("100.64.%d.%d", 1+i/200, 10+i%200)
+		mac := fmt.Sprintf("02:00:00:00:%02x:%02x", i/256, i%256)
+		if err := d.ApplyEntity("ipoe_session", id, &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: &upv1.IpoeSession{
+			Id: id, AcId: "ac-1", ClientMac: mac, Addressing: &upv1.SubscriberAddressing{VrfId: "vrf-1", Ipv4Address: ip}}}}); err != nil {
+			t.Fatal(err)
+		}
+		api.ipoeCounters = append(api.ipoeCounters, ipoeCounters{ipoeKey: ipoeKey{SwIfIndex: 101, IPv4: ip}, RxPackets: 1})
+		keys = append(keys, [2]string{"ipoe_session", id})
+		// The last session has no mapping; the one before it has a
+		// mapping the plugin does not answer for.
+		if i == n-1 {
+			continue
+		}
+		m := &upv1.NatMapping{Id: "map-" + id, PoolId: "pool-1", InsideIp: ip, SessionId: id, AcId: "ac-1", NetworkInstance: "vrf-1",
+			Blocks: []*upv1.NatBlock{{OutsideIp: "203.0.113.5", PortStart: uint32(1024 + 16*i), PortEnd: uint32(1024 + 16*i + 15)}}}
+		if err := d.ApplyEntity("nat_mapping", m.Id, mappingEntity(m)); err != nil {
+			t.Fatal(err)
+		}
+		if i != n-2 {
+			api.natCounters[natKey{1, ip}] = natMappingCounters{In2outPackets: uint64(i + 1)}
+		}
+	}
+	got := d.SessionCounters(keys)
+	if len(got) != n {
+		t.Fatalf("%d sessions answered, want %d", len(got), n)
+	}
+	// n-1 mappings in chunks: two full and the four that remain.
+	if want := []int{countersChunk, countersChunk, 4}; !slices.Equal(api.natCounterReads, want) {
+		t.Fatalf("nat counter reads named %v mappings, want %v", api.natCounterReads, want)
+	}
+	for i := 0; i < n; i++ {
+		c := got[[2]string{"ipoe_session", fmt.Sprintf("sess-%d", i)}]
+		switch {
+		case i >= n-2:
+			if c.GetNat() != nil {
+				t.Fatalf("session %d, with no mapping the plugin answers for, carries %v", i, c.GetNat())
+			}
+		case c.GetNat().GetIn2OutPackets() != uint64(i+1):
+			t.Fatalf("session %d carries %v", i, c.GetNat())
+		}
 	}
 }
 

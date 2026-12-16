@@ -1,0 +1,185 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package hostprep
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// tree writes files under a temporary root and returns the Host that
+// reads it.
+func tree(t *testing.T, files map[string]string) Host {
+	t.Helper()
+	root := t.TempDir()
+	for path, content := range files {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Host{Root: root}
+}
+
+// eightThreads is four cores of two threads, numbered as Intel does:
+// CPU n and CPU n+4 share a core.
+func eightThreads(more map[string]string) map[string]string {
+	files := map[string]string{"/sys/devices/system/cpu/present": "0-7"}
+	for c := 0; c < 4; c++ {
+		pair := string(rune('0'+c)) + "," + string(rune('0'+c+4))
+		files["/sys/devices/system/cpu/cpu"+string(rune('0'+c))+"/topology/thread_siblings_list"] = pair
+		files["/sys/devices/system/cpu/cpu"+string(rune('0'+c+4))+"/topology/thread_siblings_list"] = pair
+	}
+	for k, v := range more {
+		files[k] = v
+	}
+	return files
+}
+
+func TestCPUListsParseAndPrint(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want []int
+		out  string
+	}{
+		{"2-5", []int{2, 3, 4, 5}, "2-5"},
+		{"2,3,8-11", []int{2, 3, 8, 9, 10, 11}, "2-3,8-11"},
+		{"7,1, 3", []int{1, 3, 7}, "1,3,7"},
+		{"4,4,4-5", []int{4, 5}, "4-5"},
+		{"", nil, ""},
+	} {
+		got, err := ParseCPUs(c.in)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("ParseCPUs(%q) = %v, %v; want %v", c.in, got, err, c.want)
+		}
+		if out := FormatCPUs(got); out != c.out {
+			t.Errorf("FormatCPUs(%v) = %q, want %q", got, out, c.out)
+		}
+	}
+	for _, bad := range []string{"a", "1-", "5-2", "-3", "1,,2"} {
+		if _, err := ParseCPUs(bad); err == nil {
+			t.Errorf("ParseCPUs(%q) was accepted", bad)
+		}
+	}
+}
+
+// HOST-1 to HOST-3 and HOST-6: the three parameters name the plan's
+// CPUs and the hyperthreads beside them, then the hugepages and, for a
+// port on vfio-pci, the IOMMU.
+func TestParamsIsolateThePlansCPUsWithTheirSiblings(t *testing.T) {
+	h := tree(t, eightThreads(nil))
+	got, err := h.Params(Plan{CPUs: "1-2", HugepageSize: "2M", Hugepages: 1024, IOMMU: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "isolcpus=1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6 default_hugepagesz=2M hugepagesz=2M hugepages=1024 intel_iommu=on iommu=pt"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
+	}
+	// No hugepages and no vfio port: the CPUs alone.
+	got, _ = h.Params(Plan{CPUs: "3"})
+	if strings.Join(got, " ") != "isolcpus=3,7 nohz_full=3,7 rcu_nocbs=3,7" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// HOST-2: the boot CPU is never isolated, named or as the sibling of
+// a CPU named, and a plan of nothing else is refused.
+func TestCPUZeroIsNeverIsolated(t *testing.T) {
+	h := tree(t, eightThreads(nil))
+	got, err := h.Params(Plan{CPUs: "0-1"})
+	if err != nil || got[0] != "isolcpus=1,4-5" || got[1] != "nohz_full=1,4-5" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	got, err = h.Params(Plan{CPUs: "1-7"})
+	if err != nil || got[0] != "isolcpus=1-7" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	// A host of one thread a core, as a small guest is.
+	if _, err := (Host{Root: t.TempDir()}).Params(Plan{CPUs: "0"}); err == nil || !strings.Contains(err.Error(), "CPU 0") {
+		t.Fatalf("CPU 0 alone was isolated: %v", err)
+	}
+	if _, err := h.Params(Plan{}); err == nil {
+		t.Fatal("a plan with no CPU was accepted")
+	}
+	if _, err := h.Params(Plan{CPUs: "x"}); err == nil {
+		t.Fatal("a list that is not one was accepted")
+	}
+}
+
+// HOST-11: what is not on the booted command line is what a reboot is
+// needed for.
+func TestBootedNamesWhatTheRunningKernelLacks(t *testing.T) {
+	h := tree(t, map[string]string{"/proc/cmdline": "ro quiet isolcpus=1-3 hugepages=1024"})
+	missing := h.Booted([]string{"isolcpus=1-3", "nohz_full=1-3", "hugepages=1024"})
+	if !reflect.DeepEqual(missing, []string{"nohz_full=1-3"}) {
+		t.Fatalf("missing %v", missing)
+	}
+}
+
+func codes(fs []Finding) []string {
+	var out []string
+	for _, f := range fs {
+		out = append(out, f.Code)
+	}
+	return out
+}
+
+// HOST-13: a kernel booted with what Params wrote has no finding, and
+// each condition it lacks is one finding that names the CPUs.
+func TestCheckFindsEachConditionTheKernelDoesNotMeet(t *testing.T) {
+	prepared := tree(t, eightThreads(map[string]string{
+		"/sys/devices/system/cpu/isolated":  "1-2,5-6",
+		"/sys/devices/system/cpu/nohz_full": "1-2,5-6",
+		"/proc/cmdline":                     "ro isolcpus=1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6",
+	}))
+	if got := prepared.Check([]int{1, 2}); len(got) != 0 {
+		t.Fatalf("a prepared host has findings: %v", got)
+	}
+	if got := prepared.Check(nil); got != nil {
+		t.Fatalf("no CPU to check and findings: %v", got)
+	}
+
+	// Nothing set, as a lab node or a laptop boots.
+	bare := tree(t, eightThreads(map[string]string{
+		"/sys/devices/system/cpu/isolated":  "",
+		"/sys/devices/system/cpu/nohz_full": "",
+		"/proc/cmdline":                     "ro quiet",
+	}))
+	got := bare.Check([]int{1, 2})
+	if !reflect.DeepEqual(codes(got), []string{NotIsolated, Ticking, RCUOnCPU, SiblingBusy}) {
+		t.Fatalf("findings %v", codes(got))
+	}
+	if !strings.Contains(got[0].Detail, "CPUs 1-2 ") || !strings.Contains(got[3].Detail, "CPUs 5-6 ") {
+		t.Fatalf("details %q, %q", got[0].Detail, got[3].Detail)
+	}
+
+	// What `osvbng install` wrote before osvbng #694: isolated and no
+	// more, the host whose workers lost 4 ms every minute.
+	onlyIsolated := tree(t, eightThreads(map[string]string{
+		"/sys/devices/system/cpu/isolated":  "1-2",
+		"/sys/devices/system/cpu/nohz_full": "",
+		"/proc/cmdline":                     "ro isolcpus=1-2",
+	}))
+	if got := codes(onlyIsolated.Check([]int{1, 2})); !reflect.DeepEqual(got, []string{Ticking, RCUOnCPU, SiblingBusy}) {
+		t.Fatalf("findings %v", got)
+	}
+
+	// A kernel without adaptive ticks that still offloads RCU: the
+	// tick is the finding, the callbacks are not.
+	offloaded := tree(t, eightThreads(map[string]string{
+		"/sys/devices/system/cpu/isolated": "1-2,5-6",
+		"/proc/cmdline":                    "ro isolcpus=1-2,5-6 rcu_nocbs=1-2,5-6",
+	}))
+	if got := codes(offloaded.Check([]int{1, 2})); !reflect.DeepEqual(got, []string{Ticking}) {
+		t.Fatalf("findings %v", got)
+	}
+}

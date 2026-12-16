@@ -1,0 +1,102 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# An aggregated port under Kubernetes (ADR 0111 amendment of
+# 2026-12-15): tests/21's k3s node and charts, with both of the user
+# plane's ports given two of the node's kernel devices as members.
+# access0 is the node's eth1 and eth2 toward an access switch
+# (tests/lib/lag-switch.sh), core0 its eth3 and eth4 toward the core
+# router's kernel bond, as in tests/61, whose core, subscribers and
+# control plane configuration this suite uses.
+
+name: osvbng-k3s-lag
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    # k3s in docker (k3s.md, "Running K3s in Docker"), with the static
+    # CPU manager the UP's exclusive cpuset needs (HLM-12) and secrets
+    # encryption on as the install documentation requires (HLM-8).
+    # The manifests directory is k3s's own auto-deploy, fed the install
+    # documentation's prerequisites (deploy/helm/prerequisites): Multus by its
+    # HelmChart, the NetworkAttachmentDefinition CRD it lacks, and the
+    # device plugin that gives the UP its tun and vhost-net (ADR 0051),
+    # and the SR-IOV device plugin as shipped, whose selectors name no
+    # function of this node (ADR 0052, DPP-9).
+    # The eviction and image GC thresholds are the build host's, not a
+    # deployment's: its disk runs above the kubelet's default 85 and 90
+    # percent, which evicts every pod and collects the imported images.
+    k3s:
+      kind: linux
+      image: rancher/k3s:v1.36.5-k3s1
+      image-pull-policy: IfNotPresent
+      mgmt-ipv4: 172.31.100.240
+      cmd: >-
+        server --disable=traefik,servicelb,metrics-server
+        --secrets-encryption
+        --tls-san=172.31.100.240
+        --kubelet-arg=cpu-manager-policy=static
+        --kubelet-arg=reserved-cpus=0-1
+        --kubelet-arg=kube-reserved=cpu=1
+        --kubelet-arg=eviction-hard=nodefs.available<1%,imagefs.available<1%,memory.available<100Mi
+        --kubelet-arg=image-gc-high-threshold=100
+        --kubelet-arg=image-gc-low-threshold=99
+      binds:
+        - ../../deploy/helm/prerequisites/multus-k3s.yaml:/var/lib/rancher/k3s/server/manifests/multus.yaml:ro
+        - ../../deploy/helm/prerequisites/nad-crd.yaml:/var/lib/rancher/k3s/server/manifests/nad-crd.yaml:ro
+        - ../../deploy/helm/prerequisites/device-plugin.yaml:/var/lib/rancher/k3s/server/manifests/device-plugin.yaml:ro
+        - ../../deploy/helm/prerequisites/sriov-device-plugin.yaml:/var/lib/rancher/k3s/server/manifests/sriov-device-plugin.yaml:ro
+
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3
+        CORE_BONDS: bond0:eth1,eth3
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - ../61-port-aggregation/config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - ../61-port-aggregation/config/subscribers/config-ipoe.json:/config/config.json:ro
+
+    # The access switch: a kernel bond of its two links to the node,
+    # bridged with the subscribers' link.
+    sw:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        LAG_BONDS: bond0:eth1,eth2
+        LAG_PORTS: eth3
+        LAG_MTU: "1600"
+      binds:
+        - ../lib/lag-switch.sh:/lib/lag-switch.sh:ro
+      entrypoint: /lib/lag-switch.sh
+
+  links:
+    - endpoints: [k3s:eth1, sw:eth1]
+      mtu: 1600
+    - endpoints: [k3s:eth2, sw:eth2]
+      mtu: 1600
+    - endpoints: [sw:eth3, subscribers:eth1]
+      mtu: 1600
+    - endpoints: [k3s:eth3, core:eth1]
+      mtu: 1500
+    - endpoints: [k3s:eth4, core:eth3]
+      mtu: 1500
+    - endpoints: [core:eth2, subscribers:eth2]
+      mtu: 1500

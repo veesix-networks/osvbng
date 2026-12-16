@@ -68,7 +68,7 @@ func TestNatWithoutTheApi(t *testing.T) {
 	if st := d.NatPoolStatuses(); st != nil {
 		t.Fatalf("statuses without the api: %v", st)
 	}
-	if c := d.natCounters("sess-1"); c != nil {
+	if c := d.SessionCounters([][2]string{{"ipoe_session", "sess-1"}}); len(c) != 0 {
 		t.Fatalf("counters without the api: %v", c)
 	}
 	d.client = client

@@ -164,6 +164,8 @@ func newRig(t *testing.T) *rig {
 		"/subscriber-management/statistics/sessions/session-count[status=ESTABLISHED][access-protocol=IPOE][resilience-group=srg-1][user-plane=up1]/state": {"status": "ESTABLISHED", "access-protocol": "IPOE", "resilience-group": "srg-1", "user-plane": "up1", "count": uint32(1)},
 		"/subscriber-management/statistics/sessions/session-count[status=ADMITTING][access-protocol=][resilience-group=][user-plane=]/state":               {"status": "ADMITTING", "count": uint32(1)},
 		"/subscriber-management/drops/drop[reason=refused: authenticate]/state":                                                                            {"reason": "refused: authenticate", "count": uint64(4)},
+		"/subscriber-management/statistics/bfd-sessions/bfd-session-count[bfd-state=UP]/state":                                                             {"bfd-state": "UP", "count": uint32(3)},
+		"/subscriber-management/statistics/bfd-sessions/bfd-session-count[bfd-state=NOT_REPORTED]/state":                                                   {"bfd-state": "NOT_REPORTED", "count": uint32(1)},
 	})
 	add("/subscriber-management/ipoe", map[string]map[string]any{
 		"/subscriber-management/ipoe/statistics/state":                                                           {"counters": map[string]any{"dhcpv4-offers": uint64(5), "dhcpv4-acks": uint64(5)}},
@@ -278,6 +280,9 @@ func TestScrapeFamiliesAndLabels(t *testing.T) {
 		{"osvbng_resilience_group_member_condition", map[string]string{"resilience_group": "srg-1", "user_plane": "up1", "condition": "UP"}, 1, gauge},
 		{"osvbng_subscriber_sessions", map[string]string{"status": "ESTABLISHED", "access_protocol": "IPOE", "resilience_group": "srg-1", "user_plane": "up1"}, 1, gauge},
 		{"osvbng_subscriber_sessions", map[string]string{"status": "ADMITTING", "access_protocol": "", "resilience_group": "", "user_plane": ""}, 1, gauge},
+		// ADR 0109 point 9: the sessions BFD is enabled for, by state.
+		{"osvbng_subscriber_bfd_sessions", map[string]string{"bfd_state": "UP"}, 3, gauge},
+		{"osvbng_subscriber_bfd_sessions", map[string]string{"bfd_state": "NOT_REPORTED"}, 1, gauge},
 		{"osvbng_subscriber_management_keepalive_timeouts_total", map[string]string{}, 2, counter},
 		{"osvbng_subscriber_management_drops_total", map[string]string{"reason": "refused: authenticate"}, 4, counter},
 		{"osvbng_ipoe_dhcpv4_offers_total", map[string]string{}, 5, counter},

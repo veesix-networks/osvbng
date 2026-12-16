@@ -39,14 +39,18 @@ IFS=';' read -r -a pairs <<<"${OSVBNG_DPDK_PORTS:-}"
 for pair in "${pairs[@]}"; do
   [ -n "$pair" ] || continue
   role=${pair%%:*}
-  addr=${pair#*:}
-  [[ "$addr" =~ ^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$ ]] || die "port $role: '$addr' is not a PCI address (0000:3b:00.1)"
-  [ -e "$pci/$addr" ] || die "port $role: no PCI device $addr"
-  case "$(driver_of "$addr")" in
-    mlx5_core) ;;
-    vfio-pci) echo "$role: $addr on vfio-pci" ;;
-    *) bind+=("$addr") ;;
-  esac
+  # A role bound to several devices names them joined by "+" (ADR
+  # 0111): each is bound as a single one is.
+  IFS='+' read -r -a addrs <<<"${pair#*:}"
+  for addr in "${addrs[@]}"; do
+    [[ "$addr" =~ ^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$ ]] || die "port $role: '$addr' is not a PCI address (0000:3b:00.1)"
+    [ -e "$pci/$addr" ] || die "port $role: no PCI device $addr"
+    case "$(driver_of "$addr")" in
+      mlx5_core) ;;
+      vfio-pci) echo "$role: $addr on vfio-pci" ;;
+      *) bind+=("$addr") ;;
+    esac
+  done
 done
 [ ${#bind[@]} -gt 0 ] || exit 0
 

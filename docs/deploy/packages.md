@@ -8,7 +8,7 @@ nothing else.
 ## What is proven
 
 [tests/56-host-packages](https://github.com/veesix-networks/osvbng/tree/main/tests/56-host-packages)
-runs every night on a Debian 13 virtual machine under KVM, started
+runs before every release on a Debian 13 virtual machine under KVM, started
 from Debian's own cloud image, with two kernel interfaces as the
 ports:
 
@@ -40,11 +40,18 @@ installer turns the IOMMU on and binds nothing; after the reboot the
 user plane's unit binds the port to vfio-pci, VPP takes it with its
 link up, and an IPoE and a PPPoE subscriber come online over the wire.
 
+[tests/60-acceptance](https://github.com/veesix-networks/osvbng/tree/main/tests/60-acceptance)
+runs two boxes installed from the VM image as [a pair](pair.md#on-hosts-installed-from-the-packages),
+each on its own node with virtual functions of a ConnectX-5, an Intel
+X520 and an X710 passed through as its ports: the install, the pair
+with its witness, subscribers of every kind online, a box powered
+off, and one box updated and rolled back with subscribers online, in
+the role it leads in and the role it follows in.
+
 Not proven yet, and so not described here: a physical function bound
-on bare metal (the suite's port is a VF inside a virtual machine), a
-ConnectX port on a host installed this way, the i40e and ice families,
-an update under load, an update that changes the dataplane packages
-with subscribers online, and a second box.
+on bare metal (every suite's port is a VF inside a virtual machine),
+the ice family, an update under load, and an update that changes the
+dataplane packages with subscribers online.
 
 ## What a release publishes
 
@@ -135,7 +142,7 @@ Reboot this host: the user plane's CPUs and hugepages are on the kernel command 
 | check the host and the bundle | Root, Debian 13, the bundle's signature and contents, every port named present |
 | install the packages | Masks VPP's and FRR's own units, installs this role's packages with apt (their dependencies come from Debian), keeps the bundle for a later rollback |
 | write the node's settings | `/etc/osvbng/up.env`, the user plane's `CPUAffinity`, and `cp.env` for a control plane alone |
-| prepare the host | The user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the IOMMU on for a port on vfio-pci, and the kernel modules the DPDK ports need (the verbs modules for a ConnectX port, vfio-pci for an Intel one) |
+| prepare the host | What [`osvbng host prepare`](host.md) does: the user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the IOMMU on for a port on vfio-pci, and the kernel modules the DPDK ports need (the verbs modules for a ConnectX port, vfio-pci for an Intel one) |
 | start the services | Starts the control plane and waits for it to be healthy; enables the user plane |
 
 The user plane is enabled and not started: VPP is launched with the
@@ -175,8 +182,10 @@ To install without questions, give the answers as a file:
 
 The release's qcow2 is Debian 13's own cloud image with every package
 of the bundle installed in it by the same installer
-(`osvbng install --packages-only`), and nothing else done: no node
-settings, nothing of osvbng started.
+(`osvbng install --packages-only`) and Debian's generic kernel in
+place of the cloud kernel, which lacks the drivers of most real NICs
+(the Intel i40e, iavf and ice among them), and nothing else done: no
+node settings, nothing of osvbng started.
 
 Log in on its console, serial or screen, as `osvbng` with the password
 `osvbng`. The first login makes you change it. That login does not
@@ -185,6 +194,22 @@ work over SSH: the image's SSH takes keys only
 the user once you are in, or give the virtual machine a cloud-init
 drive, which the image reads on its first boot as Debian's does
 (hostname, users, SSH keys).
+
+A NIC port given to the virtual machine is a physical or virtual
+function passed through from the hypervisor (vfio-pci there). For an
+Intel virtual function, set its physical function on the hypervisor
+to its largest MTU and all-multicast, and the function trusted with
+spoof checking off:
+
+```
+ip link set <pf> mtu <its maxmtu> allmulticast on
+ip link set <pf> vf <n> trust on spoofchk off
+```
+
+Otherwise an 82599 (X520) turns the function's receive off when the
+virtual machine asks for a frame above the physical function's (the
+hypervisor's log says `VF max_frame ... out of range`), and the port
+sends and hears nothing.
 
 Then, on the virtual machine:
 
@@ -244,6 +269,11 @@ OSVBNG_LOGICAL_UP=up-1
 OSVBNG_HOST_PORTS=eno2:access0;eno3:core0
 ```
 
+Several devices joined by `+` make a role a link aggregate
+(`eno2+eno4:access0`, [One box](one-box.md#several-links-as-one-port));
+`osvbng install` writes that when the same role is given to two
+interfaces.
+
 and the CPUs VPP runs on, as the unit's affinity. The first is VPP's
 main thread, shared with FRR; each worker the configuration asks for
 runs on one of the others, and the agent runs on what is left, so
@@ -297,10 +327,27 @@ restarts the control plane: the user plane keeps forwarding, new sessions wait f
 
 `apply` installs the packages that changed, restarts what the plan
 named, and waits up to a minute for each to be healthy: the control
-plane answering with its configuration converged, the agent attached
-to the dataplane, and, for an update that promised not to touch it,
-VPP still the same process. If any of that fails it puts the previous
-release back by itself and says so.
+plane's unit active, the agent attached to the dataplane, and, for an
+update that promised not to touch it, VPP still the same process. If
+any of that fails it puts the previous release back by itself and
+says so.
+
+A bundle is a whole release, not a patch on the one before it. `plan`
+compares it with whatever release the host has, so there is no chain
+of updates to apply in order, and a control plane reads the data of
+every earlier format ([Going back](upgrades.md#going-back)). What is
+tested before each release is the update from the release before it;
+a jump over several releases is not, so read the release notes of the
+ones you skip.
+
+The control plane tells systemd when it is ready, and
+`osvbng-cp.service` is active only from then: a control plane that
+leads is ready once its configuration is applied, one that follows on
+a [pair](pair.md) once it has found the other box's leading.
+Until then `systemctl status osvbng-cp` shows it activating, and
+`systemctl start osvbng-cp` waits. So an update works the same on a
+box whose control plane follows, and on one whose gNMI listener asks
+for a credential.
 
 An update that changes `osvbng-dataplane`, VPP or FRR restarts the
 user plane, and forwarding stops while it does. `plan` says so, and
@@ -311,7 +358,11 @@ osvbng update apply --restart-dataplane osvbng-<version>-debian13-amd64.bundle
 ```
 
 On a member of a resilience group, move the group to the other member
-first, update, and move it back.
+first, update, and move it back. On a pair the update restarts this
+box's control plane. If it led, it gives the lead up as it stops and
+usually has it back as it starts, a moment later, before the other
+box's has asked; either way one of the two leads and the update waits
+for this box's to be ready in the role it has.
 
 `apply` keeps your files under `/etc`. `plan` lists the packaged files
 that were changed on the host since they were installed.

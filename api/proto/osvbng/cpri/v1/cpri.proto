@@ -129,8 +129,10 @@ message PseudowireArrival {
   uint32 inner_vlan = 4;
 }
 
-// ARP and IPv6 ND are deliberately absent: they never ride the CPRi
-// (UP-local responder, drop pre-session; up-contract.md audit item 7).
+// ARP and IPv6 ND are answered by the UP and never ride the CPRi to be
+// answered (UP-local responder, drop pre-session; up-contract.md audit
+// item 7). The one ND message carried is the copy of a Router
+// Solicitation that may start a session (PROTOCOL_ND_RS).
 enum Protocol {
   PROTOCOL_UNSPECIFIED = 0;
   PROTOCOL_DHCPV4 = 1;
@@ -147,6 +149,10 @@ enum Protocol {
   // session today). The payload starts at the PPP protocol field in
   // both directions; the UP strips and builds everything outside it.
   PROTOCOL_PPP = 7;
+  // Contract v0.22 (ADR 0105): a Router Solicitation as it arrived on
+  // a circuit that punts it, from its Ethernet header. UP to CP only:
+  // the UP has answered it, and the CP sends no ND message.
+  PROTOCOL_ND_RS = 8;
 }
 
 // PuntClass: what a punted message is to the exchange it belongs to

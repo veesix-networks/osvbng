@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/veesix-networks/osvbng/internal/bundle"
+	"github.com/veesix-networks/osvbng/internal/hostprep"
 	"github.com/veesix-networks/osvbng/internal/hostupdate"
 )
 
@@ -240,12 +241,25 @@ func (in *Installer) settings(ctx context.Context) error {
 	if a.Role == RoleUP {
 		cp = a.CP
 	}
-	var dpdk, kernel []string
+	// One binding a role, its devices joined by "+" when it has
+	// several (ADR 0111 point 1), in the order the answers give them.
+	var roles []string
+	devices := map[string][]string{}
+	kindOf := map[string]string{}
 	for _, p := range a.Ports {
-		if p.Kind == KindDPDK {
-			dpdk = append(dpdk, p.Role+":"+p.Device)
+		if _, ok := devices[p.Role]; !ok {
+			roles = append(roles, p.Role)
+		}
+		devices[p.Role] = append(devices[p.Role], p.Device)
+		kindOf[p.Role] = p.Kind
+	}
+	var dpdk, kernel []string
+	for _, role := range roles {
+		joined := strings.Join(devices[role], "+")
+		if kindOf[role] == KindDPDK {
+			dpdk = append(dpdk, role+":"+joined)
 		} else {
-			kernel = append(kernel, p.Device+":"+p.Role)
+			kernel = append(kernel, joined+":"+role)
 		}
 	}
 	size, bytes := "", ""
@@ -303,42 +317,31 @@ func (in *Installer) modules() []string {
 // README): its CPUs kept from the host and hugepages reserved, on the
 // kernel command line through a GRUB drop-in, and the modules its
 // DPDK ports need. A port on vfio-pci also needs the IOMMU on, in
-// passthrough mode so the host's own drivers keep their speed
-// (tests/hw/host-setup.sh; intel_iommu is ignored where the IOMMU is
-// AMD's, which is on by default). The binding itself is the unit's,
+// passthrough mode so the host's own drivers keep their speed (as
+// osvbng-dut sets up a lab node; intel_iommu is ignored where the
+// IOMMU is AMD's, which is on by default). The binding itself is the unit's,
 // at every start (deploy/deb/bind-dpdk-ports.sh). A command line that
 // is not the booted one needs a reboot, which the summary says.
+//
+// The command line is hostprep's, the same `osvbng host prepare`
+// writes on a host that is not installed from the packages (ADR
+// 0113).
 func (in *Installer) prepare(ctx context.Context) error {
 	a := in.Answers
 	if !a.hasUP() {
 		return nil
 	}
-	want := []string{"isolcpus=" + a.CPUs}
-	if a.Hugepages > 0 {
-		want = append(want, "default_hugepagesz="+a.HugepageSize, "hugepagesz="+a.HugepageSize, fmt.Sprintf("hugepages=%d", a.Hugepages))
-	}
 	modules := in.modules()
-	if len(modules) > 0 && modules[len(modules)-1] == "vfio-pci" {
-		want = append(want, "intel_iommu=on", "iommu=pt")
-	}
-	drop := "# Written by `osvbng install`: the user plane's CPUs and hugepages.\n" +
-		"GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT " + strings.Join(want, " ") + "\"\n"
-	if err := in.write("/etc/default/grub.d/osvbng.cfg", drop); err != nil {
+	host := hostprep.Host{Root: in.Root}
+	want, err := host.Params(hostprep.Plan{CPUs: a.CPUs, HugepageSize: a.HugepageSize, Hugepages: a.Hugepages,
+		IOMMU: len(modules) > 0 && modules[len(modules)-1] == "vfio-pci"})
+	if err != nil {
 		return err
 	}
-	if err := in.run(ctx, hostLimit, "update-grub"); err != nil {
+	if _, err := (hostprep.Env{Sys: in.Sys, Root: in.Root}).Write(ctx, want); err != nil {
 		return err
 	}
-	booted, _ := os.ReadFile(in.path("/proc/cmdline"))
-	have := map[string]bool{}
-	for _, f := range strings.Fields(string(booted)) {
-		have[f] = true
-	}
-	for _, w := range want {
-		if !have[w] {
-			in.RebootNeeded = true
-		}
-	}
+	in.RebootNeeded = len(host.Booted(want)) > 0
 	if len(modules) == 0 {
 		return nil
 	}

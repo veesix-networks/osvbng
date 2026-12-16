@@ -87,7 +87,13 @@ type Result struct {
 // circuit's Delivery. It holds no state of its own: the binding store
 // is the server's "binding for that client", the frontend owns the
 // session (ADR 0040 point 6).
-type Server struct{}
+//
+// Tx is the PPP relay's transaction records (ppprelay.go, ADR 0106),
+// nil for a server that relays nothing from a PPP link: the IPoE
+// frontend's, whose relay half keeps its own.
+type Server struct {
+	Tx *Transactions
+}
 
 // Handle answers one client message. req names the subscriber key the
 // frontend built and what the Authenticate stage decided for the

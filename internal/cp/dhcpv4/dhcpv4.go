@@ -119,7 +119,11 @@ type Message struct {
 	// A reply's parameters, read by the relay (rfc1542 4.1.2, ADR 0039
 	// point 7): the mask (1) and DNS servers (6) the grant carries, the
 	// renewal (58) and rebinding (59) times the proxy caps.
-	SubnetMask  net.IPMask
+	SubnetMask net.IPMask
+	// Router is the first address of the router option (3), the one the
+	// client prefers (rfc2132 3.5: listed in order of preference); nil
+	// when the reply carries none or a malformed one.
+	Router      net.IP
 	DNS         []net.IP
 	RenewalT1   uint32
 	RebindingT2 uint32
@@ -380,6 +384,11 @@ func (m *Message) readOptions(opts []byte) (byte, error) {
 		case OptSubnetMask:
 			if length == 4 {
 				m.SubnetMask = net.IPMask(append([]byte{}, value...))
+			}
+		case OptRouter:
+			// rfc2132 3.5: at least 4 octets and always a multiple of 4.
+			if length >= 4 && length%4 == 0 {
+				m.Router = net.IP(append([]byte{}, value[:4]...))
 			}
 		case OptDNS:
 			for i := 0; i+4 <= length; i += 4 {

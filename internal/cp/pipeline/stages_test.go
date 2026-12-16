@@ -20,6 +20,7 @@ import (
 	eventsv1 "github.com/veesix-networks/osvbng/gen/events/v1"
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 	"github.com/veesix-networks/osvbng/internal/cp/access"
 	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
@@ -105,7 +106,12 @@ func (s *stubStore) Apply(e []*upv1.Entity, d []*upv1.Deletion) (uint64, error) 
 			s.has[natMappingType+"/"+m.GetId()] = true
 			continue
 		}
-		s.has[e.GetIpoeSession().GetId()] = true
+		// Every session entity by its own id, whatever its type: a
+		// PPPoE session recorded under the empty id of the IPoE
+		// session it is not read as dropped to HasEntity.
+		if _, id, err := contract.EntityKey(e); err == nil {
+			s.has[id] = true
+		}
 	}
 	for _, d := range d {
 		if d.GetEntityType() == natMappingType {

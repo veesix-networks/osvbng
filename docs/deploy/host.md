@@ -1,0 +1,81 @@
+# Prepare the host
+
+A user plane's workers poll their NIC queues and never sleep. A
+worker held off its CPU for a few milliseconds is away for longer
+than a receive queue lasts, and the NIC drops what arrives meanwhile.
+A Linux host does that to them unless it is told not to: keeping
+programs off the CPUs (`isolcpus=`) is not enough, because the kernel
+runs its own periodic work on any CPU that is awake, and a polling
+CPU always is. [Measured throughput](../hardware/throughput.md) has
+the figures: 4 ms every 61 seconds on Debian 13 with `isolcpus=`
+alone, and nothing with the host prepared.
+
+So before a user plane carries traffic, whatever it runs under, its
+host is prepared. One command does it:
+
+```
+osvbng host prepare --cpus 1-13 --hugepages 1024
+```
+
+`--cpus` is the CPUs the user plane runs on: VPP's main thread on the
+first, a worker on each of the next, the agent on what is left. The
+command, as root:
+
+- isolates those CPUs and the hyperthreads that share their cores:
+  `isolcpus=`, `nohz_full=` and `rcu_nocbs=` on the kernel command
+  line. CPU 0 is never isolated; the kernel keeps its own time there.
+- reserves the hugepages (`--hugepages`, of `--hugepage-size 2M` or
+  `1G`) for VPP's buffers and DPDK. A user plane on kernel interfaces
+  alone needs none.
+- turns the IOMMU on in passthrough mode with `--iommu`, for a port
+  bound to vfio-pci.
+- writes them to `/etc/default/grub.d/osvbng.cfg`, runs `update-grub`
+  and says whether a reboot is needed. It never reboots the host, and
+  run again it changes nothing.
+
+On a host without GRUB it writes nothing and prints the parameters to
+add by that host's own boot loader; `--print` does the same anywhere.
+
+`osvbng` is the command line a release publishes by itself, so a host
+needs nothing else of osvbng installed to run this.
+
+## By way of deploying
+
+| You run | Prepare the host |
+| --- | --- |
+| [Packages on Debian 13](packages.md) | `osvbng install` does it, with the CPUs and hugepages you answer. Nothing more to run. |
+| [One box](one-box.md) under Compose | `osvbng host prepare` with the CPUs of `OSVBNG_CPUS`, then reboot, before `docker compose up`. |
+| [Kubernetes](kubernetes.md) | `osvbng host prepare` on every node that carries a user plane, then reboot. Give the kubelet the other CPUs as `reserved-cpus`, so the CPUs it grants a user plane exclusively are the prepared ones. |
+| A guest under a hypervisor | On the hypervisor, `osvbng host prepare --guest` with the CPUs the guest's virtual CPUs run on. It also prints the libvirt elements to define the guest with: one virtual CPU pinned to each of them, the emulator's threads on the host's CPUs, the memory on locked hugepages. Then prepare the guest's own kernel the same way, which `osvbng install` does in it. |
+
+## Is this host prepared
+
+```
+osvbng host check --cpus 1-13
+```
+
+prints what the running kernel does not meet for those CPUs and exits
+1, or says they are prepared and exits 0.
+
+A user plane asks the same of its own host each time its dataplane
+starts, for the CPUs its workers poll on. It runs whatever the
+answer, since a lab or a guest on kernel interfaces is unprepared on
+purpose, and it says what it found: one `host not prepared` warning
+a finding in its log, and the findings as `host-findings` in its
+state, a column of `osvbng show user-planes`.
+
+| Finding | Means |
+| --- | --- |
+| `cpus-not-isolated` | The host's programs can run on the CPUs (`isolcpus=`). |
+| `cpus-not-adaptive-tick` | The kernel's periodic work runs on them and holds a worker off for milliseconds (`nohz_full=`). |
+| `rcu-callbacks-on-cpus` | The CPUs run their own RCU callbacks (`rcu_nocbs=`). |
+| `siblings-not-isolated` | A hyperthread on a worker's core is left to the host. |
+
+## What it does not set
+
+Other dataplanes' installers also move interrupts, turn transparent
+hugepages and NUMA balancing off and cap CPU frequencies. osvbng sets
+what it has measured to change loss, latency or throughput on its
+[load suite](../hardware/throughput.md), and those are being measured
+one at a time; a setting joins the command and the check together
+when its measurement is in.

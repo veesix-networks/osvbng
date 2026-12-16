@@ -240,6 +240,11 @@ type Change struct {
 	// configured pool's name; empty is unchanged. There is no lift: a
 	// CoA that wants the profile's pool back names it.
 	NatPool string
+	// Bfd replaces the AAA layer's word on the session's BFD session
+	// (ADR 0109 point 5): false turns it off and true on, over the
+	// service profile's leaf; nil is unchanged. There is no lift: a CoA
+	// that wants the other answer sends it.
+	Bfd *bool
 }
 
 // Changed is what a Change did: sessions whose context changed, and
@@ -334,7 +339,7 @@ func (p *Pipeline) Change(m Match, c Change) (Changed, error) {
 			continue
 		}
 		bind, held := p.allocator.Lookup(key)
-		if (!held || !bind.AnyBound()) && !p.byAccess[cur.GetAccessProtocol()].LinkHeld(cur) {
+		if (!held || !bind.Leased()) && !p.byAccess[cur.GetAccessProtocol()].LinkHeld(cur) {
 			// No bound arm left on a session that is its leases: the
 			// lease timer's narrow ends it. A link held by its frontend
 			// stands with nothing bound (narrow) and takes the change
@@ -439,6 +444,9 @@ func applyChange(sc *journalv1.SessionContext, c Change, now time.Time) {
 	if c.NatPool != "" {
 		sc.AaaNatPool = c.NatPool
 	}
+	if c.Bfd != nil {
+		sc.AaaBfd = aaaBfd(c.Bfd)
+	}
 	if c.UpstreamBps != nil || c.DownstreamBps != nil {
 		rates := sc.GetAaaRates()
 		if rates == nil {
@@ -485,6 +493,7 @@ func setAuthorization(dst, src *journalv1.SessionContext) {
 	dst.AaaTimers = src.GetAaaTimers()
 	dst.AaaRates = src.GetAaaRates()
 	dst.AaaNatPool = src.GetAaaNatPool()
+	dst.AaaBfd = src.GetAaaBfd()
 	dst.SessionTimeoutAt = src.GetSessionTimeoutAt()
 	dst.IdleTimeoutSeconds = src.GetIdleTimeoutSeconds()
 	dst.AcctInterimIntervalSeconds = src.GetAcctInterimIntervalSeconds()

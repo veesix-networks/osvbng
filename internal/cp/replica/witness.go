@@ -15,6 +15,7 @@ import (
 	"time"
 
 	leasev1 "github.com/veesix-networks/osvbng/gen/lease/v1"
+	"github.com/veesix-networks/osvbng/internal/sdnotify"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -53,6 +54,11 @@ func RunWitness(ctx context.Context, log *slog.Logger, listen, dataDir string, l
 		return err
 	}
 	log.Info("osvbng-cp witness", "listen", addr, "lease_duration", leaseDuration)
+	// A witness under the packages' unit is ready when it votes (ADR
+	// 0108); the unit waits for this.
+	if err := sdnotify.Ready("witness"); err != nil {
+		log.Warn("telling the service manager", "err", err)
+	}
 	<-ctx.Done()
 	stop()
 	log.Info("osvbng-cp witness stopping")

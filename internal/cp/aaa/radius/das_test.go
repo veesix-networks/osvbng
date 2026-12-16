@@ -732,6 +732,14 @@ func TestCoAAttributeTable(t *testing.T) {
 		{name: "the nat pool", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixNatPool, "cgn-1")}, want: pipeline.Change{NatPool: "cgn-1"}},
 		{name: "an empty nat pool", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixNatPool, "")}, cause: 407},
 		{name: "the nat pool twice", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixNatPool, "a"), vsa(veesixVendorID, veesixNatPool, "b")}, cause: 407},
+		// Veesix-BFD (ADR 0109 point 5): 1 turns the session's BFD on
+		// and 0 off; another value, another length or a second
+		// instance is 407.
+		{name: "bfd on", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixBfd, "\x00\x00\x00\x01")}, want: pipeline.Change{Bfd: flag(true)}},
+		{name: "bfd off", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixBfd, "\x00\x00\x00\x00")}, want: pipeline.Change{Bfd: flag(false)}},
+		{name: "bfd neither 0 nor 1", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixBfd, "\x00\x00\x00\x02")}, cause: 407},
+		{name: "bfd that is not four octets", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixBfd, "\x01")}, cause: 407},
+		{name: "bfd twice", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixBfd, "\x00\x00\x00\x01"), vsa(veesixVendorID, veesixBfd, "\x00\x00\x00\x00")}, cause: 407},
 		{name: "another vendor", fill: []func(*radius.Packet){vsa(9, 1, "x")}, cause: 401},
 		// 404 and 407.
 		{name: "empty profile vsa", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixServiceProfile, "")}, cause: 404},
@@ -778,9 +786,15 @@ func TestCoAAttributeTable(t *testing.T) {
 	if _, cause := readRequest(v, one, dm(dacSecret, acctID("s1"), vsa(veesixVendorID, veesixNatPool, "cgn-1"))); cause != 401 {
 		t.Fatalf("a nat pool in a Disconnect: %d", cause)
 	}
+	// And Veesix-BFD (ADR 0109 point 5), for the same reason.
+	if _, cause := readRequest(v, one, dm(dacSecret, acctID("s1"), vsa(veesixVendorID, veesixBfd, "\x00\x00\x00\x01"))); cause != 401 {
+		t.Fatalf("bfd in a Disconnect: %d", cause)
+	}
 }
 
 func u64(n uint64) *uint64 { return &n }
+
+func flag(b bool) *bool { return &b }
 
 // vsa is a Vendor-Specific of one vendor holding one sub-attribute.
 func vsa(vendor uint32, typ byte, value string) func(*radius.Packet) {

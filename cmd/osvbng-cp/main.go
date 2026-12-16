@@ -22,6 +22,7 @@ import (
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	leasev1 "github.com/veesix-networks/osvbng/gen/lease/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 	"github.com/veesix-networks/osvbng/internal/cp"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa/httpaaa"
@@ -31,6 +32,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/component"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 	"github.com/veesix-networks/osvbng/internal/cp/dataformat"
+	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 	"github.com/veesix-networks/osvbng/internal/cp/gnmi"
 	"github.com/veesix-networks/osvbng/internal/cp/ipam"
 	"github.com/veesix-networks/osvbng/internal/cp/ipoe"
@@ -55,6 +57,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/kube"
 	"github.com/veesix-networks/osvbng/internal/logging"
 	"github.com/veesix-networks/osvbng/internal/profiling"
+	"github.com/veesix-networks/osvbng/internal/sdnotify"
 )
 
 var version = "dev"
@@ -233,6 +236,17 @@ func main() {
 		}()
 		log.Info("osvbng-cp following", "version", version, "lease", replica.Name(*configInstance, *shardID), "replica", *replicaName,
 			"metrics", listenerAddr(following))
+		// A replica that follows another is as ready as it gets: its
+		// vote is served and its journal arrives. The host's tools read
+		// the unit, not gNMI, which a follower does not serve (ADR
+		// 0108). One that finds the Lease free leads instead, and says
+		// so below once it has converged.
+		go func() {
+			following := func() bool { return cand.State().Following() }
+			if err := sdnotify.ReadyWhen(shipCtx, following, 200*time.Millisecond, "following"); err != nil && shipCtx.Err() == nil {
+				log.Warn("telling the service manager", "err", err)
+			}
+		}()
 		err = cand.Acquire(ctx)
 		stopShipping()
 		<-shipped
@@ -452,6 +466,12 @@ func main() {
 	// registered before the restore hands it the sessions it withdraws
 	// (ADR 0032 point 2).
 	pppoeFe := pppoe.New(log, cfg.Datastore(), pipe)
+	// DHCPv6 relayed from inside a PPP session keeps its transaction in
+	// the same Redis (ADR 0106 point 4), one set of records for the
+	// pppoe frontend and the LNS.
+	pppTx := dhcpv6.NewTransactions(*redisAddr, *shardID)
+	defer pppTx.Close()
+	pppoeFe.SetTransactions(pppTx)
 	pipe.Register(pppoeFe)
 	// The L2GW frontend (ADR 0091 point 5): a trigger on an armed
 	// circuit makes a line; registered before the restore, which
@@ -469,6 +489,7 @@ func main() {
 	// (ADR 0071 point 2): the sessions of the calls its tunnel groups
 	// accept, registered before the restore like the pppoe frontend.
 	lnsFe := tunnels.ServeLNS()
+	lnsFe.SetTransactions(pppTx)
 	pipe.Register(lnsFe)
 	// The subscribers tree (ADR 0044; design/operational-state.md "The
 	// subscribers tree"): the core's entries first, then the blocks the
@@ -505,6 +526,8 @@ func main() {
 	// family toggle), which takes the core and every commit.
 	ipoeFe.SetCore(pipe)
 	b.Subscribe(bus.TopicConfigCommitted, ipoeFe.OnCommitted)
+	// A circuit removed by a commit takes its sessions with it.
+	b.Subscribe(bus.TopicConfigCommitted, pipe.OnCommitted)
 	if _, _, err := pipe.Restore(); err != nil { // covskip: a journal that opened replays; a corrupt record is the pipeline package's test, not a flag
 		fatal("restore sessions", err)
 	}
@@ -548,7 +571,7 @@ func main() {
 	if err != nil {
 		fatal("cpri listen", err)
 	}
-	cg := grpc.NewServer()
+	cg := grpc.NewServer(contract.ServerKeepalive())
 	cpriSrv.Register(cg)
 	go func() {
 		// A server stopped before its goroutine reached Serve answers
@@ -586,7 +609,7 @@ func main() {
 	// Stop returns only once every association handler has ended: an
 	// association's end writes its last-seen instant, and the journal
 	// closes after the stop (seen as a pebble panic at a test's close).
-	g := grpc.NewServer(grpc.WaitForHandlers(true))
+	g := grpc.NewServer(grpc.WaitForHandlers(true), contract.ServerKeepalive())
 	srv.Register(g)
 	go func() {
 		if err := g.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) { // covskip: as above
@@ -595,6 +618,14 @@ func main() {
 	}()
 	log.Info("osvbng-cp serving", "version", version, "listen", lis.Addr().String(),
 		"cpri", cpriLis.Addr().String(), "gnmi", *gnmiListen, "metrics", listenerAddr(scrape), "ship", shipAddr, "shard", *shardID)
+	// A leader is ready once every component has applied the running
+	// configuration: what `osvbng update` waits for before it keeps a
+	// release (ADR 0108).
+	go func() {
+		if err := sdnotify.ReadyWhen(ctx, cfg.Converged, 200*time.Millisecond, "leading"); err != nil && ctx.Err() == nil {
+			log.Warn("telling the service manager", "err", err)
+		}
+	}()
 
 	// Shutdown in reverse: SCi and CPRi stop accepting, then the
 	// components stop in reverse registration order.

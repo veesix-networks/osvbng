@@ -77,6 +77,27 @@ func VerifyRA(name string, c RAConfig) error {
 	return nil
 }
 
+// AdvertiseInterval is MaxRtrAdvInterval for a link whose RA carries a
+// prefix the subscriber autoconfigures from. The unsolicited RA is all
+// that extends such a prefix's lifetimes, so the interval "MUST,
+// therefore, be lower than the preferred lifetime" (rfc8273 section
+// 5): the profile's ra-interval, and no more than a third of the
+// preferred lifetime, so two advertisements in a row can be lost
+// before an address is deprecated (the margin rfc4861 6.2.1 gives the
+// router lifetime), and never under 6.2.1's floor of 4 s. A profile
+// whose lifetimes are short for the sake of DHCPv6 is not refused for
+// it; its SLAAC links advertise more often.
+func AdvertiseInterval(raInterval uint16, preferred uint32) uint32 {
+	max := uint32(raInterval)
+	if preferred != 0 && preferred/3 < max {
+		max = preferred / 3
+	}
+	if max < 4 {
+		max = 4
+	}
+	return max
+}
+
 // EncodeDNSSL is the DNSSL option's name field (rfc8106 5.2): each
 // name as rfc1035 3.1 labels, a length octet then the label, ending in
 // a zero octet, the names concatenated as they are and never

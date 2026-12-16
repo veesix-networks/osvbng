@@ -11,4 +11,7 @@ ATTRIBUTE	Veesix-Service-Profile		1	string
 ATTRIBUTE	Veesix-L2GW-Handoff-Group	5	string
 ATTRIBUTE	Veesix-L2GW-SVLAN		6	integer
 ATTRIBUTE	Veesix-L2GW-CVLAN		7	integer
+# BFD for this subscriber over the service profile's bfd/enabled (ADR
+# 0109 point 5): 0 off, 1 on.
+ATTRIBUTE	Veesix-BFD		8	integer
 END-VENDOR	Veesix

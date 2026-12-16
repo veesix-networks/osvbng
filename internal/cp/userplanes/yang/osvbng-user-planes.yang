@@ -14,7 +14,19 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.9.0";
+  osvbng:version "0.11.0";
+  revision 2026-12-16 {
+    description "ADR 0113: the state's host-findings, what the host under a user plane lacks for the CPUs its dataplane polls on.";
+    reference "ADR 0113 point 5; contract v0.25";
+  }
+  revision 2026-12-15 {
+    description "ADR 0111: a port's aggregation container, for a port its node binds to several devices, and the capability port-aggregation.";
+    reference "ADR 0111; contract v0.24";
+  }
+  revision 2026-12-11 {
+    description "ADR 0105: the punt policer protocol ND_RS, Router Solicitations that may start an IPoE session.";
+    reference "ADR 0105";
+  }
   revision 2026-12-08 {
     description "The dataplane's stats-size, its statistics memory: VPP's default ran out at about 46,600 subscribers. The state's last-dataplane-exit. The punt-policers list, the node-wide punt rates.";
     reference "tests/55-scale-mlx5; contract v0.19";
@@ -84,7 +96,12 @@ module osvbng-user-planes {
     leaf packet-buffers {
       type uint32 { range "1024..4194304"; }
       osvbng:help "Packet buffers per NUMA node";
-      description "Packet buffers per NUMA node. Unset is 16384.";
+      description
+        "Packet buffers per NUMA node. Unset is 16384, and on a user
+         plane with Mellanox ConnectX ports as many more as their
+         receive rings hold (8192 a port for each worker, or for the
+         main thread with no workers). A value set here is used as it
+         is, and refused when those rings alone fill it.";
     }
     leaf heap-size {
       type uint32 { range "64..1048576"; }
@@ -155,6 +172,86 @@ module osvbng-user-planes {
          it refuses the port; an af_packet port's kernel interface is
          sized to it, and refused when the kernel refuses.";
       reference "ADR 0052 point 4";
+    }
+  }
+
+  grouping port-aggregation-config {
+    description
+      "What the operator sets on a port its node binds to several
+       devices (ADR 0111). Which devices, and how many, is the node's
+       binding and is not here. A user plane that holds the port as one
+       device refuses the port while any of these is set. A port bound
+       to several devices with none of them set runs with the defaults.";
+    leaf lag-type {
+      type enumeration {
+        enum LACP { description "LACP negotiates each member with the far end; a member that has not agreed carries nothing."; }
+        enum STATIC { description "No negotiation: a hash over the members whose link is up. Refused on members that are kernel interfaces, whose link the dataplane cannot see."; }
+      }
+      default LACP;
+      osvbng:help "LACP or STATIC";
+      description "How the aggregate is formed. Set when the dataplane makes the aggregate: a change takes effect at the next dataplane start (dataplane-restart).";
+      reference "ADR 0111 points 3 and 4";
+    }
+    leaf hash {
+      type enumeration {
+        enum L2 { description "Source and destination MAC."; }
+        enum L23 { description "MAC and IP addresses."; }
+        enum L34 { description "IP addresses and transport ports."; }
+      }
+      default L34;
+      description "What a frame is hashed on to pick the member it leaves by. A change takes effect at the next dataplane start (dataplane-restart).";
+    }
+    leaf lacp-interval {
+      type enumeration {
+        enum FAST { description "The partner is asked for a PDU a second and expired after three."; }
+        enum SLOW { description "The partner is asked for a PDU every thirty seconds and expired after ninety."; }
+      }
+      default FAST;
+      description "The LACP rate asked of the partner. With lag-type LACP only. A change takes effect at the next dataplane start (dataplane-restart).";
+    }
+    leaf lacp-mode {
+      type enumeration {
+        enum ACTIVE { description "Speaks first."; }
+        enum PASSIVE { description "Speaks once the partner has."; }
+      }
+      default ACTIVE;
+      description "Whether this end starts LACP. With lag-type LACP only. A change takes effect at the next dataplane start (dataplane-restart).";
+    }
+    leaf min-links {
+      type uint8 { range "1..32"; }
+      default 1;
+      osvbng:help "Members that must be up for the port's link to be up";
+      description
+        "The port's link is reported down, and a resilience group that
+         tracks it acts, while fewer members than this are in the
+         aggregate. The aggregate itself forwards on the members it
+         has. A change applies live. More than the node binds is
+         refused by the user plane.";
+      reference "ADR 0111 point 5";
+    }
+  }
+
+  grouping port-aggregation-state {
+    description "One member of an aggregated port as the UP last reported it.";
+    leaf index {
+      type uint8;
+      description "The member's position in the node's binding, from 0.";
+    }
+    leaf link-up {
+      type boolean;
+      description "The member's link.";
+    }
+    leaf in-aggregate {
+      type boolean;
+      description "The member carries traffic: its link is up and, with LACP, it collects and distributes with the partner.";
+    }
+    leaf partner-system-id {
+      type string;
+      description "With LACP, the partner's system id as this member last heard it; absent before the partner has spoken.";
+    }
+    leaf partner-key {
+      type uint16;
+      description "With LACP, the partner's key.";
     }
   }
 
@@ -235,6 +332,10 @@ module osvbng-user-planes {
         type boolean;
         description "The agent can restart the UP's dataplane: restart-dataplane is served (ADR 0049).";
       }
+      leaf port-aggregation {
+        type boolean;
+        description "The UP makes one port of the several devices its node binds to a role (contract v0.24, ADR 0111).";
+      }
       leaf vxlan-evpn {
         type boolean;
         description "A VXLAN terminator's remote may be learned by EVPN on the UP: its routing stack announces the VNI and learns the remote, and its dataplane holds a tunnel with no remote (contract v0.17, ADR 0091 points 3 and 4).";
@@ -290,6 +391,19 @@ module osvbng-user-planes {
          ended in the agent's life. Read beside dataplane-epoch: a
          dataplane that keeps dying shows its epoch climbing and why,
          and the UP waits longer between each restart, up to 30 s.";
+    }
+    leaf-list host-findings {
+      type string;
+      description
+        "What the host under the UP lacks for the CPUs its dataplane
+         polls on, as the UP read it when the dataplane started: none
+         on a prepared host. cpus-not-isolated (the host's programs run
+         beside the dataplane), cpus-not-adaptive-tick (the kernel's
+         periodic work runs on them and holds a worker off for
+         milliseconds), rcu-callbacks-on-cpus, siblings-not-isolated
+         (a hyperthread on a worker's core is the host's). A host with
+         a finding loses frames under load; `osvbng host prepare` on it
+         and a reboot clear them (ADR 0113).";
     }
   }
 
@@ -392,6 +506,34 @@ module osvbng-user-planes {
               uses port-config;
               uses port-state;
             }
+            container aggregation {
+              description "The port as a link aggregate (ADR 0111).";
+              container config {
+                description "The operator's settings of the aggregate.";
+                uses port-aggregation-config;
+              }
+              container state {
+                config false;
+                description "The applied settings.";
+                uses port-aggregation-config;
+              }
+              container members {
+                config false;
+                description "The members the UP reports, in the order its node binds them.";
+                list member {
+                  key "index";
+                  description "One member, named by its position in the node's binding; the device behind it is the node's.";
+                  leaf index {
+                    type leafref { path "../state/index"; }
+                    description "The member's position.";
+                  }
+                  container state {
+                    description "The member as last reported.";
+                    uses port-aggregation-state;
+                  }
+                }
+              }
+            }
           }
         }
         container punt-policers {
@@ -439,6 +581,7 @@ module osvbng-user-planes {
         enum L2TP { description "L2TP tunnel control."; }
         enum ANY_TRIGGER { description "The first frame of an L2GW line."; }
         enum PPP { description "PPP control of sessions terminated inside an L2TP tunnel (the LNS)."; }
+        enum ND_RS { description "Router Solicitations on circuits that punt them as a session's start."; }
       }
       mandatory true;
       osvbng:help "The punted protocol";

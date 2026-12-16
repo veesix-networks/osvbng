@@ -25,11 +25,11 @@ hosts.
 ## The host
 
 - Docker Engine with the Compose plugin, on Linux x86-64.
-- Hugepages reserved at boot, for VPP's buffers and DPDK: for example
-  `default_hugepagesz=2M hugepagesz=2M hugepages=1024` on the kernel
-  command line. `grep Huge /proc/meminfo` shows them.
-- CPUs for VPP that the host leaves alone: `isolcpus=` on the kernel
-  command line, or a `CPUAffinity=` for systemd that excludes them. The
+- The host prepared for the CPUs of `OSVBNG_CPUS` and the hugepages
+  VPP's buffers and DPDK take (docs/deploy/host.md): `osvbng host
+  prepare --cpus 1-5 --hugepages 1024`, then a reboot. `grep Huge
+  /proc/meminfo` shows the pages and `osvbng host check --cpus 1-5`
+  the rest. Of those CPUs the
   first is VPP's main thread, shared with FRR; each worker the
   configuration asks for runs on one of the others at 100 percent; the
   agent runs on what is left. Give the set one CPU more than the main
@@ -103,7 +103,9 @@ docker compose exec cp osvbng show subscribers
 ```
 
 With a ConnectX port every command is `docker compose -f
-docker-compose.yml -f nic-mlx5.yml ...`.
+docker-compose.yml -f nic-mlx5.yml ...`. With an Intel port on
+vfio-pci it is `-f nic-vfio.yml`, and the port is bound on the host
+before the UP starts (docs/deploy/one-box.md, "An Intel port").
 
 ## A pair
 

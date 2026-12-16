@@ -601,6 +601,56 @@ message SessionContext {
   // the accounting providers, which report it (L2GW-7). Unset for any
   // other session.
   L2gwEvidence l2gw = 58;
+  // An IPoE session a Router Solicitation started (ADR 0105): written
+  // by the ipoe frontend at Commit, beside any DHCP evidence that
+  // joins later. While it is set the session is held by its link and
+  // not by a lease: the user plane's neighbour probe, the idle timeout
+  // or the session timeout ends it.
+  IpoeRsEvidence ipoe_rs = 59;
+  // The provider's word on the session's BFD session (ADR 0109 point
+  // 5): the Accept's or a CoA's Veesix-BFD, which overrides the service
+  // profile's bfd/config/enabled for this session alone. Unspecified:
+  // the provider said nothing and the profile's leaf applies. The
+  // timers and the down-action are always the profile's. There is no
+  // lift: a CoA that wants the other answer sends it.
+  AaaBfd aaa_bfd = 60;
+  // What the ipoe frontend keeps for the session's BFD session (ADR
+  // 0109 point 4): written at every DHCPv4 acknowledgement, beside the
+  // DHCP evidence. Unset for a session that never held an IPv4 lease.
+  IpoeBfd ipoe_bfd = 61;
+}
+
+// AaaBfd is the AAA layer of the session's BFD enable (ADR 0109 point
+// 5): absent, off or on.
+enum AaaBfd {
+  AAA_BFD_UNSPECIFIED = 0;
+  AAA_BFD_OFF = 1;
+  AAA_BFD_ON = 2;
+}
+
+// IpoeBfd is the identity of an IPoE session's BFD session (ADR 0109
+// point 4). Neither value is a node-local handle (rule 5): every
+// member of the session's group is sent both.
+message IpoeBfd {
+  // bfd.LocalDiscr (rfc5880 6.8.1): drawn once by the frontend, random,
+  // nonzero and unique among the shard's sessions, and kept for the
+  // session's life whether or not BFD is enabled for it, so a restart,
+  // a takeover, a CoA that turns BFD on and every re-assert send the
+  // user planes the same value.
+  uint32 local_discriminator = 1;
+  // The IPv4 gateway address the session's last DHCP acknowledgement
+  // named as the subscriber's router, the address the subscriber sends
+  // BFD to. "" when the acknowledgement named none of ours: the
+  // session then has no BFD session.
+  string local_address = 2;
+}
+
+// IpoeRsEvidence is what the Router Solicitation that started a
+// session said: the subscriber's link-local, the solicitation's source
+// (rfc4861 4.1), which the RA and the probe are sent to.
+message IpoeRsEvidence {
+  string profile = 1;
+  string link_local = 2;
 }
 
 // L2gwEvidence is what a line was admitted with: its entity and its

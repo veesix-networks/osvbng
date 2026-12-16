@@ -73,6 +73,20 @@ type Capabilities struct {
 	// ACCESS_TECHNOLOGY_L2GW is then not advertised and an L2GW circuit
 	// or line is refused (ADR 0091 point 5).
 	L2gw *L2gwCapabilities
+	// Aggregation: VPP's lacp plugin answers (queryAggregation), so a
+	// role the node binds to several devices can be bonded with LACP
+	// and the Hello advertises port_aggregation (ADR 0111, AGG-12).
+	Aggregation bool
+}
+
+// queryAggregation asks the lacp plugin for its members: an answer,
+// empty on a dataplane with no bond yet, says the plugin is loaded.
+// Bonding itself is VPP's core and always there.
+func queryAggregation(ctx context.Context, conn api.Connection) (bool, error) {
+	if _, err := newGovppClient(conn).DumpLACP(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // NatCapabilities is cgnat's own capability answer (cgnat.api 1.0).
@@ -145,6 +159,16 @@ type SrgCapabilities struct {
 	// by name. No Hello bit follows it: bng_srg answers it whenever
 	// bng_l2tp is loaded, so an LNS member without it is a broken build.
 	RaL2tpLink bool
+	// RaEtherLink: bng_srg_ra_config takes one IPoE subscriber of a
+	// circuit as a link with a prefix of its own (api 1.9; ADR 0104,
+	// rfc8273); Capabilities.ipoe_slaac follows it, and without it a
+	// SLAAC prefix on an IpoeSession is refused by name.
+	RaEtherLink bool
+	// RsPunt and NdProbe (api 1.10; ADR 0105): a Router Solicitation
+	// is copied toward bng_punt, and an Ethernet link takes a
+	// neighbour probe whose misses are reported as events;
+	// Capabilities.ipoe_rs_trigger follows both.
+	RsPunt, NdProbe bool
 }
 
 // PppoeCapabilities is bng_pppoe's own capability answer.
@@ -237,6 +261,12 @@ type IpoeCapabilities struct {
 	QosHierarchy bool
 	// OwnerByAddress: as bng_pppoe's (api 1.8).
 	OwnerByAddress bool
+	// GroupGate and Bfd (api 1.10; ADR 0109): a session names its group
+	// at the add and the plugin runs its BFD session, gated per group.
+	// Capabilities.ipoe_bfd needs both; without them an entity carrying
+	// bfd is refused by name.
+	GroupGate bool
+	Bfd       bool
 }
 
 // Supports reports whether the plugin punts a protocol at all. A CP
@@ -359,6 +389,8 @@ func queryIpoeCapabilities(ctx context.Context, conn api.Connection) (*IpoeCapab
 		QosScheduler:   reply.QosScheduler,
 		QosHierarchy:   reply.QosHierarchy,
 		OwnerByAddress: reply.OwnerByAddress,
+		GroupGate:      reply.GroupGate,
+		Bfd:            reply.Bfd,
 	}, nil
 }
 
@@ -421,6 +453,9 @@ func querySrgCapabilities(ctx context.Context, conn api.Connection) (*SrgCapabil
 		MultiGroup:   reply.MultiGroup,
 		LocalAddress: reply.LocalAddress,
 		RaL2tpLink:   reply.RaL2tpLink,
+		RaEtherLink:  reply.RaEtherLink,
+		RsPunt:       reply.RsPunt,
+		NdProbe:      reply.NdProbe,
 	}, nil
 }
 

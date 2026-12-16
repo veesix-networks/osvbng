@@ -15,14 +15,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/resolver/manual"
-)
 
-// ReconnectCap bounds the connection's own retry while the CP is away:
-// the first attempt a second after a failure (ADR 0010: the agents
-// retry every second), then grpc's growth, never longer than this
-// between attempts. grpc's default cap is 120 s, which is longer than
-// the CP's takeover and the labs' fault window together.
-const ReconnectCap = 4 * time.Second
+	"github.com/veesix-networks/osvbng/internal/contract"
+)
 
 // Dial opens a client connection to the CP at one of the addresses,
 // comma separated and tried in order (ADR 0055 point 7, CPT-17): the
@@ -41,6 +36,10 @@ const ReconnectCap = 4 * time.Second
 // the attempt in flight is the one that lands, and the connection's
 // cap bounds how late it can be. Retry's backoff then paces streams
 // the CP refused or ended, not a CP that is away.
+//
+// A CP whose host died says nothing, so the connection carries the
+// contract's keepalive: it is closed when the CP stops answering, and
+// the next address is tried like any dropped connection's.
 func Dial(addresses string) (*grpc.ClientConn, error) {
 	var addrs []resolver.Address
 	for _, a := range strings.Split(addresses, ",") {
@@ -53,12 +52,13 @@ func Dial(addresses string) (*grpc.ClientConn, error) {
 	r := manual.NewBuilderWithScheme("osvbng-cp")
 	r.InitialState(resolver.State{Addresses: addrs})
 	bo := backoff.DefaultConfig
-	bo.BaseDelay, bo.MaxDelay = time.Second, ReconnectCap
+	bo.BaseDelay, bo.MaxDelay = time.Second, contract.ReconnectCap
 	conn, err := grpc.NewClient("osvbng-cp:///cp",
 		grpc.WithResolvers(r),
 		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"pick_first":{}}]}`),
 		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: bo, MinConnectTimeout: 5 * time.Second}),
+		grpc.WithKeepaliveParams(contract.Keepalive),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil { // covskip: the target and the service config are fixed strings NewClient accepts, and the addresses are opaque to it until the first RPC
 		return nil, fmt.Errorf("dial %s: %w", addresses, err)

@@ -124,3 +124,16 @@ Client Listens For RAs Over PPPoE
     ${tags} =    Set Variable If    '${vlan}' != ''    --vlan ${vlan}    ${EMPTY}
     ${out} =    ND Client    ${container}    ${iface}    ${mac}    ra-listen    pre=--pppoe ${session_id} --timeout ${seconds} ${tags}
     RETURN    ${out}[ras]
+
+The One SLAAC Prefix Of
+    [Documentation]    The RA's one Prefix Information option as rfc8273
+    ...    section 4 wants it: a /64, A set, L clear. Returns the prefix
+    ...    as text ending in "::".
+    [Arguments]    ${ra}
+    ${n} =    Get Length    ${ra}[prefixes]
+    Should Be Equal As Integers    ${n}    1    the RA carries ${n} prefixes: ${ra}
+    ${p} =    Set Variable    ${ra}[prefixes][0]
+    Should Be Equal As Integers    ${p}[prefix_len]    64
+    Should Be True    ${p}[autonomous]    A is clear: ${p}
+    Should Not Be True    ${p}[on_link]    L is set: ${p}
+    RETURN    ${p}[prefix]

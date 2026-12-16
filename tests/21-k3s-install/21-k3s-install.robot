@@ -210,8 +210,9 @@ The UP Pod Is Guaranteed On An Exclusive Cpuset
     [Documentation]    HLM-12, HLM-13, HLM-25: three whole CPUs make the
     ...    pod Guaranteed, the static CPU manager gives it a set without
     ...    the reserved 0 and 1, VPP's main thread takes the set's first
-    ...    CPU through the rendered relative main-core, and the agent and
-    ...    FRR run on that CPU alone.
+    ...    CPU through the rendered relative main-core, FRR runs on that
+    ...    CPU alone, and the agent on the two this VPP, which has no
+    ...    workers, leaves spare (ADR 0102).
     ${up} =    UP Pod
     ${qos} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${up}    -o    jsonpath={.status.qosClass}
     Should Be Equal    ${qos}    Guaranteed
@@ -225,10 +226,11 @@ The UP Pod Is Guaranteed On An Exclusive Cpuset
     ${out} =    VPP In Pod    show threads
     ${main} =    Get Regexp Matches    ${out}    (?m)^\\d+\\s+vpp_main\\s.*?\\(\\d+\\)\\s+(\\d+)    1
     Should Be Equal    ${main}[0]    ${cpus}[0]
-    FOR    ${process}    IN    osvbng-up    zebra    bgpd    watchfrr
+    FOR    ${process}    IN    zebra    bgpd    watchfrr
         ${allowed} =    UP Pod Exec Should Succeed    grep Cpus_allowed_list /proc/$(pgrep -o -x ${process})/status | cut -f2
         Should Be Equal    ${allowed}    ${cpus}[0]    ${process} may run on ${allowed}
     END
+    Wait Until Keyword Succeeds    30s    2s    Agent Runs On The Spare CPUs    ${cpus}[1:]
 
 The Buffer Pool Is On The Pod's Hugepages
     [Documentation]    HLM-14: the chart requests 256 MiB of 2 MiB pages
@@ -484,6 +486,12 @@ The Charts Publish As OCI Artifacts
     Should Contain    ${out}    kind: DaemonSet
 
 *** Keywords ***
+Agent Runs On The Spare CPUs
+    [Arguments]    ${spare}
+    ${allowed} =    UP Pod Exec Should Succeed    grep Cpus_allowed_list /proc/$(pgrep -o -x osvbng-up)/status | cut -f2
+    ${on} =    Expand CPU List    ${allowed}
+    Should Be Equal    ${on}    ${spare}    the agent may run on ${allowed}
+
 TLS Get Should Answer
     [Arguments]    ${ip}    ${dir}    ${host}    ${password}
     ${tls} =    Run Process    docker    run    --rm    --network    container:${k3s}    -v    ${dir}:/tls:ro
@@ -496,60 +504,14 @@ Registry Should Answer
     ${rc}    ${out} =    Run And Return Rc And Output    curl -fsS http://127.0.0.1:15000/v2/
     Should Be Equal As Integers    ${rc}    0    ${out}
 
-UP Pod
-    ${name} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    -l    app.kubernetes.io/name\=osvbng-up
-    ...    --field-selector\=status.phase\=Running    -o    jsonpath={.items[0].metadata.name}
-    Should Not Be Empty    ${name}    no running UP pod
-    RETURN    ${name}
-
-Pod Should Be Running
-    [Documentation]    The pod's phase is Running; otherwise its
-    ...    description (the events: a claim pending, an image missing)
-    ...    is the failure's text.
-    [Arguments]    ${ns}    ${pod}
-    ${phase} =    Kubectl Should Succeed    get    pod    -n    ${ns}    ${pod}    -o    jsonpath={.status.phase}
-    IF    '${phase}' != 'Running'
-        ${described} =    Kubectl    describe    pod    -n    ${ns}    ${pod}
-        Fail    ${pod} is ${phase}: ${described.stdout}
-    END
-
-UP Pod Should Be Running
-    ${name} =    UP Pod
-    ${ready} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${name}    -o    jsonpath={.status.containerStatuses[0].ready}
-    Should Be Equal    ${ready}    true
-
-UP Pod Exec Should Succeed
-    [Arguments]    ${command}
-    ${up} =    UP Pod
-    ${out} =    Kubectl Should Succeed    exec    -n    ${up-ns}    ${up}    --    sh    -c    ${command}
-    RETURN    ${out.strip()}
-
 UP Container Restarts
     ${up} =    UP Pod
     ${n} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${up}    -o    jsonpath={.status.containerStatuses[0].restartCount}
     RETURN    ${n}
 
-VPP In Pod
-    [Arguments]    ${command}
-    ${out} =    UP Pod Exec Should Succeed    vppctl -s ${VPPCTL_SOCK} ${command} | tr -d '\\r'
-    RETURN    ${out}
-
 VPP PID In Pod
     ${pid} =    UP Pod Exec Should Succeed    pgrep -x vpp_main || pgrep -x vpp
     RETURN    ${pid}
-
-Sessions In Pod Should Be
-    [Documentation]    bng_ipoe's sessions in the pool, as tests/01's
-    ...    Sessions In VPP reads them.
-    [Arguments]    ${expected}
-    ${out} =    VPP In Pod    show bng_ipoe sessions
-    ${sessions} =    Get Regexp Matches    ${out}    client \\S+ (10\\.1\\.1\\.\\d+)[^\\n]*? vrf \\d+ \\(ipv4-VRF:0\\)    1
-    Length Should Be    ${sessions}    ${expected}    bng_ipoe holds ${sessions}
-
-Pod FIB Should Contain
-    [Arguments]    ${prefix}
-    ${fib} =    VPP In Pod    show ip fib
-    Should Contain    ${fib}    ${prefix}
 
 Pods Should Be Ready
     [Documentation]    The namespace holds exactly that many pods, all
@@ -561,10 +523,6 @@ Pods Should Be Ready
     FOR    ${s}    IN    @{states}
         Should Be Equal    ${s}    true
     END
-
-Wait For Audit Clean In Pod
-    Wait Until Keyword Succeeds    90s    1s
-    ...    Pod Log Should Contain    ${cp-ns}    osvbng-cp-0    "msg":"audit clean"    "logical_up":"${logical-up}"
 
 Downstream Keeps Arriving
     [Documentation]    Blaster's session 1 receives IPv4 from the core
@@ -592,26 +550,6 @@ Restore The CP
     Stop gNMI Forward
     Start gNMI Forward
     Wait For State Leaf    ${k3s}    /user-planes/user-plane[name=${logical-up}]/state/associated    True    90s
-
-Start gNMI Forward
-    [Documentation]    A port-forward inside the k3s node to the CP
-    ...    pod's loopback listener, replaced whenever the pod is; gnmic
-    ...    and grpcurl join the node's namespace and dial it. A forward
-    ...    started while the new pod's listener is still binding exits,
-    ...    so the whole start is what retries.
-    Wait Until Keyword Succeeds    60s    2s    gNMI Forward Should Answer
-
-gNMI Forward Should Answer
-    ${result} =    Run Process    docker    exec    ${k3s}    pgrep    -f    kubectl port-forward
-    IF    ${result.rc} != 0
-        Run Process    docker    exec    -d    ${k3s}    kubectl    port-forward    -n    ${cp-ns}    pod/osvbng-cp-0
-        ...    19339:9339    --address    127.0.0.1
-        Sleep    1s
-    END
-    Get State    ${k3s}    /user-planes
-
-Stop gNMI Forward
-    Run Process    docker    exec    ${k3s}    pkill    -f    kubectl port-forward
 
 Deploy K3s Lab
     ${standing} =    Lab Is Standing    ${lab-file}

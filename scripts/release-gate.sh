@@ -3,10 +3,13 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Sets the status `release-gate` on a commit from the three statuses of
-# the release cycle: every suite on the dev box (`release-cycle`,
-# nightly.yml) and each hardware host's own (`release-cycle/hw-x520`,
-# `release-cycle/hw-mlx5`, hw.yml). It is success when all three are,
+# Sets the status `release-gate` on a commit from the four statuses of
+# the release cycle: every suite on the lab runner (`release-cycle`,
+# nightly.yml), each NIC's own on the nodes that carry it
+# (`release-cycle/nic-x520`, `release-cycle/nic-cx5`, hw.yml; ADR 0107)
+# and the acceptance suite on the installed pair
+# (`release-cycle/acceptance`, hw.yml; context design/m2-acceptance.md).
+# It is success when all four are,
 # failure when one failed, pending otherwise. Each run of the cycle
 # calls it as its last step, so the gate follows whichever ends last.
 #
@@ -17,20 +20,28 @@
 # passed on its last commit, and cannot merge before (Brandon,
 # 2026-12-09: no scheduled full run; the full cycle before a release).
 #
-#   scripts/release-gate.sh <sha>
+#   scripts/release-gate.sh <sha> [<context> <state>]
+#
+# A leg names the status it has just set: GitHub's read of a commit's
+# statuses straight after a write can miss it (seen once on
+# 2026-12-13, a first `pending` read back as absent), and the leg that
+# ends last would leave the gate pending on a cycle that passed.
 #
 # Needs GH_TOKEN with statuses: write and GITHUB_REPOSITORY.
 
 set -euo pipefail
 
-sha=${1:?usage: release-gate.sh <sha>}
+sha=${1:?usage: release-gate.sh <sha> [<context> <state>]}
+own=${2:-}
+own_state=${3:-}
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 
 statuses=$(gh api "repos/$repo/commits/$sha/status" -q '.statuses[] | "\(.context) \(.state)"')
 state=success
 summary=
-for context in release-cycle release-cycle/hw-x520 release-cycle/hw-mlx5; do
+for context in release-cycle release-cycle/nic-x520 release-cycle/nic-cx5 release-cycle/acceptance; do
   s=$(awk -v c="$context" '$1 == c {print $2; exit}' <<<"$statuses")
+  [ "$context" = "$own" ] && s=$own_state
   s=${s:-not run}
   summary="$summary${summary:+, }${context#release-cycle/} $s"
   case "$s" in

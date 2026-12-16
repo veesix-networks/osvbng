@@ -1,0 +1,30 @@
+state
+  id: s-1
+  access-protocol: IPOE
+  status: ESTABLISHED
+  circuit: ac-1
+  forwarding-member: up-1
+  ipv4-address: 100.64.0.10
+  counters
+    collected-at: 2026-11-08T12:01:00Z
+    in-octets: 1200
+    in-packets: 10
+    out-octets: 3400
+    out-packets: 20
+    probe-reflected-packets: 17
+  bfd
+    state: UP
+    remote-state: UP
+    local-diagnostic: CONTROL_DETECTION_TIME_EXPIRED
+    remote-diagnostic: NONE
+    local-discriminator: 3000000007
+    remote-discriminator: 42
+    transmit-interval: 1000000
+    detection-time: 3000000
+    detect-multiplier: 3
+    remote-detect-multiplier: 3
+    last-change: 2026-11-08T12:00:00Z
+    rx-packets: 120
+    tx-packets: 118
+    rx-dropped: 2
+    down-count: 1

@@ -96,6 +96,12 @@ type Server struct {
 	// deletes the non-resilient sessions it placed there (TR-459
 	// R-174, ADR 0026); zero disables the timer.
 	UpFaultWindow time.Duration
+	// StartReconnect is how long after this CP's start a live agent
+	// may take to find it: the cap on the agent's own redial
+	// (contract.ReconnectCap), shortened by tests. With the
+	// declaration time it is the hold before a UP the journal knows
+	// and that never associated is a lost member (holdAtStart).
+	StartReconnect time.Duration
 	// HeartbeatInterval and HeartbeatMisses are ADR 0010's heartbeat:
 	// the server sends one per interval and declares the association
 	// down when nothing has arrived from the UP for misses intervals
@@ -153,6 +159,7 @@ func NewServer(log *slog.Logger, shardID string, j *journal.Journal) (*Server, e
 		journal:           j,
 		AuditInterval:     5 * time.Minute,
 		UpFaultWindow:     15 * time.Minute,
+		StartReconnect:    contract.ReconnectCap,
 		HeartbeatInterval: time.Second,
 		HeartbeatMisses:   3,
 		state:             make(map[entityKey]*upv1.Entity),
@@ -504,8 +511,11 @@ func (s *Server) Capabilities(logicalUP string) (*upv1.Capabilities, bool) {
 // sessions dropped once and is a lost member (ADR 0046 points 1 and
 // 2, 4.4.5 trigger 9). While a UP is associated its last-seen time is
 // refreshed.
+//
+// It also holds the UPs this CP inherited to its start (holdAtStart).
 // Returns when ctx ends.
 func (s *Server) WatchFaults(ctx context.Context) {
+	s.holdAtStart(ctx)
 	if s.UpFaultWindow <= 0 {
 		<-ctx.Done()
 		return
@@ -544,6 +554,49 @@ func (s *Server) WatchFaults(ctx context.Context) {
 			s.upLost(up, eventsv1.UpLost_REASON_FAULT)
 		}
 	}
+}
+
+// holdAtStart is the loss a CP that has just started must declare for
+// itself (ADR 0046 amendment of 2026-12-13): a UP its journal last saw,
+// here or under the leader it took over from, that has not associated
+// within the time an agent needs to find a CP (StartReconnect) plus
+// the declaration time is a lost member by reason association, as one
+// whose stream ended and did not come back. noteAssociationEnd cannot
+// say it: an association this process never held never ends. Without
+// this a pair that lost the box holding both the leading CP and a
+// group's active member kept the group on the dead member until the
+// fault window, fifteen minutes by default (tests/60-acceptance
+// ACC-11). The groups move only under promote-on-member-loss and only
+// onto a member that is ready (access.Promoter), so a UP that is
+// merely late costs a switchover where another member was ready and
+// nothing otherwise. A UP that associated and ended since has a newer
+// last-seen instant and its own decision.
+func (s *Server) holdAtStart(ctx context.Context) {
+	s.mu.Lock()
+	absent := make(map[string]time.Time, len(s.lastSeen))
+	for up, at := range s.lastSeen {
+		if _, associated := s.assoc[up]; !associated {
+			absent[up] = at
+		}
+	}
+	s.mu.Unlock()
+	if len(absent) == 0 {
+		return
+	}
+	time.AfterFunc(s.StartReconnect+s.declareAfter(), func() {
+		if ctx.Err() != nil {
+			return
+		}
+		for up, at := range absent {
+			s.mu.Lock()
+			_, back := s.assoc[up]
+			same := s.lastSeen[up].Equal(at)
+			s.mu.Unlock()
+			if !back && same {
+				s.upLost(up, eventsv1.UpLost_REASON_ASSOCIATION)
+			}
+		}
+	})
 }
 
 // declareAfter is ADR 0010's declaration time: misses heartbeat

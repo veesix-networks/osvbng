@@ -21,6 +21,7 @@ import (
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
+	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 	"github.com/veesix-networks/osvbng/internal/cp/ipam"
 	"github.com/veesix-networks/osvbng/internal/cp/ipoe"
 	"github.com/veesix-networks/osvbng/internal/cp/lock"
@@ -427,6 +428,10 @@ func rigOverJournal(t *testing.T, ds *config.Datastore, raw *journal.Journal, j 
 	l.p = pipeline.New(slog.Default(), l.store, l.inj, ds, j, l.locker, l.auth, l.alloc, ipoeFe)
 	l.fe = New(slog.Default(), ds, l.p)
 	l.fe.now = func() time.Time { return l.now }
+	// As main wires it: the PPP relay's records in the lock's Redis.
+	tx := dhcpv6.NewTransactions(redisAddr, "shard-test")
+	t.Cleanup(func() { tx.Close() })
+	l.fe.SetTransactions(tx)
 	l.p.Register(l.fe)
 	l.provider = &handoffProvider{}
 	l.p.RegisterHandoff(l.provider)

@@ -561,7 +561,11 @@ func (a *Allocator) releaseArm(key string, arm pipeline.Arm) {
 		}
 		a.space(l.Pool).drop(l.Address.String(), key)
 		a.setPrevious(key, l.Address)
-		next.Binding = pipeline.Binding{NA: l.NA, PD: l.PD, DNS6: l.DNS6}
+		// The SLAAC arm stays with the IPv6 ones: an IPoE session keeps
+		// its /64 when its IPv4 lease goes (ADR 0104). Dropped here it
+		// left the record while its claim on the prefix stayed, and the
+		// subscriber's next session was refused its own static prefix.
+		next.Binding = pipeline.Binding{NA: l.NA, PD: l.PD, SLAAC: l.SLAAC, DNS6: l.DNS6}
 		next.netmask, next.dns, next.instance = nil, nil, ""
 	case pipeline.ArmNA:
 		if l.NA == nil {

@@ -376,6 +376,43 @@ func TestReadAcceptRates(t *testing.T) {
 	}
 }
 
+// ADR 0109 point 5: Veesix-BFD (26/66471/8) is a 32-bit integer, 0 for
+// off and 1 for on, a tri-state on the AuthResult: an Accept without
+// it leaves the service profile's leaf to decide, and one that is
+// neither 0 nor 1, or not four octets, is counted and decides nothing,
+// as a malformed rate is.
+func TestReadAcceptBfd(t *testing.T) {
+	on, off := true, false
+	for name, c := range map[string]struct {
+		body    string
+		present bool
+		want    *bool
+		dropped uint64
+	}{
+		"absent":          {},
+		"on":              {body: "\x00\x00\x00\x01", present: true, want: &on},
+		"off":             {body: "\x00\x00\x00\x00", present: true, want: &off},
+		"neither 0 nor 1": {body: "\x00\x00\x00\x02", present: true, dropped: 1},
+		"not four octets": {body: "\x01", present: true, dropped: 1},
+	} {
+		pr, n := reader()
+		res, err := pr.readAccept(acceptPacket(func(p *radius.Packet) {
+			if c.present {
+				p.Add(rfc2865.VendorSpecific_Type, veesixVSA(veesixBfd, c.body))
+			}
+		}), nil, n, nil, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if (res.Bfd == nil) != (c.want == nil) || (c.want != nil && *res.Bfd != *c.want) {
+			t.Errorf("%s: bfd %v", name, res.Bfd)
+		}
+		if pr.drops["veesix-bfd is not the integer 0 or 1"] != c.dropped {
+			t.Errorf("%s: drops %v", name, pr.drops)
+		}
+	}
+}
+
 // ADR 0091 point 5 (L2GW-4, L2GW-7): an Accept may say where a
 // wholesale line leaves, its handoff group and egress S-VLAN and
 // C-VLAN. A VLAN is a four-octet integer in 1 to 4094 (TR-459 R-138);

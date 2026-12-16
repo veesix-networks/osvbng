@@ -47,8 +47,6 @@ func (b *box) Run(_ context.Context, _ time.Duration, name string, args ...strin
 		return []byte(b.uid + "\n"), nil
 	case "ip":
 		return []byte(b.route), nil
-	case "osvbng":
-		return []byte("converged true\n"), nil
 	case "dpkg-query":
 		if b.held[args[len(args)-1]] {
 			return []byte("installed"), nil
@@ -210,7 +208,7 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 	if got := w.read("/etc/systemd/system/osvbng-up.service.d/cpus.conf"); !strings.Contains(got, "CPUAffinity=1-3") {
 		t.Fatalf("cpus.conf %q", got)
 	}
-	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, "isolcpus=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024") {
+	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, "isolcpus=1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024") {
 		t.Fatalf("grub drop-in %q", got)
 	}
 	if got := w.read("/etc/modules-load.d/osvbng.conf"); got != "mlx5_ib\nib_uverbs\n" {
@@ -236,7 +234,7 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 		t.Fatalf("rerun %d: %s %v", code, out, w.b.calls)
 	}
 	// Booted with the command line the install wrote: no reboot asked.
-	os.WriteFile(filepath.Join(w.root, "proc/cmdline"), []byte("ro isolcpus=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024\n"), 0o644)
+	os.WriteFile(filepath.Join(w.root, "proc/cmdline"), []byte("ro isolcpus=1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024\n"), 0o644)
 	os.Remove(w.env.StatePath)
 	code, out, _ = w.install("", "--answers", w.answers(boxAnswers))
 	if code != 0 || strings.Contains(out, "Reboot") || !strings.Contains(out, "systemctl start osvbng-up") {
@@ -451,7 +449,7 @@ func TestAControlPlaneAloneAndAUserPlaneAlone(t *testing.T) {
 	if w.b.called("systemctl enable --now") || w.b.called("modprobe") || strings.Contains(out, "Commit a configuration") {
 		t.Fatalf("a user plane alone started a control plane: %v", w.b.calls)
 	}
-	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, `isolcpus=2,3"`) {
+	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, `isolcpus=2-3 nohz_full=2-3 rcu_nocbs=2-3"`) {
 		t.Fatalf("grub drop-in %q", got)
 	}
 }
@@ -748,4 +746,36 @@ func TestTheCommandRefusesBadInvocationsAndFiles(t *testing.T) {
 		t.Fatalf("host env %+v", e)
 	}
 	_ = base64.StdEncoding
+}
+
+// ADR 0111 point 1: a role given to several devices of one kind is
+// one port, written as one binding with its devices joined in the
+// order the answers give them; the devices of one port are of one
+// kind.
+func TestARoleOnSeveralDevicesIsOneBinding(t *testing.T) {
+	w := newWorld(t)
+	a := boxAnswers
+	a.Ports = []Port{
+		{Role: "access0", Device: "0000:03:00.0", Kind: KindDPDK},
+		{Role: "core0", Device: "ens4", Kind: KindKernel},
+		{Role: "access0", Device: "0000:01:00.0", Kind: KindDPDK},
+		{Role: "core0", Device: "ens5", Kind: KindKernel},
+	}
+	ens5 := filepath.Join(w.root, "sys/class/net/ens5")
+	os.MkdirAll(ens5, 0o755)
+	os.WriteFile(filepath.Join(ens5, "operstate"), []byte("up\n"), 0o644)
+	if code, _, stderr := w.install("", "--answers", w.answers(a)); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	env := w.read("/etc/osvbng/up.env")
+	for _, want := range []string{"OSVBNG_DPDK_PORTS=access0:0000:03:00.0+0000:01:00.0\n", "OSVBNG_HOST_PORTS=ens4+ens5:core0\n"} {
+		if !strings.Contains(env, want) {
+			t.Fatalf("up.env lacks %q:\n%s", want, env)
+		}
+	}
+	mixed := boxAnswers
+	mixed.Ports = []Port{{Role: "access0", Device: "0000:03:00.0", Kind: KindDPDK}, {Role: "access0", Device: "ens4", Kind: KindKernel}}
+	if err := mixed.Validate(); err == nil || !strings.Contains(err.Error(), "of one kind") {
+		t.Fatalf("a port of both kinds: %v", err)
+	}
 }

@@ -462,6 +462,32 @@ func TestLaunchFailsWhenItCannotWrite(t *testing.T) {
 // ULS-3: pending is the held settings against what the running life
 // started with, from the launch itself or from the record an adopted
 // VPP's launch left; unknown with settings held is pending.
+// A socket file a dead life left in the run directory is not the
+// launched VPP's: the launch removes it and waits for the one this VPP
+// makes, so a VPP that never listens is a failed launch and not one
+// reported ready on the strength of the old file (osvbng #689).
+func TestLaunchDoesNotTakeAStaleSocketForItsOwn(t *testing.T) {
+	dir := t.TempDir()
+	lc := defaultLaunchConfig()
+	lc.RunDir = dir
+	lc.Binary = "/bin/false" // exits at once and makes no socket
+	for _, name := range []string{"api.sock", "cli.sock", "stats.sock"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := New(slog.Default(), Config{LaunchVPP: true, Launch: lc, ShmPath: "/dev/shm/x", SocketPath: "/x.evt"}, nil)
+	err := d.launchVPP()
+	if err == nil || !strings.Contains(err.Error(), "exited before its api socket appeared") {
+		t.Fatalf("launch beside stale sockets = %v, want the vpp's exit", err)
+	}
+	for _, name := range []string{"api.sock", "cli.sock", "stats.sock"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s was left in place: %v", name, err)
+		}
+	}
+}
+
 func TestRestartPendingFollowsTheLaunchedSettings(t *testing.T) {
 	dir := t.TempDir()
 	lc := defaultLaunchConfig()
@@ -694,11 +720,11 @@ func TestApiAliveNeedsAListener(t *testing.T) {
 }
 
 func TestParseHostPorts(t *testing.T) {
-	got, err := parseHostPorts("eth1:access0;eth2:core0")
+	got, _, err := parseHostPorts("eth1:access0;eth2:core0")
 	if err != nil || got["eth1"] != "access0" || got["eth2"] != "core0" {
 		t.Fatalf("got %v err %v", got, err)
 	}
-	if _, err := parseHostPorts("eth1"); err == nil {
+	if _, _, err := parseHostPorts("eth1"); err == nil {
 		t.Fatal("bare interface must be rejected")
 	}
 }

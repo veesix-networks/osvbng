@@ -38,6 +38,7 @@ var puntFromContract = map[upv1.PuntProtocol]uint8{
 	upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_DISCOVERY: protoPPPoEDiscovery,
 	upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_SESSION:   protoPPPoESession,
 	upv1.PuntProtocol_PUNT_PROTOCOL_ANY_TRIGGER:     protoL2GWTrigger,
+	upv1.PuntProtocol_PUNT_PROTOCOL_ND_RS:           protoNDRS,
 }
 
 // errAdopting refuses an apply or delete while the attachment's
@@ -68,9 +69,9 @@ func (d *Driver) ApplyEntity(typeName, id string, e *upv1.Entity) error {
 	case "pppoe_session":
 		return d.applyPppoeSession(id, e.GetPppoeSession())
 	case "l2tp_tunnel":
-		return d.applyL2tpTunnel(id, e.GetL2TpTunnel())
+		return d.heldAfter(id, d.applyL2tpTunnel(id, e.GetL2TpTunnel()))
 	case "l2tp_session":
-		return d.applyL2tpSession(id, e.GetL2TpSession())
+		return d.heldAfter(id, d.applyL2tpSession(id, e.GetL2TpSession()))
 	case "srg":
 		return d.applySrg(id, e.GetSrg())
 	case "vxlan_terminator":
@@ -470,7 +471,10 @@ func (d *Driver) reconcileCircuit(ctx context.Context, api apiClient,
 	}
 
 	d.circuits.put(c)
-	return nil
+	// The SLAAC links of the circuit's sessions are its RA parameters
+	// around each one's prefix: they follow a change of them, and a
+	// call is made only for a link that differs (slaac.go).
+	return d.refreshSlaacLinks(ctx, api, c.ACID)
 }
 
 func (d *Driver) deleteAttachmentCircuit(id string) error {
@@ -537,6 +541,19 @@ func (d *Driver) teardownCircuit(ctx context.Context, api apiClient, c *circuit)
 			return fmt.Errorf("attachment_circuit %s: %w", c.ACID, err)
 		}
 		c.NatEnabled = false
+	}
+	// The RA links of the circuit's sessions (ADR 0104 point 2) are
+	// keyed by sw_if_index as well, and bng_srg refuses a call that
+	// names a deleted interface: a link left here stays in the plugin
+	// on an index VPP will reuse, and the session's own delete then
+	// fails at it on every sweep, so the member never audits clean
+	// (osvbng #659). The session's delete finds no link and goes on.
+	for _, id := range d.circuits.slaacLinksOn(c.ACID) {
+		link, _ := d.circuits.slaacLinkOf(id)
+		if err := api.SrgRaConfig(ctx, link.target, nil, false); err != nil {
+			return fmt.Errorf("attachment_circuit %s: slaac link of %s: %w", c.ACID, id, err)
+		}
+		d.circuits.deleteSlaacLink(id)
 	}
 	// The RA parameters go first (the plugin sends the final RA with
 	// Router Lifetime 0, rfc4861 6.2.5), then the ND node, both keyed
@@ -1108,7 +1125,23 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		return fmt.Errorf("ipoe_session %s: bng_ipoe is not loaded on this dataplane", id)
 	}
 	addressing := sess.GetAddressing()
-	hasIPv6 := addressing.GetIpv6Address() != "" || addressing.GetDelegatedPrefix() != ""
+	// A session with no lease, one a Router Solicitation started
+	// (contract v0.22, ADR 0105), has its SLAAC prefix and nothing
+	// else. bng_ipoe names a session by an address or by its delegated
+	// prefix, so there the /64 is programmed as the prefix delegated to
+	// the subscriber, which is what it is to the dataplane: routed by
+	// the subscriber's link-local and admitted whole as its source. A
+	// lease joining later is another identity, and the session is
+	// replaced with the /64 as a route of it.
+	delegated, slaacRoute := addressing.GetDelegatedPrefix(), addressing.GetSlaacPrefix()
+	if addressing.GetIpv4Address() == "" && addressing.GetIpv6Address() == "" && delegated == "" && slaacRoute != "" {
+		routes, err := slaacRoutes(nil, slaacRoute)
+		if err != nil {
+			return fmt.Errorf("ipoe_session %s: %w", id, err)
+		}
+		delegated, slaacRoute = routes[0], ""
+	}
+	hasIPv6 := addressing.GetIpv6Address() != "" || delegated != ""
 	// A session holds IPv4, IPv6 or both (ADR 0042 point 1); one with
 	// neither forwards nothing and is refused rather than programmed
 	// empty. IPv6 members on a plugin that says ipv6 false are refused
@@ -1123,7 +1156,16 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
-	framed, err := framedRoutesText(addressing.GetFramedRoutes(), d.PuntCapabilities().Ipoe.FramedRoutes, "bng_ipoe")
+	// The SLAAC prefix is routed to the session and admitted as its
+	// source with the framed routes (contract v0.21, slaac.go).
+	routes, err := slaacRoutes(addressing.GetFramedRoutes(), slaacRoute)
+	if err != nil {
+		return fmt.Errorf("ipoe_session %s: %w", id, err)
+	}
+	if addressing.GetSlaacPrefix() != "" && !d.PuntCapabilities().Ipoe.IPv6 {
+		return fmt.Errorf("ipoe_session %s: a slaac prefix on a bng_ipoe that does not forward IPv6", id)
+	}
+	framed, err := framedRoutesText(routes, d.PuntCapabilities().Ipoe.FramedRoutes, "bng_ipoe")
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
@@ -1140,6 +1182,23 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	sched, err := schedulerOfEntity(ds, profile, d.PuntCapabilities().Ipoe.QosScheduler, "bng_ipoe")
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
+	}
+
+	// The session's BFD session (contract v0.23, ADR 0109). The CP sets
+	// it only toward a UP that advertised ipoe_bfd, so on a plugin
+	// without it this is a CP that ignored the Hello: refused by name.
+	// What the member is asked to hold is checked here, where the
+	// refusal names the session; the plugin checks again.
+	bfd := bfdArgsOf(sess.GetBfd())
+	if bfd.Enabled {
+		switch {
+		case !d.PuntCapabilities().Ipoe.Bfd || !d.PuntCapabilities().Ipoe.GroupGate:
+			return fmt.Errorf("ipoe_session %s: bfd on a bng_ipoe that runs none", id)
+		case addressing.GetIpv4Address() == "":
+			return fmt.Errorf("ipoe_session %s: bfd on a session without an IPv4 address (rfc5881 section 2: one session per family)", id)
+		case bfd.Discriminator == 0 || bfd.DetectMult == 0 || sess.GetBfd().GetDetectMultiplier() > 255:
+			return fmt.Errorf("ipoe_session %s: bfd with a zero discriminator or a multiplier outside 1 to 255 (rfc5880 6.8.1)", id)
+		}
 	}
 
 	circuit, ok := d.circuits.circuitByAC(sess.GetAcId())
@@ -1194,7 +1253,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		TableID:         table,
 		IPv4:            addressing.GetIpv4Address(),
 		IPv6:            addressing.GetIpv6Address(),
-		DelegatedPrefix: addressing.GetDelegatedPrefix(),
+		DelegatedPrefix: delegated,
 		LinkLocal:       addressing.GetIpv6NextHop(),
 		MAC:             strings.ToLower(sess.GetClientMac()),
 		LocalMAC:        localMAC.String(),
@@ -1202,7 +1261,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		MSS4: mss4, MSS6: mss6, FramedRoutes: framed,
 		UpPolicer: up, DownPolicer: down,
 		DownScheduler: sched, SchedulerProfile: ds.GetProfileId(),
-		Srg: groupID,
+		Srg: groupID, Bfd: bfd,
 	}
 
 	// prev is what the add reshapes: the session this entity programmed,
@@ -1217,18 +1276,27 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		want.Index = prev.Index
 	}
 	if ok && *prev == *want {
-		return nil
+		// The session stands as it is; its SLAAC link may not (new
+		// lifetimes, the option gone with the profile's ipv6).
+		return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac(), sess.GetNeighborProbe())
 	}
 	if !ok {
 		if orphan, found := d.circuits.takeOrphan(want.key()); found {
-			// The id, the circuit, the group and the scheduler's profile
-			// name are the mirror's to supply: the plugin holds none of
-			// them (the group's MAC it holds is compared).
-			orphan.ID, orphan.ACID, orphan.Srg, orphan.SchedulerProfile = id, want.ACID, want.Srg, want.SchedulerProfile
+			// The id, the circuit and the scheduler's profile name are
+			// the mirror's to supply: the plugin holds none of them. The
+			// group it does hold since bng_ipoe 1.10, as the name its
+			// BFD gate goes by, and that is compared.
+			orphan.ID, orphan.ACID, orphan.SchedulerProfile = id, want.ACID, want.SchedulerProfile
 			want.Index = orphan.Index
+			if sess.GetSlaac() == nil || !sameIpoeIdentity(orphan, want) {
+				// The link an earlier life of this agent programmed is
+				// not in the plugin's dump; an entity that names no
+				// prefix, or another session, leaves none behind.
+				d.dropUnheldSlaacLink(ctx, api, orphan)
+			}
 			if *orphan == *want {
 				d.circuits.putSession(want)
-				return nil
+				return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac(), sess.GetNeighborProbe())
 			}
 			prev = orphan
 		}
@@ -1260,12 +1328,24 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	// family change leaves running are still read by it (tests/29: a
 	// final report in the batch of the IPv4 family's release must find
 	// the session).
-	idx, err := api.IpoeSessionAdd(ctx, ipoeDetailOf(want))
+	det := ipoeDetailOf(want)
+	// rfc5880 6.8.15: a session the agent's mirror puts back into a
+	// dataplane that lost its forwarding state starts its BFD session
+	// with Diag 4, so a gateway that is still Up learns why it is
+	// answered Down. Only a session the dataplane did not hold; one it
+	// held was never reset.
+	det.BfdForwardingReset = want.Bfd.Enabled && prev == nil && d.restoringLost.Load()
+	idx, err := api.IpoeSessionAdd(ctx, det)
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
 	want.Index = idx
 	d.circuits.putSession(want)
+	// A BFD session that this add made, or made anew (another
+	// discriminator or address restarts it in the plugin), starts Down.
+	if want.Bfd.Enabled && (prev == nil || prev.Bfd.Discriminator != want.Bfd.Discriminator || prev.Bfd.LocalAddress != want.Bfd.LocalAddress) {
+		d.reportBfdInstalled(want, det.BfdForwardingReset)
+	}
 	// The session is a listener of its circuit's RA (ADR 0041 point 2):
 	// the add sends the subscriber its unicast RA at once and keeps
 	// the circuit advertising. bng_srg counts listeners, so a change
@@ -1290,7 +1370,9 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 			d.sample.Warn("ipoe session is not an ra listener", "session", id, "err", err)
 		}
 	}
-	return nil
+	// After the add: the prefix is routed and admitted before the
+	// subscriber is told of it.
+	return d.reconcileSlaacLink(ctx, api, want, sess.GetSlaac(), sess.GetNeighborProbe())
 }
 
 // sameIpoeIdentity reports whether bng_ipoe's add of want finds prev:
@@ -1349,6 +1431,11 @@ func (d *Driver) teardownSession(ctx context.Context, api apiClient, s *ipoeSess
 		if err := api.SrgRaListenerAddDel(ctx, l, false); err != nil {
 			d.log.Debug("ipoe session was not an ra listener", "session", s.ID, "err", err)
 		}
+	}
+	// The SLAAC link leaves before the session too: its last RA
+	// deprecates the prefix while the session still forwards (slaac.go).
+	if err := d.reconcileSlaacLink(ctx, api, s, nil, nil); err != nil {
+		return err
 	}
 	if err := api.IpoeSessionDel(ctx, s.key()); err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", s.ID, err)

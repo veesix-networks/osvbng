@@ -57,6 +57,9 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
   update plan|apply|rollback|status
                                     update this host from a release bundle, as root on a host
                                     installed from the packages ("osvbng update" lists them)
+  host prepare|check --cpus <list>  keep the kernel's own work off a user plane's CPUs, on any host
+                                    it runs on, and say what a running kernel lacks ("osvbng host"
+                                    says more)
   help                              this text
 
 With no -ca, an address on loopback is the CP's plaintext dev listener,
