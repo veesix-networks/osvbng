@@ -219,7 +219,9 @@ the sample interval is at least 10 seconds; a lower one is refused
 `InvalidArgument`, and 0 means 10 seconds. `TARGET_DEFINED` samples at
 10 seconds. `ON_CHANGE` is refused `Unimplemented`, since a show has
 no change event. `suppress_redundant`, `heartbeat_interval` and
-`updates_only` are honoured. A sample the user plane does not answer
+`updates_only` are honoured; a show is compared whole, so
+`suppress_redundant` holds back nothing for a show whose answer
+carries a counter or an uptime, as BGP's does. A sample the user plane does not answer
 sends nothing and the subscription stays; the next answer is sent. A
 subscription runs its shows one at a time and skips a sample that
 comes while the previous one still runs. Show paths and schema paths
