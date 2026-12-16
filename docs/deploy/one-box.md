@@ -73,10 +73,11 @@ nothing is bound to vfio-pci and the IOMMU is not needed.
 - Add `nic-mlx5.yml` to every `docker compose` command:
   `docker compose -f docker-compose.yml -f nic-mlx5.yml ...`. It gives
   the UP `/dev/infiniband`.
-- Each worker's receive ring on a ConnectX port holds 8192 packet
-  buffers, so the user plane's `dataplane/config/packet-buffers` must
-  be more than 8192 times its workers (65536 for two to four workers).
-  The UP refuses launch settings that are not, and says so.
+- A ConnectX port's rings hold packet buffers: 8192 for each worker to
+  receive and 1024 for each worker and one more to transmit. Left
+  unset, the user plane's `dataplane/config/packet-buffers` allows for
+  them; a value you set must be more than they hold. The UP refuses
+  launch settings that are not, and says so.
 
 ### An Intel port
 

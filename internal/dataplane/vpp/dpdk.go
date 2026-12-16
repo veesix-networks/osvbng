@@ -99,6 +99,32 @@ func rxRingBuffers(ports []dpdkPort, workers uint32) uint32 {
 	return n
 }
 
+// txDesc is the transmit descriptors of one queue of a DPDK port,
+// VPP's default, which nothing here changes.
+const txDesc = 1024
+
+// txRingBuffers is the packet buffers the transmit rings of the mlx5
+// ports can hold: VPP gives a port a transmit queue a thread, the main
+// thread and each worker, and a PMD frees a sent buffer only when that
+// queue next transmits, so a ring that filled keeps its buffers for as
+// long as its thread sends nothing. A pool without room for them ran
+// dry on the load rig (osvbng #713): full-size frames at 50 Gb/s each
+// way backed the rings up, the receive queues of five workers of
+// eight could no longer be refilled, those workers then sent nothing,
+// and their rings never gave the buffers back. Counted where the
+// receive rings are, on the ports whose rings take most of the pool;
+// a vfio port's rings are VPP's defaults in the default pool, as they
+// were.
+func txRingBuffers(ports []dpdkPort, workers uint32) uint32 {
+	var n uint32
+	for _, p := range ports {
+		if p.mlx5() {
+			n += (workers + 1) * txDesc
+		}
+	}
+	return n
+}
+
 // lookupEnv is the pod's environment; a variable so a test resolves a
 // resource without setting the process's.
 var lookupEnv = os.LookupEnv
