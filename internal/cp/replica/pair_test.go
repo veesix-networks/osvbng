@@ -200,6 +200,9 @@ func (tr *trio) pair(t *testing.T, name string) *Pair {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Registered after the voters' directories, so it runs before they
+	// are removed: no voter is still storing an answer then.
+	t.Cleanup(p.asking.Wait)
 	return p
 }
 

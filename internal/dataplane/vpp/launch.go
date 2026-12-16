@@ -121,12 +121,14 @@ const (
 // mlx5 ports hold (rxRingBuffers, MLX-15). The rings own their buffers
 // from the first moment, so the default is the 16384 the workers had
 // before, beside the rings, and a box with ConnectX ports starts with
-// no setting at all (ADR 0052 amendment of 2026-12-15). A value the
-// operator set is theirs and is never grown.
+// no setting at all (ADR 0052 amendment of 2026-12-15). The transmit
+// rings of the PCI ports are counted beside them (txRingBuffers,
+// osvbng #713): what they can hold is no longer the workers' either.
+// A value the operator set is theirs and is never grown.
 func (lc launchConfig) settings(e *upv1.DataplaneLaunch) launchSettings {
 	s := settingsOf(e)
 	if e.GetPacketBuffers() == 0 {
-		s.PacketBuffers += rxRingBuffers(lc.DPDK, s.Workers)
+		s.PacketBuffers += rxRingBuffers(lc.DPDK, s.Workers) + txRingBuffers(lc.DPDK, s.Workers)
 	}
 	return s
 }
@@ -317,11 +319,19 @@ var errRingsFill = errors.New("launch settings refused")
 // rings of the mlx5 ports own a buffer per descriptor from the first
 // moment (rxRingBuffers, MLX-15), and a pool they do not fit in fails
 // the port's queue setup inside VPP; what the workers need beyond the
-// rings is the operator's sizing, and no margin is invented here.
+// rings is the operator's sizing, and no margin is invented here. A
+// pool the receive and transmit rings fill between them starts, and
+// stops forwarding the first time the transmit rings back up
+// (txRingBuffers), so it is refused as well.
 func (lc launchConfig) checkRings(ls launchSettings) error {
-	if rings := rxRingBuffers(lc.DPDK, ls.Workers); rings >= ls.PacketBuffers {
+	rx := rxRingBuffers(lc.DPDK, ls.Workers)
+	if rx >= ls.PacketBuffers {
 		return fmt.Errorf("%w: the receive rings of the mlx5 ports hold %d packet buffers (%d descriptors a queue, a queue a worker), packet-buffers is %d",
-			errRingsFill, rings, mlx5RxDesc, ls.PacketBuffers)
+			errRingsFill, rx, mlx5RxDesc, ls.PacketBuffers)
+	}
+	if tx := txRingBuffers(lc.DPDK, ls.Workers); rx > 0 && rx+tx >= ls.PacketBuffers {
+		return fmt.Errorf("%w: the receive rings of the mlx5 ports hold %d packet buffers and the transmit rings of the ports can hold %d more (%d descriptors a queue, a queue a thread), packet-buffers is %d",
+			errRingsFill, rx, tx, txDesc, ls.PacketBuffers)
 	}
 	return nil
 }
