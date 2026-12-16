@@ -78,6 +78,12 @@ counters every second, and that query itself cost the box a few
 hundred to twenty thousand frames once or twice in half an hour at
 30 Gb/s. They are read once before and once after each trial now.
 
+Read the rates in packets first. The mix is seven frames of 64
+octets, four of 594 and one of 1518, 362 octets on average, which is
+the hard case: what a box spends is spent a packet, not an octet.
+The same box that carries 34 Gb/s of the mix each way carries 45 of
+full-size frames, at a third of the packets.
+
 ## Results with eight workers
 
 | Test | Offered each way | Result |
@@ -86,9 +92,10 @@ hundred to twenty thousand frames once or twice in half an hour at
 | Held for half an hour | 30 Gb/s, 9.72 million packets a second | 17.5 billion frames each way, none lost, three runs of three; delay 9 microseconds on average, 0.8 ms at most |
 | Stepped up, a minute a step | 10, 20, 30 Gb/s | None lost at any step |
 | Stepped up, past the limit | 40 and 45 Gb/s | 4.3 percent and 14.8 percent lost, all of it discarded by the box's ports |
-| Throughput search | up to 45 Gb/s | None lost at 34.5 to 35.9 Gb/s each way over four runs, 11.2 to 11.6 million packets a second each way, each confirmed for a minute; 38.0 Gb/s within half a percent every time |
-| 65,000 subscribers, the whole address pool | 10 and 20 Gb/s, two minutes each | All bound, at 230 a second; none lost at either rate, delay 12 microseconds on average and 55 at most |
-| 65,000 subscribers, at 30 Gb/s and over | 30 Gb/s for one and two minutes, then 40 | At 30 none lost in three runs and 2 frames in a million in two; 15 percent lost at 40, against 4.3 with 1,000 subscribers |
+| Throughput search | up to 45 Gb/s | None lost at 34.4 to 35.9 Gb/s each way over five runs, 11.1 to 11.6 million packets a second each way, each confirmed for a minute; 38.0 Gb/s within half a percent every time |
+| Frames of 1518 octets, forty seconds a step | 30, 40 and 45 Gb/s, up to 3.65 million packets a second | None lost at any step |
+| Frames of 1518 octets, past the limit | 50 Gb/s | 13 percent lost, nearly all of it frames the box's ports had no room to transmit: both ports of one card in a PCIe 3.0 slot. Every worker kept forwarding |
+| 65,000 subscribers, the whole address pool | 10 and 20 Gb/s, two minutes each | All bound, at 230 a second; none lost at either rate, delay 12 microseconds on average and 55 at most. Fifteen streams carry them, each listing 16,000 subscribers |
 | While subscribers come and go | 10 Gb/s for a minute, 2,200 other subscribers bound and released meanwhile | Every one bound; the box's ports lost no frame |
 
 Subscribers coming and going were also tried at 20 and 30 Gb/s.
@@ -99,10 +106,10 @@ are not results.
 
 With 65,000 subscribers the box is nearer its limit at a given rate
 than with 1,000: every packet finds its session in a table that no
-longer sits in the CPU's caches. Where exactly that limit is was not
-found: the generator offers about 96.5 percent of the rate asked
-through the 5,000 streams such a population takes, which the search
-refuses as a rate not kept.
+longer sits in the CPU's caches. Where that limit is has not been
+measured: the figures first taken at 30 Gb/s and over came from a
+generator that offered such a population in bursts, and are
+withdrawn until they are taken again.
 
 A delay of 4 ms once a minute showed in early runs with the box
 losing nothing. It was the generator's machine, which was not
