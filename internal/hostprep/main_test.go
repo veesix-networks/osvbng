@@ -41,7 +41,7 @@ func host(t *testing.T, h Host, args ...string) (string, string, int, *recorder)
 func TestPrepareWritesOnceAndSaysWhenToReboot(t *testing.T) {
 	h := tree(t, eightThreads(map[string]string{"/etc/default/grub": "", "/proc/cmdline": "ro quiet"}))
 	args := []string{"prepare", "--cpus", "1-2", "--hugepages", "1024"}
-	want := "isolcpus=1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6 default_hugepagesz=2M hugepagesz=2M hugepages=1024"
+	want := "isolcpus=managed_irq,domain,1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6 irqaffinity=0,3-4,7 default_hugepagesz=2M hugepagesz=2M hugepages=1024"
 
 	out, errw, code, sys := host(t, h, args...)
 	if code != 0 || !strings.Contains(out, "Wrote "+DropIn+": "+want) || !strings.Contains(out, "Reboot this host") {
@@ -71,11 +71,11 @@ func TestPrepareWritesOnceAndSaysWhenToReboot(t *testing.T) {
 func TestPrepareWritesNothingWithoutGRUB(t *testing.T) {
 	h := tree(t, eightThreads(nil))
 	_, errw, code, sys := host(t, h, "prepare", "--cpus", "1-2")
-	if code != 1 || !strings.Contains(errw, "no /etc/default/grub") || !strings.Contains(errw, "isolcpus=1-2,5-6") || len(sys.calls) != 0 {
+	if code != 1 || !strings.Contains(errw, "no /etc/default/grub") || !strings.Contains(errw, "isolcpus=managed_irq,domain,1-2,5-6") || len(sys.calls) != 0 {
 		t.Fatalf("%d: %s %v", code, errw, sys.calls)
 	}
 	out, _, code, sys := host(t, h, "prepare", "--cpus", "1-2", "--print", "--iommu")
-	if code != 0 || out != "isolcpus=1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6 intel_iommu=on iommu=pt\n" || len(sys.calls) != 0 {
+	if code != 0 || out != "isolcpus=managed_irq,domain,1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6 irqaffinity=0,3-4,7 intel_iommu=on iommu=pt\n" || len(sys.calls) != 0 {
 		t.Fatalf("%d: %q %v", code, out, sys.calls)
 	}
 	if _, err := os.Stat(filepath.Join(h.Root, DropIn)); err == nil {

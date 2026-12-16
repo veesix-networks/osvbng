@@ -135,9 +135,10 @@ After The Reboot The Installer Asked For The Box Is Up By Itself
     Sleep    5s    the guest goes down before SSH is asked again
     Wait For The Guest    300
     ${cmdline} =    In The Guest Should Succeed    cat /proc/cmdline
-    Should Contain    ${cmdline}    isolcpus=${vpp-cpus}
+    Should Contain    ${cmdline}    isolcpus=managed_irq,domain,${vpp-cpus}
     Should Contain    ${cmdline}    nohz_full=${vpp-cpus}
     Should Contain    ${cmdline}    rcu_nocbs=${vpp-cpus}
+    Should Contain    ${cmdline}    irqaffinity=0
     Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
     Unit Should Be    osvbng-cp    active
     Unit Should Be    osvbng-up    active
