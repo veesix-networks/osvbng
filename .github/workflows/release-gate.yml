@@ -11,22 +11,29 @@
 
 name: release-gate
 
-# Both events, each for its own kind of pull request. One from a fork
-# gets a read-only token under pull_request and could not be given its
-# status, so it could never merge: its status comes from
-# pull_request_target, which runs this file as main has it. One from
-# this repository keeps pull_request, as before. The job checks nothing
-# out and runs nothing of the pull request's: it posts one status on
-# its head.
+# Two events, each for its own kind of pull request. One from this
+# repository gets its status from pull_request, at once. One from a
+# fork gets a read-only token under pull_request and could not be
+# given its status, so it could never merge: its status is posted when
+# its `ci` run completes (workflow_run, which runs this file as main
+# has it, with main's token). pull_request_target was tried for that
+# and its runs did not start. The job checks nothing out and runs
+# nothing of the pull request's: it posts one status on a commit.
 on:
   pull_request:
-  pull_request_target:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
 
 jobs:
   not-a-release:
     if: >-
-      ${{ !startsWith(github.head_ref, 'release-please--') &&
-          (github.event_name == 'pull_request_target') == github.event.pull_request.head.repo.fork }}
+      ${{ (github.event_name == 'pull_request' &&
+           !github.event.pull_request.head.repo.fork &&
+           !startsWith(github.head_ref, 'release-please--')) ||
+          (github.event_name == 'workflow_run' &&
+           github.event.workflow_run.event == 'pull_request' &&
+           github.event.workflow_run.head_repository.full_name != github.repository) }}
     # A token that may write statuses: on the trusted runner, not beside
     # a pull request's code (CLAUDE.md, the PR gate).
     runs-on: [self-hosted, vbng-trusted]
@@ -38,5 +45,5 @@ jobs:
     steps:
       - name: Not a release
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/${{ github.event.pull_request.head.sha }}" -f state=success \
+          gh api "repos/$GITHUB_REPOSITORY/statuses/${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}" -f state=success \
             -f context=release-gate -f description="not a release: the release cycle is the Release PR's" > /dev/null
