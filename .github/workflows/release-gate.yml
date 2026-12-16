@@ -27,7 +27,9 @@ jobs:
     if: >-
       ${{ !startsWith(github.head_ref, 'release-please--') &&
           (github.event_name == 'pull_request_target') == github.event.pull_request.head.repo.fork }}
-    runs-on: [self-hosted, vbng-ci]
+    # A token that may write statuses: on the trusted runner, not beside
+    # a pull request's code (CLAUDE.md, the PR gate).
+    runs-on: [self-hosted, vbng-trusted]
     timeout-minutes: 5
     permissions:
       statuses: write
