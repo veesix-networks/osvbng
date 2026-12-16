@@ -15,6 +15,7 @@ frame went (design/load.md, "Three counts").
 """
 
 import json
+import os
 import sys
 
 # Frames a trial may differ by between two counters that are read a
@@ -55,14 +56,18 @@ def main():
         p['box'] = box
         for d, inn, out in (('upstream', 'access0', 'core0'), ('downstream', 'core0', 'access0')):
             sent, got = p[d]['tx'], p[d]['rx']
-            ahead = sent - box[inn]['rx_packets'] - box[inn]['rx_miss']
+            # What the port discarded before any queue (the kernel's
+            # rx_discards_phy) is the box's loss as much as what a
+            # queue missed: the workers did not drain it.
+            phy = box[inn].get('rx_phy_discards', 0)
+            ahead = sent - box[inn]['rx_packets'] - box[inn]['rx_miss'] - phy
             behind = box[out]['tx_packets'] - got
-            p[d]['box_lost'] = box[inn]['rx_packets'] + box[inn]['rx_miss'] - box[out]['tx_packets']
+            p[d]['box_lost'] = box[inn]['rx_packets'] + box[inn]['rx_miss'] + phy - box[out]['tx_packets']
             # What the box's ports say they failed to take in or put
             # out: the loss that is the box's whatever else the trial
             # carried (a churn trial's ports also count the frames of
             # the subscribers being set up, which are not forwarded).
-            p[d]['box_missed'] = box[inn]['rx_miss'] + box[inn]['rx_no_buf'] + box[out]['tx_error']
+            p[d]['box_missed'] = box[inn]['rx_miss'] + phy + box[inn]['rx_no_buf'] + box[out]['tx_error']
             p[d]['unaccounted_before_box'] = ahead
             p[d]['unaccounted_after_box'] = behind
             if abs(ahead) > SLACK:
@@ -81,6 +86,33 @@ def main():
     gen['generator_node'] = json.load(open(sys.argv[4]))
     gen['commit'] = sys.argv[5]
     gen['clock_offset'] = offset
+    # Flow control: a pause frame sent by either end during the run
+    # means a sender was slowed in place of a frame being lost, and
+    # the counts above are then not what the box forwards.
+    here = os.path.dirname(os.path.abspath(sys.argv[7]))
+    pause = {}
+    for side in ('box', 'generator'):
+        try:
+            before = json.load(open(os.path.join(here, 'pause-%s-before.json' % side)))
+            after = json.load(open(os.path.join(here, 'pause-%s-after.json' % side)))
+        except (IOError, ValueError):
+            problems.append('the %s node\'s pause counters were not read' % side)
+            continue
+        pause[side] = {}
+        for port, a in after.items():
+            b = before.get(port, {})
+            sent = (a.get('sent') or 0) - (b.get('sent') or 0)
+            discarded = (a.get('discarded') or 0) - (b.get('discarded') or 0)
+            pause[side][port] = {'sent': sent, 'enabled': bool(a.get('rx') or a.get('tx')), 'rx_discards': discarded}
+            # The generator's own port dropping what the box sent it
+            # reads as the box's loss in the generator's count.
+            if side == 'generator' and discarded:
+                problems.append('the generator port %s discarded %d frames it received: its loss, not the box\'s' % (port, discarded))
+            if sent:
+                problems.append('the %s port %s sent %d pause frames: flow control slowed the other end' % (side, port, sent))
+            if a.get('rx') or a.get('tx'):
+                problems.append('flow control is on at the %s port %s' % (side, port))
+    gen['flow_control'] = pause
     gen['valid'] = {'ok': not problems, 'reason': '; '.join(problems[:3]), 'problems': problems, 'notes': notes}
     json.dump(gen, open(sys.argv[7], 'w'))
     print(json.dumps(gen['valid']))

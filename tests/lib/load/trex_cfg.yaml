@@ -8,18 +8,32 @@
 #
 # port_mtu: without it TRex asks the port for the device's largest
 # receive length, 65518, and the kernel's mlx5 refuses an MTU beyond
-# 9978.
+# 9978. It is 2000, over the mix's largest frame and under one buffer:
+# at 9000 the port receives scattered, through the PMD's slow path,
+# and the generator's own port discarded frames from 45 Gb/s up.
+#
+# The threads are the card's NUMA node's cores and their hyperthreads:
+# with the cores alone the receive side fell behind at the same rate.
 - version: 2
   interfaces: ["12:00.0", "12:00.1"]
-  port_mtu: 9000
+  port_mtu: 2000
   port_info:
     - dest_mac: "02:00:00:00:00:02"
       src_mac: "@MAC0@"
     - dest_mac: "02:00:00:00:00:01"
       src_mac: "@MAC1@"
+  # A population of tens of thousands is carried by a few thousand
+  # streams (one a run of subscribers whose addresses rise with their
+  # MACs, a size and a direction), and every generating thread holds
+  # each stream's frame: the default pools ran out at 65,000
+  # subscribers and TRex aborted, and again when its threads were doubled.
+  memory:
+    mbuf_64: 1000000
+    mbuf_1024: 500000
+    mbuf_2048: 500000
   platform:
     master_thread_id: 1
     latency_thread_id: 2
     dual_if:
       - socket: 0
-        threads: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        threads: [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41]

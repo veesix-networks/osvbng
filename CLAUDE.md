@@ -594,7 +594,11 @@ subscribers up through its own service (`trex_ipoe.py`). A figure is
 believed only where the generator, the box's ports and the box's
 graph agree (`merge.py`), and never without `tests/lib/load/node.sh
 isolate` before the user plane starts: on a lab node the kernel's
-periodic work lands on a polling worker's CPU and costs frames. Never
+periodic work lands on a polling worker's CPU and costs frames. The
+rig turns Ethernet flow control off at both ends and refuses a run in
+which a pause frame was sent or the generator's own port discarded a
+frame: with pause on, a box past its limit slows the generator and
+loses nothing, and every limit reads as the generator's. Never
 read `show runtime` while a trial runs: it stops the workers. The
 profiles are `tests/66-load-mlx5/specs/*.json`; each run writes
 `result.json` and `report.html` under `tests/out/load/<profile>/`.

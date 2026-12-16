@@ -82,6 +82,7 @@ class Rig(object):
         self.result = {'spec': spec, 'started': time.time(), 'phases': [], 'events': []}
         self.bound = []
         self.gateway_mac = None
+        self.overhead = 0.0
 
     # ----- setup -----
 
@@ -256,15 +257,31 @@ class Rig(object):
                 ent['probe_errors'] = {'dropped': e.get('dropped'), 'out_of_order': e.get('out_of_order'),
                                        'duplicate': e.get('dup')}
             phase[d] = ent
-        # The generator kept the rate when it sent what the rate asks
-        # for in the time asked for. Past its own limit TRex still
-        # sends every frame of a timed trial, only later (a minute at
-        # 45 Gb/s took 72 seconds at 37), so the count alone says
-        # nothing; and its queue_full counter is retries, in the
-        # hundreds of millions on trials that kept their rate.
+        # The generator kept the rate when, second by second, it sent
+        # at the rate asked: the median of its own samples through the
+        # trial, which the time TRex takes to start and stop thousands
+        # of streams does not touch (a minute across 65,000 subscribers
+        # takes it 62 seconds and more, at the rate asked throughout).
+        # A trial too short to have samples falls back on its wall
+        # time, less that start and stop time as the warm-up measured
+        # it. The frame count alone says nothing, and `queue_full` is
+        # retries, in the hundreds of millions on trials that kept
+        # their rate.
         wall = t1 - t0
         phase['generator']['seconds_taken'] = round(wall, 2)
-        phase['generator']['short'] = wall > seconds * 1.01 + 0.3 or \
+        good = [x for x in samples if 'up_tx' in x]
+        rates = {'up_tx': [], 'down_tx': []}
+        for a, b in zip(good[1:-1], good[2:-1]):
+            for k in rates:
+                if b['t'] > a['t']:
+                    rates[k].append((b[k] - a[k]) / (b['t'] - a['t']))
+        if all(len(v) >= 3 for v in rates.values()):
+            mid = {k: sorted(v)[len(v) // 2] for k, v in rates.items()}
+            phase['generator']['median_pps'] = {k: round(v) for k, v in mid.items()}
+            phase['generator']['short'] = any(v < 0.985 * pps for v in mid.values())
+        else:
+            phase['generator']['short'] = wall > seconds * 1.01 + 0.3 + self.overhead
+        phase['generator']['short'] = phase['generator']['short'] or \
             any(phase[d]['tx'] < 0.999 * pps * seconds for d in ('upstream', 'downstream'))
         for d in ('upstream', 'downstream'):
             phase[d]['mpps'] = round(phase[d]['tx'] / 1e6 / wall, 4)
@@ -423,7 +440,9 @@ class Rig(object):
         # A short trial at a rate nothing loses at, before anything is
         # measured: the box's neighbour and flow state are in place
         # (rfc2544 section 23 a and b).
-        self.trial('warm-up', min(1.0, self.spec.get('warm_gbps', 1.0)), 5, sample=False)
+        warm = self.trial('warm-up', min(1.0, self.spec.get('warm_gbps', 1.0)), 5, sample=False)
+        self.overhead = max(0.0, warm['generator']['seconds_taken'] - 5)
+        self.result['generator']['start_stop_seconds'] = round(self.overhead, 2)
         self.result['phases'] = []
         profile = self.spec.get('profile', 'steady')
         if profile == 'search':

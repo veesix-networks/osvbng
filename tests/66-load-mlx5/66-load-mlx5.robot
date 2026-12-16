@@ -59,6 +59,11 @@ ${workers}          8
 # The workers' sibling hyperthreads: idle as the node keeps them, or
 # offline for the run with -v siblings:siblings-off.
 ${siblings}         ${EMPTY}
+# A lab node boots with no CPU kept from the kernel, so the suite
+# clears the user plane's CPUs itself (node.sh). On a host prepared at
+# boot (isolcpus, nohz_full and rcu_nocbs on those CPUs, as `osvbng
+# install` writes) that is not wanted: -v prepare:no.
+${prepare}          yes
 # The half-hour soak is asked for by name: -v soak:yes.
 ${soak}             no
 
@@ -73,7 +78,9 @@ The Box Comes Up On Both Ports With Nothing Set For Its Buffers
     Wait For Log Line    ${cp}    "msg":"gnmi serving"    30s
     ${config} =    Config With Workers
     Configure CP Should Succeed    ${cp}    ${config}
-    Host Should Succeed    ${load}/node.sh isolate ${cpus} ${siblings}
+    IF    '${prepare}' == 'yes'
+        Host Should Succeed    ${load}/node.sh isolate ${cpus} ${siblings}
+    END
     Compose Should Succeed    up -d up
     Wait For UP Attached    ${up}    120s
     Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
@@ -127,13 +134,15 @@ The Throughput Search Ends On A Confirmed Trial
     Should Be True    ${r}[search][1][throughput_gbps] >= ${r}[search][0][throughput_gbps]
 
 IMIX Held Across A Large Population
-    [Documentation]    LOAD-11: thirty thousand subscribers bound by the
-    ...    generator, every one carrying traffic, the mix at 10 Gb/s
-    ...    each way for two minutes with nothing lost.
+    [Documentation]    LOAD-11: sixty-five thousand subscribers, the
+    ...    configuration's whole address pool, bound by the generator,
+    ...    every one carrying traffic, the mix at 10 and at 20 Gb/s each
+    ...    way for two minutes each with nothing lost.
     [Tags]    slow
     ${r} =    Load Run    subscribers
-    Should Be Equal As Integers    ${r}[subscribers][bound]    30000
+    Should Be Equal As Integers    ${r}[subscribers][bound]    65000
     Trial Should Lose Nothing    ${r}[phases][0]
+    Trial Should Lose Nothing    ${r}[phases][1]
 
 IMIX Held While Subscribers Come And Go
     [Documentation]    LOAD-14: the mix at 10 Gb/s each way for a
@@ -165,7 +174,7 @@ IMIX Held While Subscribers Come And Go
 
 IMIX Held For Half An Hour
     [Documentation]    The soak, asked for by name (-v soak:yes): the mix at
-    ...    10 Gb/s each way for thirty minutes with nothing lost.
+    ...    30 Gb/s each way for thirty minutes with nothing lost.
     [Tags]    slow
     Skip If    '${soak}' != 'yes'    asked for with -v soak:yes
     ${r} =    Load Run    soak

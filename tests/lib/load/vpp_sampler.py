@@ -28,7 +28,9 @@ One JSON object a line: {"kind": "sample", ...} and {"kind":
 "runtime", ...}. Stops on SIGTERM.
 """
 
+import glob
 import json
+import os
 import re
 import signal
 import subprocess
@@ -48,6 +50,49 @@ IF_KEYS = {'_if_rx_packets': 'rx_packets', '_if_tx_packets': 'tx_packets', '_if_
 def vppctl(container, command):
     return subprocess.run(['docker', 'exec', container, 'vppctl', '-s', '/run/vpp/cli.sock', command],
                           capture_output=True, text=True, timeout=20).stdout
+
+
+def port_devices(container):
+    """The kernel's name for each DPDK port by its role: an mlx5 port
+    stays the kernel's too, and only the kernel counts what the port
+    itself discarded."""
+    env = subprocess.run(['docker', 'exec', container, 'printenv', 'OSVBNG_DPDK_PORTS'],
+                         capture_output=True, text=True).stdout.strip()
+    out = {}
+    for part in filter(None, env.split(';')):
+        role, _, pci = part.partition(':')
+        devs = glob.glob('/sys/bus/pci/devices/%s/net/*' % pci.split('+')[0])
+        if devs:
+            out[role] = os.path.basename(devs[0])
+    return out
+
+
+def phy_discards(dev):
+    """Frames the port received and had no room for before any queue:
+    rx_discards_phy. VPP's rx-miss is the queues' count (the PMD's
+    out_of_buffer) and does not hold these; with flow control off they
+    are where a box past its limit loses most of what it loses.
+
+    Asked once at the start and once after each trial, never on a
+    timer. Asked every second, the query itself cost frames when it
+    met traffic: half an hour at 30 Gb/s each way lost a few hundred
+    to twenty thousand frames in one or two moments with nothing on
+    the workers' CPUs, and asked every idle second it still met the
+    first moment of a trial now and then. Without it, none."""
+    text = subprocess.run(['ethtool', '-S', dev], capture_output=True, text=True).stdout
+    m = re.search(r'rx_discards_phy: (\d+)', text)
+    return int(m.group(1)) if m else 0
+
+
+def read_phy(devices, phy):
+    for role, dev in devices.items():
+        phy[role] = phy_discards(dev)
+
+
+def stamp(sample, phy):
+    for role, n in phy.items():
+        if role in sample['interfaces']:
+            sample['interfaces'][role]['rx_phy_discards'] = n
 
 
 def scrape():
@@ -124,6 +169,8 @@ def main():
     out.write(json.dumps({'kind': 'context', 't': time.time(), 'vpp_version': ver,
                           'threads': vppctl(container, 'show threads'),
                           'buffers': vppctl(container, 'show buffers')}) + '\n')
+    devices, phy = port_devices(container), {}
+    read_phy(devices, phy)
     prev, busy, since = None, False, None
     while not stop:
         t0 = time.time()
@@ -133,12 +180,18 @@ def main():
             out.write(json.dumps({'kind': 'error', 't': t0, 'error': str(e)[:120]}) + '\n')
             time.sleep(interval)
             continue
-        out.write(json.dumps(s) + '\n')
+        pps = 0
         if prev:
             dt = s['t'] - prev['t']
             rx = sum(c.get('rx_packets', 0) for c in s['interfaces'].values())
             prx = sum(c.get('rx_packets', 0) for c in prev['interfaces'].values())
             pps = (rx - prx) / dt if dt > 0 else 0
+        # The ports' own discards as last read (phy_discards): once
+        # before anything is offered and once after each trial, which
+        # is every moment they can have changed.
+        stamp(s, phy)
+        out.write(json.dumps(s) + '\n')
+        if prev:
             if pps > BUSY_PPS and not busy:
                 busy, since = True, prev['t']
             elif pps <= BUSY_PPS and busy:
@@ -154,6 +207,8 @@ def main():
                 time.sleep(0.3)
                 try:
                     settled = scrape()
+                    read_phy(devices, phy)
+                    stamp(settled, phy)
                     settled['settled'] = True
                     out.write(json.dumps(settled) + '\n')
                     s = settled
