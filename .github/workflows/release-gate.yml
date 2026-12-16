@@ -11,16 +11,22 @@
 
 name: release-gate
 
-# pull_request_target, not pull_request: a pull request from a fork
+# Both events, each for its own kind of pull request. One from a fork
 # gets a read-only token under pull_request and could not be given its
-# status, so it could never merge. This job checks nothing out and runs
-# nothing of the pull request's: it posts one status on its head.
+# status, so it could never merge: its status comes from
+# pull_request_target, which runs this file as main has it. One from
+# this repository keeps pull_request, as before. The job checks nothing
+# out and runs nothing of the pull request's: it posts one status on
+# its head.
 on:
+  pull_request:
   pull_request_target:
 
 jobs:
   not-a-release:
-    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+    if: >-
+      ${{ !startsWith(github.head_ref, 'release-please--') &&
+          (github.event_name == 'pull_request_target') == github.event.pull_request.head.repo.fork }}
     runs-on: [self-hosted, vbng-ci]
     timeout-minutes: 5
     permissions:
