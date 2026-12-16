@@ -449,7 +449,7 @@ func TestAControlPlaneAloneAndAUserPlaneAlone(t *testing.T) {
 	if w.b.called("systemctl enable --now") || w.b.called("modprobe") || strings.Contains(out, "Commit a configuration") {
 		t.Fatalf("a user plane alone started a control plane: %v", w.b.calls)
 	}
-	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, `isolcpus=2,3 nohz_full=2,3 rcu_nocbs=2,3"`) {
+	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, `isolcpus=2-3 nohz_full=2-3 rcu_nocbs=2-3"`) {
 		t.Fatalf("grub drop-in %q", got)
 	}
 }

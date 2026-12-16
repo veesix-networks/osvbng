@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/veesix-networks/osvbng/internal/bundle"
+	"github.com/veesix-networks/osvbng/internal/hostprep"
 	"github.com/veesix-networks/osvbng/internal/hostupdate"
 )
 
@@ -322,43 +323,25 @@ func (in *Installer) modules() []string {
 // at every start (deploy/deb/bind-dpdk-ports.sh). A command line that
 // is not the booted one needs a reboot, which the summary says.
 //
-// isolcpus keeps the scheduler's tasks off the CPUs and not the
-// kernel's own work: a polling worker never idles, so the timers of
-// the idle CPUs expire on its CPU and their chores run there, 4 ms at
-// a time, longer than a receive queue lasts. nohz_full and rcu_nocbs
-// on the same CPUs take that work away (ADR 0098's amendment of
-// 2026-12-15, measured in context/design/load.md).
+// The command line is hostprep's, the same `osvbng host prepare`
+// writes on a host that is not installed from the packages (ADR
+// 0113).
 func (in *Installer) prepare(ctx context.Context) error {
 	a := in.Answers
 	if !a.hasUP() {
 		return nil
 	}
-	want := []string{"isolcpus=" + a.CPUs, "nohz_full=" + a.CPUs, "rcu_nocbs=" + a.CPUs}
-	if a.Hugepages > 0 {
-		want = append(want, "default_hugepagesz="+a.HugepageSize, "hugepagesz="+a.HugepageSize, fmt.Sprintf("hugepages=%d", a.Hugepages))
-	}
 	modules := in.modules()
-	if len(modules) > 0 && modules[len(modules)-1] == "vfio-pci" {
-		want = append(want, "intel_iommu=on", "iommu=pt")
-	}
-	drop := "# Written by `osvbng install`: the user plane's CPUs and hugepages.\n" +
-		"GRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT " + strings.Join(want, " ") + "\"\n"
-	if err := in.write("/etc/default/grub.d/osvbng.cfg", drop); err != nil {
+	host := hostprep.Host{Root: in.Root}
+	want, err := host.Params(hostprep.Plan{CPUs: a.CPUs, HugepageSize: a.HugepageSize, Hugepages: a.Hugepages,
+		IOMMU: len(modules) > 0 && modules[len(modules)-1] == "vfio-pci"})
+	if err != nil {
 		return err
 	}
-	if err := in.run(ctx, hostLimit, "update-grub"); err != nil {
+	if _, err := (hostprep.Env{Sys: in.Sys, Root: in.Root}).Write(ctx, want); err != nil {
 		return err
 	}
-	booted, _ := os.ReadFile(in.path("/proc/cmdline"))
-	have := map[string]bool{}
-	for _, f := range strings.Fields(string(booted)) {
-		have[f] = true
-	}
-	for _, w := range want {
-		if !have[w] {
-			in.RebootNeeded = true
-		}
-	}
+	in.RebootNeeded = len(host.Booted(want)) > 0
 	if len(modules) == 0 {
 		return nil
 	}

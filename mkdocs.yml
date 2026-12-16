@@ -40,6 +40,7 @@ nav:
     - Intro: index.md
     - Concepts: start/concepts.md
   - Deploy:
+    - Prepare the host: deploy/host.md
     - One box: deploy/one-box.md
     - A pair: deploy/pair.md
     - Kubernetes: deploy/kubernetes.md
