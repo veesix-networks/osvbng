@@ -124,6 +124,38 @@ restore)
   rm -f "$state"
   echo "restored"
   ;;
+flow-control-off)
+  # rfc2544 section 26.1 counts what the device loses. With pause
+  # frames on, as mlx5 ports come up, a box past its limit slows the
+  # generator and loses nothing: the run reads as the generator's
+  # ceiling. Both ends turn it off, and `pause` is what merge.py holds
+  # a run to.
+  for pci in 0000:12:00.0 0000:12:00.1; do
+    for dev in /sys/bus/pci/devices/$pci/net/*; do
+      [ -e "$dev" ] && ethtool -A "$(basename "$dev")" autoneg off rx off tx off 2>/dev/null || true
+    done
+  done
+  ;;
+pause)
+  # The pause frames each port has sent and received, and whether it
+  # would send or obey one.
+  python3 - <<'PY'
+import glob, json, os, re, subprocess
+out = {}
+for pci in ('0000:12:00.0', '0000:12:00.1'):
+    for dev in glob.glob('/sys/bus/pci/devices/%s/net/*' % pci):
+        name = os.path.basename(dev)
+        stats = subprocess.run(['ethtool', '-S', name], capture_output=True, text=True).stdout
+        conf = subprocess.run(['ethtool', '-a', name], capture_output=True, text=True).stdout
+        def n(k):
+            m = re.search(r'\b%s: (\d+)' % k, stats)
+            return int(m.group(1)) if m else None
+        out[pci] = {'sent': n('tx_pause_ctrl_phy'), 'received': n('rx_pause_ctrl_phy'),
+                    'discarded': n('rx_discards_phy'),
+                    'rx': bool(re.search(r'RX:\s+on', conf)), 'tx': bool(re.search(r'TX:\s+on', conf))}
+print(json.dumps(out))
+PY
+  ;;
 context)
   python3 - "$state" <<'PY'
 import json, os, re, subprocess, sys
@@ -161,7 +193,7 @@ print(json.dumps(out))
 PY
   ;;
 *)
-  echo "usage: $0 isolate <cpulist> | restore | context" >&2
+  echo "usage: $0 isolate <cpulist> [siblings-off] | restore | context | flow-control-off | pause" >&2
   exit 1
   ;;
 esac

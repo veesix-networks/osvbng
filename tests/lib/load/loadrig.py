@@ -60,28 +60,20 @@ def mac_of(index):
     return '02:a0:00:%02x:%02x:%02x' % ((index >> 16) & 255, (index >> 8) & 255, index & 255)
 
 
-def runs_of(bound):
-    """Maximal runs of subscribers whose index and address rise together,
-    so one stream can stand for a run with one variable driving both the
-    MAC and the address."""
-    runs, start = [], 0
-    for i in range(1, len(bound) + 1):
-        if i == len(bound) or bound[i].index != bound[i - 1].index + 1 or \
-                ip_int(bound[i].ip) != ip_int(bound[i - 1].ip) + 1:
-            runs.append(bound[start:i])
-            start = i
-    return runs
-
-
 class Rig(object):
     def __init__(self, spec):
         self.spec = spec
         self.mix = MIXES[spec.get('mix', 'imix')]
         self.vlans = spec.get('vlans', [200])
-        self.c = STLClient(server='127.0.0.1')
+        # TRex's server sends its client nothing while it starts or
+        # stops thousands of streams, and the client's default gives
+        # the connection up after five seconds of that: across 65,000
+        # subscribers it is sometimes longer.
+        self.c = STLClient(server='127.0.0.1', sync_timeout=60, async_timeout=60)
         self.result = {'spec': spec, 'started': time.time(), 'phases': [], 'events': []}
         self.bound = []
         self.gateway_mac = None
+        self.overhead = 0.0
 
     # ----- setup -----
 
@@ -125,29 +117,48 @@ class Rig(object):
             STLVmWrFlowVar(fv_name='port', pkt_offset='UDP.sport'),
             STLVmFixIpv4(offset='IP')])
 
-    def _up(self, run, size, pps, flow_stats=None):
-        first = run[0]
+    # One stream stands for every subscriber, whatever order the box
+    # gave out its addresses in: what is a subscriber's own in a frame
+    # is a list with one entry a subscriber, and the lists of a stream
+    # step as one, packet by packet. Every core walks them from their
+    # start, which keeps them in step on each. A range per stream was
+    # the first shape, one stream for each run of subscribers whose MAC
+    # and address rose together: a box that answered a thousand
+    # subscribers out of order made hundreds of streams of them, and
+    # TRex offers less than it is asked and in bursts across that many.
+    EACH = dict(op='inc', split_to_cores=False)
+    # TRex takes a request of a megabyte: a stream's lists hold this
+    # many subscribers, and a larger population is a few streams.
+    LIST = 16000
+
+    def _streams(self, make):
+        parts = [self.bound[at:at + self.LIST] for at in range(0, len(self.bound), self.LIST)]
+        return [make(part, size, weight * float(len(part)) / len(self.bound))
+                for part in parts for size, weight in self.mix]
+
+    def _up(self, subs, size, pps, flow_stats=None):
+        first = subs[0]
         base = Ether(src=first.mac, dst=self.gateway_mac)
         for vid in self.vlans:
             base = base / Dot1Q(vlan=vid)
         base = base / IP(src=first.ip, dst=FAR_FIRST) / UDP(sport=1025, dport=12)
         ip_at = len(Ether()) + 4 * len(self.vlans)
         vm = self._vm([
-            # One variable is the subscriber: its index is the MAC's low
-            # octets and, by a constant, its address (runs_of).
-            STLVmFlowVar('sub', min_value=first.index, max_value=run[-1].index, size=4, op='random'),
-            STLVmWrFlowVar(fv_name='sub', pkt_offset=8),
-            STLVmWrFlowVar(fv_name='sub', pkt_offset=ip_at + 12, add_val=ip_int(first.ip) - first.index),
+            # The MAC's low octets are the subscriber's index (mac_of).
+            STLVmFlowVar('mac', value_list=[x.index for x in subs], size=4, **self.EACH),
+            STLVmWrFlowVar(fv_name='mac', pkt_offset=8),
+            STLVmFlowVar('sub', value_list=[ip_int(x.ip) for x in subs], size=4, **self.EACH),
+            STLVmWrFlowVar(fv_name='sub', pkt_offset=ip_at + 12),
             STLVmFlowVar('far', min_value=FAR_FIRST, max_value=FAR_LAST, size=4, op='random'),
             STLVmWrFlowVar(fv_name='far', pkt_offset=ip_at + 16)])
         # The size is the core side's; the access frame carries the tags.
         pad = max(0, size + 4 * len(self.vlans) - 4 - len(base)) * 'x'
         return STLStream(packet=STLPktBuilder(pkt=base / pad, vm=vm), mode=STLTXCont(pps=pps), flow_stats=flow_stats)
 
-    def _down(self, run, size, pps, flow_stats=None):
-        base = Ether(dst=self.core_mac) / IP(src=FAR_FIRST, dst=run[0].ip) / UDP(sport=1025, dport=12)
+    def _down(self, subs, size, pps, flow_stats=None):
+        base = Ether(dst=self.core_mac) / IP(src=FAR_FIRST, dst=subs[0].ip) / UDP(sport=1025, dport=12)
         vm = self._vm([
-            STLVmFlowVar('sub', min_value=run[0].ip, max_value=run[-1].ip, size=4, op='random'),
+            STLVmFlowVar('sub', value_list=[ip_int(x.ip) for x in subs], size=4, **self.EACH),
             STLVmWrFlowVar(fv_name='sub', pkt_offset='IP.dst'),
             STLVmFlowVar('far', min_value=FAR_FIRST, max_value=FAR_LAST, size=4, op='random'),
             STLVmWrFlowVar(fv_name='far', pkt_offset='IP.src')])
@@ -157,13 +168,7 @@ class Rig(object):
     def load_streams(self):
         c = self.c
         c.remove_all_streams(ports=[ACCESS, CORE])
-        runs = runs_of(self.bound)
-        up, down = [], []
-        for run in runs:
-            share = float(len(run)) / len(self.bound)
-            for size, weight in self.mix:
-                up.append(self._up(run, size, weight * share))
-                down.append(self._down(run, size, weight * share))
+        up, down = self._streams(self._up), self._streams(self._down)
         c.add_streams(up, ports=[ACCESS])
         c.add_streams(down, ports=[CORE])
         # The mean frame on each side, for turning a wire rate into a
@@ -172,15 +177,14 @@ class Rig(object):
         self.mean_core = sum(s * w for s, w in self.mix) / total
         self.mean_access = self.mean_core + 4 * len(self.vlans)
         self.base_pps = total
-        self.result['streams'] = {'runs': len(runs), 'per_direction': len(up),
+        self.result['streams'] = {'per_direction': len(up),
                                   'mean_frame_core': round(self.mean_core, 1),
                                   'mean_frame_access': round(self.mean_access, 1)}
         # One stream a direction carries sequence numbers and send
         # times at a fixed low rate: latency, and loss counted a frame
         # at a time, beside the totals the ports count.
-        run = runs[0]
-        lat_up = self._up(run, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))
-        lat_down = self._down(run, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_DOWN))
+        lat_up = self._up(self.bound[:self.LIST], 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))
+        lat_down = self._down(self.bound[:self.LIST], 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_DOWN))
         self.latency_profile = ([lat_up], [lat_down])
 
     def pps_for(self, gbps):
@@ -256,15 +260,31 @@ class Rig(object):
                 ent['probe_errors'] = {'dropped': e.get('dropped'), 'out_of_order': e.get('out_of_order'),
                                        'duplicate': e.get('dup')}
             phase[d] = ent
-        # The generator kept the rate when it sent what the rate asks
-        # for in the time asked for. Past its own limit TRex still
-        # sends every frame of a timed trial, only later (a minute at
-        # 45 Gb/s took 72 seconds at 37), so the count alone says
-        # nothing; and its queue_full counter is retries, in the
-        # hundreds of millions on trials that kept their rate.
+        # The generator kept the rate when, second by second, it sent
+        # at the rate asked: the median of its own samples through the
+        # trial, which the time TRex takes to start and stop thousands
+        # of streams does not touch (a minute across 65,000 subscribers
+        # takes it 62 seconds and more, at the rate asked throughout).
+        # A trial too short to have samples falls back on its wall
+        # time, less that start and stop time as the warm-up measured
+        # it. The frame count alone says nothing, and `queue_full` is
+        # retries, in the hundreds of millions on trials that kept
+        # their rate.
         wall = t1 - t0
         phase['generator']['seconds_taken'] = round(wall, 2)
-        phase['generator']['short'] = wall > seconds * 1.01 + 0.3 or \
+        good = [x for x in samples if 'up_tx' in x]
+        rates = {'up_tx': [], 'down_tx': []}
+        for a, b in zip(good[1:-1], good[2:-1]):
+            for k in rates:
+                if b['t'] > a['t']:
+                    rates[k].append((b[k] - a[k]) / (b['t'] - a['t']))
+        if all(len(v) >= 3 for v in rates.values()):
+            mid = {k: sorted(v)[len(v) // 2] for k, v in rates.items()}
+            phase['generator']['median_pps'] = {k: round(v) for k, v in mid.items()}
+            phase['generator']['short'] = any(v < 0.985 * pps for v in mid.values())
+        else:
+            phase['generator']['short'] = wall > seconds * 1.01 + 0.3 + self.overhead
+        phase['generator']['short'] = phase['generator']['short'] or \
             any(phase[d]['tx'] < 0.999 * pps * seconds for d in ('upstream', 'downstream'))
         for d in ('upstream', 'downstream'):
             phase[d]['mpps'] = round(phase[d]['tx'] / 1e6 / wall, 4)
@@ -423,7 +443,9 @@ class Rig(object):
         # A short trial at a rate nothing loses at, before anything is
         # measured: the box's neighbour and flow state are in place
         # (rfc2544 section 23 a and b).
-        self.trial('warm-up', min(1.0, self.spec.get('warm_gbps', 1.0)), 5, sample=False)
+        warm = self.trial('warm-up', min(1.0, self.spec.get('warm_gbps', 1.0)), 5, sample=False)
+        self.overhead = max(0.0, warm['generator']['seconds_taken'] - 5)
+        self.result['generator']['start_stop_seconds'] = round(self.overhead, 2)
         self.result['phases'] = []
         profile = self.spec.get('profile', 'steady')
         if profile == 'search':

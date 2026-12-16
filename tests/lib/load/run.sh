@@ -22,7 +22,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 PEER=${PEER:-peer}
 TREX_VERSION=${TREX_VERSION:-v3.08}
-TREX_CORES=${TREX_CORES:-10}
+TREX_CORES=${TREX_CORES:-20}
 
 # Whose `ssh peer` it is: the user who ran sudo. A suite started under
 # sudo runs its keywords' own sudo as root, so SUDO_USER is root there,
@@ -72,6 +72,12 @@ run)
   # time line: the box's clock less the peer's, the ssh round trip halved.
   a=$(date +%s.%N); g=$(peer 'date +%s.%N'); b=$(date +%s.%N)
   offset=$(python3 -c "print(round(($a + $b) / 2 - $g, 4))")
+  # No pause frames either way (node.sh), and each port's count of
+  # them before the run, for merge.py to hold the run to.
+  "$here/node.sh" flow-control-off
+  peer 'sudo bash /srv/trex/load/node.sh flow-control-off'
+  "$here/node.sh" pause > "$out/pause-box-before.json"
+  peer 'sudo bash /srv/trex/load/node.sh pause' > "$out/pause-generator-before.json"
   rm -f "$out/sampler.jsonl"
   python3 "$here/vpp_sampler.py" "$up" "$out/sampler.jsonl" 1 &
   sampler=$!
@@ -83,8 +89,20 @@ run)
   kill "$sampler" 2>/dev/null || true
   wait "$sampler" 2>/dev/null || true
   trap - EXIT
+  # A generator that died wrote no result, or TRex's client wrote its
+  # last warning where the result goes: say so with what each said
+  # last, and keep TRex's own log, which the next generator-up removes.
+  if ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$out/generator.json" 2>/dev/null; then
+    peer 'sudo docker logs trex 2>&1 | tail -n 300' > "$out/trex.log" 2>&1 || true
+    echo "the generator wrote no result (exit $rc); its log, then TRex's:" >&2
+    tail -n 5 "$out/generator.log" >&2
+    grep -iE "assert|error|abort|signal|core dump" "$out/trex.log" | tail -n 5 >&2 || true
+    exit 1
+  fi
   "$here/node.sh" context > "$out/node.json"
   peer 'bash /srv/trex/load/node.sh context' > "$out/generator-node.json"
+  "$here/node.sh" pause > "$out/pause-box-after.json"
+  peer 'sudo bash /srv/trex/load/node.sh pause' > "$out/pause-generator-after.json"
   # As the checkout's owner: git refuses a tree another user owns.
   commit=$(as_user git -C "$here" describe --always --dirty 2>/dev/null || echo unknown)
   python3 "$here/merge.py" "$out/generator.json" "$out/sampler.jsonl" "$out/node.json" "$out/generator-node.json" "$commit" "$offset" "$out/result.json"

@@ -38,61 +38,109 @@ measured yet (see [What is not tested](../project/testing.md#what-is-not-tested)
 
 ## What bounds these figures
 
-Two limits of the lab were reached before the box's with eight
-workers, so those figures are floors, not ceilings:
+- With one, two and four workers the CPU is the limit: a worker's
+  vectors fill and its receive queues overflow.
+- With six and eight the card's receive path is the limit, not the
+  CPU. At the rates below the workers take vectors of 5 to 11 packets
+  of a possible 256 and the port itself discards what arrives beyond
+  them. VPP asks every port for scattered receive, for frames longer
+  than one buffer, and with it the ConnectX driver cannot use its
+  vectorized receive
+  ([#699](https://github.com/veesix-networks/osvbng/issues/699)).
+  The same box with scatter off held 45 Gb/s each way with eight
+  workers and 35.5 with four; that is not what a release does yet,
+  so it is not in the tables.
+- Both machines run their 100G card in a PCIe 3.0 slot. With scatter
+  off the box levelled at 27.6 million packets a second through the
+  card, about 80 Gb/s of frames in each direction of the slot, with
+  CPU to spare. 100 Gb/s in both directions on both ports at once
+  cannot be carried here.
 
-- The generator offers at most about 12.2 million packets a second
-  of the mix in each direction, 37.5 Gb/s.
-- Both machines run their 100G card in a PCIe 3.0 slot, which
-  carries about 126 Gb/s in each direction for the card's two ports
-  together. 100 Gb/s in both directions on both ports at once cannot
-  be offered here.
+## How a figure is believed
+
+A run counts only where three counts agree on where every frame
+went: the generator's, the box's ports' and the box's forwarding
+graph's. Three things made earlier figures of this page wrong, and
+the suite now refuses a run that shows any of them:
+
+- Ethernet flow control. The ports come up sending and obeying pause
+  frames, so a box past its limit slowed the generator and lost
+  nothing, and the limit read as the generator's. The suite turns it
+  off at both ends and fails a run in which a pause frame was sent.
+- The port's own discards. What a port discards before any queue is
+  counted by the kernel (`rx_discards_phy`), not by VPP, and is now
+  in the box's count.
+- The generator's own receive. Frames the generator's port discarded
+  read as the box's loss; a run with any is not the box's figure.
+
+And one of the suite's own making: it read the ports' discard
+counters every second, and that query itself cost the box a few
+hundred to twenty thousand frames once or twice in half an hour at
+30 Gb/s. They are read once before and once after each trial now.
+
+Read the rates in packets first. The mix is seven frames of 64
+octets, four of 594 and one of 1518, 362 octets on average, which is
+the hard case: what a box spends is spent a packet, not an octet.
+The same box that carries 34 Gb/s of the mix each way carries 45 of
+full-size frames, at a third of the packets.
 
 ## Results with eight workers
 
 | Test | Offered each way | Result |
 | --- | --- | --- |
-| Held steady for five minutes | 10 Gb/s, 3.24 million packets a second | 972 million frames each way, none lost; delay through the box 6 microseconds on average, 1.2 ms at most |
+| Held steady for five minutes | 10 Gb/s, 3.24 million packets a second | 972 million frames each way, none lost; delay through the box 7 microseconds on average, 0.6 ms at most |
+| Held for half an hour | 30 Gb/s, 9.72 million packets a second | 17.5 billion frames each way, none lost, three runs of three; delay 9 microseconds on average, 0.8 ms at most |
 | Stepped up, a minute a step | 10, 20, 30 Gb/s | None lost at any step |
-| Stepped up, past the generator | 40 and 45 Gb/s asked, 37.5 Gb/s offered | None lost |
-| Throughput search | up to 45 Gb/s | None lost at 36.6 Gb/s each way, 11.8 million packets a second and 23.7 million through the box, confirmed for a minute; the next step up is the generator's limit |
-| 30,000 subscribers | 10 Gb/s for two minutes | None lost |
-| While subscribers come and go | 10 Gb/s for a minute, 2,100 other subscribers bound and released meanwhile | Every one bound; the box's ports missed no frame |
+| Stepped up, past the limit | 40 and 45 Gb/s | 4.3 percent and 14.8 percent lost, all of it discarded by the box's ports |
+| Throughput search | up to 45 Gb/s | None lost at 34.4 to 35.9 Gb/s each way over five runs, 11.1 to 11.6 million packets a second each way, each confirmed for a minute; 38.0 Gb/s within half a percent every time |
+| Frames of 1518 octets, forty seconds a step | 30, 40 and 45 Gb/s, up to 3.65 million packets a second | None lost at any step |
+| Frames of 1518 octets, past the limit | 50 Gb/s | 13 percent lost, nearly all of it frames the box's ports had no room to transmit: both ports of one card in a PCIe 3.0 slot. Every worker kept forwarding |
+| 65,000 subscribers, the whole address pool | 10 and 20 Gb/s, two minutes each | All bound, at 230 a second; none lost at either rate, delay 12 microseconds on average and 55 at most. Fifteen streams carry them, each listing 16,000 subscribers |
+| While subscribers come and go | 10 Gb/s for a minute, 2,200 other subscribers bound and released meanwhile | Every one bound; the box's ports lost no frame |
 
-At 36.6 Gb/s each way a worker carried 3.0 million packets a second.
+Subscribers coming and going were also tried at 20 and 30 Gb/s.
+The box's ports lost nothing at either in any run, but the
+generator, which answers DHCP beside the load only in a slower mode,
+discarded part of what it received in some of them, so those steps
+are not results.
+
+With 65,000 subscribers the box is nearer its limit at a given rate
+than with 1,000: every packet finds its session in a table that no
+longer sits in the CPU's caches. Where that limit is has not been
+measured: the figures first taken at 30 Gb/s and over came from a
+generator that offered such a population in bursts, and are
+withdrawn until they are taken again.
+
+A delay of 4 ms once a minute showed in early runs with the box
+losing nothing. It was the generator's machine, which was not
+prepared as the box's was: with both prepared by `osvbng host
+prepare` the longest delay in five minutes is 0.6 ms.
 
 ## By worker count
 
-With few workers the box, not the lab, is the limit. Each row is a
-throughput search, both directions offered at once; the packet rate
-is the total through the box:
+Each row is a throughput search, both directions offered at once;
+the packet rate is the total through the box:
 
-| Workers | Zero loss | Within 0.5 percent loss | A worker, at 0.5 percent |
+| Workers | Zero loss | Within 0.5 percent loss | A worker, at zero loss |
 | --- | --- | --- | --- |
-| 1 | 10.1 Gb/s each way, 6.6 million packets a second | 12.3 Gb/s each way, 8.0 million | 8.0 million packets a second |
-| 2 | 19.7 Gb/s each way, 12.8 million | 23.2 Gb/s each way, 15.0 million | 7.5 million |
-| 4 | 31.4 Gb/s each way, 20.4 million | at least that: the generator's limit was reached | at least 5.1 million |
-| 8 | at least 36.6 Gb/s each way, 23.7 million | at least that | at least 3.0 million |
+| 1 | 9.96 Gb/s each way, 6.5 million packets a second | 12.3 Gb/s each way, 8.0 million | 6.5 million packets a second |
+| 2 | 19.8 Gb/s each way, 12.9 million | 22.9 Gb/s each way, 14.8 million | 6.4 million |
+| 4 | 29.5 Gb/s each way, 19.1 million | 31.6 Gb/s each way, 20.5 million | 4.8 million |
+| 6 | 32.3 Gb/s each way, 20.9 million | 35.2 Gb/s each way, 22.8 million | 3.5 million |
+| 8 | 35.9 Gb/s each way, 23.2 million | 38.0 Gb/s each way, 24.6 million | 2.9 million |
 
-Two workers forward twice what one does.
+Two workers forward twice what one does. From four up the card's
+receive path takes over from the CPU as the limit (above), which is
+why a worker's share falls: at eight a worker is mostly waiting.
 
 A worker at its limit spent about 277 CPU cycles a packet across the
 whole graph, with 41 packets to a vector. On another CPU a first
 estimate is its clock rate divided by that; the suite replaces the
 estimate with a measurement.
 
-The zero-loss figure of a single worker moves from run to run and
-the half-percent figure does not. A ConnectX receive queue holds
-1,024 packets here, which at 3 million packets a second is a third
-of a millisecond: one worker has no slack for the shortest pause,
-while eight workers at the same total rate each have eight times as
-long. One run of the same search found zero loss only at 4.4 Gb/s
-each way; two others found 10.1 and 10.3.
-
 The sibling hyperthread of a worker's core is idle in all of these.
 Taken offline altogether (`-v siblings:siblings-off`) one worker
-held 10.7 Gb/s each way with zero loss and 12.6 within half a
-percent, 2 to 6 percent more, which is inside the spread between
+forwarded 2 to 6 percent more, which is inside the spread between
 runs.
 
 ## What the host must keep off a worker's CPU
@@ -129,7 +177,13 @@ rcu_nocbs=1-13`, four such programs ran 140 seconds with no gap over
 preparation at all: the eight workers' CPUs gave 0.19 ms in total to
 anything else in 200 seconds. [`osvbng host prepare`](../deploy/host.md)
 writes all three for the user plane's CPUs, and `osvbng install`
-with it.
+with it. It also starts device interrupts on the host's own CPUs:
+with them on the workers' the longest delay through the box was 4 ms,
+and 1 ms without.
+
+The results on this page with eight workers were run again on the
+box and the generator prepared by that command and nothing else
+(`-v prepare:no`), and are the same.
 
 ## The report
 
