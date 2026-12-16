@@ -60,19 +60,6 @@ def mac_of(index):
     return '02:a0:00:%02x:%02x:%02x' % ((index >> 16) & 255, (index >> 8) & 255, index & 255)
 
 
-def runs_of(bound):
-    """Maximal runs of subscribers whose index and address rise together,
-    so one stream can stand for a run with one variable driving both the
-    MAC and the address."""
-    runs, start = [], 0
-    for i in range(1, len(bound) + 1):
-        if i == len(bound) or bound[i].index != bound[i - 1].index + 1 or \
-                ip_int(bound[i].ip) != ip_int(bound[i - 1].ip) + 1:
-            runs.append(bound[start:i])
-            start = i
-    return runs
-
-
 class Rig(object):
     def __init__(self, spec):
         self.spec = spec
@@ -130,29 +117,40 @@ class Rig(object):
             STLVmWrFlowVar(fv_name='port', pkt_offset='UDP.sport'),
             STLVmFixIpv4(offset='IP')])
 
-    def _up(self, run, size, pps, flow_stats=None):
-        first = run[0]
+    # One stream stands for every subscriber, whatever order the box
+    # gave out its addresses in: what is a subscriber's own in a frame
+    # is a list with one entry a subscriber, and the lists of a stream
+    # step as one, packet by packet. Every core walks them from their
+    # start, which keeps them in step on each. A range per stream was
+    # the first shape, one stream for each run of subscribers whose MAC
+    # and address rose together: a box that answered a thousand
+    # subscribers out of order made hundreds of streams of them, and
+    # TRex offers less than it is asked and in bursts across that many.
+    EACH = dict(op='inc', split_to_cores=False)
+
+    def _up(self, subs, size, pps, flow_stats=None):
+        first = subs[0]
         base = Ether(src=first.mac, dst=self.gateway_mac)
         for vid in self.vlans:
             base = base / Dot1Q(vlan=vid)
         base = base / IP(src=first.ip, dst=FAR_FIRST) / UDP(sport=1025, dport=12)
         ip_at = len(Ether()) + 4 * len(self.vlans)
         vm = self._vm([
-            # One variable is the subscriber: its index is the MAC's low
-            # octets and, by a constant, its address (runs_of).
-            STLVmFlowVar('sub', min_value=first.index, max_value=run[-1].index, size=4, op='random'),
-            STLVmWrFlowVar(fv_name='sub', pkt_offset=8),
-            STLVmWrFlowVar(fv_name='sub', pkt_offset=ip_at + 12, add_val=ip_int(first.ip) - first.index),
+            # The MAC's low octets are the subscriber's index (mac_of).
+            STLVmFlowVar('mac', value_list=[x.index for x in subs], size=4, **self.EACH),
+            STLVmWrFlowVar(fv_name='mac', pkt_offset=8),
+            STLVmFlowVar('sub', value_list=[ip_int(x.ip) for x in subs], size=4, **self.EACH),
+            STLVmWrFlowVar(fv_name='sub', pkt_offset=ip_at + 12),
             STLVmFlowVar('far', min_value=FAR_FIRST, max_value=FAR_LAST, size=4, op='random'),
             STLVmWrFlowVar(fv_name='far', pkt_offset=ip_at + 16)])
         # The size is the core side's; the access frame carries the tags.
         pad = max(0, size + 4 * len(self.vlans) - 4 - len(base)) * 'x'
         return STLStream(packet=STLPktBuilder(pkt=base / pad, vm=vm), mode=STLTXCont(pps=pps), flow_stats=flow_stats)
 
-    def _down(self, run, size, pps, flow_stats=None):
-        base = Ether(dst=self.core_mac) / IP(src=FAR_FIRST, dst=run[0].ip) / UDP(sport=1025, dport=12)
+    def _down(self, subs, size, pps, flow_stats=None):
+        base = Ether(dst=self.core_mac) / IP(src=FAR_FIRST, dst=subs[0].ip) / UDP(sport=1025, dport=12)
         vm = self._vm([
-            STLVmFlowVar('sub', min_value=run[0].ip, max_value=run[-1].ip, size=4, op='random'),
+            STLVmFlowVar('sub', value_list=[ip_int(x.ip) for x in subs], size=4, **self.EACH),
             STLVmWrFlowVar(fv_name='sub', pkt_offset='IP.dst'),
             STLVmFlowVar('far', min_value=FAR_FIRST, max_value=FAR_LAST, size=4, op='random'),
             STLVmWrFlowVar(fv_name='far', pkt_offset='IP.src')])
@@ -162,13 +160,8 @@ class Rig(object):
     def load_streams(self):
         c = self.c
         c.remove_all_streams(ports=[ACCESS, CORE])
-        runs = runs_of(self.bound)
-        up, down = [], []
-        for run in runs:
-            share = float(len(run)) / len(self.bound)
-            for size, weight in self.mix:
-                up.append(self._up(run, size, weight * share))
-                down.append(self._down(run, size, weight * share))
+        up = [self._up(self.bound, size, weight) for size, weight in self.mix]
+        down = [self._down(self.bound, size, weight) for size, weight in self.mix]
         c.add_streams(up, ports=[ACCESS])
         c.add_streams(down, ports=[CORE])
         # The mean frame on each side, for turning a wire rate into a
@@ -177,15 +170,14 @@ class Rig(object):
         self.mean_core = sum(s * w for s, w in self.mix) / total
         self.mean_access = self.mean_core + 4 * len(self.vlans)
         self.base_pps = total
-        self.result['streams'] = {'runs': len(runs), 'per_direction': len(up),
+        self.result['streams'] = {'per_direction': len(up),
                                   'mean_frame_core': round(self.mean_core, 1),
                                   'mean_frame_access': round(self.mean_access, 1)}
         # One stream a direction carries sequence numbers and send
         # times at a fixed low rate: latency, and loss counted a frame
         # at a time, beside the totals the ports count.
-        run = runs[0]
-        lat_up = self._up(run, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))
-        lat_down = self._down(run, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_DOWN))
+        lat_up = self._up(self.bound, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))
+        lat_down = self._down(self.bound, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_DOWN))
         self.latency_profile = ([lat_up], [lat_down])
 
     def pps_for(self, gbps):
