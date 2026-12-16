@@ -541,7 +541,12 @@ gate (ci.yml: lint, drift, build, unit tests, dead code, the DCO
 sign-off, with cancel-in-progress and a hard timeout) runs on the lab
 nodes' `vbng-ci` runners, registered per repository by osvbng-dut; a
 runner takes one job at a time, so PRs of one repo queue, and the dev
-box runs no CI (ADR 0107). A pull request from someone without
+box runs no CI (ADR 0107). Those runners run a pull request's own
+Makefile and tests, a fork's included once its run is approved, so
+they run as a user with no sudo and no docker, and nothing with a
+write token or a secret runs on `vbng-ci`: a job like that which
+needs no lab names `vbng-trusted` (release-please, a release's
+gate). Approving a fork's run means its whole diff was read first. A pull request from someone without
 write access waits for a maintainer's approval before any workflow
 runs. Run `make ci` locally before pushing all the same. Heavy testing (robot/containerlab
 suites, dataplane, the coverage ratchet, anything long-running) stays

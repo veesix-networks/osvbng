@@ -22,7 +22,9 @@ permissions:
 
 jobs:
   release-please:
-    runs-on: [self-hosted, vbng-ci]
+    # A write token and the webhook: never on vbng-ci, whose runners
+    # run a pull request's own code (CLAUDE.md, the PR gate).
+    runs-on: [self-hosted, vbng-trusted]
     steps:
       - uses: googleapis/release-please-action@v4
         id: release
