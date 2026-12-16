@@ -305,6 +305,13 @@ message StatusReport {
   // this agent's life. Read beside dataplane_epoch: a dataplane that
   // keeps dying shows its epoch climbing and why.
   string dataplane_last_exit = 10;
+  // Contract v0.25 (ADR 0113 point 5): what the host under this UP
+  // lacks for the CPUs its dataplane polls on, as stable codes
+  // ("cpus-not-adaptive-tick"), read once a dataplane life. Empty on a
+  // prepared host and for a dataplane with no polling CPU. The CP
+  // shows them and acts on none: an unprepared host loses frames under
+  // load, which is the operator's to know before load finds it.
+  repeated string host_findings = 11;
 }
 
 // VxlanTerminatorStatus is the remote a terminator forwards to on this

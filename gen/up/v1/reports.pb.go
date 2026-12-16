@@ -1419,8 +1419,15 @@ type StatusReport struct {
 	// this agent's life. Read beside dataplane_epoch: a dataplane that
 	// keeps dying shows its epoch climbing and why.
 	DataplaneLastExit string `protobuf:"bytes,10,opt,name=dataplane_last_exit,json=dataplaneLastExit,proto3" json:"dataplane_last_exit,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Contract v0.25 (ADR 0113 point 5): what the host under this UP
+	// lacks for the CPUs its dataplane polls on, as stable codes
+	// ("cpus-not-adaptive-tick"), read once a dataplane life. Empty on a
+	// prepared host and for a dataplane with no polling CPU. The CP
+	// shows them and acts on none: an unprepared host loses frames under
+	// load, which is the operator's to know before load finds it.
+	HostFindings  []string `protobuf:"bytes,11,rep,name=host_findings,json=hostFindings,proto3" json:"host_findings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StatusReport) Reset() {
@@ -1521,6 +1528,13 @@ func (x *StatusReport) GetDataplaneLastExit() string {
 		return x.DataplaneLastExit
 	}
 	return ""
+}
+
+func (x *StatusReport) GetHostFindings() []string {
+	if x != nil {
+		return x.HostFindings
+	}
+	return nil
 }
 
 // VxlanTerminatorStatus is the remote a terminator forwards to on this
@@ -1956,7 +1970,7 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"STATE_DOWN\x10\x02\x12\x0e\n" +
 	"\n" +
 	"STATE_INIT\x10\x03\x12\f\n" +
-	"\bSTATE_UP\x10\x04\"\xee\x04\n" +
+	"\bSTATE_UP\x10\x04\"\x93\x05\n" +
 	"\fStatusReport\x12.\n" +
 	"\x05ports\x18\x01 \x03(\v2\x18.osvbng.up.v1.PortStatusR\x05ports\x12P\n" +
 	"\x11network_instances\x18\x02 \x03(\v2#.osvbng.up.v1.NetworkInstanceStatusR\x10networkInstances\x12G\n" +
@@ -1968,7 +1982,8 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"\tnat_pools\x18\b \x03(\v2\x1b.osvbng.up.v1.NatPoolStatusR\bnatPools\x12P\n" +
 	"\x11vxlan_terminators\x18\t \x03(\v2#.osvbng.up.v1.VxlanTerminatorStatusR\x10vxlanTerminators\x12.\n" +
 	"\x13dataplane_last_exit\x18\n" +
-	" \x01(\tR\x11dataplaneLastExit\"\xa0\x01\n" +
+	" \x01(\tR\x11dataplaneLastExit\x12#\n" +
+	"\rhost_findings\x18\v \x03(\tR\fhostFindings\"\xa0\x01\n" +
 	"\x15VxlanTerminatorStatus\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0eremote_address\x18\x02 \x01(\tR\rremoteAddress\x128\n" +

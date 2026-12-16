@@ -104,6 +104,22 @@ The UP Is On The Host's Network With The Compose File's Capabilities And No Priv
         Should Be True    not (${held} >> ${bit} & 1)    capability bit ${bit} is held: ${eff}
     END
 
+The UP Says What Its Host Lacks For Its Workers
+    [Documentation]    HOST-13 (ADR 0113 point 5): the user plane asked
+    ...    its kernel about the CPUs its workers poll on when its
+    ...    dataplane started. On a host booted with those CPUs
+    ...    adaptive-tick it found nothing; on any other, which is how a
+    ...    lab node boots, it warned in its log and the control plane
+    ...    shows the finding as its state.
+    ${nohz} =    Host Should Succeed    cat /sys/devices/system/cpu/nohz_full 2>/dev/null || true
+    ${warned} =    Count Log Lines    ${up}    "msg":"host not prepared"
+    IF    '${nohz.strip()}' in ('', '(null)')
+        Should Be True    ${warned} > 0    no warning in the user plane's log
+        Wait Until Keyword Succeeds    30s    2s    The CP Shows The Finding    cpus-not-adaptive-tick
+    ELSE
+        Log    this host is booted with nohz_full=${nohz}: the finding depends on the CPUs given
+    END
+
 VPP Takes The Port By Its PCI Address Without A Bind Pass, Named By Role
     [Documentation]    ADR 0088 point 4 with ADR 0052 points 2 and 7:
     ...    the settings name the device, no PCIDEVICE_ variable exists,
@@ -195,6 +211,11 @@ A Restart Of The UP Container Brings The Sessions Back Without A Flap
     The Sessions Held
 
 *** Keywords ***
+The CP Shows The Finding
+    [Arguments]    ${code}
+    ${shown} =    Compose Should Succeed    exec -T cp osvbng show user-planes
+    Should Contain    ${shown}    ${code}
+
 Compose Should Succeed
     [Documentation]    One docker compose command on the box's files
     ...    with the suite's settings; its output.

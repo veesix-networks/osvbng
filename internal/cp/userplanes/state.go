@@ -99,6 +99,10 @@ func (p provider) upState(name string) map[string]any {
 		if exit := r.GetDataplaneLastExit(); exit != "" {
 			obj["last-dataplane-exit"] = exit
 		}
+		// ADR 0113 point 5: shown, and nothing here acts on them.
+		if found := r.GetHostFindings(); len(found) > 0 {
+			obj["host-findings"] = found
+		}
 	}
 	if at, mismatched := p.src.LastAudit(name); !at.IsZero() {
 		obj["last-audit-at"] = at.UnixNano()

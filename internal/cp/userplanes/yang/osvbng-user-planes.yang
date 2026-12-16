@@ -14,7 +14,11 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.10.0";
+  osvbng:version "0.11.0";
+  revision 2026-12-16 {
+    description "ADR 0113: the state's host-findings, what the host under a user plane lacks for the CPUs its dataplane polls on.";
+    reference "ADR 0113 point 5; contract v0.25";
+  }
   revision 2026-12-15 {
     description "ADR 0111: a port's aggregation container, for a port its node binds to several devices, and the capability port-aggregation.";
     reference "ADR 0111; contract v0.24";
@@ -387,6 +391,19 @@ module osvbng-user-planes {
          ended in the agent's life. Read beside dataplane-epoch: a
          dataplane that keeps dying shows its epoch climbing and why,
          and the UP waits longer between each restart, up to 30 s.";
+    }
+    leaf-list host-findings {
+      type string;
+      description
+        "What the host under the UP lacks for the CPUs its dataplane
+         polls on, as the UP read it when the dataplane started: none
+         on a prepared host. cpus-not-isolated (the host's programs run
+         beside the dataplane), cpus-not-adaptive-tick (the kernel's
+         periodic work runs on them and holds a worker off for
+         milliseconds), rcu-callbacks-on-cpus, siblings-not-isolated
+         (a hyperthread on a worker's core is the host's). A host with
+         a finding loses frames under load; `osvbng host prepare` on it
+         and a reboot clear them (ADR 0113).";
     }
   }
 

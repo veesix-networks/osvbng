@@ -1211,6 +1211,9 @@ func (a *Agent) sendStatus(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 		// dataplane started with (ADR 0048 point 7).
 		DataplaneRestartPending: a.dp.RestartPending(),
 		DataplaneLastExit:       a.lastDataplaneExit(),
+		// What the host lacks for the dataplane's polling CPUs (ADR
+		// 0113 point 5): reported, never acted on here.
+		HostFindings: a.dp.HostFindings(),
 	}}})
 }
 

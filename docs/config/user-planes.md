@@ -291,7 +291,11 @@ name      associated  dataplane  applied-generation  mirror-generation  desired-
   `last-dataplane-exit`, how the dataplane last ended (for example
   `vpp died (signal: aborted)`). A dataplane that keeps dying shows its
   epoch climbing; the user plane waits longer between each restart, up
-  to 30 seconds.
+  to 30 seconds;
+- `host-findings`, what the host under the user plane lacks for the
+  CPUs its dataplane polls on, read when the dataplane started and
+  empty on a [prepared host](../deploy/host.md). A user plane with a
+  finding runs, and loses frames under load.
 
 A port's state adds `link-up` and `speed-mbps` (0 when the dataplane
 does not say). For an aggregate, `link-up` is whether `min-links`

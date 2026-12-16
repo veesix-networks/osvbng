@@ -117,6 +117,7 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 			RoutingProtocols:   []upv1.RoutingProtocol{upv1.RoutingProtocol_ROUTING_PROTOCOL_BGP}},
 		status: &upv1.StatusReport{AppliedGeneration: &upv1.Generation{Value: 7}, MirrorGeneration: &upv1.Generation{Value: 7}, DataplaneEpoch: 2,
 			DataplaneLastExit: "vpp died (signal: aborted)",
+			HostFindings:      []string{"cpus-not-adaptive-tick", "siblings-not-isolated"},
 			Ports: []*upv1.PortStatus{{Port: "access0", LinkUp: true, SpeedMbps: 10000, Members: []*upv1.PortMemberStatus{
 				{Index: 0, LinkUp: true, InAggregate: true, PartnerSystemId: "02:00:00:00:00:09", PartnerKey: 15},
 				{Index: 1, LinkUp: true}}}}},
@@ -136,6 +137,7 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 		"applied-generation": "7", "mirror-generation": "7", "desired-generation": "9", "dataplane-epoch": "2",
 		"last-audit-clean": "true", "pending-dataplane-restart": "false",
 		"last-dataplane-exit": "vpp died (signal: aborted)",
+		"host-findings":       "cpus-not-adaptive-tick siblings-not-isolated",
 	} {
 		if got := leaf(t, tree, up1+p); got != want {
 			t.Errorf("%s = %q, want %q", p, got, want)

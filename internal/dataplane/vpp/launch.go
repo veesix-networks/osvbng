@@ -642,11 +642,17 @@ func (d *Driver) ensureVPP() error {
 	// lowered priority.
 	d.launchMu.Lock()
 	workers := uint32(0)
-	if d.launched != nil {
+	known := d.launched != nil
+	if known {
 		workers = d.launched.Workers
 	}
 	d.launchMu.Unlock()
 	d.yield(workers)
+	// A VPP adopted with no record started with a worker count the
+	// driver does not know, so neither its polling CPUs (host.go).
+	if known {
+		d.checkHost(workers)
+	}
 	return nil
 }
 

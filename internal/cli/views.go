@@ -29,7 +29,7 @@ var views = map[string][]viewTable{
 	}},
 	"user-planes": {{
 		path:    "/user-planes/user-plane",
-		columns: []string{"name", "associated", "dataplane", "applied-generation", "mirror-generation", "desired-generation", "last-audit-clean", "pending-dataplane-restart"},
+		columns: []string{"name", "associated", "dataplane", "applied-generation", "mirror-generation", "desired-generation", "last-audit-clean", "pending-dataplane-restart", "host-findings"},
 	}},
 	"pools": {
 		{path: "/subscriber-management/ipv4-pools/ipv4-pool", columns: []string{"name", "prefix", "network-instance", "resilience-group", "allocated", "free"}},

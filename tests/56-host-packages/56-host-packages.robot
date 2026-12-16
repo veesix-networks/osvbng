@@ -150,6 +150,20 @@ After The Reboot The Installer Asked For The Box Is Up By Itself
     ${allowed} =    In The Guest Should Succeed    awk "/^Cpus_allowed_list/ {print \\$2}" /proc/$(pgrep -x vpp_main)/status
     Should Be Equal    ${allowed}    1
 
+The Installed Host Is One Its User Plane Finds Nothing Wrong With
+    [Documentation]    HOST-13, HOST-14 (ADR 0113): after the reboot the
+    ...    command says the CPUs are prepared, and the user plane, which
+    ...    asked the same of its kernel when its dataplane started, has
+    ...    no finding in its state or its log. What `osvbng install`
+    ...    wrote is what the check reads.
+    ${check} =    In The Guest Should Succeed    osvbng host check --cpus ${vpp-cpus}
+    Should Contain    ${check}    are prepared for a user plane
+    ${shown} =    In The Guest Should Succeed    osvbng show user-planes
+    Should Not Contain    ${shown}    cpus-not
+    Should Not Contain    ${shown}    siblings-not
+    ${rc}    ${warned} =    In The Guest    journalctl -u osvbng-up -b --no-pager | grep -c "host not prepared"
+    Should Be Equal As Integers    ${warned}    0
+
 An IPoE And A PPPoE Subscriber Come Online Through The Box With Every Flow Verified
     Start BNG Blaster In Background    ${subscribers}
     Wait For Sessions Established    ${subscribers}    ${sessions}

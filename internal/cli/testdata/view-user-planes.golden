@@ -1,2 +1,2 @@
-name  associated  dataplane  applied-generation  mirror-generation  desired-generation  last-audit-clean  pending-dataplane-restart
-up-1  true        vpp        7                   7                  7                   true              false
+name  associated  dataplane  applied-generation  mirror-generation  desired-generation  last-audit-clean  pending-dataplane-restart  host-findings
+up-1  true        vpp        7                   7                  7                   true              false                      cpus-not-adaptive-tick,siblings-not-isolated
