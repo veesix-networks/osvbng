@@ -89,12 +89,14 @@ run)
   kill "$sampler" 2>/dev/null || true
   wait "$sampler" 2>/dev/null || true
   trap - EXIT
-  # A generator that died wrote no result: say so with what it said
-  # last, not with the merge's failure to read an empty file.
-  if [ ! -s "$out/generator.json" ]; then
+  # A generator that died wrote no result, or TRex's client wrote its
+  # last warning where the result goes: say so with what each said
+  # last, and keep TRex's own log, which the next generator-up removes.
+  if ! python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$out/generator.json" 2>/dev/null; then
+    peer 'sudo docker logs trex 2>&1 | tail -n 300' > "$out/trex.log" 2>&1 || true
     echo "the generator wrote no result (exit $rc); its log, then TRex's:" >&2
     tail -n 5 "$out/generator.log" >&2
-    peer 'sudo docker logs trex 2>&1 | grep -iE "assert|error|abort" | tail -n 5' >&2 || true
+    grep -iE "assert|error|abort|signal|core dump" "$out/trex.log" | tail -n 5 >&2 || true
     exit 1
   fi
   "$here/node.sh" context > "$out/node.json"
