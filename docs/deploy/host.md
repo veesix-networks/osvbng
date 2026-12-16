@@ -57,6 +57,13 @@ osvbng host check --cpus 1-13
 prints what the running kernel does not meet for those CPUs and exits
 1, or says they are prepared and exits 0.
 
+A user plane asks the same of its own host each time its dataplane
+starts, for the CPUs its workers poll on. It runs whatever the
+answer, since a lab or a guest on kernel interfaces is unprepared on
+purpose, and it says what it found: one `host not prepared` warning
+a finding in its log, and the findings as `host-findings` in its
+state, a column of `osvbng show user-planes`.
+
 | Finding | Means |
 | --- | --- |
 | `cpus-not-isolated` | The host's programs can run on the CPUs (`isolcpus=`). |

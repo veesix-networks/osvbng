@@ -93,7 +93,8 @@ var answers = map[string]string{
 	 {"name": "access", "state": {"name": "access", "applied-generation": "7", "desired-generation": "7", "last-diff-size": 0, "runs": 9, "failures": 0}},
 	 {"name": "ipam", "state": {"name": "ipam", "applied-generation": "6", "desired-generation": "7", "last-diff-size": 2, "runs": 8, "failures": 1, "last-error": "pool p6 overlaps p4"}}]`,
 	"/user-planes/user-plane": `[
-	 {"name": "up-1", "state": {"name": "up-1", "associated": true, "dataplane": "vpp", "applied-generation": "7", "mirror-generation": "7", "desired-generation": "7", "last-audit-clean": true, "pending-dataplane-restart": false}}]`,
+	 {"name": "up-1", "state": {"name": "up-1", "associated": true, "dataplane": "vpp", "applied-generation": "7", "mirror-generation": "7", "desired-generation": "7", "last-audit-clean": true, "pending-dataplane-restart": false,
+	   "host-findings": ["cpus-not-adaptive-tick", "siblings-not-isolated"]}}]`,
 	"/system": `{"state": {"name": "bng-1", "converged": true},
 	 "components": {"component": [{"name": "access", "state": {"name": "access", "applied-generation": "7", "runs": 9}}]}}`,
 	"/user-planes/user-plane[name=up-1]": `{"name": "up-1", "state": {"name": "up-1", "associated": true,

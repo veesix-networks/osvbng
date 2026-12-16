@@ -287,3 +287,37 @@ func TestServeReturnsTheFailedSendAfterARetryConverges(t *testing.T) {
 		t.Fatalf("report after the retry converged: %v", last)
 	}
 }
+
+// ADR 0113 point 5 (HOST-13): what the dataplane found its host to
+// lack is in every status report, as the dataplane gave it.
+func TestStatusCarriesWhatTheHostLacks(t *testing.T) {
+	dp := NewMock()
+	dp.HostFound = []string{"cpus-not-adaptive-tick", "siblings-not-isolated"}
+	a := New(slog.Default(), "node-1", "up-lab-1", dp, testMirror(t))
+	st, err := runScript(t, a, 0, cpScript())
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("serve ended with %v", err)
+	}
+	reports := 0
+	for _, m := range st.sent {
+		r := m.GetStatusReport()
+		if r == nil {
+			continue
+		}
+		reports++
+		if got := r.GetHostFindings(); len(got) != 2 || got[0] != "cpus-not-adaptive-tick" || got[1] != "siblings-not-isolated" {
+			t.Fatalf("a report's findings: %v", got)
+		}
+	}
+	if reports == 0 {
+		t.Fatal("no status report was sent")
+	}
+	// A prepared host, and a dataplane that polls on no CPU: none.
+	a = New(slog.Default(), "node-1", "up-lab-1", NewMock(), testMirror(t))
+	st, _ = runScript(t, a, 0, cpScript())
+	for _, m := range st.sent {
+		if r := m.GetStatusReport(); r != nil && len(r.GetHostFindings()) != 0 {
+			t.Fatalf("findings from a mock with none: %v", r.GetHostFindings())
+		}
+	}
+}

@@ -130,6 +130,12 @@ type Dataplane interface {
 	// launch settings returns false.
 	RestartPending() bool
 
+	// HostFindings is what the host under this dataplane lacks for the
+	// CPUs it polls on, as stable codes (internal/hostprep), carried
+	// in every StatusReport (contract v0.25, ADR 0113 point 5). Empty
+	// on a prepared host and for a dataplane with no polling CPU.
+	HostFindings() []string
+
 	// RestartDataplane stops the running dataplane so its next launch
 	// takes the launch settings held (ADR 0049 point 4): the
 	// DataplaneRestart Action the CP sends on the operator's
@@ -165,6 +171,10 @@ type mockKey struct {
 // Mock records applied entities and injected frames, and exposes a punt
 // channel tests drive by hand; safe for concurrent use.
 type Mock struct {
+	// HostFound is what HostFindings answers, set before the mock is
+	// used; nil for a host with nothing to report.
+	HostFound []string
+
 	mu       sync.Mutex
 	entries  map[mockKey]*upv1.Entity
 	injected []*cpriv1.CpFrame
@@ -397,6 +407,10 @@ func (m *Mock) DeleteEntity(typeName, id string) error {
 
 // RestartPending is false: the mock refuses launch settings.
 func (m *Mock) RestartPending() bool { return false }
+
+// HostFindings is the mock's HostFound: it polls on no CPU, and a
+// test sets what a host would have lacked.
+func (m *Mock) HostFindings() []string { return m.HostFound }
 
 // RestartDataplane is refused for the reason the launch settings are:
 // the mock has no process to stop (ADR 0049 point 5).
