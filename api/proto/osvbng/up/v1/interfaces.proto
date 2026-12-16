@@ -44,6 +44,12 @@ message DataplanePort {
   // Which devices, and how many, stays the node's (rule 5). A UP that
   // holds the role as one device refuses the entity with this set.
   PortAggregation aggregation = 8;
+  // Contract v0.28 (ADR 0115): whether the port sends and obeys
+  // Ethernet pause frames. False, the default, the UP turns both off
+  // on a port it can set, so an overloaded UP discards instead of
+  // pausing its neighbours. True turns both on, and a port whose flow
+  // control the UP cannot set refuses the entity. It applies live.
+  bool flow_control = 9;
 }
 
 // PortAggregation is the operator's settings of a link aggregate (ADR

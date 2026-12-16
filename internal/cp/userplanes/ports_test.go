@@ -111,3 +111,25 @@ func TestPortAggregationRenderedAndClassed(t *testing.T) {
 		t.Fatalf("every leaf rendered, min-links kept by the merge: %v", a)
 	}
 }
+
+// PFC-1, PFC-2 (ADR 0115): a port's entity says flow control off
+// unless the leaf says true, and setting it is hitless: it applies
+// live on the user plane.
+func TestPortFlowControlIsOffUnlessSet(t *testing.T) {
+	p := &fakePlacer{byUP: map[string]map[string]*upv1.Entity{}}
+	comp := startPlaced(t, p)
+	if _, err := commit(t, comp, twoUPs); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "placed", func() bool { return p.port("up1", "access0") != nil })
+	if p.port("up1", "access0").GetFlowControl() || p.port("up1", "core0").GetFlowControl() {
+		t.Fatalf("flow control on with no leaf: %v", p.port("up1", "access0"))
+	}
+	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up1"},"ports":{"port":[{"config":{"name":"core0","flow-control":true}}]}}]}`); err != nil {
+		t.Fatalf("flow control is a live setting: %v", err)
+	}
+	waitFor(t, "re-placed", func() bool { return p.port("up1", "core0").GetFlowControl() })
+	if p.port("up1", "access0").GetFlowControl() {
+		t.Fatal("one port's setting reached another")
+	}
+}
