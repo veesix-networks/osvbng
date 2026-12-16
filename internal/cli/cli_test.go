@@ -15,6 +15,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"flag"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -577,4 +578,36 @@ func selfSigned(t *testing.T, dir string) (tls.Certificate, string) {
 	ca := filepath.Join(dir, "ca.pem")
 	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, ca
+}
+
+// A list's reply is one message: `show subscribers` with more
+// subscribers than fit gRPC's default of 4 MiB is printed whole,
+// every row of it (found at 65,000 subscribers on the load rig, where
+// the reply is 56 MiB).
+func TestAListLargerThanTheDefaultMessageIsShown(t *testing.T) {
+	const n = 40000
+	var b strings.Builder
+	b.WriteString("[")
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"id": "s-%d", "state": {"id": "s-%d", "access-protocol": "IPOE", "status": "ESTABLISHED", "circuit": "ac-1", "mac-address": "02:00:00:00:00:01", "ipv4-address": "100.64.0.10"}}`, i, i)
+	}
+	b.WriteString("]")
+	if b.Len() < 5<<20 {
+		t.Fatalf("the reply is %d octets, under the default limit", b.Len())
+	}
+	const path = "/subscriber-management/subscribers/subscriber"
+	small := answers[path]
+	answers[path] = b.String()
+	t.Cleanup(func() { answers[path] = small })
+	addr := serve(t, &fake{}, nil)
+	out, errw, code := run(t, context.Background(), "-addr", addr, "show", "subscribers")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errw)
+	}
+	if rows := strings.Count(out, "ESTABLISHED"); rows != n {
+		t.Fatalf("%d rows of %d", rows, n)
+	}
 }
