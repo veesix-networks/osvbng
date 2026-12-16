@@ -94,11 +94,11 @@ behaviour.
 firmware) while DPDK reads and writes its queues; leave the Linux
 interface unconfigured. On Ubuntu `mlx5_ib` and `ib_uverbs` come with
 `linux-modules-extra`: install `linux-image-generic` so every kernel
-update brings them. Each worker's receive ring on a ConnectX port
-holds 8192 packet buffers, so the user plane's
-`dataplane/config/packet-buffers` must be more than 8192 times its
-workers (65536 for two to four workers); the user plane refuses a
-launch that is not, and says why. A full receive ring is counted
+update brings them. A ConnectX port's rings hold packet buffers:
+8192 for each worker to receive and 1024 for each worker and one more
+to transmit. Left unset, `dataplane/config/packet-buffers` allows for
+them; a value you set must be more than they hold, and the user plane
+refuses a launch that is not, and says why. A full receive ring is counted
 nowhere on cards before ConnectX-7.
 
 **Intel on vfio-pci.** The device is unbound from its kernel driver,

@@ -50,9 +50,10 @@ is bound to vfio-pci and the IOMMU is not needed.
 - Name the port by its PCI address (`ethtool -i <interface>` prints it
   as `bus-info`): `OSVBNG_DPDK_PORTS=access0:0000:01:00.0`.
 - Add `nic-mlx5.yml` to every `docker compose` command below.
-- Each worker's receive ring on a ConnectX port holds 8192 packet
-  buffers, so the user plane's `dataplane/config/packet-buffers` must
-  be more than 8192 times its workers (65536 for two to four); the UP
+- A ConnectX port's rings hold packet buffers: 8192 for each worker to
+  receive and 1024 for each worker and one more to transmit. Left
+  unset, the user plane's `dataplane/config/packet-buffers` allows for
+  them; a value you set must be more than they hold, and the UP
   refuses launch settings that are not, and says so.
 
 ### A kernel interface

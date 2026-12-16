@@ -116,15 +116,27 @@ func TestTwoMlx5PortsOpenWithTheDefaultPool(t *testing.T) {
 	// Unset, the pool is the default beside the rings, whatever the
 	// workers (ADR 0052 amendment of 2026-12-15): two ports with no
 	// workers, then with four.
-	if got := lc.settings(nil).PacketBuffers; got != 2*defaultPacketBuffers {
-		t.Errorf("the default pool on two mlx5 ports = %d, want %d", got, 2*defaultPacketBuffers)
+	// The transmit rings are counted with them (osvbng #713): a queue
+	// a thread on each port, the main thread's and each worker's.
+	if got, want := lc.settings(nil).PacketBuffers, uint32(2*defaultPacketBuffers+2*txDesc); got != want {
+		t.Errorf("the default pool on two mlx5 ports = %d, want %d", got, want)
 	}
 	four := &upv1.DataplaneLaunch{Workers: 4}
-	if got, want := lc.settings(four).PacketBuffers, uint32(defaultPacketBuffers+2*4*mlx5RxDesc); got != want {
+	if got, want := lc.settings(four).PacketBuffers, uint32(defaultPacketBuffers+2*4*mlx5RxDesc+2*5*txDesc); got != want {
 		t.Errorf("the default pool with four workers = %d, want %d", got, want)
 	}
 	if err := lc.checkRings(lc.settings(four)); err != nil {
 		t.Errorf("the default pool with four workers: %v", err)
+	}
+	// A set pool that holds the receive rings and not the transmit
+	// rings beside them starts and then runs dry: refused by name.
+	tight := launchSettings{Workers: 4, PacketBuffers: 2*4*mlx5RxDesc + 2*5*txDesc}
+	if err := lc.checkRings(tight); !errors.Is(err, errRingsFill) || !strings.Contains(err.Error(), "the transmit rings of the ports can hold 10240 more") {
+		t.Errorf("a pool the two sets of rings fill: %v, want the rings' refusal", err)
+	}
+	tight.PacketBuffers++
+	if err := lc.checkRings(tight); err != nil {
+		t.Errorf("a pool one buffer past the rings: %v", err)
 	}
 	// A value the operator set is never grown, and one the rings fill
 	// is refused by name, when it arrives and at a launch.
