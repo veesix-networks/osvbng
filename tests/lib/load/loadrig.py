@@ -78,7 +78,11 @@ class Rig(object):
         self.spec = spec
         self.mix = MIXES[spec.get('mix', 'imix')]
         self.vlans = spec.get('vlans', [200])
-        self.c = STLClient(server='127.0.0.1')
+        # TRex's server sends its client nothing while it starts or
+        # stops thousands of streams, and the client's default gives
+        # the connection up after five seconds of that: across 65,000
+        # subscribers it is sometimes longer.
+        self.c = STLClient(server='127.0.0.1', sync_timeout=60, async_timeout=60)
         self.result = {'spec': spec, 'started': time.time(), 'phases': [], 'events': []}
         self.bound = []
         self.gateway_mac = None
