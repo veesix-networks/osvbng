@@ -24,6 +24,9 @@ command, as root:
 - isolates those CPUs and the hyperthreads that share their cores:
   `isolcpus=`, `nohz_full=` and `rcu_nocbs=` on the kernel command
   line. CPU 0 is never isolated; the kernel keeps its own time there.
+- starts every device interrupt on the CPUs left to the host
+  (`irqaffinity=`, and `managed_irq` for the ones the kernel places
+  itself).
 - reserves the hugepages (`--hugepages`, of `--hugepage-size 2M` or
   `1G`) for VPP's buffers and DPDK. A user plane on kernel interfaces
   alone needs none.
@@ -70,12 +73,21 @@ state, a column of `osvbng show user-planes`.
 | `cpus-not-adaptive-tick` | The kernel's periodic work runs on them and holds a worker off for milliseconds (`nohz_full=`). |
 | `rcu-callbacks-on-cpus` | The CPUs run their own RCU callbacks (`rcu_nocbs=`). |
 | `siblings-not-isolated` | A hyperthread on a worker's core is left to the host. |
+| `interrupts-on-cpus` | Device interrupts are placed on the CPUs by default (`irqaffinity=`). |
 
 ## What it does not set
 
-Other dataplanes' installers also move interrupts, turn transparent
-hugepages and NUMA balancing off and cap CPU frequencies. osvbng sets
-what it has measured to change loss, latency or throughput on its
-[load suite](../hardware/throughput.md), and those are being measured
-one at a time; a setting joins the command and the check together
-when its measurement is in.
+osvbng sets what it has measured to change loss, delay or throughput
+on its [load suite](../hardware/throughput.md). Measured on a
+prepared host at 30 Gb/s each way with eight workers:
+
+| Setting | Effect | Set |
+| --- | --- | --- |
+| Device interrupts on the host's CPUs | 27,000 interrupts in 100 seconds on the workers' CPUs became 2,400, and the longest delay through the box fell from 4 ms to 1 ms | yes |
+| `kernel.numa_balancing=0` | none measured | no |
+| The NMI watchdog off | none measured | no |
+| Transparent hugepages off | none measured | no |
+| Unbound kernel work on the host's CPUs | the kernel already does it for CPUs booted as above | no |
+
+CPU frequency is not there: the lab's firmware keeps it and the
+kernel offers no governor on it.

@@ -80,13 +80,13 @@ func TestParamsIsolateThePlansCPUsWithTheirSiblings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "isolcpus=1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6 default_hugepagesz=2M hugepagesz=2M hugepages=1024 intel_iommu=on iommu=pt"
+	want := "isolcpus=managed_irq,domain,1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6 irqaffinity=0,3-4,7 default_hugepagesz=2M hugepagesz=2M hugepages=1024 intel_iommu=on iommu=pt"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("got  %s\nwant %s", strings.Join(got, " "), want)
 	}
 	// No hugepages and no vfio port: the CPUs alone.
 	got, _ = h.Params(Plan{CPUs: "3"})
-	if strings.Join(got, " ") != "isolcpus=3,7 nohz_full=3,7 rcu_nocbs=3,7" {
+	if strings.Join(got, " ") != "isolcpus=managed_irq,domain,3,7 nohz_full=3,7 rcu_nocbs=3,7 irqaffinity=0-2,4-6" {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -96,11 +96,11 @@ func TestParamsIsolateThePlansCPUsWithTheirSiblings(t *testing.T) {
 func TestCPUZeroIsNeverIsolated(t *testing.T) {
 	h := tree(t, eightThreads(nil))
 	got, err := h.Params(Plan{CPUs: "0-1"})
-	if err != nil || got[0] != "isolcpus=1,4-5" || got[1] != "nohz_full=1,4-5" {
+	if err != nil || got[0] != "isolcpus=managed_irq,domain,1,4-5" || got[1] != "nohz_full=1,4-5" || got[3] != "irqaffinity=0,2-3,6-7" {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	got, err = h.Params(Plan{CPUs: "1-7"})
-	if err != nil || got[0] != "isolcpus=1-7" {
+	if err != nil || got[0] != "isolcpus=managed_irq,domain,1-7" || got[3] != "irqaffinity=0" {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	// A host of one thread a core, as a small guest is.
@@ -140,6 +140,7 @@ func TestCheckFindsEachConditionTheKernelDoesNotMeet(t *testing.T) {
 		"/sys/devices/system/cpu/isolated":  "1-2,5-6",
 		"/sys/devices/system/cpu/nohz_full": "1-2,5-6",
 		"/proc/cmdline":                     "ro isolcpus=1-2,5-6 nohz_full=1-2,5-6 rcu_nocbs=1-2,5-6",
+		"/proc/irq/default_smp_affinity":    "99",
 	}))
 	if got := prepared.Check([]int{1, 2}); len(got) != 0 {
 		t.Fatalf("a prepared host has findings: %v", got)
@@ -153,9 +154,10 @@ func TestCheckFindsEachConditionTheKernelDoesNotMeet(t *testing.T) {
 		"/sys/devices/system/cpu/isolated":  "",
 		"/sys/devices/system/cpu/nohz_full": "",
 		"/proc/cmdline":                     "ro quiet",
+		"/proc/irq/default_smp_affinity":    "ff",
 	}))
 	got := bare.Check([]int{1, 2})
-	if !reflect.DeepEqual(codes(got), []string{NotIsolated, Ticking, RCUOnCPU, SiblingBusy}) {
+	if !reflect.DeepEqual(codes(got), []string{NotIsolated, Ticking, RCUOnCPU, SiblingBusy, Interrupted}) {
 		t.Fatalf("findings %v", codes(got))
 	}
 	if !strings.Contains(got[0].Detail, "CPUs 1-2 ") || !strings.Contains(got[3].Detail, "CPUs 5-6 ") {
@@ -181,5 +183,22 @@ func TestCheckFindsEachConditionTheKernelDoesNotMeet(t *testing.T) {
 	}))
 	if got := codes(offloaded.Check([]int{1, 2})); !reflect.DeepEqual(got, []string{Ticking}) {
 		t.Fatalf("findings %v", got)
+	}
+}
+
+// HOST-4: the default interrupt affinity is a mask in 32 bit words,
+// the highest first; a CPU past the first word is read from the word
+// it is in, and a kernel that does not say is no finding.
+func TestTheDefaultInterruptAffinityIsReadAcrossItsWords(t *testing.T) {
+	// A host of 56 CPUs booted with irqaffinity=0,14-28,42-55.
+	h := tree(t, map[string]string{"/proc/irq/default_smp_affinity": "fffc00,1fffc001"})
+	if got := h.interruptible([]int{0, 2, 13, 14, 28, 29, 41, 42, 55, 200}); !reflect.DeepEqual(got, []int{0, 14, 28, 42, 55}) {
+		t.Fatalf("interruptible %v", got)
+	}
+	if got := (Host{Root: t.TempDir()}).interruptible([]int{1, 2}); got != nil {
+		t.Fatalf("a kernel that does not say: %v", got)
+	}
+	if got := tree(t, map[string]string{"/proc/irq/default_smp_affinity": "zz"}).interruptible([]int{1}); got != nil {
+		t.Fatalf("a mask that is not one: %v", got)
 	}
 }

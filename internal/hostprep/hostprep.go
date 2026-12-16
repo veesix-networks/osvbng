@@ -171,7 +171,18 @@ func (h Host) Params(p Plan) ([]string, error) {
 		return nil, err
 	}
 	list := FormatCPUs(iso)
-	out := []string{"isolcpus=" + list, "nohz_full=" + list, "rcu_nocbs=" + list}
+	// managed_irq keeps the interrupts the kernel places itself (a
+	// storage queue a CPU) off the CPUs where it can; domain is what
+	// isolcpus means with no flag, named because a flag is given.
+	out := []string{"isolcpus=managed_irq,domain," + list, "nohz_full=" + list, "rcu_nocbs=" + list}
+	// HOST-4: every other device interrupt starts on the host's CPUs.
+	// Measured on a prepared lab node at 30 Gb/s each way: 27,000
+	// interrupts in 100 seconds on eight workers' CPUs and a longest
+	// delay through the box of 4 ms; with them moved, 2,400 and 1 ms
+	// (context research/host-preparation.md, "Measured").
+	if house := h.housekeeping(iso); len(house) > 0 {
+		out = append(out, "irqaffinity="+FormatCPUs(house))
+	}
 	if p.Hugepages > 0 {
 		out = append(out, "default_hugepagesz="+p.HugepageSize, "hugepagesz="+p.HugepageSize, fmt.Sprintf("hugepages=%d", p.Hugepages))
 	}
@@ -213,6 +224,7 @@ const (
 	Ticking     = "cpus-not-adaptive-tick"
 	RCUOnCPU    = "rcu-callbacks-on-cpus"
 	SiblingBusy = "siblings-not-isolated"
+	Interrupted = "interrupts-on-cpus"
 )
 
 // Check reads the running kernel for the CPUs a user plane polls on
@@ -259,6 +271,52 @@ func (h Host) Check(cpus []int) []Finding {
 	}
 	if miss := lacks(append(append([]int(nil), isolated...), cpus...), h.WithSiblings(cpus)); len(miss) > 0 {
 		out = append(out, Finding{SiblingBusy, fmt.Sprintf("CPUs %s share a core with the dataplane's and are the host's to use: isolate them with it", FormatCPUs(miss))})
+	}
+	if on := h.interruptible(cpus); len(on) > 0 {
+		out = append(out, Finding{Interrupted, fmt.Sprintf("device interrupts are placed on CPUs %s by default (irqaffinity): each one takes a worker from its queue", FormatCPUs(on))})
+	}
+	return out
+}
+
+// housekeeping is the CPUs left to the host: those present less the
+// isolated. Empty where the kernel does not say what is present.
+func (h Host) housekeeping(isolated []int) []int {
+	iso := map[int]bool{}
+	for _, c := range isolated {
+		iso[c] = true
+	}
+	var out []int
+	for _, c := range h.cpus("/sys/devices/system/cpu/present") {
+		if !iso[c] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// interruptible is which of the CPUs given a device interrupt is
+// placed on by default: the kernel's default affinity
+// (/proc/irq/default_smp_affinity, which irqaffinity= sets at boot),
+// a hexadecimal mask in comma-separated words of 32 bits, the highest
+// first. It is the default that is read and not each interrupt: some
+// are bound to a CPU by what they are (an IOMMU's fault interrupt a
+// unit) and never fire, and where the rest go changes as devices come
+// and go. A kernel that does not say is not a finding.
+func (h Host) interruptible(cpus []int) []int {
+	words := strings.Split(h.read("/proc/irq/default_smp_affinity"), ",")
+	if len(words) == 1 && words[0] == "" {
+		return nil
+	}
+	var out []int
+	for _, c := range cpus {
+		i := len(words) - 1 - c/32
+		if i < 0 {
+			continue
+		}
+		w, err := strconv.ParseUint(words[i], 16, 32)
+		if err == nil && w&(1<<(c%32)) != 0 {
+			out = append(out, c)
+		}
 	}
 	return out
 }

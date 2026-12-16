@@ -208,7 +208,7 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 	if got := w.read("/etc/systemd/system/osvbng-up.service.d/cpus.conf"); !strings.Contains(got, "CPUAffinity=1-3") {
 		t.Fatalf("cpus.conf %q", got)
 	}
-	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, "isolcpus=1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024") {
+	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, "isolcpus=managed_irq,domain,1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024") {
 		t.Fatalf("grub drop-in %q", got)
 	}
 	if got := w.read("/etc/modules-load.d/osvbng.conf"); got != "mlx5_ib\nib_uverbs\n" {
@@ -234,7 +234,7 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 		t.Fatalf("rerun %d: %s %v", code, out, w.b.calls)
 	}
 	// Booted with the command line the install wrote: no reboot asked.
-	os.WriteFile(filepath.Join(w.root, "proc/cmdline"), []byte("ro isolcpus=1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024\n"), 0o644)
+	os.WriteFile(filepath.Join(w.root, "proc/cmdline"), []byte("ro isolcpus=managed_irq,domain,1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024\n"), 0o644)
 	os.Remove(w.env.StatePath)
 	code, out, _ = w.install("", "--answers", w.answers(boxAnswers))
 	if code != 0 || strings.Contains(out, "Reboot") || !strings.Contains(out, "systemctl start osvbng-up") {
@@ -449,7 +449,7 @@ func TestAControlPlaneAloneAndAUserPlaneAlone(t *testing.T) {
 	if w.b.called("systemctl enable --now") || w.b.called("modprobe") || strings.Contains(out, "Commit a configuration") {
 		t.Fatalf("a user plane alone started a control plane: %v", w.b.calls)
 	}
-	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, `isolcpus=2-3 nohz_full=2-3 rcu_nocbs=2-3"`) {
+	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, `isolcpus=managed_irq,domain,2-3 nohz_full=2-3 rcu_nocbs=2-3"`) {
 		t.Fatalf("grub drop-in %q", got)
 	}
 }
