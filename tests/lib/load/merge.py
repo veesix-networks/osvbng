@@ -61,8 +61,13 @@ def main():
             # queue missed: the workers did not drain it.
             phy = box[inn].get('rx_phy_discards', 0)
             ahead = sent - box[inn]['rx_packets'] - box[inn]['rx_miss'] - phy
-            behind = box[out]['tx_packets'] - got
-            p[d]['box_lost'] = box[inn]['rx_packets'] + box[inn]['rx_miss'] + phy - box[out]['tx_packets']
+            # VPP counts a frame as sent before the port's ring takes
+            # it: one the ring had no room for is in tx_packets and in
+            # tx_error, and never reached the wire (1518 octet frames
+            # at 50 Gb/s each way, where transmit is what gives).
+            put = box[out]['tx_packets'] - box[out]['tx_error']
+            behind = put - got
+            p[d]['box_lost'] = box[inn]['rx_packets'] + box[inn]['rx_miss'] + phy - put
             # What the box's ports say they failed to take in or put
             # out: the loss that is the box's whatever else the trial
             # carried (a churn trial's ports also count the frames of
