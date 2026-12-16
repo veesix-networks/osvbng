@@ -72,7 +72,8 @@ The Box Comes Up On Both Ports With Nothing Set For Its Buffers
     [Documentation]    ADR 0052 amendment of 2026-12-15, osvbng #690 and
     ...    #692: the user plane's CPUs are cleared before it starts
     ...    (node.sh), it launches VPP once with the workers asked for
-    ...    and a buffer pool sized beside the two ports' receive rings,
+    ...    and a buffer pool sized beside the two ports' receive and
+    ...    transmit rings (osvbng #713),
     ...    and each worker has a CPU of its own.
     Compose Should Succeed    up -d cp redis
     Wait For Log Line    ${cp}    "msg":"gnmi serving"    30s
@@ -86,7 +87,7 @@ The Box Comes Up On Both Ports With Nothing Set For Its Buffers
     Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
     ${launched} =    Count Log Lines    ${up}    "msg":"vpp launched"
     Should Be Equal As Integers    ${launched}    1    VPP was launched ${launched} times
-    ${pool} =    Evaluate    16384 + 2 * ${workers} * 8192
+    ${pool} =    Evaluate    16384 + 2 * ${workers} * 8192 + 2 * (${workers} + 1) * 1024
     Log Line Present    ${up}    "msg":"vpp launch settings"    "workers":${workers},"packet_buffers":${pool}
     ${threads} =    Execute VPP Command    ${up}    show threads
     ${lcores} =    Get Regexp Matches    ${threads}    vpp_wk_\\d+\\s+workers\\s+\\d+\\s+\\S+ \\(\\d+\\)\\s+(\\d+)    1
@@ -132,6 +133,21 @@ The Throughput Search Ends On A Confirmed Trial
         Should Be True    ${goal}[confirmed_by][passed]    the answer for ${goal}[loss_goal] was not confirmed
     END
     Should Be True    ${r}[search][1][throughput_gbps] >= ${r}[search][0][throughput_gbps]
+
+Full-Size Frames Stepped Up
+    [Documentation]    The other end of the range from the mix: frames
+    ...    of 1518 octets at 30, 40, 45 and 50 Gb/s each way, forty
+    ...    seconds each. The first step loses nothing; the last is past
+    ...    what both ports of one card carry through its slot here, and
+    ...    what matters of it is that the box loses what it cannot
+    ...    carry and no more: every worker still receives and the
+    ...    buffer pool is not run dry (osvbng #713).
+    [Tags]    slow
+    ${r} =    Load Run    large
+    Trial Should Lose Nothing    ${r}[phases][0]
+    ${last} =    Set Variable    ${r}[phases][-1]
+    ${no-buffers} =    Evaluate    (lambda a, b: sum(b["interfaces"][n]["rx_no_buf"] - a["interfaces"][n]["rx_no_buf"] for n in b["interfaces"]))([s for s in $r["box"]["samples"] if s["t"] <= $last["t_start"]][-1], [s for s in $r["box"]["samples"] if s["t"] >= $last["t_end"]][0])
+    Should Be Equal As Integers    ${no-buffers}    0    the box's ports found no buffer for ${no-buffers} frames
 
 IMIX Held Across A Large Population
     [Documentation]    LOAD-11: sixty-five thousand subscribers, the
