@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# One steady load case from the box node (ADR 0116, osvbng #711): BNG
+# Blaster with DPDK on the peer node brings a protocol's subscribers
+# up, holds the mix on every one of them and says what was lost.
+#
+#   blaster.sh run <access> <gbps> <sessions> <seconds> <out-dir>
+#   blaster.sh down
+#
+# The result is BNG Blaster's own report, <out-dir>/report.json, with
+# the box's and the generator's port counts before and after beside
+# it. The peer is reached as `ssh peer`, as run.sh reaches it.
+
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+PEER=${PEER:-peer}
+IMAGE=${BLASTER_IMAGE:-veesixnetworks/bngblaster:1.3.0-dpdk}
+
+user=${SUDO_USER:-$(id -un)}
+if [ "$user" = root ]; then
+  user=$(stat -c %U "$here")
+fi
+as_user() { if [ "$(id -un)" = "$user" ]; then "$@"; else sudo -u "$user" "$@"; fi; }
+peer() { as_user ssh -o BatchMode=yes "$PEER" "$@"; }
+cli() { peer "sudo docker exec blaster bngblaster-cli /run/blaster.sock $*"; }
+
+case "${1:-}" in
+run)
+  access=$2 gbps=$3 sessions=$4 seconds=$5 out=$6
+  mkdir -p "$out"
+  python3 "$here/blaster_config.py" "$access" "$gbps" "$sessions" > "$out/blaster.json" 2> "$out/offered-pps"
+  peer 'mkdir -p /srv/trex/blaster && sudo rm -f /srv/trex/blaster/report.json /srv/trex/blaster/blaster.log'
+  as_user scp -q "$out/blaster.json" "$here/node.sh" "$PEER":/srv/trex/blaster/
+  # No pause frames either way and each port's count before, as run.sh
+  # has them for TRex and for the same reason.
+  "$here/node.sh" flow-control-off
+  peer 'sudo bash /srv/trex/blaster/node.sh flow-control-off'
+  "$here/node.sh" pause > "$out/pause-box-before.json"
+  peer 'sudo bash /srv/trex/blaster/node.sh pause' > "$out/pause-generator-before.json"
+  # A run that died leaves its hugepage files, and the next finds no
+  # memory on the card's NUMA node.
+  peer "sudo docker rm -f blaster trex >/dev/null 2>&1 || true; sudo rm -f /dev/hugepages/rtemap_*
+    sudo docker run -d --name blaster --privileged --network host \
+      -v /dev/hugepages:/dev/hugepages -v /sys:/sys -v /dev/infiniband:/dev/infiniband -v /srv/trex/blaster:/work \
+      $IMAGE bngblaster -C /work/blaster.json -S /run/blaster.sock -J /work/report.json -L /work/blaster.log -l info >/dev/null"
+  up=0
+  for _ in $(seq 1 90); do
+    if peer 'grep -q "ALL STREAM TRAFFIC FLOWS VERIFIED" /srv/trex/blaster/blaster.log 2>/dev/null'; then up=1; break; fi
+    peer 'sudo docker inspect -f "{{.State.Running}}" blaster 2>/dev/null | grep -q true' || break
+    sleep 2
+  done
+  if [ "$up" = 1 ]; then
+    sleep "$seconds"
+    # Traffic first, then the sessions: BNG Blaster otherwise sends
+    # upstream for two seconds into sessions it has released, which
+    # the box drops and counts.
+    cli traffic-stop > /dev/null
+    sleep 3
+  fi
+  cli test-stop > /dev/null 2>&1 || true
+  for _ in $(seq 1 60); do
+    peer 'sudo docker inspect -f "{{.State.Running}}" blaster 2>/dev/null | grep -q true' || break
+    sleep 1
+  done
+  peer 'sudo docker logs blaster 2>&1 | tail -n 40' > "$out/blaster.out" || true
+  peer 'sudo docker rm -f blaster >/dev/null 2>&1; sudo rm -f /dev/hugepages/rtemap_*' || true
+  peer 'cat /srv/trex/blaster/blaster.log' > "$out/blaster.log" || true
+  "$here/node.sh" pause > "$out/pause-box-after.json"
+  peer 'sudo bash /srv/trex/blaster/node.sh pause' > "$out/pause-generator-after.json"
+  if [ "$up" != 1 ]; then
+    echo "the subscribers and their flows did not all come up; BNG Blaster's log:" >&2
+    tail -n 8 "$out/blaster.log" >&2 || true
+    tail -n 5 "$out/blaster.out" >&2 || true
+    exit 1
+  fi
+  peer 'cat /srv/trex/blaster/report.json' > "$out/report.json"
+  ;;
+down)
+  peer 'sudo docker rm -f blaster >/dev/null 2>&1; sudo rm -f /dev/hugepages/rtemap_*' || true
+  ;;
+*)
+  echo "usage: $0 run <access> <gbps> <sessions> <seconds> <out-dir> | down" >&2
+  exit 1
+  ;;
+esac
