@@ -11,8 +11,12 @@
 
 name: release-gate
 
+# pull_request_target, not pull_request: a pull request from a fork
+# gets a read-only token under pull_request and could not be given its
+# status, so it could never merge. This job checks nothing out and runs
+# nothing of the pull request's: it posts one status on its head.
 on:
-  pull_request:
+  pull_request_target:
 
 jobs:
   not-a-release:
