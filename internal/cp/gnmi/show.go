@@ -25,9 +25,9 @@ import (
 //	osvbng-show:/bgp-summary[user-plane=up-lab-1][network-instance=internet]
 //	osvbng-show:/srg[user-plane=up-lab-1]
 //
-// Shows are bgp-summary, bgp-neighbors, ospf-neighbors and
-// ospfv3-neighbors (the routing stack's, the default instance the one
-// with no key) and srg,
+// Shows are bgp-summary, bgp-neighbors, ospf-neighbors,
+// ospfv3-neighbors and ldp-neighbors (the routing stack's, the default
+// instance the one with no key) and srg,
 // pppoe-sessions, pppoe-groups, errors and punt (the dataplane's,
 // instance ignored); cp.Shows is the list.
 const ShowOrigin = "osvbng-show"

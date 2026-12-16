@@ -82,6 +82,7 @@ ${lo-p1}            10.254.0.3
 ${lo-pe}            10.254.0.100
 ${pe-uplink}        10.100.3.1
 ${platform-labels}  1048575
+${SHOW_CP}          ${CURDIR}/../lib/show-cp.sh
 
 *** Test Cases ***
 # --- Bootstrap ---
@@ -161,6 +162,16 @@ LDP Sessions Are Operational On Both Members
     Wait For UP LDP Neighbor Operational    ${up2}    ${lo-p1}
     Wait For Core LDP Operational Neighbors    ${p1}    3
     Wait For Core LDP Operational Neighbors    ${pe}    1
+
+The Operator Reads A Member's LDP Session Over gNMI
+    [Documentation]    #579: the ldp-neighbors show on the osvbng-show
+    ...    origin is ldpd's own JSON from the member's stack; up1's names
+    ...    the P's loopback with the session OPERATIONAL (rfc5036 2.5.4).
+    ${result} =    Run Process    ${SHOW_CP}    ${cp}    ldp-neighbors    up-lab-1    stderr=STDOUT
+    Log    ${result.stdout}
+    Should Be Equal As Integers    ${result.rc}    0    gNMI Get refused: ${result.stdout}
+    Should Contain    ${result.stdout}    ${lo-p1}    the show does not name the P
+    Should Contain    ${result.stdout}    OPERATIONAL    the show does not report the session operational
 
 The Members Hold The Transport Labels In VPP
     [Documentation]    The LSP to the PE's loopback: zebra installs the

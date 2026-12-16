@@ -596,6 +596,13 @@ func (d *Driver) Show(ctx context.Context, q *upv1.RoutingShowQuery) (string, er
 		cmd = "show ip ospf" + in + " neighbor json"
 	case upv1.RoutingShowQuery_KIND_OSPFV3_NEIGHBORS:
 		cmd = "show ipv6 ospf6" + in + " neighbor json"
+	case upv1.RoutingShowQuery_KIND_LDP_NEIGHBORS:
+		// ldpd runs in the default VRF alone (LdpInstance names no
+		// VRF), so a show in another one has nothing to answer.
+		if vrf != "" {
+			return "", fmt.Errorf("routing show: ldp runs in the default vrf only, not in %q", vrf)
+		}
+		cmd = "show mpls ldp neighbor json"
 	default:
 		return "", fmt.Errorf("routing show: unknown kind %s", q.GetKind())
 	}

@@ -24,6 +24,7 @@ var Shows = map[string]upv1.RoutingShowQuery_Kind{
 	"bgp-neighbors":    upv1.RoutingShowQuery_KIND_BGP_NEIGHBORS,
 	"ospf-neighbors":   upv1.RoutingShowQuery_KIND_OSPF_NEIGHBORS,
 	"ospfv3-neighbors": upv1.RoutingShowQuery_KIND_OSPFV3_NEIGHBORS,
+	"ldp-neighbors":    upv1.RoutingShowQuery_KIND_LDP_NEIGHBORS,
 	"srg":              upv1.RoutingShowQuery_KIND_SRG,
 	"pppoe-sessions":   upv1.RoutingShowQuery_KIND_PPPOE_SESSIONS,
 	"pppoe-groups":     upv1.RoutingShowQuery_KIND_PPPOE_GROUPS,
