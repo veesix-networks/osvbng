@@ -33,7 +33,15 @@ type launchConfig struct {
 	// Profile is the plugin set (ADR 0062 point 13), BNG materialised by
 	// the schema's default whenever the container exists.
 	Profile string `json:"profile"`
+	// JumboFrames is the leaf as given, nil when it is not: the two
+	// are told apart (Reconcile).
+	JumboFrames *bool `json:"jumbo-frames"`
 }
+
+// singleSegmentMTU is the largest port MTU one receive buffer carries
+// (ADR 0114 point 4); the VPP driver holds the same number, where a
+// port over it is refused on a dataplane started single-segment.
+const singleSegmentMTU = 2000
 
 // profileOf maps the leaf to the contract's enum; the default BNG and an
 // unset leaf are the same plugin set.
@@ -199,10 +207,28 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 			desired[name] = append(desired[name], &upv1.Entity{Kind: &upv1.Entity_PuntPolicer{PuntPolicer: pp}})
 		}
 		lc := up.Dataplane.Config
-		if lc == nil || (lc.Workers == nil && lc.PacketBuffers == nil && lc.HeapSize == nil && lc.StatsSize == nil && lc.Profile == "") {
+		// ADR 0114 point 3: the operator's word where the leaf is
+		// given; not given, the ports decide, so a user plane whose
+		// port needs more than one buffer starts multi-segment with
+		// no leaf (a configuration from before the setting keeps its
+		// jumbo ports across an upgrade and a restart).
+		jumbo := false
+		if lc != nil && lc.JumboFrames != nil {
+			jumbo = *lc.JumboFrames
+		} else {
+			for _, p := range up.Ports.Port {
+				if p.Config.MTU != nil && *p.Config.MTU > singleSegmentMTU {
+					jumbo = true
+				}
+			}
+		}
+		if lc == nil {
+			lc = &launchConfig{}
+		}
+		if !jumbo && lc.Workers == nil && lc.PacketBuffers == nil && lc.HeapSize == nil && lc.StatsSize == nil && lc.Profile == "" {
 			continue
 		}
-		e := &upv1.DataplaneLaunch{Id: name, Profile: profileOf(lc.Profile)}
+		e := &upv1.DataplaneLaunch{Id: name, Profile: profileOf(lc.Profile), JumboFrames: jumbo}
 		if lc.Workers != nil {
 			e.Workers = *lc.Workers
 		}

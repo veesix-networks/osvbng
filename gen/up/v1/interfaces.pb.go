@@ -504,7 +504,15 @@ type DataplaneLaunch struct {
 	// entries, its session); VPP's own default of 32 MB ran out at about
 	// 46,600 IPoE subscribers on the scale suite (tests/55-scale-mlx5),
 	// and VPP aborts when it does. Zero is the UP's default.
-	StatsSizeMb   uint32 `protobuf:"varint,6,opt,name=stats_size_mb,json=statsSizeMb,proto3" json:"stats_size_mb,omitempty"`
+	StatsSizeMb uint32 `protobuf:"varint,6,opt,name=stats_size_mb,json=statsSizeMb,proto3" json:"stats_size_mb,omitempty"`
+	// Contract v0.27 (ADR 0114): the UP carries frames longer than one
+	// receive buffer. False, the default, the dataplane receives
+	// single-segment and a port takes its driver's fastest receive
+	// path; a port's MTU over one buffer (2,000) is then refused. The
+	// CP sets it from the operator's leaf, and with the leaf not given
+	// from the UP's ports: true when one of them has an MTU over one
+	// buffer. A dataplane without the distinction ignores it.
+	JumboFrames   bool `protobuf:"varint,7,opt,name=jumbo_frames,json=jumboFrames,proto3" json:"jumbo_frames,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -579,6 +587,13 @@ func (x *DataplaneLaunch) GetStatsSizeMb() uint32 {
 		return x.StatsSizeMb
 	}
 	return 0
+}
+
+func (x *DataplaneLaunch) GetJumboFrames() bool {
+	if x != nil {
+		return x.JumboFrames
+	}
+	return false
 }
 
 type Vrf struct {
@@ -963,7 +978,7 @@ const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\bLacpMode\x12\x19\n" +
 	"\x15LACP_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10LACP_MODE_ACTIVE\x10\x01\x12\x15\n" +
-	"\x11LACP_MODE_PASSIVE\x10\x02\"\xb1\x02\n" +
+	"\x11LACP_MODE_PASSIVE\x10\x02\"\xd4\x02\n" +
 	"\x0fDataplaneLaunch\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aworkers\x18\x02 \x01(\rR\aworkers\x12%\n" +
@@ -971,7 +986,8 @@ const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\fheap_size_mb\x18\x04 \x01(\rR\n" +
 	"heapSizeMb\x12?\n" +
 	"\aprofile\x18\x05 \x01(\x0e2%.osvbng.up.v1.DataplaneLaunch.ProfileR\aprofile\x12\"\n" +
-	"\rstats_size_mb\x18\x06 \x01(\rR\vstatsSizeMb\"F\n" +
+	"\rstats_size_mb\x18\x06 \x01(\rR\vstatsSizeMb\x12!\n" +
+	"\fjumbo_frames\x18\a \x01(\bR\vjumboFrames\"F\n" +
 	"\aProfile\x12\x17\n" +
 	"\x13PROFILE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vPROFILE_BNG\x10\x01\x12\x11\n" +

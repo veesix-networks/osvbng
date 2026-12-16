@@ -339,7 +339,16 @@ func dpdkFilePrefix() string {
 // what the PMD offers. A 100 ms link poll for R-117 (DPP-19). No RSS
 // or strip option (DPP-23, DPP-28), and one descriptor option: an mlx5
 // port's receive ring (mlx5RxDesc, MLX-15).
-func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix string) {
+//
+// no-multi-seg unless the user plane carries jumbo frames (ADR 0114):
+// VPP otherwise asks every port for scattered receive, and a port
+// asked for that cannot take its driver's vectorized receive (the
+// mlx5 PMD's rx_burst_vec has no scatter). Measured on a ConnectX-5,
+// eight workers stopped at 36 Gb/s of IMIX each way with their vectors
+// nearly empty, and held 45 without it. The option is the section's,
+// every port's at once, and it bounds a port's frame at one buffer
+// (singleSegmentMTU).
+func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix string, jumbo bool) {
 	queues := max(workers, 1)
 	pci := false
 	for _, p := range ports {
@@ -354,6 +363,9 @@ func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix str
 		b.WriteString("  no-pci\n")
 	}
 	fmt.Fprintf(b, "  file-prefix %s\n", prefix)
+	if !jumbo {
+		b.WriteString("  no-multi-seg\n")
+	}
 	b.WriteString("  link-state-poll-interval 0.1\n")
 	vdevs := 0
 	for _, p := range ports {

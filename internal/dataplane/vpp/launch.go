@@ -76,6 +76,14 @@ type launchSettings struct {
 	PacketBuffers uint32 `json:"packet_buffers"`
 	HeapSizeMB    uint32 `json:"heap_size_mb"`
 	StatsSizeMB   uint32 `json:"stats_size_mb"`
+	// Jumbo is whether the dataplane receives frames longer than one
+	// buffer (ADR 0114). False, VPP is started with no-multi-seg and a
+	// DPDK port takes its driver's vectorized receive; a port's MTU
+	// over singleSegmentMTU is then refused (ports.go). A record from
+	// before the setting reads false while that VPP runs
+	// multi-segment, the wider of the two: nothing it carries is
+	// refused wrongly, since the refusal is the dpdk plugin's own.
+	Jumbo bool `json:"jumbo,omitempty"`
 	// Profile is the plugin set (ADR 0062 point 13): "BNG" is every
 	// plugin, "CGNAT" the standalone translator with no session plugin.
 	Profile string `json:"profile"`
@@ -137,7 +145,7 @@ func (lc launchConfig) settings(e *upv1.DataplaneLaunch) launchSettings {
 // defaults (no entity held).
 func settingsOf(e *upv1.DataplaneLaunch) launchSettings {
 	s := launchSettings{Workers: e.GetWorkers(), PacketBuffers: e.GetPacketBuffers(), HeapSizeMB: e.GetHeapSizeMb(),
-		StatsSizeMB: e.GetStatsSizeMb(), Profile: profileBNG}
+		StatsSizeMB: e.GetStatsSizeMb(), Profile: profileBNG, Jumbo: e.GetJumboFrames()}
 	if s.PacketBuffers == 0 {
 		s.PacketBuffers = defaultPacketBuffers
 	}
@@ -624,7 +632,7 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 	fmt.Fprintf(&b, "bng_punt {\n  shm-path %s\n  event-socket %s\n}\n",
 		shmPath, eventSocket)
 	if len(lc.DPDK) > 0 {
-		renderDPDK(&b, lc.DPDK, ls.Workers, lc.FilePrefix)
+		renderDPDK(&b, lc.DPDK, ls.Workers, lc.FilePrefix, ls.Jumbo)
 	}
 	if lc.Netns != "" {
 		// lcp-sync pushes VPP's interface state and addresses to the

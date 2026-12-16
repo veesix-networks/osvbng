@@ -303,7 +303,7 @@ func TestRenderDPDK(t *testing.T) {
 	for _, want := range []string{
 		"plugin dpdk_plugin.so { enable }",
 		"buffers { buffers-per-numa 16384 page-size 2M }",
-		"dpdk {\n  uio-driver vfio-pci\n  file-prefix osvbng-up1\n  link-state-poll-interval 0.1\n",
+		"dpdk {\n  uio-driver vfio-pci\n  file-prefix osvbng-up1\n  no-multi-seg\n  link-state-poll-interval 0.1\n",
 		"  dev 0000:3b:02.6 { name access0 num-rx-queues 2 }\n",
 		"  dev 0000:3b:02.7 { name core0 num-rx-queues 2 }\n",
 	} {
@@ -605,4 +605,56 @@ func TestVmacRefusedNamesThePorts(t *testing.T) {
 	if errors.Is(other, errVmacRefused) || srgError(&srgState{id: "srg-1"}, other).Error() != "srg srg-1: "+other.Error() {
 		t.Fatalf("other = %v", other)
 	}
+}
+
+// SSR-1, SSR-2 (ADR 0114): the dpdk section says no-multi-seg unless
+// the launch carries jumbo frames, whatever else it holds.
+func TestStartupConfIsSingleSegmentUnlessJumbo(t *testing.T) {
+	lc := defaultLaunchConfig()
+	lc.FilePrefix = "p"
+	lc.DPDK = []dpdkPort{{Role: "access0", PCI: "0000:12:00.0"}}
+	single := renderStartupConf(lc, settingsOf(nil), "/dev/shm/x", "/x.evt")
+	if !strings.Contains(single, "\n  no-multi-seg\n") {
+		t.Fatalf("no launch entity and not single-segment:\n%s", single)
+	}
+	jumbo := renderStartupConf(lc, settingsOf(&upv1.DataplaneLaunch{Id: "up1", JumboFrames: true}), "/dev/shm/x", "/x.evt")
+	if strings.Contains(jumbo, "no-multi-seg") {
+		t.Fatalf("jumbo frames asked for and single-segment:\n%s", jumbo)
+	}
+	// The option is the dpdk section's; a dataplane with no DPDK port
+	// has no such section to carry it.
+	lc.DPDK = nil
+	if strings.Contains(renderStartupConf(lc, settingsOf(nil), "/dev/shm/x", "/x.evt"), "no-multi-seg") {
+		t.Fatal("no dpdk port, yet the option")
+	}
+}
+
+// SSR-4, SSR-6: on a dataplane started without jumbo frames a DPDK
+// port's MTU over one buffer is refused with the setting named and
+// nothing is sized; at the limit it is carried, and a dataplane
+// started with jumbo frames carries 9000.
+func TestAPortOverOneBufferIsRefusedOnASingleSegmentDataplane(t *testing.T) {
+	d, api := newDPDKDriver(t, []ifDetail{{Index: 1, Sup: 1, Name: "access0", MTU: 1500}})
+	if _, err := d.adopt(context.Background(), api); err != nil {
+		t.Fatal(err)
+	}
+	d.launchMu.Lock()
+	d.launched = &launchSettings{}
+	d.launchMu.Unlock()
+	api.calls = nil
+	err := d.ApplyEntity("dataplane_port", "access0", portEntity("access0", 9000))
+	if err == nil || !strings.Contains(err.Error(), "mtu 9000 is over one receive buffer (2000)") || !strings.Contains(err.Error(), "dataplane/config/jumbo-frames") {
+		t.Fatalf("a port at 9000 on a single-segment dataplane: %v", err)
+	}
+	for _, c := range api.calls {
+		if strings.HasPrefix(c, "hw_mtu ") || strings.HasPrefix(c, "mtu ") {
+			t.Fatalf("the refused port was sized: %v", api.calls)
+		}
+	}
+	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", singleSegmentMTU))
+
+	d.launchMu.Lock()
+	d.launched = &launchSettings{Jumbo: true}
+	d.launchMu.Unlock()
+	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 9000))
 }

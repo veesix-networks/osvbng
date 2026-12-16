@@ -44,6 +44,7 @@ module: osvbng-user-planes
         |     +--rw packet-buffers?   uint32
         |     +--rw heap-size?        uint32
         |     +--rw stats-size?       uint32
+        |     +--rw jumbo-frames?     boolean
         |     +--rw profile?          enumeration
         +--rw ports
         |  +--rw port* [name]
@@ -97,6 +98,7 @@ running. Core placement stays the node's.
 | `packet-buffers` | 1024 to 4194304 | 16384, plus the rings of the DPDK ports | Packet buffers per NUMA node. The default grows by what the rings of the user plane's DPDK ports hold: to receive, 8192 a port for each worker on a ConnectX port and 1024 on any other; to transmit, 1024 a port for each worker and one more. A box starts with nothing set whatever its cards and workers. A value set here is used as it is, and refused when those rings would fill it: a pool the rings fill stops forwarding. |
 | `heap-size` | 64 to 1048576 MB | 512 | The dataplane's main memory. |
 | `stats-size` | 32 to 65536 MB | 256 | The dataplane's statistics memory. Every subscriber adds counters per thread for its adjacency, its FIB entries and its session, and the dataplane stops when this is full. 256 MB holds about 300,000 subscribers by the scale suite's measurement; 32 MB, VPP's own default, held about 46,600. |
+| `jumbo-frames` | true, false | the ports decide | Whether the user plane's DPDK ports carry frames longer than one receive buffer. Without them the dataplane receives single-segment and a port takes its driver's fastest receive path: on a ConnectX-5, eight workers held 45 Gb/s of mixed traffic each way against 36 with them ([throughput](../hardware/throughput.md)). False, a DPDK port's `mtu` over 2000 is refused. True, a port carries up to its device's MTU. Not set, the user plane carries jumbo frames exactly when one of its ports has an `mtu` over 2000. |
 | `profile` | `BNG`, `CGNAT` | `BNG` | Which plugins the dataplane loads. `BNG` is every plugin: the session plugins (bng_ipoe, bng_pppoe), bng_punt, bng_srg, bng_qos and cgnat. `CGNAT` is the standalone translator: bng_punt, bng_srg, bng_qos and cgnat with no session plugin, see [CGNAT](cgnat.md). |
 
 ### Ports
@@ -105,7 +107,7 @@ running. Core placement stays the node's.
 | --- | --- | --- | --- |
 | `name` | name, 1 to 63 characters | - | The port's role name. |
 | `description` | string, up to 255 | unset | Free text. |
-| `mtu` | 68 to 9216 | 1500 | The port's L3 MTU, taken by every interface on the port that sets none of its own. A change applies live. The members of a resilience group carry the same MTU on each of the group's ports. VLAN tags are not counted in it: a port's device carries the MTU behind two tags, so a QinQ subscriber's full-size packet passes with nothing set. A user plane whose port cannot carry it refuses the port; the kernel interface of an af_packet port and of a ConnectX port is sized for it. |
+| `mtu` | 68 to 9216 | 1500 | The port's L3 MTU, taken by every interface on the port that sets none of its own. A change applies live, except one that takes a DPDK port past 2000 on a user plane running without jumbo frames: that is refused until the dataplane restarts with them (`jumbo-frames`, and `pending-dataplane-restart` says so). The members of a resilience group carry the same MTU on each of the group's ports. VLAN tags are not counted in it: a port's device carries the MTU behind two tags, so a QinQ subscriber's full-size packet passes with nothing set. A user plane whose port cannot carry it refuses the port; the kernel interface of an af_packet port and of a ConnectX port is sized for it. |
 | `flow-control` | true, false | false | Whether the port sends and obeys Ethernet pause frames. Off, a user plane past what it can forward discards and counts it; on, it pauses its neighbours instead. A ConnectX port comes up with it on, and the user plane turns it off when it takes the port. It is set on the port's kernel interface and applies live. An Intel port under DPDK has it off from its driver and is refused when true. |
 
 ### Aggregation
