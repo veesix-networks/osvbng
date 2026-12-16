@@ -665,7 +665,7 @@ const (
 	// Contract v0.14: the PPPoE plugin's groups with their backup gate
 	// and session counts (bng_pppoe 2.0, ADR 0065 point 4).
 	RoutingShowQuery_KIND_PPPOE_GROUPS RoutingShowQuery_Kind = 10
-	// Contract v0.21 (#579): the LDP process's neighbors and their
+	// Contract v0.26 (#579): the LDP process's neighbors and their
 	// session state (rfc5036 2.5.4). LDP runs in the default VRF
 	// only, so an instance other than the default is refused.
 	RoutingShowQuery_KIND_LDP_NEIGHBORS RoutingShowQuery_Kind = 11
