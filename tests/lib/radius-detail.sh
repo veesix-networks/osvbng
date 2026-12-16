@@ -34,7 +34,9 @@ case "$op" in
   # own receive Timestamp, and the NAS's Event-Timestamp as epoch
   # seconds, the instant the CP took the counters it sent); quotes
   # stripped, absent ones empty or 0.
-  records) printf '%s\n' "$detail" | awk '
+  # mktime's UTC flag is gawk's alone; under TZ=UTC the one-argument
+  # form gives the same epoch in gawk and in mawk (Debian's awk).
+  records) printf '%s\n' "$detail" | TZ=UTC awk '
            BEGIN {RS = ""; split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", m, " "); for (i in m) mon[m[i]] = i}
            {
              delete v; n = split($0, l, "\n")
@@ -47,7 +49,7 @@ case "$op" in
              printf "\"session_time\":%d,\"in_packets\":%d,\"out_packets\":%d,", v["Acct-Session-Time"] + 0, v["Acct-Input-Packets"] + 0, v["Acct-Output-Packets"] + 0
              # FreeRADIUS prints Event-Timestamp as "Nov  1 2026 08:29:41 UTC".
              split(v["Event-Timestamp"], e, /[ :]+/)
-             event = (e[1] in mon) ? mktime(e[3] " " mon[e[1]] " " e[2] " " e[4] " " e[5] " " e[6], 1) : 0
+             event = (e[1] in mon) ? mktime(e[3] " " mon[e[1]] " " e[2] " " e[4] " " e[5] " " e[6]) : 0
              printf "\"event\":%d,", event
              printf "\"in_octets\":%.0f,\"out_octets\":%.0f}\n", v["Acct-Input-Gigawords"] * 4294967296 + v["Acct-Input-Octets"], v["Acct-Output-Gigawords"] * 4294967296 + v["Acct-Output-Octets"]
            }' ;;

@@ -87,24 +87,28 @@ dataplane_config+=",cpus=${cpus//,/;},main-core=${OSVBNG_MAIN_CORE}"
 
 # containerlab wires links after the container starts; the driver
 # needs them present before it hands them to VPP.
+# A role bound to several interfaces names them joined by "+" (ADR
+# 0111): each is awaited and prepared as a single one is.
 for spec in ${OSVBNG_HOST_PORTS//;/ } ${OSVBNG_DPDK_VDEVS//;/ }; do
-  ifname=${spec%%:*}
-  for i in $(seq 1 30); do
-    ip link show "$ifname" >/dev/null 2>&1 && break
-    sleep 1
+  ifnames=${spec%%:*}
+  for ifname in ${ifnames//+/ }; do
+    for i in $(seq 1 30); do
+      ip link show "$ifname" >/dev/null 2>&1 && break
+      sleep 1
+    done
+    ip link show "$ifname" >/dev/null 2>&1 || {
+      echo "interface $ifname never appeared" >&2
+      exit 1
+    }
+    # Promiscuous: the interface is the user plane's whole, and VPP
+    # reads it through a packet socket, which sees only what the NIC and
+    # its driver let through. A real NIC (and virtio) filters by MAC and
+    # by VLAN, so without this the frames to a resilience group's
+    # virtual MAC and every subscriber's tagged frames never arrive; a
+    # veth filters nothing, which is why no container lab showed it
+    # (tests/56-host-packages does).
+    ip link set "$ifname" up promisc on
   done
-  ip link show "$ifname" >/dev/null 2>&1 || {
-    echo "interface $ifname never appeared" >&2
-    exit 1
-  }
-  # Promiscuous: the interface is the user plane's whole, and VPP
-  # reads it through a packet socket, which sees only what the NIC and
-  # its driver let through. A real NIC (and virtio) filters by MAC and
-  # by VLAN, so without this the frames to a resilience group's
-  # virtual MAC and every subscriber's tagged frames never arrive; a
-  # veth filters nothing, which is why no container lab showed it
-  # (tests/56-host-packages does).
-  ip link set "$ifname" up promisc on
 done
 
 # The routing stack, started once per container and never by the

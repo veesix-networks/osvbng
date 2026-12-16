@@ -51,7 +51,7 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 	for role, why := range d.cfg.UnboundPorts {
 		d.circuits.setPortFault(role, why)
 	}
-	if api == nil || (len(d.cfg.HostPorts) == 0 && len(d.cfg.Launch.DPDK) == 0) {
+	if api == nil || (len(d.cfg.HostPorts) == 0 && len(d.cfg.Launch.DPDK) == 0 && len(d.cfg.Aggregates) == 0) {
 		// The static Parents stand-in and tests without an API: no
 		// dataplane to read, ports come from configuration.
 		return rep, d.establishPorts(ctx, api)
@@ -111,6 +111,11 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 	// DPDK ports exist from VPP's start, named by role (dpdk.go); a
 	// vdev's rename only changes its name, so ifs still holds it.
 	if err := d.establishDPDK(ctx, api, ifs, &rep); err != nil {
+		return rep, err
+	}
+	// And the roles bound to several devices, each a bond of members
+	// the two steps above left alone (aggregate.go, ADR 0111).
+	if err := d.establishAggregates(ctx, api, &rep); err != nil {
 		return rep, err
 	}
 
@@ -266,6 +271,9 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 		if taps[det.Index] {
 			continue // linux-cp's own side of a pair
 		}
+		if d.isAggMember(det.Name) {
+			continue // a member of an aggregated port: the bond is the port
+		}
 		typeName, id, ok := parseTag(det.Tag)
 		if !ok {
 			rep.Unknown++
@@ -339,6 +347,14 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 		if err != nil {
 			return rep, fmt.Errorf("adopt: %w", err)
 		}
+		// And the gate of their BFD sessions as the plugin holds it
+		// (bfd.go): BFD runs through an agent restart because nothing
+		// here recreates a session or moves a gate that stands.
+		if d.ipoeBfd() {
+			if err := d.adoptIpoeGates(ctx, api); err != nil {
+				return rep, err
+			}
+		}
 		for _, s := range sessions {
 			acID, ok := d.circuits.ACID(s.EncapSwIfIndex)
 			if !ok {
@@ -352,7 +368,12 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 				LinkLocal: s.LinkLocal, MAC: strings.ToLower(s.ClientMAC),
 				LocalMAC: strings.ToLower(s.LocalMAC), Outer: s.Outer, Inner: s.Inner, TPID: s.TPID,
 				MSS4: s.MSS4, MSS6: s.MSS6, FramedRoutes: s.FramedRoutes,
-				UpPolicer: s.UpPolicer, DownPolicer: s.DownPolicer, DownScheduler: s.DownScheduler})
+				UpPolicer: s.UpPolicer, DownPolicer: s.DownPolicer, DownScheduler: s.DownScheduler,
+				// The group and the BFD session as the plugin holds them
+				// (bng_ipoe 1.10): compared with the mirror's, so a
+				// session adopted under another group's gate or with
+				// other timers is re-added and one that matches is not.
+				Srg: s.Group, Bfd: s.Bfd})
 			rep.Sessions++
 		}
 	}

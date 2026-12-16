@@ -136,7 +136,9 @@ func (Tpid) EnumDescriptor() ([]byte, []int) {
 	return file_osvbng_up_v1_attachment_proto_rawDescGZIP(), []int{1}
 }
 
-// ARP and IPv6 ND are deliberately absent: they NEVER punt. The UP drops
+// ARP and IPv6 ND are deliberately absent, PUNT_PROTOCOL_ND_RS's
+// copy of a Router Solicitation aside (ADR 0105): they are never the
+// CP's to answer. The UP drops
 // them until a session is installed, then answers locally (gateway
 // ARP/NA/RA/ICMP echo, SGRP virtual MAC, active-state gated) per TR-459
 // R-109/R-110 and section 6.2.2 drop semantics. See
@@ -164,6 +166,12 @@ const (
 	// L2TP tunnel (the LNS). Names a PuntPolicer's protocol only; it is
 	// never a circuit's punt protocol, which the tunnel implies.
 	PuntProtocol_PUNT_PROTOCOL_PPP PuntProtocol = 7
+	// Contract v0.22 (ADR 0105): a Router Solicitation from a link-local
+	// source on the circuit is copied to the CP, as what starts the
+	// session of a subscriber that speaks no DHCP. The UP still answers
+	// the solicitation itself and answers every other ND message as
+	// before: this is a trigger, never ND handling handed to the CP.
+	PuntProtocol_PUNT_PROTOCOL_ND_RS PuntProtocol = 8
 )
 
 // Enum value maps for PuntProtocol.
@@ -177,6 +185,7 @@ var (
 		5: "PUNT_PROTOCOL_L2TP",
 		6: "PUNT_PROTOCOL_ANY_TRIGGER",
 		7: "PUNT_PROTOCOL_PPP",
+		8: "PUNT_PROTOCOL_ND_RS",
 	}
 	PuntProtocol_value = map[string]int32{
 		"PUNT_PROTOCOL_UNSPECIFIED":     0,
@@ -187,6 +196,7 @@ var (
 		"PUNT_PROTOCOL_L2TP":            5,
 		"PUNT_PROTOCOL_ANY_TRIGGER":     6,
 		"PUNT_PROTOCOL_PPP":             7,
+		"PUNT_PROTOCOL_ND_RS":           8,
 	}
 )
 
@@ -1830,7 +1840,7 @@ const file_osvbng_up_v1_attachment_proto_rawDesc = "" +
 	"\x10TPID_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"TPID_DOT1Q\x10\x01\x12\x0f\n" +
-	"\vTPID_DOT1AD\x10\x02*\xf3\x01\n" +
+	"\vTPID_DOT1AD\x10\x02*\x8c\x02\n" +
 	"\fPuntProtocol\x12\x1d\n" +
 	"\x19PUNT_PROTOCOL_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PUNT_PROTOCOL_DHCPV4\x10\x01\x12\x18\n" +
@@ -1839,7 +1849,8 @@ const file_osvbng_up_v1_attachment_proto_rawDesc = "" +
 	"\x1bPUNT_PROTOCOL_PPPOE_SESSION\x10\x04\x12\x16\n" +
 	"\x12PUNT_PROTOCOL_L2TP\x10\x05\x12\x1d\n" +
 	"\x19PUNT_PROTOCOL_ANY_TRIGGER\x10\x06\x12\x15\n" +
-	"\x11PUNT_PROTOCOL_PPP\x10\aB2Z0github.com/veesix-networks/osvbng/gen/up/v1;upv1b\x06proto3"
+	"\x11PUNT_PROTOCOL_PPP\x10\a\x12\x17\n" +
+	"\x13PUNT_PROTOCOL_ND_RS\x10\bB2Z0github.com/veesix-networks/osvbng/gen/up/v1;upv1b\x06proto3"
 
 var (
 	file_osvbng_up_v1_attachment_proto_rawDescOnce sync.Once

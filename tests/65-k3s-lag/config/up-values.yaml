@@ -1,0 +1,29 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The lab UP release of tests/65: tests/21's, with each port carried
+# by two of the k3s node's devices (ADR 0111): eth1 and eth2 are
+# access0's members, eth3 and eth4 core0's, named <role>-<n> in the pod.
+logicalUp: up-lab-1
+cp:
+  sci: osvbng-cp.osvbng-cp.svc:9500
+  cpri: osvbng-cp.osvbng-cp.svc:9501
+image:
+  repository: library/osvbng-up
+  tag: local
+cpus: 3
+memory: 2Gi
+hugepages:
+  size: 2Mi
+  amount: 256Mi
+ports:
+  - role: access0
+    members:
+      - device: eth1
+      - device: eth2
+  - role: core0
+    members:
+      - device: eth3
+      - device: eth4
+logLevel: debug

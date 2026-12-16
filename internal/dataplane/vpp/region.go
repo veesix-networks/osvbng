@@ -63,6 +63,9 @@ const (
 	protoL2TP
 	protoL2GWTrigger
 	protoPPP
+	// A copy of a Router Solicitation, a session's start (bng_punt 1.3,
+	// ADR 0105).
+	protoNDRS
 	protoCount
 )
 

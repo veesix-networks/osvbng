@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/binary"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -134,6 +136,11 @@ type acctClocks struct {
 // minute stale, when the two clocks ran a second apart.
 const interimDefer = 3 * time.Second
 
+// withdrawalRefused heads the drops queue's reason for a session whose
+// withdrawal the server's journal refused (terminate): queued for the
+// timer's retry, not dropped by its UP, which beginStop tells apart.
+const withdrawalRefused = "withdrawal refused: "
+
 // stopping is an ending whose Stop waits for the final reports it
 // needs, or the deadline, with the clocks the fold needs. member is
 // the active member at the ending, the Stop's source; awaiting is
@@ -148,6 +155,64 @@ type stopping struct {
 	member   string
 	awaiting map[string]bool
 	deadline time.Time
+}
+
+// addStop and dropStop keep the pending stops and their index by
+// session together; both are called with mu held. A final report names
+// its session's entity, not the stop's record, and finding the stop by
+// walking every pending one was a square under the pipeline's lock: a
+// release of 50,000 subscribers with accounting on held it for most of
+// a minute, the releases behind it overflowed the punt queues, and
+// 14,969 sessions whose DHCPRELEASE was shed stayed until their leases
+// ended (tests/55-scale-mlx5, the NAT wave under RADIUS).
+func (p *Pipeline) addStop(acctID string, st *stopping) {
+	p.dropStop(acctID)
+	p.stopping[acctID] = st
+	id := SessionID(st.sc.GetSubscriberKey())
+	p.stopBySession[id] = append(p.stopBySession[id], st)
+}
+
+func (p *Pipeline) dropStop(acctID string) {
+	st, ok := p.stopping[acctID]
+	if !ok {
+		return
+	}
+	delete(p.stopping, acctID)
+	id := SessionID(st.sc.GetSubscriberKey())
+	left := slices.DeleteFunc(p.stopBySession[id], func(other *stopping) bool { return other == st })
+	if len(left) == 0 {
+		delete(p.stopBySession, id)
+		return
+	}
+	p.stopBySession[id] = left
+}
+
+// stopAwaiting is the pending stop of the session that the member's
+// final report is for. A subscriber has more than one pending stop
+// when it ended, came back and ended again before the first Stop was
+// acknowledged, and the walk this replaced took whichever of them the
+// map gave it. In order: the oldest whose Stop has not gone yet and
+// waits for the member (its bound still armed); else the oldest that
+// would send its Stop again with newer counters (completeStop arms
+// the source again); else any one, so the caller says why the report
+// is not used. Called with mu held.
+func (p *Pipeline) stopAwaiting(sessionID, member string) *stopping {
+	var again, any *stopping
+	for _, c := range p.stopBySession[sessionID] {
+		if c.awaiting[member] {
+			if !c.deadline.IsZero() {
+				return c
+			}
+			if again == nil {
+				again = c
+			}
+		}
+		any = c
+	}
+	if again != nil {
+		return again
+	}
+	return any
 }
 
 const (
@@ -253,9 +318,9 @@ func pushInterval(sc *journalv1.SessionContext, statsInterval uint32) uint32 {
 // beginStop is the routine's accounting step (ADR 0033 point 5): the
 // context rewritten STOP_PENDING with the cause and the instant under
 // its Acct-Session-Id, then the wait for the active member's final
-// report, bounded; a Lost Service ending, and a session whose active
-// member has no association to report through, send the Stop from
-// the baseline at once. A NONE session has nothing to do.
+// report, bounded; a session the server already dropped, and one whose
+// active member has no association to report through, send the Stop
+// from the baseline at once. A NONE session has nothing to do.
 func (p *Pipeline) beginStop(s *session, cause journalv1.TerminateCause) {
 	sc := s.sc
 	if sc.GetAccountingState() == journalv1.AccountingState_ACCOUNTING_STATE_UNSPECIFIED {
@@ -276,9 +341,26 @@ func (p *Pipeline) beginStop(s *session, cause journalv1.TerminateCause) {
 		st.awaiting[old] = true
 	}
 	p.mu.Lock()
-	p.stopping[sc.GetAccountingSessionId()] = st
+	p.addStop(sc.GetAccountingSessionId(), st)
+	// The server's own deletion of the entity (a UP's fault window or
+	// state loss) is queued in drops until this ending returns; a
+	// withdrawal the journal refused waits there too, and its UP still
+	// holds the session.
+	reason, queued := p.drops[SessionID(s.key)]
+	dropped := queued && !strings.HasPrefix(reason, withdrawalRefused)
 	p.mu.Unlock()
-	if cause == journalv1.TerminateCause_TERMINATE_CAUSE_LOST_SERVICE || st.member == "" || !p.store.Associated(st.member) {
+	// At once only where no final report can come: no member to wait
+	// for, one with no association, or a session the server dropped,
+	// which is the Lost Service ending ADR 0033 point 5 means ("the UP
+	// that lost state sends no report"). The cause alone does not say
+	// so. A frontend ends a live session with Lost Service too (an
+	// LNS closing a call, an upstream lease ending), its member reports
+	// a millisecond later, and a Stop sent at once on the cause was
+	// followed by a second with the final counters: 186 of 50,000
+	// tunnelled sessions on tests/55's LAC wave (osvbng #664). Nor does
+	// the store say so: a frontend may withdraw its entity before the
+	// routine runs.
+	if st.member == "" || !p.store.Associated(st.member) || dropped {
 		p.count("stops-from-baseline-no-report")
 		p.completeStop(st, now)
 	}
@@ -504,18 +586,12 @@ func (p *Pipeline) OnSessionStats(ev bus.Event) {
 	p.mu.Lock()
 	s := p.sessions[id]
 	if s == nil {
-		// The ending's final report, by the Acct-Session-Id of the
-		// stop that waits for it; the stops of other sessions are
-		// walked because the report names the entity, not the record.
-		// Nothing here is journaled.
+		// The ending's final report, for the stop that waits for it:
+		// the report names the entity, not the stop's record, so the
+		// stop is found by its session (addStop). Nothing here is
+		// journaled.
 		p.jmu.Unlock()
-		var st *stopping
-		for _, c := range p.stopping {
-			if SessionID(c.sc.GetSubscriberKey()) == id {
-				st = c
-				break
-			}
-		}
+		st := p.stopAwaiting(id, member)
 		switch {
 		case st == nil:
 			p.mu.Unlock()
@@ -556,6 +632,9 @@ func (p *Pipeline) OnSessionStats(ev bus.Event) {
 	// The entry's counters moved (or a member's last seen did); the
 	// tree is told once the lock is released, on every exit below.
 	defer p.changed(id)
+	// The report's BFD status (bfd.go; ADR 0109 point 9), ahead of the
+	// accounting cases because a fold in flight returns from them.
+	s.keepBfd(member, r.GetCounters().GetBfd(), v.placementFor(s.sc).isActive(member))
 	var w journalWrites
 	if member == s.sc.GetAccountingMember() && reset(s.sc, prev, r) {
 		// A reset on the contributing member, folded on its first
@@ -683,14 +762,26 @@ func (p *Pipeline) foldInto(sc *journalv1.SessionContext, c *acctClocks, member 
 		base = nil
 	}
 	sc.AccountingPreviousMember = old
-	sc.AccountingPreviousMark = proto.Clone(c.last[old]).(*upv1.SessionCounters)
+	sc.AccountingPreviousMark = markOf(c.last[old])
 	sc.AccountingPreviousMarkDataplaneEpoch = c.epochs[old]
 	sc.AccountingMember = member
-	sc.AccountingMemberBase = proto.Clone(base).(*upv1.SessionCounters)
+	sc.AccountingMemberBase = markOf(base)
 	sc.AccountingMemberDataplaneEpoch = c.epochs[member]
 	c.foldFrom, c.foldTo, c.foldBase, c.foldBaseEpoch = "", "", nil, 0
 	c.lastAt, c.movedAt, c.lastPackets = now, now, packets(c.last[member])
 	p.counts["baseline-folds"]++
+}
+
+// markOf is a member's report as a fold journals it: a copy without
+// the BFD status, which is that member's state at one instant and no
+// baseline of anything (ADR 0109 point 4: nothing of a running BFD
+// session is kept by the control plane).
+func markOf(c *upv1.SessionCounters) *upv1.SessionCounters {
+	out := proto.Clone(c).(*upv1.SessionCounters)
+	if out != nil {
+		out.Bfd = nil
+	}
+	return out
 }
 
 // tickAccounting is the timer's accounting work: the Accounting-On
@@ -940,7 +1031,7 @@ func (p *Pipeline) acked(ack AccountingAck, w *journalWrites) {
 			p.discards["stale accounting ack"]++
 			return
 		}
-		delete(p.stopping, ack.AcctSessionID)
+		p.dropStop(ack.AcctSessionID)
 		w.withdraw(ack.AcctSessionID)
 		if p.log.Enabled(context.Background(), slog.LevelDebug) {
 			p.log.Debug("accounting stop acknowledged", "key", ack.SubscriberKey, "acct_session_id", ack.AcctSessionID)

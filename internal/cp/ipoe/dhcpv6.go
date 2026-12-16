@@ -32,6 +32,7 @@ type Core interface {
 	Sessions(accessProtocol string) []pipeline.SessionRef
 	Allocator() pipeline.Allocator
 	Narrow(key string, cause journalv1.TerminateCause) (bool, error)
+	Terminate(key string, cause journalv1.TerminateCause) error
 }
 
 // SetCore binds the pipeline for the sweep (main wiring).
@@ -155,9 +156,6 @@ func (f *Frontend) handleDhcpv6(fctx *pipeline.FrameContext) {
 				adm = a
 			}
 		}
-		if admits {
-			f.ignoreSLAAC(acID, key, adm)
-		}
 		req.Addressing6(adm.AuthResult)
 		d6 := d.V6
 		if len(adm.DNS6) > 0 {
@@ -207,7 +205,7 @@ func (f *Frontend) act6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d Delive
 			sc.AccessProtocol = "IPOE"
 			sc.Dhcpv6 = ev
 		}
-		if err := fctx.Commit(adm, res.Binding, fill); err != nil {
+		if err := fctx.Commit(adm, f.slaacArm(fctx, key, acID, adm, d, res.Binding), fill); err != nil {
 			// Nothing is announced that the journal does not hold
 			// (RS-2): the arms are bound but the session is not, so
 			// the client retransmits and is admitted again.
@@ -355,11 +353,29 @@ func (f *Frontend) OnCommitted(bus.Event) {
 				}
 				changed = true
 			}
-			if changed && (bind.NA != nil || bind.PD != nil) {
+			// The SLAAC prefix is the IPv6 family's too (ADR 0104): the
+			// profile no longer advertises it, and no Renew will come
+			// to be answered with lifetimes 0, so it is freed outright;
+			// the user plane withdraws it as its RA link is deleted.
+			if bind.SLAAC != nil {
+				alloc.ReleaseArm(s.Key, pipeline.ArmSLAAC)
+				changed = true
+			}
+			if changed && (bind.NA != nil || bind.PD != nil || bind.SLAAC != nil) {
 				f.count("ipv6-families-ended")
 			}
 		}
 		if !changed {
+			continue
+		}
+		// A session a Router Solicitation started is held by its link
+		// and not by a lease (LinkHeld), so narrowing would keep it
+		// with nothing: its prefix gone and no lease beside it, it
+		// ends here (ADR 0105 point 4).
+		if left, held := alloc.Lookup(s.Key); s.Context.GetIpoeRs() != nil && (!held || !left.Leased()) {
+			if err := f.core.Terminate(s.Key, journalv1.TerminateCause_TERMINATE_CAUSE_ADMIN_RESET); err != nil {
+				f.sample.Error("family sweep terminate failed", "key", s.Key, "err", err)
+			}
 			continue
 		}
 		ended, err := f.core.Narrow(s.Key, journalv1.TerminateCause_TERMINATE_CAUSE_ADMIN_RESET)

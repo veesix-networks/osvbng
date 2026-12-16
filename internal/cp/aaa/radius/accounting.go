@@ -71,9 +71,9 @@ func (pr *Provider) accountingRequest(g *group, s *server, portType uint32, sc *
 	if _, pfx, err := net.ParseCIDR(sc.GetDelegatedPrefix()); err == nil {
 		rfc4818.DelegatedIPv6Prefix_Add(p, pfx)
 	}
-	// The SLAAC prefix of a PPP session as Framed-IPv6-Prefix (rfc6911
-	// 2.1: the attribute for addresses assigned by SLAAC; research/
-	// pppoe.md PP-108).
+	// The session's SLAAC prefix, PPP or IPoE (ADR 0104), as
+	// Framed-IPv6-Prefix (rfc6911 2.1: the attribute for addresses
+	// assigned by SLAAC; research/pppoe.md PP-108).
 	if _, pfx, err := net.ParseCIDR(sc.GetSlaacPrefix()); err == nil {
 		rfc3162.FramedIPv6Prefix_Add(p, pfx)
 	}

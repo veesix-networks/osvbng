@@ -53,6 +53,7 @@ func (p provider) Provide(_ context.Context, prefix config.Path, v *config.View)
 			errs = append(errs, v.Delete(state))
 			for _, port := range v.Entries(append(append(config.Path(nil), entry...), config.Elem{Name: "ports"}, config.Elem{Name: "port"})) {
 				errs = append(errs, v.Delete(append(append(config.Path(nil), port...), config.Elem{Name: "state"})))
+				errs = append(errs, v.Delete(append(append(config.Path(nil), port...), config.Elem{Name: "aggregation"}, config.Elem{Name: "state"})))
 			}
 			continue
 		}
@@ -65,6 +66,12 @@ func (p provider) Provide(_ context.Context, prefix config.Path, v *config.View)
 			}
 			errs = append(errs, v.Merge(append(append(config.Path(nil), port...), config.Elem{Name: "state"}),
 				map[string]any{"link-up": ps.GetLinkUp(), "speed-mbps": ps.GetSpeedMbps()}))
+			// An aggregated port's members (ADR 0111, AGG-11), each
+			// by its position in the node's binding.
+			if len(ps.GetMembers()) > 0 {
+				errs = append(errs, v.Merge(append(append(config.Path(nil), port...), config.Elem{Name: "aggregation"}, config.Elem{Name: "members"}),
+					map[string]any{"member": members(ps)}))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -92,12 +99,31 @@ func (p provider) upState(name string) map[string]any {
 		if exit := r.GetDataplaneLastExit(); exit != "" {
 			obj["last-dataplane-exit"] = exit
 		}
+		// ADR 0113 point 5: shown, and nothing here acts on them.
+		if found := r.GetHostFindings(); len(found) > 0 {
+			obj["host-findings"] = found
+		}
 	}
 	if at, mismatched := p.src.LastAudit(name); !at.IsZero() {
 		obj["last-audit-at"] = at.UnixNano()
 		obj["last-audit-clean"] = len(mismatched) == 0
 	}
 	return obj
+}
+
+// members renders an aggregated port's members as the list's entries.
+// The partner's leaves are absent until the partner has spoken.
+func members(ps *upv1.PortStatus) []any {
+	out := make([]any, 0, len(ps.GetMembers()))
+	for _, m := range ps.GetMembers() {
+		st := map[string]any{"index": m.GetIndex(), "link-up": m.GetLinkUp(), "in-aggregate": m.GetInAggregate()}
+		if id := m.GetPartnerSystemId(); id != "" {
+			st["partner-system-id"] = id
+			st["partner-key"] = m.GetPartnerKey()
+		}
+		out = append(out, map[string]any{"index": m.GetIndex(), "state": st})
+	}
+	return out
 }
 
 func portStatus(r *upv1.StatusReport, port string) *upv1.PortStatus {
@@ -125,6 +151,7 @@ func capabilities(c *upv1.Capabilities) map[string]any {
 		"max-sessions":      c.GetMaxSessions(),
 		"dataplane-restart": c.GetDataplaneRestart(),
 		"vxlan-evpn":        c.GetVxlanEvpn(),
+		"port-aggregation":  c.GetPortAggregation(),
 	}
 	if names := enumNames(len(c.GetAccessTechnologies()), func(i int) string { return c.GetAccessTechnologies()[i].String() }, "ACCESS_TECHNOLOGY_"); len(names) > 0 {
 		obj["access-technology"] = names

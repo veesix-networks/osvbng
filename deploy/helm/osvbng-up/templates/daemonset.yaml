@@ -6,12 +6,19 @@
 {{- if and (or $hp.size $hp.amount) (not (and $hp.size $hp.amount)) }}
 {{- fail "hugepages.size and hugepages.amount are set together or not at all" }}
 {{- end }}
-{{- /* A role is one port, and a resource one role's device: a second
-use of either would be one key twice in the pod's resources. */}}
+{{- /* A role is one port, and a resource one link's device: a second
+use of either would be one key twice in the pod's resources. A port's
+members are one kind, because the driver aggregates kernel interfaces
+or DPDK devices, never both (ADR 0111). */}}
 {{- $seen := dict }}
 {{- range .Values.ports }}
 {{- if hasKey $seen .role }}{{ fail (printf "ports: role %s is listed twice" .role) }}{{ end }}
 {{- $_ := set $seen .role true }}
+{{- $dpdk := 0 }}
+{{- range .members }}{{ if .resource }}{{ $dpdk = add1 $dpdk }}{{ end }}{{ end }}
+{{- if and $dpdk (ne $dpdk (len .members)) }}{{ fail (printf "ports: role %s mixes members with a resource and members without one" .role) }}{{ end }}
+{{- end }}
+{{- range (include "osvbng-up.links" . | fromJsonArray) }}
 {{- if .resource }}
 {{- if hasKey $seen .resource }}{{ fail (printf "ports: resource %s is given to two roles" .resource) }}{{ end }}
 {{- $_ := set $seen .resource true }}

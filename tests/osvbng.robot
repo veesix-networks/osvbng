@@ -286,7 +286,7 @@ IPoE Session Counters In VPP
     [Arguments]    ${up}    ${address}
     ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
     ${pattern} =    Replace String    ${address}    .    \\.
-    ${m} =    Get Regexp Matches    ${out}    client \\S+ ${pattern} .*\\n.*\\n\\s+rx (\\d+) packets \\d+ bytes, tx (\\d+) packets    1    2
+    ${m} =    Get Regexp Matches    ${out}    client \\S+ ${pattern} .*\\n.*\\n(?:\\s+framed[^\\n]*\\n)?\\s+rx (\\d+) packets \\d+ bytes, tx (\\d+) packets    1    2
     Should Not Be Empty    ${m}    no bng_ipoe session at ${address}: ${out}
     RETURN    ${m}[0][0]    ${m}[0][1]
 
@@ -599,7 +599,7 @@ IPoE Session RX6 Packets In VPP
     ...    sessions forwarding IPv6 can still say this one stood still.
     [Arguments]    ${up}    ${address6}
     ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
-    ${m} =    Get Regexp Matches    ${out}    client \\S+ [^\\n]*?${address6} [^\\n]*\\n[^\\n]*\\n[^\\n]*\\n\\s+rx6 (\\d+) packets    1
+    ${m} =    Get Regexp Matches    ${out}    client \\S+ [^\\n]*?${address6} [^\\n]*\\n[^\\n]*\\n(?:\\s+framed[^\\n]*\\n)?[^\\n]*\\n\\s+rx6 (\\d+) packets    1
     Should Not Be Empty    ${m}    no bng_ipoe session at ${address6}: ${out}
     RETURN    ${m}[0]
 
@@ -607,6 +607,42 @@ IPoE Sessions RX6 Packets Exceed
     [Arguments]    ${up}    ${previous}
     ${n} =    IPoE Sessions RX6 Packets    ${up}
     Should Be True    ${n} > ${previous}    ${up} forwarded no IPv6 upstream yet (still ${n})
+
+IPoE Session RX6 Packets Of
+    [Documentation]    bng_ipoe's upstream IPv6 packet counter of the
+    ...    session of one client MAC.
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    ${m} =    Evaluate    [re.search(r"rx6 (\\d+) packets", b) for b in re.split(r"\\n(?=\\[\\d+\\] client )", $out) if "client ${mac} " in b]    modules=re
+    Should Not Be Empty    ${m}    no bng_ipoe session of ${mac}: ${out}
+    RETURN    ${m[0].group(1)}
+
+IPoE Session RX6 Packets Of Should Be
+    [Arguments]    ${up}    ${mac}    ${expected}
+    ${n} =    IPoE Session RX6 Packets Of    ${up}    ${mac}
+    Should Be True    ${n} == ${expected}    ${mac} counted ${n} IPv6 packets upstream, want ${expected}
+
+SLAAC Link Should Be In VPP
+    [Documentation]    bng_srg prints the RA link of an IPoE subscriber
+    ...    as "ether" and its MAC.
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng srg ra
+    Should Contain    ${out}    ether ${mac}    no RA link for ${mac}: ${out}
+
+SLAAC Link Should Not Be In VPP
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng srg ra
+    Should Not Contain    ${out}    ether ${mac}    an RA link for ${mac} remains: ${out}
+
+SLAAC Link Probe Counts
+    [Documentation]    The neighbour probe of one subscriber's RA link
+    ...    as bng_srg counts it on a member (ADR 0105 point 4): the
+    ...    probes sent, the intervals missed, and the misses in a row.
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng srg ra
+    ${m} =    Evaluate    re.search(r"ether ${mac} .*\\n\\s+probe \\S+ every \\d+s, (\\d+) sent, (\\d+) missed, (\\d+) of \\d+ in a row", $out)    modules=re
+    Should Not Be Equal    ${m}    ${None}    no probed RA link for ${mac} on ${up}: ${out}
+    RETURN    ${{ int($m.group(1)) }}    ${{ int($m.group(2)) }}    ${{ int($m.group(3)) }}
 
 Stage IPv6 Session In VPP
     [Documentation]    A static IPv6 session and its RA listener on a

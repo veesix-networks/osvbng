@@ -53,7 +53,11 @@ const (
 	veesixL2gwHandoffGroup = 5
 	veesixL2gwSvlan        = 6
 	veesixL2gwCvlan        = 7
-	kbps                   = 1000
+	// Veesix-BFD (ADR 0109 point 5): an integer, 0 for off and 1 for
+	// on, over the service profile's bfd enabled leaf for the session,
+	// in an Accept and a CoA.
+	veesixBfd = 8
+	kbps      = 1000
 )
 
 // The attribute types the reader handles; anything else in an Accept
@@ -293,6 +297,16 @@ func (pr *Provider) readAccept(p *radius.Packet, s *server, n names, requestAuth
 		}
 		*r.dst = uint64(binary.BigEndian.Uint32(body)) * kbps
 	}
+	// Veesix-BFD (ADR 0109 point 5): a four-octet integer, 0 or 1. Any
+	// other length or value is not an answer and is counted, never
+	// guessed, as a malformed rate is: the profile's leaf then applies.
+	if body, ok := vsa[veesixBfd]; ok {
+		if on, ok := bfdValue(body); ok {
+			res.Bfd = &on
+		} else {
+			pr.drop("veesix-bfd is not the integer 0 or 1")
+		}
+	}
 	// The L2GW attributes (ADR 0091 point 5): where a wholesale line
 	// leaves. The group is a name the l2gw frontend resolves (and
 	// refuses when unknown, L2GW-4); a VLAN is a four-octet integer in
@@ -394,6 +408,22 @@ func readIPv6(p *radius.Packet, n names, res *pipeline.AuthResult, count func(st
 		}
 	}
 	return nil
+}
+
+// bfdValue reads Veesix-BFD's body (ADR 0109 point 5): four octets
+// (rfc2865 5: an integer is 32 bits), 0 for off and 1 for on; false
+// for anything else.
+func bfdValue(body []byte) (on, ok bool) {
+	if len(body) != 4 {
+		return false, false
+	}
+	switch binary.BigEndian.Uint32(body) {
+	case 0:
+		return false, true
+	case 1:
+		return true, true
+	}
+	return false, false
 }
 
 // veesixAttributes reads vendor 66471's sub-attributes from the

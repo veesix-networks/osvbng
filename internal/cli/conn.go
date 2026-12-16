@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"strings"
@@ -18,6 +19,13 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 )
+
+// wholeReplies lifts gRPC's 4 MiB limit on a message received. A Get
+// of a list is one message with every entry in it: `show subscribers`
+// is about 870 octets a subscriber, so the default refused it past
+// some 4,800 of them, and 65,000 are 56 MiB. The bound left is
+// gRPC's own, 2 GiB.
+var wholeReplies = grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32))
 
 // Conn is how the CLI reaches the CP's gNMI listener, which also
 // serves the mi service (ADR 0019).
@@ -51,7 +59,7 @@ func (c Conn) Dial() (*grpc.ClientConn, error) {
 		case c.Cert != "" || c.Key != "":
 			return nil, errors.New("a client certificate needs TLS: give -ca")
 		}
-		return grpc.NewClient(c.Addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		return grpc.NewClient(c.Addr, wholeReplies, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}
 	cfg := &tls.Config{ServerName: c.ServerName, MinVersion: tls.VersionTLS12}
 	if c.CA != "" {
@@ -74,7 +82,7 @@ func (c Conn) Dial() (*grpc.ClientConn, error) {
 		}
 		cfg.Certificates = []tls.Certificate{pair}
 	}
-	opts := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(cfg))}
+	opts := []grpc.DialOption{wholeReplies, grpc.WithTransportCredentials(credentials.NewTLS(cfg))}
 	if c.TokenFile != "" && c.User != "" {
 		return nil, errors.New("one credential: -token-file or -user")
 	}

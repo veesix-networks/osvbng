@@ -28,6 +28,16 @@ type State struct {
 	AcquiredAt time.Time
 }
 
+// Following is true while another replica is known to hold the Lease.
+// A candidate that has just started knows no holder, and one whose
+// first round was granted is about to lead: neither follows, which is
+// what the service manager is told (ADR 0108), since a control plane
+// restarted where it led takes the lead back within milliseconds and
+// is ready only once it has converged.
+func (s State) Following() bool {
+	return !s.Leading && s.Holder != "" && s.Holder != s.Name
+}
+
 // State is a snapshot under the candidate's lock.
 func (c *Candidate) State() State {
 	c.mu.Lock()

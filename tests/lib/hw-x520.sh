@@ -3,16 +3,23 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Host plumbing for tests/23-hw-x520 on the X520 host's X520 (context
-# design/test-hosts.md): ens2f0 is the UPs' port, ens2f1 the
-# subscribers'. Run as root by the suite's keywords.
+# Host plumbing for tests/23-hw-x520 and tests/57-host-packages-x520
+# on the X520 of an osvbng-dut node (ADR 0107, context
+# design/test-hosts.md): ens2f0 is the UPs' port, cabled to the peer
+# node's 10G port 0; the peer patches that port to its 10G port 1,
+# whose cable brings the frames back to ens2f1, the subscribers' port
+# (tests/lib/peer.sh). Run as root by the suites' keywords.
 #
 #   hw-x520.sh node <conf>                 the node unit with a phase's config
-#   hw-x520.sh reset                       ens2f0 back on ixgbe with no VFs
-#   hw-x520.sh access-in <container>       ens2f1 into the container's netns
+#   hw-x520.sh reset                       ens2f0 back on ixgbe as the node keeps
+#                                          it, the peer unpatched and released
+#   hw-x520.sh patch                       the peer taken and patched
+#   hw-x520.sh access-in <container>       patch, then ens2f1 into the
+#                                          container's netns
 #   hw-x520.sh far <container> <cmd...>    a command in that netns
-#   hw-x520.sh far-up <container>          ens2f1 up there, raised again
-#                                          until its carrier holds
+#   hw-x520.sh far-down                    the far end of ens2f0 down on the
+#                                          peer; prints when, on its clock
+#   hw-x520.sh far-up                      the same up (peer.sh link)
 #   hw-x520.sh send <container> <dst> <src> <tags> <count>
 #                                          raw frames out of ens2f1 there
 #   hw-x520.sh fill <vf> <count>           VF <vf> of ens2f0 on ixgbevf holding
@@ -29,6 +36,7 @@ repo=$(cd "$here/../.." && pwd)
 pci=/sys/bus/pci/devices
 pf0=0000:37:00.0
 far=ens2f1
+peer=$here/peer.sh
 
 pid_of() {
   docker inspect -f '{{.State.Pid}}' "$1"
@@ -39,9 +47,10 @@ case "${1:-}" in
     "$repo/deploy/helm/prerequisites/dpdk-ports.sh" "$2"
     ;;
   reset)
-    # The reverse of both phases, so the host is as host-setup.sh left
-    # it: no VFs (none is held once the UPs are gone), the PF on ixgbe
-    # with its netdev, VFs probing kernel drivers again by default.
+    # The reverse of both phases, so the node is as osvbng-dut keeps
+    # it: the PF on ixgbe with its netdev, VFs probing kernel drivers
+    # again by default, and the node's own VFs once none is held (the
+    # UPs are gone). The peer is given back last.
     dev=$pci/$pf0
     if [ "$(basename "$(readlink "$dev/driver" 2>/dev/null)")" = vfio-pci ]; then
       echo "$pf0" >"$dev/driver/unbind"
@@ -60,6 +69,9 @@ case "${1:-}" in
       echo 0 >"$dev/sriov_numvfs"
     fi
     echo 1 >"$dev/sriov_drivers_autoprobe"
+    if systemctl cat osvbng-dut-vfs >/dev/null 2>&1; then
+      systemctl restart osvbng-dut-vfs
+    fi
     ip link set "$(ls "$dev/net")" mtu 1500 allmulticast off up
     # ens2f1 comes home when blaster's namespace goes, with the
     # settings access-in gave it.
@@ -67,8 +79,15 @@ case "${1:-}" in
       ip link set "$far" promisc off
       ethtool -K "$far" rxvlan on txvlan on rx-vlan-filter on
     fi
+    "$peer" unpatch "$pf0"
+    "$peer" release
+    ;;
+  patch)
+    "$peer" take "the far end of $(hostname)'s X520"
+    "$peer" patch "$pf0"
     ;;
   access-in)
+    "$0" patch
     # blaster's raw socket sees the tags as sent: no receive VLAN strip
     # or filter on the ixgbe PF (its filter drops a VID nothing on the
     # host registered), promiscuous for the subscribers' MACs.
@@ -91,39 +110,8 @@ case "${1:-}" in
     shift 2
     nsenter -t "$pid" -n "$@"
     ;;
-  far-up)
-    # About one raise in forty leaves the port to port link down for
-    # good on this host, both ends on the kernel's ixgbe with nothing
-    # of ours running (measured 2026-11-27, 40 raises: 38 up within
-    # 0.9 s, one in 3.2 s, one still down after 55 s). The ports are
-    # joined by two unlike optics, a dual-rate 10G LR and 1G LX module
-    # in ens2f0 and a 10G LR in ens2f1 (ethtool -m), which is the
-    # likely cause and is not proven. A second down and up brought the
-    # link back, so a
-    # raise is tried up to three times. The link also goes up, down
-    # and up within 300 ms on a good raise: the carrier counts once it
-    # has held for a second. Prints the number of raises it took.
-    pid=$(pid_of "$2")
-    for try in 1 2 3; do
-      nsenter -t "$pid" -n ip link set "$far" up
-      held=0
-      for i in $(seq 1 50); do
-        if nsenter -t "$pid" -n ip -o link show "$far" | grep -q LOWER_UP; then
-          held=$((held + 1))
-        else
-          held=0
-        fi
-        if [ "$held" -ge 10 ]; then
-          echo "$try"
-          exit 0
-        fi
-        sleep 0.1
-      done
-      nsenter -t "$pid" -n ip link set "$far" down
-      sleep 1
-    done
-    echo "hw-x520: $far has no carrier in $2 after three raises" >&2
-    exit 1
+  far-down | far-up)
+    "$peer" link "$pf0" "${1#far-}"
     ;;
   send)
     pid=$(pid_of "$2")
@@ -156,7 +144,7 @@ case "${1:-}" in
     echo "$vf" >/sys/bus/pci/drivers/vfio-pci/bind
     ;;
   *)
-    sed -n '9,19p' "$0" >&2
+    sed -n '13,27p' "$0" >&2
     exit 2
     ;;
 esac

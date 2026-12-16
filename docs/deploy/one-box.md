@@ -37,20 +37,21 @@ and a PPPoE subscriber online, and each container restarted by itself
 (the CP restart leaves the dataplane forwarding, the UP restart brings
 the sessions back without a flap).
 
-Not proven under Compose, and so not described here: a port bound to
-vfio-pci (the Intel ixgbe, i40e and ice families, which the
-[Helm charts](kubernetes.md) support).
+[tests/62-hw-lag](https://github.com/veesix-networks/osvbng/tree/main/tests/62-hw-lag)
+proves a port on vfio-pci under Compose: both ports of an Intel X520,
+bound as [below](#an-intel-port), taken by an unprivileged UP as the
+two links of one port. The i40e and ice families are bound the same
+way and are not proven under Compose.
 
 ## The host
 
 - Docker Engine with the Compose plugin, on Linux x86-64.
-- Hugepages reserved at boot, for VPP's buffers and DPDK, for example
-  `default_hugepagesz=2M hugepagesz=2M hugepages=1024` on the kernel
-  command line. `grep Huge /proc/meminfo` shows them. A kernel
-  interface port alone needs none.
-- CPUs for VPP that the host leaves alone: `isolcpus=` on the kernel
-  command line, or a systemd `CPUAffinity=` that excludes them. The
-  first of them is VPP's main thread, shared with FRR; each worker the
+- The host [prepared](host.md) for the CPUs of `OSVBNG_CPUS` and the
+  hugepages VPP's buffers and DPDK take: `osvbng host prepare --cpus
+  1-5 --hugepages 1024`, then a reboot. `grep Huge /proc/meminfo`
+  shows the pages and `osvbng host check --cpus 1-5` the rest. A
+  kernel interface port alone needs no hugepages. Of those CPUs the
+  first is VPP's main thread, shared with FRR; each worker the
   configuration asks for runs on one of the others at 100 percent; the
   agent runs on what is left. Give the set one CPU more than the main
   thread and the workers need: with none left the agent shares the
@@ -77,6 +78,46 @@ nothing is bound to vfio-pci and the IOMMU is not needed.
   be more than 8192 times its workers (65536 for two to four workers).
   The UP refuses launch settings that are not, and says so.
 
+### An Intel port
+
+An Intel port (the ixgbe, i40e and ice families) runs under DPDK on
+`vfio-pci`, away from its kernel driver:
+
+- The IOMMU on: `intel_iommu=on iommu=pt` on the kernel command line,
+  and VT-d enabled in the firmware. `ls /sys/kernel/iommu_groups` then
+  lists groups.
+- The port bound to `vfio-pci` before the UP starts, at every boot. On
+  a host installed from the [packages](packages.md) the user plane's
+  unit does it; under Compose it is yours to do, and
+  `deploy/deb/bind-dpdk-ports.sh` is the script the packages use, run
+  with the same `OSVBNG_DPDK_PORTS` in its environment. It refuses a
+  port the host uses and one whose IOMMU group it would have to split.
+- Name the port by its PCI address:
+  `OSVBNG_DPDK_PORTS=core0:0000:37:00.0`.
+- Add `nic-vfio.yml` to every `docker compose` command:
+  `docker compose -f docker-compose.yml -f nic-vfio.yml ...`. It gives
+  the UP the host's vfio devices; the container stays unprivileged.
+
+Once bound, the port is gone from Linux: read its state from VPP.
+
+### Several links as one port
+
+A role bound to several devices is one port, a link aggregate with
+LACP toward the switch:
+
+```
+OSVBNG_DPDK_PORTS=access0:0000:01:00.0+0000:01:00.1
+OSVBNG_HOST_PORTS=eno2+eno3:core0
+```
+
+The devices of one role are of one kind, and each is prepared as a
+single one is. They are whole ports: a virtual function does not own
+its port's link and cannot run LACP. The order matters only in that
+the first device's MAC becomes the aggregate's. The type, the hash,
+the LACP rate and how many links must be up are the configuration's,
+on the port: [User planes](../config/user-planes.md#aggregation).
+With nothing set there the aggregate runs LACP at the fast rate.
+
 ### A kernel interface
 
 Any interface the host's kernel drives can be a port under af_packet:
@@ -85,7 +126,10 @@ hugepages, and it is slower than DPDK. The port answers with the
 interface's own MAC, which stays the same across restarts.
 
 The interface becomes the UP's alone: the host's network stack no
-longer receives anything on it and makes no IPv6 address for it. Never
+longer receives anything on it and makes no IPv6 address for it. The
+UP also turns generic and large receive offload off on it, since a
+frame the kernel has glued together from several is larger than the
+port's MTU and would be dropped. Never
 name the interface you manage the host through. This stays in place
 after the UP stops. To give the interface back to the host:
 
@@ -105,8 +149,8 @@ Copy `env.example` to `.env` beside the compose file and edit it:
 | `OSVBNG_NODE_ID` | `box-1` | This host's node name |
 | `OSVBNG_LOGICAL_UP` | `up-1` | The user plane this host runs, as the configuration names it under `/user-planes` |
 | `OSVBNG_CPUS` | `2-5` | The CPUs of the user plane, the main thread's first: one for the main thread, one a worker and one for the agent. Two or more: one CPU leaves VPP no worker |
-| `OSVBNG_DPDK_PORTS` | `access0:0000:01:00.0` | DPDK ports as `role:pci-address`, semicolons between them |
-| `OSVBNG_HOST_PORTS` | `eno2:core0` | Kernel interfaces under af_packet as `interface:role`, semicolons between them |
+| `OSVBNG_DPDK_PORTS` | `access0:0000:01:00.0` | DPDK ports as `role:pci-address`, semicolons between them. Several addresses joined by `+` make the role a link aggregate (below) |
+| `OSVBNG_HOST_PORTS` | `eno2:core0` | Kernel interfaces under af_packet as `interface:role`, semicolons between them. Several interfaces joined by `+` make the role a link aggregate |
 | `OSVBNG_HUGEPAGE_SIZE` | `2M` | The hugepage size the host reserved, `2M` or `1G`. A DPDK port needs it |
 | `OSVBNG_HUGEPAGES` | `1073741824` | The hugepage budget in bytes. A DPDK port needs it |
 | `OSVBNG_LOG_LEVEL` | `info` | `info`, or `debug` for a line per event |
@@ -182,7 +226,8 @@ applied what the CP gave it.
 
 ## Limitations
 
-- vfio-pci ports under Compose are not proven on hardware (above).
+- Under Compose a vfio-pci port is proven on an Intel X520 only
+  (above).
 - The SCi and the CPRi carry no TLS; keep them on loopback, or on a
   network only the boxes are on.
 - The images are the supported install; there are no distribution

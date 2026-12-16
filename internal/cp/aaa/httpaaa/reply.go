@@ -53,6 +53,10 @@ type reply struct {
 	SLAACPrefix         string   `json:"slaac_prefix"`
 	SLAACPool           string   `json:"slaac_pool"`
 	InterfaceID         string   `json:"interface_id"`
+	// RADIUS's Veesix-BFD (ADR 0109 point 5): false turns the session's
+	// BFD off and true on, over the service profile's leaf; absent, the
+	// profile's leaf applies.
+	Bfd *bool `json:"bfd"`
 }
 
 // replyKnown is the contract's field set; anything else is counted.
@@ -60,7 +64,7 @@ var replyKnown = map[string]bool{
 	"version": true, "accept": true, "reason": true, "service_profile": true, "ipv4_address": true, "ipv4_netmask": true,
 	"ipv4_pool": true, "dns_servers": true, "session_timeout": true, "idle_timeout": true, "acct_interim_interval": true,
 	"class": true, "accounting_username": true, "framed_routes": true, "ipv6_address": true, "ipv6_pool": true,
-	"delegated_prefix": true, "pd_pool": true, "ipv6_dns_servers": true, "slaac_prefix": true, "slaac_pool": true, "interface_id": true,
+	"delegated_prefix": true, "pd_pool": true, "ipv6_dns_servers": true, "slaac_prefix": true, "slaac_pool": true, "interface_id": true, "bfd": true,
 }
 
 // names is what the reader checks a selection against: the pools of
@@ -214,6 +218,7 @@ func (pr *Provider) readReply(body []byte, n names) (pipeline.AuthResult, error)
 		}
 		res.InterfaceID = id
 	}
+	res.Bfd = r.Bfd
 	return res, nil
 }
 

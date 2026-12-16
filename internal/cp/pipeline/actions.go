@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
@@ -113,6 +114,47 @@ func (p *Pipeline) ClearCircuit(ctx context.Context, acID string) (ended, releas
 	return ended, released, errors.Join(errs...)
 }
 
+// OnCommitted is the bus handler for a configuration generation
+// becoming running: a circuit the generation no longer has takes its
+// sessions and its attempts in flight with it, ended as its
+// clear-sessions action ends them, with Admin Reset (Brandon,
+// 2026-12-14, osvbng #659). Left alone they stayed established and
+// were placed on no user plane: forwarded nowhere, accounted as
+// online, and a session with no lease (ADR 0105) held its prefix until
+// the circuit came back. Any access protocol's, since the core keeps
+// the circuit of every session. A record with no circuit (an attempt
+// restored from the journal) is nobody's to judge here.
+func (p *Pipeline) OnCommitted(bus.Event) {
+	have := p.view().byCircuit
+	gone := map[string]bool{}
+	p.mu.Lock()
+	for _, s := range p.sessions {
+		if _, ok := have[s.circuit]; !ok && s.circuit != "" {
+			gone[s.circuit] = true
+		}
+	}
+	for _, a := range p.admissions {
+		if _, ok := have[a.circuit]; !ok && a.circuit != "" {
+			gone[a.circuit] = true
+		}
+	}
+	p.mu.Unlock()
+	circuits := make([]string, 0, len(gone))
+	for c := range gone {
+		circuits = append(circuits, c)
+	}
+	sort.Strings(circuits)
+	for _, c := range circuits {
+		p.log.Info("circuit removed with sessions on it", "circuit", c)
+		// An ending the lock or the store refused leaves its session
+		// on the index: the next commit finds it again, and the
+		// operator's clear-subscriber ends it meanwhile.
+		if _, _, err := p.ClearCircuit(context.Background(), c); err != nil {
+			p.sample.Error("ending the sessions of a removed circuit failed", "circuit", c, "err", err)
+		}
+	}
+}
+
 // frontends is every registered frontend in a stable order.
 func (p *Pipeline) frontends() []Frontend {
 	names := make([]string, 0, len(p.byAccess))
@@ -144,7 +186,7 @@ func (p *Pipeline) ClearAccounting(id string) (dropped string, err error) {
 	p.jmu.Lock()
 	p.mu.Lock()
 	if st, ending := p.stopping[r.acctID]; r.acctID != "" && ending {
-		delete(p.stopping, r.acctID)
+		p.dropStop(r.acctID)
 		w.withdraw(r.acctID)
 		p.mu.Unlock()
 		p.write(&w)

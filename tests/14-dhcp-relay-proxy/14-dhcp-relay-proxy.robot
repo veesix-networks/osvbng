@@ -113,6 +113,12 @@ ${mac-proxy6}       02:00:00:00:04:50
 ${iface-static6}    eth1.750
 ${mac-static6}      02:00:00:00:07:50
 ${mac-plain6}       02:00:00:00:07:16
+# The relayed client whose exchange is held across a switchover: its
+# own MAC on the plain circuit, so no other case's lease is its.
+${mac-held6}        02:00:00:00:07:17
+# The relayed client both Kea servers send the Server Unicast option
+# to (their class server-unicast tests its DUID-LL).
+${mac-unicast6}     02:00:00:00:07:18
 ${hex6-ac-relay}    0012000861632D72656C6179
 ${hex6-option79}    004F00080001
 ${hex6-subscriber}  0026000B616363657373303A363030
@@ -527,6 +533,39 @@ Switchover Back To up1
     Verify No Session Flaps    ${subscribers}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=6
 
+A Relay-Reply To A Forward Sent Before A Switchover Is Delivered Through The New Active Member
+    [Documentation]    Rule 10, ADR 0040 point 8 (design/dhcpv6-ipoe.md
+    ...    "Restore and failover": the transaction record names no
+    ...    member). Both servers are paused so a relayed client's one
+    ...    message is forwarded through the active member and waits
+    ...    unanswered; the group moves; the servers resume, and the
+    ...    Relay-reply follows the gateway to the new active member,
+    ...    finds the record and is delivered through that member. The
+    ...    client sends each message once (rfc9915 15's retransmission
+    ...    would hide a lost reply), within the record's 10 s
+    ...    transaction-timeout. A Solicit is held across the move to
+    ...    up2 and the session's Renew across the move back to up1.
+    [Teardown]    Resume Kea And Return The Group To up1
+    ${n} =    IPv6 Sessions In VPP    ${up1}    2001:db8:1    ${False}
+    ${adv} =    Exchange Held Across A Move    ${up1}    ${up2}    active-up2.json    solicit --no-pd
+    Reply6 Should Be    ${adv}    advertise
+    ${offered} =    IA NA Address    ${adv}
+    Address6 Should Be Keas    ${offered}
+    ${reply} =    Client Request    ${subscribers}    ${iface-plain}    ${mac-held6}    ${adv}[server_id]    --na-addr ${offered} --no-pd
+    Reply6 Should Be    ${reply}    reply
+    Wait For IPv6 Sessions In VPP    ${up2}    ${n + 1}    prefix=2001:db8:1    pd=${False}
+    Wait For IPv6 Sessions In VPP    ${up1}    ${n + 1}    prefix=2001:db8:1    pd=${False}
+    ${renewed} =    Exchange Held Across A Move    ${up2}    ${up1}    active-up1.json    renew --server ${adv}[server_id] --na-addr ${offered} --no-pd
+    Reply6 Should Be    ${renewed}    reply
+    Should Be Equal    ${renewed}[server_id]    ${adv}[server_id]
+    ${address} =    IA NA Address    ${renewed}
+    Should Be Equal    ${address}    ${offered}
+    Should Be True    ${renewed}[ia_na][0][addresses][0][valid] > 0    the renewal held across the move retired the address: ${renewed}
+    ${released} =    Client Release    ${subscribers}    ${iface-plain}    ${mac-held6}    ${adv}[server_id]    --na-addr ${offered} --no-pd
+    Reply6 Should Be    ${released}    reply
+    Wait For IPv6 Sessions In VPP    ${up1}    ${n}    prefix=2001:db8:1    pd=${False}
+    Verify No Session Flaps    ${subscribers}
+
 The CP Restarted Mid-Lease Serves The Next Proxied Renewal From The Record
     [Documentation]    DH4-59 (ADR 0031): the lease record's upstream
     ...    arm replays, so the scripted client's renewal after the
@@ -624,6 +663,44 @@ An IPv6 Decline Reaches Kea
     Wait Until Keyword Succeeds    5s    1s    Kea6 Log Count Exceeds    DECLINE    ${declines}
     Wait For New Log Line    ${cp}    ipv6 address declined by subscriber    ${declined}    5s
 
+A Relayed Client Sent The Server Unicast Option Is Unanswered By Unicast And Rebinds Through The Relay
+    [Documentation]    rfc8415 21.12 and 18.2.4, rfc9915 16 and 21.12
+    ...    (DH6-160, DH6-222, DH6-223, DH6-473): an upstream that still
+    ...    sends the Server Unicast option is relayed whole (19.2), and
+    ...    a client that honours it renews by unicast from its leased
+    ...    address to the server's own. The user plane hands that
+    ...    datagram to the control plane whatever its destination and
+    ...    the relay does not accept it, so Kea never sees it; the
+    ...    client's Rebind by multicast is relayed and answered. On the
+    ...    circuit with one server, so the Rebind has one answer. Routed
+    ...    past the control plane instead, Kea answered the Renew and
+    ...    the session ended at the expiry of a lease its client had
+    ...    renewed.
+    ${adv} =    Client Solicit    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --no-pd
+    Reply6 Should Be    ${adv}    advertise
+    Should Be Equal    ${adv}[server_id]    ${kea1-duid}
+    ${address} =    IA NA Address    ${adv}
+    ${reply} =    Client Request    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}    --na-addr ${address} --no-pd
+    Reply6 Should Be    ${reply}    reply
+    Should Contain    ${reply}[option_codes]    ${12}    the relay did not pass the Server Unicast option: ${reply}
+    ${renews} =    Kea6 Log Count    RENEW    ${mac-unicast6}
+    ${rebinds} =    Kea6 Log Count    REBIND    ${mac-unicast6}
+    ${drops} =    Count Log Lines    ${cp}    unicast client message
+    ${punted} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt
+    ${renew} =    Client Renew    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}
+    ...    --na-addr ${address} --no-pd --unicast ${kea1-ip6}    --link-local ${address} --dst-mac ${virtual-mac}
+    Reply6 Should Be Silence    ${renew}
+    Wait For New Log Line    ${cp}    unicast client message    ${drops}    5s
+    Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt    ${punted}
+    ${seen} =    Kea6 Log Count    RENEW    ${mac-unicast6}
+    Should Be Equal As Integers    ${seen}    ${renews}    the unicast Renew reached Kea past the relay
+    ${rebind} =    Client Rebind    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --na-addr ${address} --no-pd
+    Reply6 Should Be    ${rebind}    reply
+    ${bound} =    IA NA Address    ${rebind}
+    Should Be Equal    ${bound}    ${address}
+    Kea6 Log Count Exceeds    REBIND    ${rebinds}    ${mac-unicast6}
+    [Teardown]    Client Release    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}    --na-addr ${address} --no-pd
+
 With kea1 Stopped A New Session Comes Up Through kea2
     [Documentation]    DH4-35, DH4-64 (ADR 0039 point 5): every request
     ...    still goes to both servers; the client selects the only
@@ -639,14 +716,34 @@ With kea1 Stopped A New Session Comes Up Through kea2
     Wait Until Keyword Succeeds    30s    1s
     ...    Docker Exec Should Succeed    ${kea1}    pgrep -c kea-dhcp4
 
+A Relayed Renewal Unicast To The Server Passes Through The Relay
+    [Documentation]    DH4-46 (rfc2131 4.3.2, 4.4.5; TR-459 A.5.1): a
+    ...    client renews by a unicast to the server that leased it,
+    ...    which under RELAY is Kea and not this node. The user plane
+    ...    hands it to the control plane whatever its destination, the
+    ...    relay fills giaddr, and Kea's ACK comes back through the
+    ...    relay, so the binding's expiry moves with the lease. Routed
+    ...    past the control plane instead, the session lost its
+    ...    address at the first expiry of a lease the client had
+    ...    renewed (tests/55-scale-mlx5's relay wave).
+    ${relayed} =    Count Log Lines    ${cp}    "msg":"dhcpv4 relayed"    "mode":"RELAY"
+    ${ack} =    DHCP Client    ${subscribers}    ${iface-plain}    ${mac-plain}
+    ...    request --ciaddr ${plain-address} --unicast ${virtual-mac},${plain-server}
+    Reply Should Be    ${ack}    ack
+    Should Be Equal    ${ack}[giaddr]    ${gateway}
+    Should Be Equal    ${ack}[yiaddr]    ${plain-address}
+    ${now} =    Count Log Lines    ${cp}    "msg":"dhcpv4 relayed"    "mode":"RELAY"
+    Should Be True    ${now} > ${relayed}    the renewal did not pass through the relay
+
 A Release Reaches Kea And The Session Ends
-    [Documentation]    DH4-54, DH4-60 (TR-459 4.5.35): the RELEASE is
+    [Documentation]    DH4-54, DH4-60 (TR-459 4.5.35; rfc2131 4.4.6): the
+    ...    RELEASE, unicast to the server as a client sends it, is
     ...    forwarded to both servers, Kea logs it, and the session ends
     ...    with User Request.
     ${releases} =    Kea Log Count    DHCPRELEASE
     ${n} =    Sessions In VPP    ${up1}
     ${reply} =    DHCP Client    ${subscribers}    ${iface-plain}    ${mac-plain}
-    ...    release --server ${plain-server} --ciaddr ${plain-address}
+    ...    release --server ${plain-server} --ciaddr ${plain-address} --unicast ${virtual-mac},${plain-server}
     Reply Should Be Silence    ${reply}
     Wait Until Keyword Succeeds    5s    1s    Kea Log Count Exceeds    DHCPRELEASE    ${releases}
     Wait For Sessions In VPP    ${up1}    ${n - 1}
@@ -750,7 +847,79 @@ The CLI's Circuit Clear Ends Its Sessions
     Wait Until Keyword Succeeds    15s    1s    Circuit Entries Should Be    ${cp}    ac-proxy    0
     Wait For Sessions In VPP    ${up1}    ${n - 1}
 
+# --- DHCPv6 inside a PPPoE session (ADR 0106, research/ppp-dhcpv6-relay.md) ---
+
+DHCPv6 Inside A PPPoE Session Is Relayed To Kea And Its Reply Binds The Session
+    [Documentation]    PPR-1, PPR-2, PPR-4, PPR-5 (rfc9915 19.1.1, 19.2;
+    ...    rfc6939 5; TR-187 R-41): two PPPoE sessions authenticate
+    ...    against the local user and open IPv6CP; the one on VLAN 800 is
+    ...    under a RELAY pppoe profile, the one on VLAN 850 under PROXY.
+    ...    Each holds a prefix Kea delegated, the
+    ...    member routes both, and every flow of both sessions is
+    ...    verified both ways, the delegated prefix's included. Kea's
+    ...    lease for the relayed session records our level: hop 0, the
+    ...    gateway as the link-address, the circuit as the Interface-Id,
+    ...    the PPPoE client's MAC as option 79, our Remote-ID and our
+    ...    Subscriber-ID from the circuit and its tag, and the peer's
+    ...    link-local as the peer-address.
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    ${forwards-before} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-relay-forwards
+    ${relayed-before} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-relayed-replies
+    Start BNG Blaster In Background    ${subscribers}    /config/config-pppoe.json
+    Wait For Sessions Established    ${subscribers}    2
+    Wait For PPPoE Sessions In VPP    ${up1}    2
+    Wait For Traffic Flowing    ${subscribers}    2    flows=6
+    FOR    ${id}    IN    1    2
+        ${pd} =    Session Info Field    ${subscribers}    ${id}    ipv6-delegated-prefix
+        Should Start With    ${pd}    2001:db8:1    session ${id}'s prefix ${pd} is not Kea's
+    END
+    ${line} =    Last Log Line    ${cp}    "msg":"dhcpv6 over ppp relayed reply"    "mode":"RELAY"
+    Should Contain    ${line}    "key":"ac-ppp-relay/    no relayed Reply bound the session of ac-ppp-relay: ${line}
+    # bngblaster's PPPoE client asks for a delegated prefix alone: the
+    # lease read is the prefix's. tests/46 relays an IA_NA beside it.
+    ${pd} =    Get Regexp Matches    ${line}    "prefix":"(2001:db8:1[0-9a-f:]+/56)"    1
+    Should Not Be Empty    ${pd}    the relayed Reply delegated no prefix: ${line}
+    ${pd-address} =    Evaluate    "${pd}[0]".split("/")[0]
+    ${lease} =    Kea6 Lease    ${pd-address}
+    ${upper} =    Convert To Upper Case    ${lease}
+    Should Contain    ${lease}    "link": "2001:db8:1::1"    Kea's lease lacks our link-address: ${lease}
+    Should Contain    ${lease}    "hop": 0    Kea's lease lacks hop 0: ${lease}
+    Should Contain    ${lease}    "peer": "fe80:    Kea's lease lacks the peer's link-local as peer-address: ${lease}
+    ${interface-id} =    Evaluate    "0012%04X" % len("ac-ppp-relay") + "ac-ppp-relay".encode().hex().upper()
+    ${subscriber-id} =    Evaluate    "0026%04X" % len("ac-ppp-relay:800") + "ac-ppp-relay:800".encode().hex().upper()
+    Should Contain    ${upper}    ${interface-id}    Kea's lease lacks the circuit as Interface-Id: ${lease}
+    Should Contain    ${upper}    ${hex6-option79}    Kea's lease lacks the Client Link-Layer Address option: ${lease}
+    Should Contain    ${upper}    00250015000103A7    Kea's lease lacks our Remote-ID: ${lease}
+    Should Contain    ${upper}    ${subscriber-id}    Kea's lease lacks our Subscriber-ID: ${lease}
+    ${line} =    Last Log Line    ${cp}    "msg":"dhcpv6 over ppp relayed reply"    "mode":"PROXY"
+    Should Contain    ${line}    "key":"ac-ppp-proxy/    no proxied Reply bound the session of ac-ppp-proxy: ${line}
+    Should Match Regexp    ${line}    "prefix":"2001:db8:1[0-9a-f:]+/56"    the proxied Reply delegated no prefix of Kea's: ${line}
+    ${forwards} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-relay-forwards
+    ${relayed} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-relayed-replies
+    Should Be True    ${forwards} - ${forwards-before} >= 8    each Solicit and Request of both sessions goes to both servers (${forwards} forwards)
+    Should Be True    ${relayed} - ${relayed-before} >= 2    the two sessions' Replies were not Kea's delivered into the sessions (${relayed})
+
+A Proxied PPPoE Session's Renewal Is Answered From The Record
+    [Documentation]    PPR-8 (ADR 0040 point 10): the proxied session
+    ...    holds the client lease of 60 s with T1 at 15 s against Kea's
+    ...    180 s, so its client renews well before Kea's renew timer of
+    ...    60 s: that Renew is answered by the control plane from the
+    ...    lease record, no RENEW of the session reaches either Kea, and
+    ...    the session and its flows stand.
+    [Tags]    slow
+    ${before} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-proxy-answered-locally
+    Wait Until Keyword Succeeds    40s    2s    PPPoE Proxy Has Answered Locally    ${before}
+    Sessions Established Should Be    ${subscribers}    2
+    Verify No Session Flaps    ${subscribers}
+    [Teardown]    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+
 *** Keywords ***
+PPPoE Proxy Has Answered Locally
+    [Arguments]    ${before}
+    ${now} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-proxy-answered-locally
+    Should Be True    ${now} > ${before}    no proxied renewal of a PPPoE session was answered from the record
+
+
 Circuit Entries Should Be
     [Documentation]    How many entries of the subscribers tree name the
     ...    circuit, ADMITTING ones included.
@@ -795,6 +964,68 @@ Proxied IPv6 Renewal Is Answered From The Record
     ${address} =    IA NA Address    ${reply}
     Should Be Equal    ${address}    ${scripted-proxy-address6}
     Should Be True    ${reply}[ia_na][0][addresses][0][valid] > 0    the renewal after the restart retired the address: ${reply}
+
+Exchange Held Across A Move
+    [Documentation]    One message of the held client, forwarded through
+    ...    ${from} to servers that are paused, the group moved to ${to}
+    ...    while the forward waits, the servers resumed; returns what
+    ...    the client heard. The client waits 25 s and sends once. The
+    ...    forward is the CP's "dhcpv6 relayed" line for the circuit
+    ...    (only this client speaks DHCPv6 on ac-plain while it runs);
+    ...    the reply's path is the CP's punt lines from an uplink (no
+    ...    circuit), which after the servers resume must come through
+    ...    ${to} alone.
+    [Arguments]    ${from}    ${to}    ${overlay}    ${command}
+    ${from-name} =    Set Variable If    "${from}" == "${up1}"    up-lab-1    up-lab-2
+    ${to-name} =    Set Variable If    "${to}" == "${up1}"    up-lab-1    up-lab-2
+    ${to-peer} =    Set Variable If    "${to}" == "${up1}"    ${lo-up1}    ${lo-up2}
+    SRG State In VPP Should Be    ${from}    active
+    Run Process    docker    pause    ${kea1}
+    Run Process    docker    pause    ${kea2}
+    ${relayed} =    Count Log Lines    ${cp}    "msg":"dhcpv6 relayed"    "ac":"ac-plain"
+    ${handle} =    Start Process
+    ...    docker exec ${subscribers} python3 ${DHCP6_CLIENT} --iface ${iface-plain} --mac ${mac-held6} --timeout 25 ${command}
+    ...    shell=True
+    Wait Until Keyword Succeeds    5s    0.2s    Held Forward Is Sent    ${relayed}
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/${overlay}
+    Wait Until Keyword Succeeds    8s    0.2s    SRG State In VPP Should Be    ${to}    active
+    Wait Until Keyword Succeeds    8s    0.2s    SRG State In VPP Should Be    ${from}    backup
+    # The group's state moves before the core's best path does (the
+    # first run of this case resumed the servers 180 ms after the
+    # commit and the Advertise still arrived through the member that
+    # had just stood down, which punted it, and the client was
+    # answered all the same). The case is about the reply that follows
+    # the advertisement, so the servers resume once the core prefers
+    # the new member.
+    Wait Until Keyword Succeeds    8s    0.2s    Core Best Path Should Be From    ${core}    2001:db8:1::/64    ${to-peer}
+    ${old} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${from-name}","ac":""
+    ${new} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${to-name}","ac":""
+    Run Process    docker    unpause    ${kea1}
+    Run Process    docker    unpause    ${kea2}
+    ${result} =    Wait For Process    ${handle}    timeout=40s    on_timeout=kill
+    Should Be Equal As Integers    ${result.rc}    0    the held client failed: ${result.stderr}
+    Log    ${result.stdout}
+    ${reply} =    Evaluate    json.loads($result.stdout)    modules=json
+    ${old-after} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${from-name}","ac":""
+    ${new-after} =    Count Log Lines    ${cp}    "msg":"punt","logical_up":"${to-name}","ac":""
+    Should Be Equal As Integers    ${old-after}    ${old}    a server's reply reached the CP through ${from-name} after the core left it
+    Should Be True    ${new-after} > ${new}    no server's reply reached the CP through ${to-name}
+    RETURN    ${reply}
+
+Held Forward Is Sent
+    [Arguments]    ${previous}
+    ${count} =    Count Log Lines    ${cp}    "msg":"dhcpv6 relayed"    "ac":"ac-plain"
+    Should Be True    ${count} > ${previous}    the held client's message was not forwarded
+
+Resume Kea And Return The Group To up1
+    [Documentation]    The held case's teardown: a failure between its
+    ...    pause and its resume, or between its two moves, must not
+    ...    leave the cases after it without a server or on up2.
+    Run Process    docker    unpause    ${kea1}
+    Run Process    docker    unpause    ${kea2}
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    Wait Until Keyword Succeeds    30s    0.5s    SRG State In VPP Should Be    ${up1}    active
+    Wait Until Keyword Succeeds    30s    0.5s    SRG State In VPP Should Be    ${up2}    backup
 
 Address Should Be Keas
     [Documentation]    Inside a server's pool (10.1.1.100 to .199), never
@@ -860,7 +1091,12 @@ Kea6 Lease
     [Documentation]    The IPv6 lease file row for an address or a
     ...    delegated prefix's address, from whichever server holds it;
     ...    its user context carries the relay-info of every level the
-    ...    Relay-forward had (store-extended-info).
+    ...    Relay-forward had (store-extended-info). The servers keep no
+    ...    lease that ended (hold-reclaimed-time 0): Kea gives a
+    ...    returning DUID and IAID its released or reclaimed lease back
+    ...    and writes that row without the relay-info (alloc_engine.cc
+    ...    updateLeaseData), which a case here met whenever its client
+    ...    had held a lease in an earlier case.
     [Arguments]    ${address}
     ${rc}    ${row} =    Run And Return Rc And Output
     ...    (docker exec ${kea1} cat ${kea-leases6}; docker exec ${kea2} cat ${kea-leases6}) 2>/dev/null | grep -i '^${address},' | tail -1

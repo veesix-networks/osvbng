@@ -1,0 +1,6 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0"}, "aggregation": {"config": {"min-links": 1}}}]}},
+    {"config": {"name": "up-lab-2"}, "ports": {"port": [{"config": {"name": "access0"}, "aggregation": {"config": {"min-links": 1}}}]}}
+  ]}
+}

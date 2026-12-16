@@ -295,13 +295,13 @@ func TestRelay6PdOnlyGrantAndTheLostRecord(t *testing.T) {
 	// The lifetime floors and the lifetimes-0 pass-through of the
 	// proxy's cap.
 	d6 := dhcpv6.Delivery{ClientLease: 60, Preferred: 60}
-	if p, v := proxyLifetimes(d6, 0, 0); p != 1 || v != 1 {
+	if p, v := dhcpv6.ProxyLifetimes(d6, 0, 0); p != 1 || v != 1 {
 		t.Fatalf("floors %d %d", p, v)
 	}
-	if p, v := proxyLifetimes(d6, -1, -1); p != 60 || v != 60 {
+	if p, v := dhcpv6.ProxyLifetimes(d6, -1, -1); p != 60 || v != 60 {
 		t.Fatalf("unknown remainders %d %d", p, v)
 	}
-	if p, v, t1, t2 := proxyCaps(d6)(0, 0); p != 0 || v != 0 || t1 != 0 || t2 != 0 {
+	if p, v, t1, t2 := dhcpv6.ProxyCaps(d6)(0, 0); p != 0 || v != 0 || t1 != 0 || t2 != 0 {
 		t.Fatal("lifetimes 0 were rewritten")
 	}
 	if ev := relayEvidence(&dhcpv6.Message{Relays: []dhcpv6.Relay{{InterfaceID: []byte("x")}}}); ev.CircuitID != "x" || ev.RemoteID != "" {
@@ -309,10 +309,52 @@ func TestRelay6PdOnlyGrantAndTheLostRecord(t *testing.T) {
 	}
 	// The upstream DUID a proxied key names: the IA_NA's, else the
 	// IA_PD's, else none (a binding served from the CP's own pools).
-	if up := upstreamDUID(pipeline.Binding{PD: &pipeline.Lease6{UpstreamDUID: keaDUID}}); !bytes.Equal(up, keaDUID) {
+	if up := dhcpv6.UpstreamDUID(pipeline.Binding{PD: &pipeline.Lease6{UpstreamDUID: keaDUID}}); !bytes.Equal(up, keaDUID) {
 		t.Fatalf("pd-only upstream %x", up)
 	}
-	if up := upstreamDUID(pipeline.Binding{NA: &pipeline.Lease6{}, PD: &pipeline.Lease6{}}); up != nil {
+	if up := dhcpv6.UpstreamDUID(pipeline.Binding{NA: &pipeline.Lease6{}, PD: &pipeline.Lease6{}}); up != nil {
 		t.Fatalf("a served binding named an upstream %x", up)
+	}
+}
+
+// rfc9915 18.2.2 under PROXY (ADR 0040 point 10): the Reply that bound
+// the session is lost on the way to the client, which sends its
+// Request again. The offers went with the record the Reply ended, so
+// the forward names the upstream the bound arms are from. Before, the
+// Request was dropped as one no upstream advertised, every time, and
+// the client had to solicit again for a lease it already held.
+func TestAProxiedRequestSentAgainAfterItsReplyIsForwardedToTheBoundUpstream(t *testing.T) {
+	l := relay6Rig(t)
+	bringProxied6(t, l)
+	mark := len(l.inj.frames)
+	l.punt6On(t, "ac-proxy6", "access0", 400, v6Frame{typ: dhcpv6.TypeRequest, mac: subMAC, serverID: serverDU, na: true, naAddr: keaAddr, pd: true, pdPrefix: keaPrefix, xid: 0x000002})
+	fw := l.forwards6(t, mark)
+	if len(fw) != 2 || l.fe.counted()["dhcpv6 relay dropped: request for an address no upstream advertised"] != 0 {
+		t.Fatalf("%d forwards of the request sent again, counters %v", len(fw), l.fe.counted())
+	}
+	inner, err := dhcpv6.ParseMessage(fw[0].m.Relays[0].Message)
+	if err != nil || !bytes.Equal(inner.ServerID, keaDUID) {
+		t.Fatalf("the request sent again names %x (%v), want the upstream", inner.ServerID, err)
+	}
+}
+
+// ADR 0040 point 7 under PROXY: a Rebind for an arm the key does not
+// hold is answered here (18.3.5) and creates nothing from the
+// subscriber profile's own pools, though the profile has a pd-pool:
+// the leases of a proxied key are the upstream's. Before, the local
+// answer bound a prefix of the local pool beside the upstream's.
+func TestAProxiedRebindForNoArmBindsNothingFromALocalPool(t *testing.T) {
+	l := relay6Rig(t)
+	if err := commit(t, l.ds, `{"subscriber-management": {"subscriber-profiles": {"subscriber-profile": [{"config": {"name": "relayed", "pd-pool": ["pd"]}}]}}}`); err != nil {
+		t.Fatal(err)
+	}
+	bringProxied6(t, l)
+	// The address is the upstream's and bound; the prefix named is one
+	// the local pd-pool could hand out and the key holds no such arm.
+	l.alloc.ReleaseArm(keyProxy6, pipeline.ArmPD)
+	_, local, _ := net.ParseCIDR("2001:db8:100:100::/56")
+	l.punt6On(t, "ac-proxy6", "access0", 400, v6Frame{typ: dhcpv6.TypeRebind, mac: subMAC, pd: true, pdPrefix: local, xid: 0x000009})
+	if b, _ := l.alloc.Lookup(keyProxy6); b.PD != nil {
+		t.Fatalf("a rebind under the proxy bound %+v from a local pool", b.PD)
 	}
 }

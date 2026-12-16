@@ -376,6 +376,35 @@ func TestParseReplyReadsABootreplyAndRawStopsAtTheUdpLength(t *testing.T) {
 	}
 }
 
+// rfc2132 3.5: the router option lists addresses in order of
+// preference, at least one and always whole (a multiple of 4 octets).
+// The reader keeps the first, the one the client will route to, and
+// nothing of an option that is not whole.
+func TestReplyRouterIsTheFirstOfAWholeList(t *testing.T) {
+	for name, c := range map[string]struct {
+		router []byte
+		want   net.IP
+	}{
+		"one router":       {[]byte{OptRouter, 4, 10, 1, 1, 1}, net.IPv4(10, 1, 1, 1)},
+		"two routers":      {[]byte{OptRouter, 8, 10, 1, 1, 1, 10, 1, 1, 254}, net.IPv4(10, 1, 1, 1)},
+		"no router option": {nil, nil},
+		"three octets":     {[]byte{OptRouter, 3, 10, 1, 1}, nil},
+		"six octets":       {[]byte{OptRouter, 6, 10, 1, 1, 1, 10, 1}, nil},
+		"an empty option":  {[]byte{OptRouter, 0}, nil},
+	} {
+		s := spec()
+		s.op = opReply
+		s.opts = append(append([]byte{OptMessageType, 1, TypeAck, OptServerID, 4, 10, 100, 9, 1}, c.router...), OptEnd)
+		m, err := ParseReply(s.build())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !m.Router.Equal(c.want) {
+			t.Errorf("%s: router %v, want %v", name, m.Router, c.want)
+		}
+	}
+}
+
 // Edit keeps pad octets out, stops at a truncated option and places the
 // relay agent information last.
 func TestEditSkipsPadsAndStopsAtATruncatedOption(t *testing.T) {

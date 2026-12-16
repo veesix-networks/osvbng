@@ -39,6 +39,10 @@ import (
 // from the device plugin, or for the lab a kernel interface under a
 // net_af_packet vdev.
 type dpdkPort struct {
+	// Of is the aggregated role this device is a member of, and Role
+	// then the member's own name, `<role>-m<n>` (ADR 0111, aggregate.go);
+	// empty for a role bound to this one device.
+	Of    string
 	Role  string
 	PCI   string // "dddd:bb:dd.f"; empty for a vdev
 	Iface string // the vdev's kernel interface; empty for a PCI port
@@ -131,45 +135,103 @@ func parseDPDKPorts(spec string) ([]dpdkPort, map[string]string, error) {
 		if !ok || role == "" || resource == "" {
 			return nil, nil, fmt.Errorf("want port-name:resource or port-name:pci-address, got %q", pair)
 		}
-		// A node with no device plugin (one box under compose, ADR 0088
-		// point 4) names the device itself: the operator who prepared
-		// it knows its address, and a resource name can never have this
-		// shape (a resource holds no ":").
-		if pciAddress.MatchString(resource) {
-			addr := strings.ToLower(resource)
-			ports = append(ports, dpdkPort{Role: role, PCI: addr, Kernel: pciKernelDriver(addr)})
+		// "role:dev+dev" binds the role to several devices (ADR 0111
+		// point 1), each named as a single one is. They are the members
+		// of the role's aggregate, rendered under their own names; one
+		// that cannot be resolved leaves the whole role unbound, never
+		// an aggregate of the rest.
+		devs := splitMembers(resource)
+		var members []dpdkPort
+		why := ""
+		for n, dev := range devs {
+			if dev == "" {
+				return nil, nil, fmt.Errorf("want port-name:device+device, got %q", pair)
+			}
+			addr, reason := resolveDPDKDevice(dev)
+			if reason != "" {
+				why = reason
+				break
+			}
+			p := dpdkPort{Role: role, PCI: addr, Kernel: pciKernelDriver(addr)}
+			if len(devs) > 1 {
+				p.Role, p.Of = memberName(role, n), role
+			}
+			members = append(members, p)
+		}
+		if why != "" {
+			unbound[role] = why
 			continue
 		}
-		env := resourceEnv(resource)
-		val, _ := lookupEnv(env)
-		var addrs []string
-		for _, a := range strings.Split(val, ",") {
-			if a = strings.TrimSpace(a); a != "" {
-				addrs = append(addrs, a)
-			}
-		}
-		switch {
-		case len(addrs) != 1:
-			unbound[role] = fmt.Sprintf("resource %s gave this pod %d devices in %s, the role takes exactly one",
-				resource, len(addrs), env)
-		case !pciAddress.MatchString(addrs[0]):
-			unbound[role] = fmt.Sprintf("%s holds %q, not a pci address", env, addrs[0])
-		default:
-			addr := strings.ToLower(addrs[0])
-			ports = append(ports, dpdkPort{Role: role, PCI: addr, Kernel: pciKernelDriver(addr)})
-		}
+		ports = append(ports, members...)
 	}
 	return ports, unbound, nil
+}
+
+// resolveDPDKDevice is the PCI address one device of a binding names,
+// or why it names none. A node with no device plugin (one box under
+// compose, ADR 0088 point 4) names the device itself: the operator who
+// prepared it knows its address, and a resource name can never have
+// this shape (a resource holds no ":"). Otherwise it is a device plugin
+// resource, which must have given the pod exactly one address.
+func resolveDPDKDevice(resource string) (addr, why string) {
+	if pciAddress.MatchString(resource) {
+		return strings.ToLower(resource), ""
+	}
+	env := resourceEnv(resource)
+	val, _ := lookupEnv(env)
+	var addrs []string
+	for _, a := range strings.Split(val, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			addrs = append(addrs, a)
+		}
+	}
+	switch {
+	case len(addrs) != 1:
+		return "", fmt.Sprintf("resource %s gave this pod %d devices in %s, the role takes exactly one",
+			resource, len(addrs), env)
+	case !pciAddress.MatchString(addrs[0]):
+		return "", fmt.Sprintf("%s holds %q, not a pci address", env, addrs[0])
+	}
+	return strings.ToLower(addrs[0]), ""
+}
+
+// dpdkAggregates is the aggregates among the DPDK ports: the roles
+// bound to several devices, their members in the binding's order.
+func dpdkAggregates(ports []dpdkPort) []aggregate {
+	var aggs []aggregate
+	at := map[string]int{}
+	for _, p := range ports {
+		if p.Of == "" {
+			continue
+		}
+		i, ok := at[p.Of]
+		if !ok {
+			i = len(aggs)
+			at[p.Of] = i
+			aggs = append(aggs, aggregate{Role: p.Of, DPDK: true})
+		}
+		aggs[i].Members = append(aggs[i].Members, aggMember{Name: p.Role})
+	}
+	return aggs
 }
 
 // parseDPDKVdevs reads "eth1:access0;eth2:core0" as host-ports does:
 // kernel interface to role, each a net_af_packet vdev (the lab). Sorted
 // by interface so a render numbers the vdevs the same every time; the
 // map's order made tests/22's render case pass by chance (#344).
+//
+// An aggregate of vdevs ("eth1+eth2:access0") is refused. A vdev is
+// found in VPP by its kernel interface's MAC (claimVdev), and the
+// members of a bond all carry the bond's, so a second dataplane life
+// could not tell them apart. The lab aggregates kernel interfaces
+// through host-ports, and real devices by PCI address.
 func parseDPDKVdevs(spec string) ([]dpdkPort, error) {
-	m, err := parseHostPorts(spec)
+	m, aggs, err := parseHostPorts(spec)
 	if err != nil {
 		return nil, err
+	}
+	if len(aggs) > 0 {
+		return nil, fmt.Errorf("port %q: several vdevs for one port are not supported, bind kernel interfaces with host-ports or devices by pci address", aggs[0].Role)
 	}
 	var ports []dpdkPort
 	for ifname, role := range m {
@@ -267,6 +329,12 @@ func (d *Driver) establishDPDK(ctx context.Context, api apiClient, ifs []ifDetai
 		byName[det.Name] = det
 	}
 	for _, p := range d.cfg.Launch.DPDK {
+		// A member of an aggregated role is no port of its own: VPP
+		// holds it under its member name from the start, and the bond
+		// made of it, or the member's absence, is establishAggregates'.
+		if p.Of != "" {
+			continue
+		}
 		det, ok := byName[p.Role]
 		if !ok && p.vdev() {
 			var err error
@@ -343,7 +411,7 @@ func (d *Driver) claimVdev(ctx context.Context, api apiClient, ifs []ifDetail, p
 // isDPDK reports whether the node binds the role to a DPDK device.
 func (d *Driver) isDPDK(role string) bool {
 	for _, p := range d.cfg.Launch.DPDK {
-		if p.Role == role {
+		if p.Role == role || p.Of == role {
 			return true
 		}
 	}
@@ -382,8 +450,18 @@ func (d *Driver) watchDPDKLinks(ctx context.Context, api apiClient) {
 }
 
 func (d *Driver) dpdkLinkEvent(swIfIndex uint32, up bool) {
+	// A member of an aggregated role: its link feeds the port's, which
+	// is the count of members in the aggregate (aggregate.go).
+	if d.aggMemberLink(swIfIndex, up) {
+		return
+	}
 	role, ok := d.circuits.PortName(swIfIndex)
 	if !ok || !d.isDPDK(role) {
+		return
+	}
+	// VPP's own flag on a bond is up with one member in it, which is
+	// not the port's link when min-links asks for more.
+	if d.aggOf(role) != nil {
 		return
 	}
 	if idx, ok := d.circuits.PortIndex(role); !ok || idx != swIfIndex {

@@ -8,7 +8,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_ipoe"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/ethernet_types"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface_types"
@@ -40,6 +42,61 @@ type ipoeDetail struct {
 	// The downstream scheduler as programmed (ADR 0060 point 4), the
 	// zero value for none.
 	DownScheduler schedulerArgs
+	// The session's group as the plugin's gate names it (bng_ipoe 1.10),
+	// the Srg entity id, "" for a session of no group; and its BFD
+	// session (ADR 0109), the zero value for none.
+	Group string
+	Bfd   bfdArgs
+	// The add puts the session back after the dataplane lost its
+	// forwarding state (rfc5880 6.8.15; bng_ipoe 1.11): its BFD session
+	// starts with Diag 4. An instruction of the one add that makes the
+	// BFD session, never state: the dump does not carry it and no
+	// comparison reads it.
+	BfdForwardingReset bool
+}
+
+// bfdArgs is a session's BFD session as the add programs it (contract
+// v0.23 SubscriberBfd; ADR 0109): comparable, so an unchanged re-assert
+// is no call (rule 12).
+type bfdArgs struct {
+	Enabled         bool
+	Discriminator   uint32
+	LocalAddress    string
+	DesiredMinTxMs  uint32
+	RequiredMinRxMs uint32
+	DetectMult      uint8
+}
+
+// bfdArgsOf is the entity's BFD member as the plugin takes it; the
+// zero value for a session without one.
+func bfdArgsOf(b *upv1.SubscriberBfd) bfdArgs {
+	if b == nil {
+		return bfdArgs{}
+	}
+	return bfdArgs{Enabled: true, Discriminator: b.GetLocalDiscriminator(), LocalAddress: b.GetLocalAddress(),
+		DesiredMinTxMs: b.GetDesiredMinTxMs(), RequiredMinRxMs: b.GetRequiredMinRxMs(), DetectMult: uint8(b.GetDetectMultiplier())}
+}
+
+// bfdHeld is a session's BFD session as the plugin holds it, read with
+// the counters. States and diagnostics are rfc5880 4.1's numbers.
+type bfdHeld struct {
+	Enabled                         bool
+	State, RemoteState              uint8
+	LocalDiag, RemoteDiag           uint8
+	LocalDiscr, RemoteDiscr         uint32
+	TxIntervalUs, DetectionTimeUs   uint32
+	DetectMult, RemoteDetectMult    uint8
+	LastChangeSecondsAgo            uint32
+	RxPackets, TxPackets, RxDropped uint64
+	DownCount                       uint32
+}
+
+// ipoeBfdEvent is the plugin's report of a session's BFD state change,
+// by the plugin's own name for the session.
+type ipoeBfdEvent struct {
+	ipoeKey
+	State, PreviousState, RemoteState uint8
+	LocalDiag, RemoteDiag             uint8
 }
 
 // ipoeKey is how the plugin names a session: the circuit it was learnt
@@ -71,6 +128,10 @@ type ipoeCounters struct {
 	// an unshaped session.
 	Up, Down policerCounters
 	Sched    schedulerCounters
+	// The session's BFD session as held (ADR 0109), and the packets it
+	// sent to its own address on UDP 3785 that were forwarded back.
+	Bfd            bfdHeld
+	ProbeReflected uint64
 }
 
 // ip6Fields turns the detail's IPv6 members into the plugin's fields;
@@ -132,8 +193,18 @@ func (c *govppClient) IpoeSessionAdd(ctx context.Context, s *ipoeDetail) (uint32
 	if err != nil {
 		return 0, fmt.Errorf("ipoe session: %w", err)
 	}
+	var bfdLocal ip_types.IP4Address
+	if s.Bfd.Enabled {
+		if bfdLocal, err = ip_types.ParseIP4Address(s.Bfd.LocalAddress); err != nil {
+			return 0, fmt.Errorf("ipoe session: bfd local address %q: %w", s.Bfd.LocalAddress, err)
+		}
+	}
 	reply, err := c.ipoe.BngIpoeSessionAdd(ctx, &bng_ipoe.BngIpoeSessionAdd{
-		ClientMac: client, LocalMac: local,
+		Group:      s.Group,
+		BfdEnabled: s.Bfd.Enabled, BfdLocalDiscriminator: s.Bfd.Discriminator, BfdLocalIP4: bfdLocal,
+		BfdDesiredMinTxMs: s.Bfd.DesiredMinTxMs, BfdRequiredMinRxMs: s.Bfd.RequiredMinRxMs, BfdDetectMult: s.Bfd.DetectMult,
+		BfdForwardingReset: s.Bfd.Enabled && s.BfdForwardingReset,
+		ClientMac:          client, LocalMac: local,
 		EncapSwIfIndex: interface_types.InterfaceIndex(s.EncapSwIfIndex),
 		OuterVlan:      s.Outer, InnerVlan: s.Inner, OuterTpid: s.TPID,
 		ClientIP4: ip, ClientIP6: addr, DelegatedPrefix: pd, ClientLl: ll,
@@ -222,6 +293,11 @@ func (c *govppClient) IpoeSessionDump(ctx context.Context) ([]ipoeHeld, error) {
 			FramedRoutes: framedRoutesOf(d.FramedRoutes),
 			UpPolicer:    policerOf(d.UpPolicer), DownPolicer: policerOf(d.DownPolicer),
 			DownScheduler: schedulerOf(d.DownScheduler),
+			Group:         d.Group,
+		}
+		if d.BfdEnabled {
+			det.Bfd = bfdArgs{Enabled: true, Discriminator: d.BfdLocalDiscriminator, LocalAddress: d.BfdLocalIP4.String(),
+				DesiredMinTxMs: d.BfdDesiredMinTxMs, RequiredMinRxMs: d.BfdRequiredMinRxMs, DetectMult: d.BfdDetectMult}
 		}
 		if d.ClientIP4 != (ip_types.IP4Address{}) {
 			det.IPv4 = d.ClientIP4.String()
@@ -261,6 +337,78 @@ func (c *govppClient) IpoeSessionCounters(ctx context.Context, indexes []uint32)
 			RxPackets: d.RxPackets, RxBytes: d.RxBytes, TxPackets: d.TxPackets, TxBytes: d.TxBytes,
 			Rx6Packets: d.Rx6Packets, Rx6Bytes: d.Rx6Bytes, Tx6Packets: d.Tx6Packets, Tx6Bytes: d.Tx6Bytes,
 			Up: policerCountersOf(d.UpCounters), Down: policerCountersOf(d.DownCounters),
-			Sched: schedulerCountersOf(d.DownSchedCounters)}
+			Sched: schedulerCountersOf(d.DownSchedCounters),
+			Bfd: bfdHeld{Enabled: d.BfdEnabled, State: d.BfdState, RemoteState: d.BfdRemoteState,
+				LocalDiag: d.BfdLocalDiag, RemoteDiag: d.BfdRemoteDiag,
+				LocalDiscr: d.BfdLocalDiscriminator, RemoteDiscr: d.BfdRemoteDiscriminator,
+				TxIntervalUs: d.BfdTxIntervalUs, DetectionTimeUs: d.BfdDetectionTimeUs,
+				DetectMult: d.BfdDetectMult, RemoteDetectMult: d.BfdRemoteDetectMult,
+				LastChangeSecondsAgo: d.BfdLastChangeSecondsAgo,
+				RxPackets:            d.BfdRxPackets, TxPackets: d.BfdTxPackets, RxDropped: d.BfdRxDropped,
+				DownCount: d.BfdDownCount},
+			ProbeReflected: d.ProbeReflectedPackets}
 	}
+}
+
+// IpoeSetGroupBackup marks a group backup or active in bng_ipoe (1.10):
+// the gate of its sessions' BFD (ADR 0109 point 4).
+func (c *govppClient) IpoeSetGroupBackup(ctx context.Context, group string, backup bool) error {
+	if _, err := c.ipoe.BngIpoeGroupSetBackup(ctx, &bng_ipoe.BngIpoeGroupSetBackup{
+		Group: group, Backup: backup,
+	}); err != nil {
+		return fmt.Errorf("bng_ipoe_group_set_backup: %w", err)
+	}
+	return nil
+}
+
+// IpoeGroupDump is the gate as the plugin holds it: the groups marked
+// backup, for adoption.
+func (c *govppClient) IpoeGroupDump(ctx context.Context) ([]string, error) {
+	stream, err := c.ipoe.BngIpoeGroupDump(ctx, &bng_ipoe.BngIpoeGroupDump{})
+	if err != nil {
+		return nil, fmt.Errorf("bng_ipoe_group_dump: %w", err)
+	}
+	var backup []string
+	for {
+		d, err := stream.Recv()
+		if err == io.EOF {
+			return backup, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("bng_ipoe_group_dump: %w", err)
+		}
+		if d.Backup {
+			backup = append(backup, d.Group)
+		}
+	}
+}
+
+// WatchIpoeBfd registers for bng_ipoe's BFD state events and hands them
+// over as they arrive until ctx ends (WatchPppoeKeepalives' shape:
+// registration follows the watch so no event is lost between the two).
+func (c *govppClient) WatchIpoeBfd(ctx context.Context) (<-chan ipoeBfdEvent, error) {
+	w, err := c.conn.WatchEvent(ctx, &bng_ipoe.BngIpoeBfdEvent{})
+	if err != nil {
+		return nil, fmt.Errorf("bng_ipoe_bfd_event: %w", err)
+	}
+	if _, err := c.ipoe.WantBngIpoeBfdEvents(ctx, &bng_ipoe.WantBngIpoeBfdEvents{
+		EnableDisable: true, PID: uint32(os.Getpid()),
+	}); err != nil {
+		w.Close()
+		return nil, fmt.Errorf("want_bng_ipoe_bfd_events: %w", err)
+	}
+	out := make(chan ipoeBfdEvent, 256)
+	go func() {
+		defer close(out)
+		for m := range w.Events() {
+			e, ok := m.(*bng_ipoe.BngIpoeBfdEvent)
+			if !ok {
+				continue
+			}
+			out <- ipoeBfdEvent{ipoeKey: ipoeKey{SwIfIndex: uint32(e.EncapSwIfIndex), IPv4: e.ClientIP4.String()},
+				State: e.State, PreviousState: e.PreviousState, RemoteState: e.RemoteState,
+				LocalDiag: e.LocalDiag, RemoteDiag: e.RemoteDiag}
+		}
+	}()
+	return out, nil
 }

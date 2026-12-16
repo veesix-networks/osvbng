@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,16 +86,19 @@ var (
 // serverFrame is a BOOTREPLY as a server sends it to giaddr (rfc2131
 // 4.1), punted from the uplink.
 type serverFrame struct {
-	typ       uint8
-	src       net.IP
-	mac       net.HardwareAddr
-	yiaddr    net.IP
-	ciaddr    net.IP
-	giaddr    net.IP
-	serverID  net.IP
-	lease     uint32
-	t1, t2    uint32
-	mask      []byte
+	typ      uint8
+	src      net.IP
+	mac      net.HardwareAddr
+	yiaddr   net.IP
+	ciaddr   net.IP
+	giaddr   net.IP
+	serverID net.IP
+	lease    uint32
+	t1, t2   uint32
+	mask     []byte
+	// router is option 3's value as the server sends it, one or more
+	// addresses (rfc2132 3.5).
+	router    []byte
 	dns       []byte
 	relay     []byte
 	broadcast bool
@@ -157,6 +161,10 @@ func (s serverFrame) build() []byte {
 	if s.mask != nil {
 		dhcp = append(dhcp, dhcpv4.OptSubnetMask, 4)
 		dhcp = append(dhcp, s.mask...)
+	}
+	if s.router != nil {
+		dhcp = append(dhcp, dhcpv4.OptRouter, byte(len(s.router)))
+		dhcp = append(dhcp, s.router...)
 	}
 	if s.dns != nil {
 		dhcp = append(dhcp, dhcpv4.OptDNS, byte(len(s.dns)))
@@ -429,14 +437,29 @@ func TestReplyForAForeignGiaddrOrUnknownTransactionIsDropped(t *testing.T) {
 	if len(l.inj.frames) != 0 || c["relay dropped: reply for a foreign giaddr"] != 1 || c["reply for an unknown transaction"] != 1 {
 		t.Fatalf("frames %d, counters %v", len(l.inj.frames), c)
 	}
-	// The transaction expires with its timeout: a reply after it is
-	// unknown.
+	// A reply after the transaction's timeout is dropped though the
+	// record still stands (it outlives the timeout to be read as timed
+	// out, recordLife); once the record is gone the reply is unknown.
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
-	l.redisSrv.FastForward(11 * time.Second)
+	l.pass(11 * time.Second)
 	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
-	if len(l.toClient(t, 0)) != 0 || l.fe.counted()["reply for an unknown transaction"] != 2 {
+	if len(l.toClient(t, 0)) != 0 || l.fe.counted()["reply after the transaction's timeout"] != 1 {
 		t.Fatalf("a late reply was relayed: %v", l.fe.counted())
 	}
+	l.pass(20 * time.Second)
+	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
+	if len(l.toClient(t, 0)) != 0 || l.fe.counted()["reply for an unknown transaction"] != 2 {
+		t.Fatalf("a reply for a record that ended was relayed: %v", l.fe.counted())
+	}
+}
+
+// pass moves the lab's clock and Redis's together. A case that moved
+// one alone could not see a record that ends before it is read: the
+// per-server timeouts and the proxy's answer to a silent upstream both
+// read the previous record after its timeout.
+func (l *lab) pass(d time.Duration) {
+	l.now = l.now.Add(d)
+	l.redisSrv.FastForward(d)
 }
 
 // DH4-51, DH4-52, DH4-53, DH4-54, DH4-59: the relayed exchange end to
@@ -977,6 +1000,40 @@ func TestProxyPresentsTheGatewayAndRestoresTheUpstreamIdentifier(t *testing.T) {
 	}
 }
 
+// RLS-7 (ADR 0010's amendment of 2026-12-10, point 17; ADR 0039 point
+// 10): two servers answer one DISCOVER at once and their OFFERs are
+// handled on two punt workers, so each is recorded in the transaction
+// as the key's one holder: a REQUEST for either offered address finds
+// the upstream that offered it. Read before the lock, the later reply
+// wrote the record without the earlier one's offer, and under PROXY
+// the client's REQUEST for that address went nowhere.
+func TestOffersOfTwoServersHandledAtOnceAreBothRecorded(t *testing.T) {
+	for round := 0; round < 10; round++ {
+		l := relayRig(t)
+		l.puntOn(t, "ac-proxy", 400, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
+		var wg sync.WaitGroup
+		for _, offer := range []serverFrame{
+			{typ: dhcpv4.TypeOffer, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180, t1: 60},
+			{typ: dhcpv4.TypeOffer, src: kea2, mac: subMAC, yiaddr: net.ParseIP("10.1.1.150"), lease: 180, t1: 60},
+		} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				l.reply(t, offer)
+			}()
+		}
+		wg.Wait()
+		for address, upstream := range map[string]net.IP{"10.1.1.100": kea1, "10.1.1.150": kea2} {
+			mark := len(l.inj.frames)
+			l.puntOn(t, "ac-proxy", 400, clientFrame{msgType: dhcpv4.TypeRequest, mac: subMAC, requested: net.ParseIP(address), serverID: gateway})
+			fw := l.forwards(t, mark)
+			if len(fw) != 2 || !bytes.Equal(fw[0].opts[dhcpv4.OptServerID], upstream) {
+				t.Fatalf("round %d: the request for %s was forwarded as %+v, want it to name %s: %v", round, address, fw, upstream, l.fe.counted())
+			}
+		}
+	}
+}
+
 func TestProxyClientLeaseIsCappedAtTheUpstreamsRemainingLease(t *testing.T) {
 	l := relayRig(t)
 	l.puntOn(t, "ac-proxy", 400, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
@@ -1110,7 +1167,7 @@ func TestPerServerCountersAndTimeouts(t *testing.T) {
 	l := relayRig(t)
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
 	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
-	l.now = t0.Add(11 * time.Second)
+	l.pass(11 * time.Second)
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
 	s1, s2 := l.fe.server("10.100.9.1"), l.fe.server("10.100.9.2")
 	if s1.forwarded != 2 || s2.forwarded != 2 || s1.replies != 1 || !s1.lastReply.Equal(t0) || s2.timeouts != 1 || s1.timeouts != 0 {
@@ -1127,7 +1184,7 @@ func TestRelayServersState(t *testing.T) {
 	l := relayRig(t)
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
 	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
-	l.now = t0.Add(11 * time.Second)
+	l.pass(11 * time.Second)
 	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
 	tree, err := l.state(t, ipoeRoot)
 	if err != nil {

@@ -46,15 +46,17 @@ Intel X520 and a Mellanox ConnectX-5 (see
 - On a pull request, by its author: the cases that prove the change,
   on a lab kept standing between runs (`make lab-up`, `lab-sync`,
   `lab-case`). The pull request names the cases it ran.
-- Every night on main, when main has moved: every lab suite, from a
-  fresh build of VPP and the images, with the coverage check. The
-  hardware suites run on their hosts on the same schedule, and on
-  every release tag.
-- On a release tag: every suite, the hardware suites, and the
-  dataplane performance build on the hardware hosts.
+- Before a release, on the commit that will be released: every lab
+  suite, from a fresh build of VPP and the images, with the coverage
+  check, and the hardware suites on their hosts. A release is not
+  published unless all of it passed on that commit. Nothing runs on a
+  schedule.
+- On a release tag: the dataplane performance build on the hardware
+  hosts.
 
-Statement coverage per package is a ratchet: it is checked nightly
-with every suite's coverage profile merged in, and it only moves up.
+Statement coverage per package is a ratchet: it is checked in that
+run with every suite's coverage profile merged in, and it only moves
+up.
 
 ## The suites
 
@@ -118,6 +120,17 @@ with every suite's coverage profile merged in, and it only moves up.
 | 53-l2gw | The layer 2 wholesale gateway on ports |
 | 54-l2gw-vxlan | The wholesale gateway with both sides inside VXLAN |
 | 55-scale-mlx5 | How many subscribers one box holds and how fast they come up |
+| 56-host-packages | A Debian 13 host installed from the packages with `osvbng install`, updated in place and rolled back |
+| 57-host-packages-x520 | A host installed from the packages with a DPDK port on `vfio-pci`, on an Intel X520 |
+| 58-host-image | The release's VM image booted as a download is, and installed from |
+| 59-ipoe-bfd | Liveness of an IPoE subscriber by BFD, run by the user plane |
+| 60-acceptance | One ISP's day on an installed pair: every acceptance case, in order, on one configuration |
+| 61-port-aggregation | A port carried by two links with LACP against the kernel's bond: a subscriber and the routing stack over aggregates, a link lost, min-links, an agent restart, a change of the hash |
+| 62-hw-lag | LACP through real NICs: two Intel X520 ports on vfio-pci under Docker Compose as one port, against the kernel's bond on an X710; a carrier lost, a far end that stops speaking LACP, an agent restart |
+| 63-lag-switchover | A resilience group whose members' ports are each two links with LACP: a switchover both ways within a second, a link lost on the active's port moving nothing, and a port below its min-links handing the group to the other member |
+| 64-l2gw-lag | The layer 2 gateway with its access and handoff ports each two links with LACP: every line through the aggregates, each link alone carrying all of them on both sides, a switchover both ways |
+| 65-k3s-lag | The charts on k3s with each port given two of the node's devices as members: an attachment per member, a bond per role in an unprivileged pod, LACP with the kernel's bond, a subscriber and the routing stack over the aggregates, a link lost |
+| 66-load-mlx5 | What one box forwards: IPoE subscribers brought up by TRex and a mix of packet sizes both ways over two 100G ports, held steady, stepped up, searched for the highest rate without loss, across 30,000 subscribers and while subscribers come and go, each run a result file and a report |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See
@@ -125,11 +138,21 @@ Every suite runs on any Linux host with Docker, containerlab and
 
 ## What is not tested
 
-- Load. Only IPoE and PPPoE with local authentication are measured at
-  scale ([Measured scale](../hardware/scale.md)). RADIUS, L2TP,
-  VXLAN, DHCP relay and CGNAT work in the lab suites, at a handful of
+- Load. IPoE, PPPoE, a CGNAT mapping a subscriber, L2TP as a LAC and
+  as an LNS, VXLAN access, DHCP relay and proxy, and DHCPv6 relayed or
+  proxied from a PPPoE session are measured at 50,000 subscribers on
+  one box, with local authentication and with RADIUS and accounting,
+  and with no subscriber traffic
+  ([Measured scale](../hardware/scale.md)). What a box forwards is
+  measured for IPoE over IPv4 only
+  ([Measured throughput](../hardware/throughput.md)); PPPoE, L2TP,
+  IPv6 and CGNAT have no throughput figure. EVPN, the L2 gateway and
+  CGNAT under traffic work in the lab suites, at a handful of
   subscribers, and have not been load tested.
-- Soak. No suite runs for days, so slow leaks and timer drift are not
+- Soak. The longest run is two hours: 20,000 subscribers whose
+  sessions are ended and restarted at random throughout
+  ([Measured scale](../hardware/scale.md#held-under-churn)). No suite
+  runs for days, so a leak slower than that and timer drift are not
   covered.
 - Throughput. The suites check that traffic flows, not how much. The
   dataplane plugins are measured in CPU clocks a packet on the

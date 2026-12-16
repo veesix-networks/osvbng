@@ -148,6 +148,13 @@ type tunnelGroup struct {
 	// pppoe.md, IPCP addressing). Nil when the circuit names no such
 	// interface or it has no address: its sessions then have no IPv4.
 	local net.IP
+	// gateway6 is that interface's first IPv6 address, the gateway a
+	// session's DHCPv6 is relayed from, and subscriberInstance its
+	// network instance, where the servers are reached (ADR 0106 point
+	// 1); networkInstance above is the tunnels' own. Nil when the
+	// interface has no IPv6 address: nothing is relayed then.
+	gateway6           net.IP
+	subscriberInstance string
 }
 
 // peer is the group's entry for a source address: its prefix, the
@@ -274,6 +281,8 @@ type ipv6Leaves struct {
 	RapidCommit  *bool  `json:"rapid-commit"`
 	OfferTimeout uint32 `json:"offer-timeout"`
 	DeclineHold  uint32 `json:"decline-hold"`
+	// The mode and the relay leaves (ADR 0106 point 1).
+	dhcpv6.RelayLeaves
 	dhcpv6.RAConfig
 	HopLimit uint8  `json:"hop-limit"`
 	MTU      uint32 `json:"mtu"`
@@ -283,8 +292,8 @@ type ipv6Leaves struct {
 // of a group (ADR 0040 points 4 to 7, as the pppoe frontend renders
 // its own): the DUID-EN, the timers, rapid-commit with its default of
 // true, the DNS lists the RA shares, and the group's link-local as the
-// reply's source on the PPP link (L2TP-V6-13). The relay fields stay
-// empty: a PPP link's DHCPv6 is served from the CP's records.
+// reply's source on the PPP link (L2TP-V6-13), and the relay leaves
+// under RELAY and PROXY (ADR 0106 point 1).
 func (c *ipv6Leaves) server(linkLocal net.IP) dhcpv6.Delivery {
 	d := dhcpv6.Delivery{
 		// The l2tp-profile verifier refuses an enabled container with no
@@ -299,6 +308,7 @@ func (c *ipv6Leaves) server(linkLocal net.IP) dhcpv6.Delivery {
 	for _, s := range c.DNSServer {
 		d.DNS = append(d.DNS, net.ParseIP(s)) // the verifier (dhcpv6.VerifyRA) admits only an IPv6 address
 	}
+	c.RelayLeaves.Apply(&d)
 	return d
 }
 
@@ -440,15 +450,22 @@ type usersConfig struct {
 	} `json:"user"`
 }
 
-// instancesConfig is /network-instances with each interface's IPv4
-// addresses, for a tunnel group's unnumbered-interface.
+// instancesConfig is /network-instances with each interface's
+// addresses, for a tunnel group's unnumbered-interface, and each
+// instance's name and type, for where a relayed DHCPv6 message's
+// servers are reached (ADR 0106 point 1).
 type instancesConfig struct {
 	NetworkInstance []struct {
+		Config struct {
+			Name string `json:"name"`
+			Type string `json:"type"`
+		} `json:"config"`
 		Interfaces struct {
 			Interface []struct {
 				Config struct {
 					ID          string   `json:"id"`
 					Ipv4Address []string `json:"ipv4-address"`
+					Ipv6Address []string `json:"ipv6-address"`
 				} `json:"config"`
 			} `json:"interface"`
 		} `json:"interfaces"`
@@ -510,9 +527,21 @@ func renderView(tree *config.Tree, gen uint64) *configView {
 		ipv6Pool[sp.Config.Name] = len(sp.Config.Ipv6Pool) > 0
 	}
 	addresses := map[string][]string{}
+	// The relay's gateway and instance per interface (ADR 0106 point 1,
+	// as the ipoe and pppoe frontends read them): the first IPv6
+	// address, and the L3VRF's name, the default instance being "".
+	gateway6 := map[string]net.IP{}
+	instanceOf := map[string]string{}
 	for _, ni := range instances.NetworkInstance {
 		for _, i := range ni.Interfaces.Interface {
 			addresses[i.Config.ID] = i.Config.Ipv4Address
+			if len(i.Config.Ipv6Address) > 0 {
+				ip, _, _ := net.ParseCIDR(i.Config.Ipv6Address[0]) // vt:ipv6-prefix admits only what ParseCIDR parses
+				gateway6[i.Config.ID] = ip
+			}
+			if ni.Config.Type == "L3VRF" {
+				instanceOf[i.Config.ID] = ni.Config.Name
+			}
 		}
 	}
 	v := &configView{
@@ -597,6 +626,7 @@ func renderView(tree *config.Tree, gen uint64) *configView {
 			ip, _, _ := net.ParseCIDR(local[0]) // vt:ipv4-prefix admits only what ParseCIDR parses
 			g.local = ip.To4()
 		}
+		g.gateway6, g.subscriberInstance = gateway6[c.Config.UnnumberedInterface], instanceOf[c.Config.UnnumberedInterface]
 		v.tunnelGroups[id] = g
 	}
 	for _, u := range users.User {

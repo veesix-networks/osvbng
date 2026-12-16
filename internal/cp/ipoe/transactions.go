@@ -141,6 +141,25 @@ func (s *txStore) close() error { return s.c.Close() }
 
 var errNoTransaction = errors.New("no transaction")
 
+// recordLife is how long a record stays in Redis: three times the
+// profile's transaction-timeout. A reply is taken only within the
+// timeout (late), but the record must outlive it to be read as timed
+// out: the per-server timeout counters (DH4-64) and the DHCPv6 proxy's
+// answer to a silent upstream (ADR 0040 point 10) both come from the
+// previous record of the key, which the client's retransmission finds
+// one retransmission timer later (rfc2131 4.1: 4 s doubling; rfc9915
+// 7.6: REN_TIMEOUT 10 s doubling). A record that ended with its
+// timeout was never there to be found: no timeout was ever counted
+// and a proxied client heard nothing until its lease ended.
+func recordLife(timeout time.Duration) time.Duration { return 3 * timeout }
+
+// late reports a record past its transaction's timeout: a server's
+// reply to it is dropped and counted, the client having retransmitted
+// or given up.
+func (tx *transaction) late(now time.Time, timeout time.Duration) bool {
+	return !now.Before(tx.Started.Add(timeout))
+}
+
 // begin writes the record and its key index, replacing the key's
 // previous transaction. It returns the servers the previous record was
 // still waiting on past its timeout, for the per-server timeout

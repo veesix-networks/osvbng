@@ -26,7 +26,14 @@ module osvbng-subscriber-management {
      touches nothing here (YM-20). A protocol profile carries delivery
      knobs only; anything that applies to a PPPoE and an IPoE subscriber
      alike belongs on the subscriber profile.";
-  osvbng:version "0.10.0";
+  osvbng:version "0.11.0";
+  revision 2026-12-13 {
+    description
+      "Issue #649 (ADR 0109): the service profile's bfd container, the
+       subscriber's bfd state and probe-reflected-packets, the core's
+       counter bfd-clear-bindings and the bfd-sessions counts.";
+    reference "ADR 0109, research/ipoe-subscriber-bfd.md";
+  }
   revision 2026-12-08 {
     description "The core's counter interims-skipped-without-a-report: an interim a CP that took a session over skips rather than send the floor, which may be below an interim the CP before it sent (rfc2869 2.1).";
     reference "tests/50-cp-pair";
@@ -384,6 +391,183 @@ module osvbng-subscriber-management {
     }
   }
 
+  grouping bfd-config {
+    description
+      "A single-hop BFD session per subscriber (rfc5880, rfc5881; ADR
+       0109), run by the user plane. It applies to an IPoE session that
+       holds an IPv4 lease, between the subscriber's gateway and the
+       gateway address its lease named; a PPPoE or L2TP session on the
+       profile has none (PPP has the LCP echo), and so has an IPoE
+       session with IPv6 only. osvbng is the Passive end (rfc5880 6.1):
+       the subscriber's gateway speaks first and osvbng sends nothing
+       until it has, so a gateway that does not run BFD costs nothing.
+       The session is unauthenticated.";
+    leaf enabled {
+      type boolean;
+      default false;
+      osvbng:help "Run a BFD session with each IPoE subscriber's gateway; RADIUS Veesix-BFD overrides this per session";
+      description
+        "Whether the profile's IPoE sessions hold a BFD session. An
+         Access-Accept's or a CoA's Veesix-BFD (0 off, 1 on) overrides
+         this leaf for one session; the other leaves here are always
+         the profile's. A session whose user planes do not all support
+         it is admitted without it, and its state says why.";
+    }
+    leaf desired-min-tx {
+      type uint32 { range "1000..60000"; }
+      units "milliseconds";
+      default 1000;
+      osvbng:help "Slowest interval osvbng would like to send at once the session is Up";
+      description
+        "bfd.DesiredMinTxInterval once the session is Up (rfc5880
+         6.8.1). The interval in use is the larger of this and what the
+         gateway is willing to receive (6.8.2). The floor is one
+         second.";
+    }
+    leaf required-min-rx {
+      type uint32 { range "1000..60000"; }
+      units "milliseconds";
+      default 1000;
+      osvbng:help "Fastest interval osvbng accepts packets at from the gateway";
+      description
+        "bfd.RequiredMinRxInterval (rfc5880 6.8.1): the gateway sends no
+         faster than this. The floor is one second.";
+    }
+    leaf detect-multiplier {
+      type uint8 { range "1..255"; }
+      default 3;
+      osvbng:help "Missed packets in a row before the gateway declares osvbng down";
+      description
+        "bfd.DetectMult (rfc5880 6.8.1): the gateway's detection time is
+         this many of the negotiated intervals; osvbng's own is the
+         gateway's multiplier times the same (6.8.4).";
+    }
+    leaf down-action {
+      type enumeration {
+        enum REPORT {
+          description "The state changes and nothing else does.";
+        }
+        enum CLEAR_BINDING {
+          description
+            "A session that leaves Up by its detection time or by the
+             gateway signalling Down is ended, its accounting Stop
+             carrying Lost-Carrier. A session that never came Up is
+             never ended, and neither is one whose gateway sent
+             AdminDown: that gateway is alive and turned BFD off.";
+        }
+      }
+      default REPORT;
+      osvbng:help "What a session does when its BFD session goes down: REPORT (default) or CLEAR_BINDING";
+      description "What osvbng does when a session's BFD session leaves Up (ADR 0109 point 7).";
+    }
+  }
+
+  typedef bfd-state {
+    type enumeration {
+      enum ADMIN_DOWN;
+      enum DOWN;
+      enum INIT;
+      enum UP;
+    }
+    description "A BFD session state (rfc5880 4.1, the Sta field).";
+  }
+
+  typedef bfd-diagnostic {
+    type enumeration {
+      enum NONE { description "0, No Diagnostic."; }
+      enum CONTROL_DETECTION_TIME_EXPIRED { description "1."; }
+      enum ECHO_FUNCTION_FAILED { description "2."; }
+      enum NEIGHBOR_SIGNALED_SESSION_DOWN { description "3."; }
+      enum FORWARDING_PLANE_RESET { description "4."; }
+      enum PATH_DOWN { description "5."; }
+      enum CONCATENATED_PATH_DOWN { description "6."; }
+      enum ADMINISTRATIVELY_DOWN { description "7."; }
+      enum REVERSE_CONCATENATED_PATH_DOWN { description "8."; }
+    }
+    description "Why a BFD session last changed state (rfc5880 4.1, the Diag field).";
+  }
+
+  grouping subscriber-bfd-state {
+    description
+      "The subscriber's BFD session as the forwarding member last
+       reported it (ADR 0109 point 9). After a switchover the leaves
+       the user plane reports are absent until the new forwarding
+       member has reported.";
+    leaf not-installed-reason {
+      type enumeration {
+        enum NO_IPV4_ADDRESS { description "The session holds no IPv4 lease."; }
+        enum MEMBER_WITHOUT_CAPABILITY { description "A user plane of the session's group does not run subscriber BFD."; }
+        enum NO_GATEWAY_ADDRESS { description "The session's DHCP acknowledgement named no gateway address of this BNG as its router."; }
+      }
+      description
+        "Why BFD is enabled for the session and no BFD session was
+         installed; the other leaves are then absent. Absent when one
+         was installed.";
+    }
+    leaf state {
+      type bfd-state;
+      description "The local session state.";
+    }
+    leaf remote-state {
+      type bfd-state;
+      description "The gateway's state as its last packet said.";
+    }
+    leaf local-diagnostic {
+      type bfd-diagnostic;
+      description "Why the local session last left Up.";
+    }
+    leaf remote-diagnostic {
+      type bfd-diagnostic;
+      description "The diagnostic in the gateway's last packet.";
+    }
+    leaf local-discriminator {
+      type uint32;
+      description "The discriminator osvbng chose for the session, the same on every member of its group.";
+    }
+    leaf remote-discriminator {
+      type uint32;
+      description "The gateway's discriminator; absent while the gateway has not been heard.";
+    }
+    leaf transmit-interval {
+      type uint32;
+      units "microseconds";
+      description "The interval osvbng sends at after negotiation (rfc5880 6.8.2); zero while nothing is sent.";
+    }
+    leaf detection-time {
+      type uint32;
+      units "microseconds";
+      description "How long without a packet before osvbng declares the session down (rfc5880 6.8.4); zero while nothing is timed.";
+    }
+    leaf detect-multiplier {
+      type uint8;
+      description "The local detection multiplier.";
+    }
+    leaf remote-detect-multiplier {
+      type uint8;
+      description "The gateway's detection multiplier.";
+    }
+    leaf last-change {
+      type vt:timestamp;
+      description "When the state last changed, by the user plane's clock.";
+    }
+    leaf rx-packets {
+      type uint64;
+      description "BFD packets accepted from the gateway since the session was installed on the forwarding member.";
+    }
+    leaf tx-packets {
+      type uint64;
+      description "BFD packets sent to the gateway since then.";
+    }
+    leaf rx-dropped {
+      type uint64;
+      description "BFD packets from the subscriber that failed a reception check (rfc5880 6.8.6) since then.";
+    }
+    leaf down-count {
+      type uint32;
+      description "Times the session left Up since then.";
+    }
+  }
+
   grouping subscriber-state {
     description "One session as the shard's journal records it (ADR 0031).";
     leaf id {
@@ -480,6 +664,23 @@ module osvbng-subscriber-management {
         type uint64;
         description "Packets sent to the subscriber.";
       }
+      leaf probe-reflected-packets {
+        type uint64;
+        description
+          "Packets the subscriber sent to its own address on UDP 3785
+           and the forwarding member sent back (rfc9747;
+           draft-patterson-intarea-ipoe-health section 3.4): a gateway
+           checking its own path through the BNG, with or without BFD.
+           The forwarding member's count as it stands, not folded
+           across a switchover; absent from a user plane that does not
+           count it.";
+      }
+    }
+    container bfd {
+      description
+        "The session's BFD session (ADR 0109); absent for a session
+         BFD is not enabled for.";
+      uses subscriber-bfd-state;
     }
   }
 
@@ -526,6 +727,10 @@ module osvbng-subscriber-management {
       leaf keepalive-timeouts {
         type uint64;
         description "KEEPALIVE_TIMEOUT events from the active member that ended a session through the routine (TR-459 4.5.39, ADR 0032 point 4).";
+      }
+      leaf bfd-clear-bindings {
+        type uint64;
+        description "Sessions ended because their BFD session left Up under a service profile whose bfd down-action is CLEAR_BINDING (ADR 0109 point 7).";
       }
       leaf stops-from-final-report {
         type uint64;
@@ -685,6 +890,18 @@ module osvbng-subscriber-management {
               uses tcp-mss-clamp-config;
             }
           }
+          container bfd {
+            description "A BFD session with each IPoE subscriber's gateway (ADR 0109); absent, none.";
+            container config {
+              description "Configuration of subscriber BFD.";
+              uses bfd-config;
+            }
+            container state {
+              config false;
+              description "The applied subscriber BFD settings.";
+              uses bfd-config;
+            }
+          }
         }
       }
       container subscribers {
@@ -783,6 +1000,38 @@ module osvbng-subscriber-management {
               leaf count {
                 type uint32;
                 description "Subscriber sessions with these values now.";
+              }
+            }
+          }
+        }
+        container bfd-sessions {
+          description
+            "The established sessions BFD is enabled for, counted by
+             the state of their BFD session (ADR 0109 point 9): what a
+             scrape reads instead of every subscriber's bfd state.";
+          list bfd-session-count {
+            key "bfd-state";
+            description "The sessions in one state; a state no session is in has no entry.";
+            leaf bfd-state {
+              type leafref { path "../state/bfd-state"; }
+              description "The state.";
+            }
+            container state {
+              description "The state and its count.";
+              leaf bfd-state {
+                type enumeration {
+                  enum ADMIN_DOWN { description "The BFD session is AdminDown."; }
+                  enum DOWN { description "The BFD session is Down: the gateway has not spoken, or it stopped."; }
+                  enum INIT { description "The BFD session is in Init."; }
+                  enum UP { description "The BFD session is Up."; }
+                  enum NOT_REPORTED { description "A BFD session is installed and the forwarding member has not reported it yet (a new session, a switchover, a control plane that just started)."; }
+                  enum NOT_INSTALLED { description "BFD is enabled for the session and none was installed; the subscriber's bfd state says why."; }
+                }
+                description "The state of the sessions counted.";
+              }
+              leaf count {
+                type uint32;
+                description "Established sessions in this state now.";
               }
             }
           }

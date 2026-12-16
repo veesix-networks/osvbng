@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"go.fd.io/govpp/api"
+
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 )
 
 // fakeEnv stands in for the pod's environment for the test.
@@ -89,6 +91,52 @@ func TestMlx5PortGetsItsReceiveRing(t *testing.T) {
 	lc.DPDK = ports[1:]
 	if err := lc.checkLaunch(launchSettings{PacketBuffers: 8192, HeapSizeMB: 512}); err != nil {
 		t.Errorf("a vfio port alone asks nothing of the pool: %v", err)
+	}
+}
+
+// A box with two mlx5 ports must start: the rings of two such ports
+// fill the default pool by themselves, and the launch settings that
+// size the pool reach the agent only once it has associated, so the
+// defaults are not held against the rings when the agent opens
+// (osvbng #689). The launch is where a pool the rings fill is refused.
+func TestTwoMlx5PortsOpenWithTheDefaultPool(t *testing.T) {
+	saved, savedCPU := bufferNodes, cpuNodes
+	t.Cleanup(func() { bufferNodes, cpuNodes = saved, savedCPU })
+	bufferNodes = func() int { return 1 }
+	cpuNodes = func() int { return 1 }
+	fakeKernelDrivers(t, map[string]string{"0000:12:00.0": "mlx5_core", "0000:12:00.1": "mlx5_core"})
+	d, err := open(t, "launch=true,dpdk-ports=access0:0000:12:00.0;core0:0000:12:00.1,hugepage-size=2M,hugepages=1G")
+	if err != nil {
+		t.Fatalf("two mlx5 ports with the default pool: %v", err)
+	}
+	lc := d.cfg.Launch
+	if got := rxRingBuffers(lc.DPDK, 0); got != defaultPacketBuffers {
+		t.Fatalf("the rings hold %d buffers, the case needs them to fill the default pool of %d", got, defaultPacketBuffers)
+	}
+	// Unset, the pool is the default beside the rings, whatever the
+	// workers (ADR 0052 amendment of 2026-12-15): two ports with no
+	// workers, then with four.
+	if got := lc.settings(nil).PacketBuffers; got != 2*defaultPacketBuffers {
+		t.Errorf("the default pool on two mlx5 ports = %d, want %d", got, 2*defaultPacketBuffers)
+	}
+	four := &upv1.DataplaneLaunch{Workers: 4}
+	if got, want := lc.settings(four).PacketBuffers, uint32(defaultPacketBuffers+2*4*mlx5RxDesc); got != want {
+		t.Errorf("the default pool with four workers = %d, want %d", got, want)
+	}
+	if err := lc.checkRings(lc.settings(four)); err != nil {
+		t.Errorf("the default pool with four workers: %v", err)
+	}
+	// A value the operator set is never grown, and one the rings fill
+	// is refused by name, when it arrives and at a launch.
+	set := &upv1.DataplaneLaunch{PacketBuffers: 16384}
+	if got := lc.settings(set).PacketBuffers; got != 16384 {
+		t.Errorf("a set pool = %d, want it as set", got)
+	}
+	if err := d.applyLaunch(set); !errors.Is(err, errRingsFill) {
+		t.Errorf("a set pool the rings fill: %v, want the rings' refusal", err)
+	}
+	if err := lc.checkRings(launchSettings{PacketBuffers: 16384}); !errors.Is(err, errRingsFill) {
+		t.Errorf("a pool the rings fill at a launch: %v, want the rings' refusal", err)
 	}
 }
 

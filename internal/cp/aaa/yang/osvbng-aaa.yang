@@ -22,6 +22,10 @@ module osvbng-aaa {
     description "Issue #634: username-format's $circuit$, the access circuit's id.";
     reference "ADR 0091 point 5, design/l2gw.md";
   }
+  revision 2026-12-11 {
+    description "ADR 0104: the user's slaac-prefix and slaac-pool are read for an IPoE session too (rfc8273).";
+    reference "ADR 0104, research/ipoe-slaac.md";
+  }
   revision 2026-11-01 {
     description "Issue #295: username-format's separator rule stated, text between two variables written only between two values that rendered.";
     reference "research/radius.md Template separators";
@@ -176,19 +180,20 @@ module osvbng-aaa {
     }
     leaf slaac-prefix {
       type vt:ipv6-prefix;
-      osvbng:help "Static SLAAC /64 for this user's PPP sessions, ahead of any pool (the local Framed-IPv6-Prefix)";
+      osvbng:help "Static SLAAC /64 for this user's sessions, ahead of any pool (the local Framed-IPv6-Prefix)";
       description
-        "A static /64 a PPP session advertises with A=1 for the peer's
+        "A static /64 a session is advertised with A=1 for the peer's
          SLAAC address, the local form of Framed-IPv6-Prefix below /128
          (rfc3162 2.3, rfc6911 2.1): served inside the pool this user or
          the subscriber profile names when it lies there, else on its
-         own in the instance the user's pools name. Read by the pppoe
-         frontend alone (issue #205).";
+         own in the instance the user's pools name. A PPP session
+         advertises it on its link (issue #205); an IPoE session is
+         advertised it alone, at its own MAC (rfc8273, ADR 0104).";
     }
     leaf slaac-pool {
       type leafref { path "/osvbng-sm:subscriber-management/osvbng-ipam:pd-pools/osvbng-ipam:pd-pool/osvbng-ipam:config/osvbng-ipam:name"; }
       osvbng:help "SLAAC pool for this user, over the subscriber profile's (the local Framed-IPv6-Pool)";
-      description "The pd-pool of delegated-length 64 this user's PPP sessions take their SLAAC prefix from, ahead of the subscriber profile's slaac-pool; the local form of Framed-IPv6-Pool (rfc6911 2.4).";
+      description "The pd-pool of delegated-length 64 this user's sessions take their SLAAC prefix from, ahead of the subscriber profile's slaac-pool; the local form of Framed-IPv6-Pool (rfc6911 2.4).";
     }
     leaf-list ipv6-dns-server {
       type vt:ipv6-address;

@@ -180,3 +180,31 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 		t.Fatalf("requests %v", reqs)
 	}
 }
+
+// ADR 0109 point 5: the reply's bfd field is RADIUS's Veesix-BFD, a
+// tri-state on the AuthResult: absent leaves the service profile's
+// leaf to decide, false turns the session's BFD off and true on, and
+// anything but a boolean refuses the admission by name.
+func TestTheBfdFieldIsATriState(t *testing.T) {
+	pr, n := reader()
+	on, off := true, false
+	for body, want := range map[string]*bool{
+		`{"version": 1, "accept": true}`:               nil,
+		`{"version": 1, "accept": true, "bfd": true}`:  &on,
+		`{"version": 1, "accept": true, "bfd": false}`: &off,
+	} {
+		res, err := pr.readReply([]byte(body), n)
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if (res.Bfd == nil) != (want == nil) || (want != nil && *res.Bfd != *want) {
+			t.Errorf("%s: bfd %v", body, res.Bfd)
+		}
+	}
+	if pr.counted()["unknown reply field ignored"] != 0 {
+		t.Fatalf("bfd counted as unknown: %v", pr.counted())
+	}
+	if _, err := pr.readReply([]byte(`{"version": 1, "accept": true, "bfd": 1}`), n); err == nil || !strings.Contains(err.Error(), "reply field bfd is not a bool") {
+		t.Fatalf("an integer bfd: %v", err)
+	}
+}

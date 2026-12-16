@@ -29,6 +29,11 @@ type fakeAPI struct {
 	// failDumpSkip is how many times failDump still answers first.
 	failDumpSkip int
 
+	// The bonds VPP holds, each one's members by name, and the LACP
+	// dump's answer (aggregate_test.go).
+	bondMembers map[uint32]map[string]uint32
+	lacp        []lacpMember
+
 	// The live dataplane as adoption will read it.
 	ifs        []ifDetail
 	tables     []tableDetail
@@ -39,8 +44,12 @@ type fakeAPI struct {
 	// Sessions bng_ipoe holds, the circuits its filter runs on, and
 	// the counters its dump answers.
 	ipoeSessions []ipoeDetail
-	ipoeIfs      []uint32
-	ipoeCounters []ipoeCounters
+	// The groups bng_ipoe holds backup, for adoption, and its BFD
+	// event channel.
+	ipoeBackupGroups []string
+	bfdEvents        chan ipoeBfdEvent
+	ipoeIfs          []uint32
+	ipoeCounters     []ipoeCounters
 	// bng_ipoe's index of a session, one per circuit and client MAC
 	// (what a change in place keeps), and the addresses each index is
 	// held under now, which is how a test stages its counters.
@@ -61,6 +70,7 @@ type fakeAPI struct {
 	// Sessions bng_pppoe holds, and its event channel.
 	pppoeSessions []pppoeDetail
 	keepalives    chan pppoeKeepalive
+	unreachable   chan srgUnreachable
 	pppoeCounters []pppoeCounters
 	// The show's extras: the echo state per staged session and the
 	// groups the plugin holds, with their gate.
@@ -84,7 +94,9 @@ type fakeAPI struct {
 	natPools    []natPoolDetail
 	natMappings []natMappingArgs
 	natCounters map[natKey]natMappingCounters
-	natEvents   chan natEvent
+	// How many mappings each counter read named, in the order made.
+	natCounterReads []int
+	natEvents       chan natEvent
 	// bng_pppoe's index of each session it was given, as the plugin
 	// keeps one per identity (l2tp_fake_test.go).
 	pppoeIdx map[pppoeKey]uint32
@@ -146,15 +158,19 @@ func (f *fakeAPI) NatMappingDump(context.Context) ([]natMappingArgs, error) {
 	return f.natMappings, f.dump("nat_mappings")
 }
 
-func (f *fakeAPI) NatMappingCounters(_ context.Context, k natKey) (natMappingCounters, error) {
+func (f *fakeAPI) NatMappingCounters(_ context.Context, keys []natKey) (map[int]natMappingCounters, error) {
 	if err := f.dump("nat_counters"); err != nil {
-		return natMappingCounters{}, err
+		return nil, err
 	}
-	c, ok := f.natCounters[k]
-	if !ok {
-		return natMappingCounters{}, fmt.Errorf("cgnat_mapping_counters: no such mapping")
+	f.natCounterReads = append(f.natCounterReads, len(keys))
+	out := map[int]natMappingCounters{}
+	for i, k := range keys {
+		// The plugin answers nothing for a key it holds no mapping at.
+		if c, ok := f.natCounters[k]; ok {
+			out[i] = c
+		}
 	}
-	return c, nil
+	return out, nil
 }
 
 func (f *fakeAPI) NatInterfaceEnableDisable(_ context.Context, swIfIndex uint32, enable, dropUnmapped bool) error {
@@ -295,12 +311,44 @@ func (f *fakeAPI) IpoeSessionAdd(_ context.Context, s *ipoeDetail) (uint32, erro
 	if s.IPv6 != "" || s.DelegatedPrefix != "" || s.LinkLocal != "" {
 		v6 = fmt.Sprintf(" ip6=%s pd=%s ll=%s", s.IPv6, s.DelegatedPrefix, s.LinkLocal)
 	}
-	if err := f.record("ipoe add client=%s local=%s if=%d tags=%d/%d/%x ip=%s table=%d%s%s%s%s%s",
+	if err := f.record("ipoe add client=%s local=%s if=%d tags=%d/%d/%x ip=%s table=%d%s%s%s%s%s%s",
 		s.ClientMAC, s.LocalMAC, s.EncapSwIfIndex, s.Outer, s.Inner, s.TPID, s.IPv4, s.TableID, v6, mssText(s.MSS4, s.MSS6), framedText(s.FramedRoutes),
-		policerText(s.UpPolicer, s.DownPolicer), schedulerText(s.DownScheduler)); err != nil {
+		policerText(s.UpPolicer, s.DownPolicer), schedulerText(s.DownScheduler), bfdText(s)); err != nil {
 		return 0, err
 	}
 	return f.ipoeIndex(s), nil
+}
+
+// bfdText is the BFD suffix of an add's record with the group its gate
+// goes by, empty for a session without BFD, so the records of every
+// other session read as before.
+func bfdText(s *ipoeDetail) string {
+	if !s.Bfd.Enabled {
+		return ""
+	}
+	reset := ""
+	if s.BfdForwardingReset {
+		reset = " reset"
+	}
+	return fmt.Sprintf(" bfd=%d@%s %d/%d/%d group=%s%s", s.Bfd.Discriminator, s.Bfd.LocalAddress,
+		s.Bfd.DesiredMinTxMs, s.Bfd.RequiredMinRxMs, s.Bfd.DetectMult, s.Group, reset)
+}
+
+func (f *fakeAPI) IpoeSetGroupBackup(_ context.Context, group string, backup bool) error {
+	return f.record("ipoe gate %s backup=%v", group, backup)
+}
+
+func (f *fakeAPI) IpoeGroupDump(context.Context) ([]string, error) {
+	return f.ipoeBackupGroups, f.dump("ipoe_groups")
+}
+
+// WatchIpoeBfd hands out the channel a test feeds, or the failure it
+// staged.
+func (f *fakeAPI) WatchIpoeBfd(context.Context) (<-chan ipoeBfdEvent, error) {
+	if f.watchErr != nil {
+		return nil, f.watchErr
+	}
+	return f.bfdEvents, nil
 }
 
 // ipoeIndex is bng_ipoe's index of a session: one per circuit and
@@ -387,6 +435,9 @@ func (f *fakeAPI) SrgRaConfig(_ context.Context, t raTarget, ra *raParams, isAdd
 	if t.l2tp {
 		where = fmt.Sprintf("l2tp=%d%s", t.l2tpSession, srgText(t.srg))
 	}
+	if t.ether {
+		where = fmt.Sprintf("%d ether mac=%s tags=%d/%d/%x%s", t.swIfIndex, t.clientMAC, t.outer, t.inner, t.outerTPID, srgText(t.srg))
+	}
 	if !isAdd {
 		return f.record("srg ra %s del", where)
 	}
@@ -394,8 +445,18 @@ func (f *fakeAPI) SrgRaConfig(_ context.Context, t raTarget, ra *raParams, isAdd
 	if len(ra.Prefixes) > 0 {
 		prefixes = fmt.Sprintf(" prefixes=%+v", ra.Prefixes)
 	}
+	if ra.ProbeInterval != 0 {
+		prefixes += fmt.Sprintf(" probe=%s/%ds/%d", ra.ProbeTarget, ra.ProbeInterval, ra.ProbeMaxMissed)
+	}
 	return f.record("srg ra %s interval=%d lifetime=%d hop=%d mtu=%d m=%v o=%v dns=%v dnssl=%x%s",
 		where, ra.MaxInterval, ra.RouterLifetime, ra.HopLimit, ra.MTU, ra.Managed, ra.Other, ra.DNS, ra.DNSSL, prefixes)
+}
+
+func (f *fakeAPI) WatchSrgUnreachable(context.Context) (<-chan srgUnreachable, error) {
+	if f.watchErr != nil {
+		return nil, f.watchErr
+	}
+	return f.unreachable, nil
 }
 
 func (f *fakeAPI) SrgRaListenerAddDel(_ context.Context, l raListener, isAdd bool) error {

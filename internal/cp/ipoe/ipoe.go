@@ -62,6 +62,13 @@ type Frontend struct {
 	drops   map[string]uint64
 	servers map[string]*relayServer
 	view    *deliveryView
+	// The BFD discriminators in use, each with the subscriber key that
+	// holds it (bfd.go; ADR 0109 point 4): nil until the first draw
+	// derives it from the core's records. discriminator is the source
+	// of a subscriber's value at an attempt (bfd.go keyedDiscriminator
+	// outside a test).
+	discriminators map[uint32]string
+	discriminator  func(key string, attempt uint32) uint32
 }
 
 // relayServer is what the relay saw of one upstream server, both
@@ -76,7 +83,7 @@ type relayServer struct {
 // request's transaction until the servers answer (the same Redis and
 // shard as the lock; a replica reads the same records).
 func New(log *slog.Logger, ds *config.Datastore, redisAddr, shard string) *Frontend {
-	return &Frontend{log: log, sample: logging.NewSampler(log), ds: ds, now: time.Now, counts: map[string]uint64{}, drops: map[string]uint64{}, servers: map[string]*relayServer{},
+	return &Frontend{log: log, sample: logging.NewSampler(log), ds: ds, now: time.Now, counts: map[string]uint64{}, drops: map[string]uint64{}, servers: map[string]*relayServer{}, discriminator: keyedDiscriminator(),
 		tx: newTxStore(redisAddr, shard, "dhcp4tx"), tx6: newTxStore(redisAddr, shard, "dhcp6tx")}
 }
 
@@ -125,7 +132,7 @@ func (f *Frontend) relayServer(addr string, fn func(*relayServer)) {
 // Protocols: both families' protocols belong to the one frontend (ADR
 // 0040 point 1).
 func (f *Frontend) Protocols() []cpriv1.Protocol {
-	return []cpriv1.Protocol{cpriv1.Protocol_PROTOCOL_DHCPV4, cpriv1.Protocol_PROTOCOL_DHCPV6}
+	return []cpriv1.Protocol{cpriv1.Protocol_PROTOCOL_DHCPV4, cpriv1.Protocol_PROTOCOL_DHCPV6, cpriv1.Protocol_PROTOCOL_ND_RS}
 }
 
 // AccessProtocol is the identity this frontend's session-context
@@ -144,9 +151,12 @@ const ethernetMTU = 1500
 // LinkMTU is Ethernet's 1500 for every IPoE session.
 func (f *Frontend) LinkMTU(*journalv1.SessionContext) uint32 { return ethernetMTU }
 
-// LinkHeld is false: an IPoE session is its leases and ends with the
-// last one (ADR 0040 point 2).
-func (f *Frontend) LinkHeld(*journalv1.SessionContext) bool { return false }
+// LinkHeld: an IPoE session is its leases and ends with the last one
+// (ADR 0040 point 2), but for one a Router Solicitation started, which
+// never had a lease to end it: its subscriber's silence under the user
+// plane's probe ends it, or a timeout (ADR 0105 point 4). A DHCP lease
+// that joined such a session and left again leaves it as it was.
+func (f *Frontend) LinkHeld(sc *journalv1.SessionContext) bool { return sc.GetIpoeRs() != nil }
 
 // Narrowed drops the DHCPv6 evidence of a record whose IPv6 arms are
 // gone (a Release on a dual-stack session, the leases' expiry).
@@ -165,13 +175,40 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 			a.Ipv6NextHop = ll
 		}
 	}
+	// The session's SLAAC prefix is advertised to the subscriber alone
+	// with the profile's lifetimes (ADR 0104, slaac.go); a profile that
+	// has stopped serving IPv6 advertises none, and the commit's sweep
+	// frees the prefix (OnCommitted).
+	var slaac *upv1.Ipv6RaPrefix
+	var probe *upv1.NeighborProbe
+	if prefix := common.Addressing.GetSlaacPrefix(); prefix != "" {
+		if d, reason := f.delivery(common.Circuit); reason == "" {
+			slaac = slaacRA(d, prefix)
+			// A session a Router Solicitation started (ADR 0105, rs.go)
+			// has no lease to end it: the user plane probes the
+			// subscriber's link-local, the solicitation's source, which
+			// is also where the prefix is routed while no DHCPv6
+			// exchange has named a next hop.
+			if rs := sc.GetIpoeRs(); rs != nil && slaac != nil && linkLocal(rs.GetLinkLocal()) {
+				if common.Addressing.GetIpv6NextHop() == "" {
+					common.Addressing.Ipv6NextHop = rs.GetLinkLocal()
+				}
+				probe = &upv1.NeighborProbe{IntervalSeconds: d.ProbeInterval, MaxMissed: d.ProbeRetries}
+			}
+		}
+	}
 	return &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: &upv1.IpoeSession{
-		Id:         common.ID,
-		AcId:       common.Circuit,
-		ClientMac:  common.ClientMAC,
-		Addressing: common.Addressing,
-		Services:   common.Services,
-		SrgId:      common.SrgID,
+		Id:            common.ID,
+		AcId:          common.Circuit,
+		ClientMac:     common.ClientMAC,
+		Addressing:    common.Addressing,
+		Services:      common.Services,
+		SrgId:         common.SrgID,
+		Slaac:         slaac,
+		NeighborProbe: probe,
+		// The session's BFD session, when BFD is enabled for it and the
+		// frontend's rule allows one (bfd.go, ADR 0109).
+		Bfd: f.bfdEntity(sc, common),
 	}}}
 }
 
@@ -180,9 +217,12 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 // learns it at its next renewal, which is NAKed (rfc2131 4.3.2) or
 // answered with lifetimes 0 (rfc9915 18.3.4). The ending is counted;
 // its cause is the session's accounting block and the routine's log
-// line.
-func (f *Frontend) Ending(*journalv1.SessionContext, journalv1.TerminateCause) {
+// line. The session's BFD discriminator is free again (bfd.go); the
+// user plane tells a listening gateway AdminDown as it deletes the
+// session (ADR 0109 point 6), which needs nothing from here.
+func (f *Frontend) Ending(sc *journalv1.SessionContext, _ journalv1.TerminateCause) {
 	f.count("sessions-ended")
+	f.releaseDiscriminator(sc.GetIpoeBfd().GetLocalDiscriminator(), sc.GetSubscriberKey())
 }
 
 // HandleFrame dispatches one punted frame by its protocol: DHCPv6 to
@@ -193,6 +233,10 @@ func (f *Frontend) Ending(*journalv1.SessionContext, journalv1.TerminateCause) {
 // decline narrows or ends it (stage 8), every reply goes back through
 // the circuit it arrived on.
 func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
+	if fctx.Trigger().Protocol == cpriv1.Protocol_PROTOCOL_ND_RS {
+		f.handleRS(fctx)
+		return
+	}
 	if fctx.Trigger().Protocol == cpriv1.Protocol_PROTOCOL_DHCPV6 {
 		if fctx.Trigger().Circuit.GetCoreInterface() != "" {
 			// A server's Relay-reply redirected from the core side
@@ -303,7 +347,6 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 				f.sample.Warn("dhcpv4 admission refused", "ac", acID, "key", key, "err", err)
 				return
 			}
-			f.ignoreSLAAC(acID, key, adm)
 		case installed:
 			if a, ok := fctx.Admitted(key); ok {
 				adm = a
@@ -329,6 +372,7 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 			// the relay added (rfc2131 4.2, rfc2132 9.14, 3.14, 9.13,
 			// rfc3046 3.1, 3.2).
 			ev := m.Evidence()
+			var drew uint32
 			fill := func(sc *journalv1.SessionContext) {
 				sc.AccessProtocol = "IPOE"
 				sc.Evidence = &journalv1.SessionContext_Dhcpv4{Dhcpv4: &journalv1.Dhcpv4Evidence{
@@ -339,8 +383,12 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 					AgentCircuitId:   ev.AgentCircuitID,
 					AgentRemoteId:    ev.AgentRemoteID,
 				}}
+				// The gateway this ACK names as the router is where the
+				// subscriber sends BFD (bfd.go).
+				drew = f.bfdIdentity(sc, res.Gateway)
 			}
-			if err := fctx.Commit(adm, res.Binding, fill); err != nil {
+			if err := fctx.Commit(adm, f.slaacArm(fctx, key, acID, adm, d, res.Binding), fill); err != nil {
+				f.bfdUnclaim(fctx, key, drew)
 				// Nothing is announced that the journal does not hold
 				// (RS-2): the lease is bound but the session is not,
 				// so the client retransmits its REQUEST and is

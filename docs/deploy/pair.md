@@ -56,6 +56,13 @@ once, and that three started together give exactly one leader.
 
 `pair.yml` itself has not been run on two hosts.
 
+[tests/60-acceptance](https://github.com/veesix-networks/osvbng/tree/main/tests/60-acceptance)
+runs the pair on two hosts, each installed from the release's VM
+image with real NIC ports and the witness on a third address: one CP
+leads with all three votes and the other follows at zero lag, a box
+powered off moves the lead and the subscribers to the other, and a
+box is updated in place in either role.
+
 ## The witness
 
 The witness holds no subscriber data and needs only to reach both
@@ -99,6 +106,36 @@ With a ConnectX port add `-f nic-mlx5.yml` as on one box.
 address for the other box's UP (9500, 9501), the follower's journal
 stream (9503) and the votes (9504). The UP is given both CPs, its own
 first: `OSVBNG_CP=127.0.0.1:9500,<peer>:9500`.
+
+## On hosts installed from the packages
+
+A pair of hosts installed with `osvbng install`
+([Packages on Debian 13](packages.md)), from the bundle or the VM
+image, is the same programs and flags in the packages' two settings
+files. Install each host as a `box`, then on each:
+
+In `/etc/osvbng/cp.env`, move the control plane's listeners from
+loopback to this box's address on the link between the boxes, and add
+the pair's flags to `OSVBNG_CP_ARGS`:
+
+```
+-listen=<this box>:9500 -cpri-listen=<this box>:9501
+-lease=pair -config-store=journal -replica-name=<this box>
+-lease-voters=<other box>:9504,<witness>:9504
+-lease-vote-listen=<this box>:9504 -ship-listen=<this box>:9503
+```
+
+In `/etc/osvbng/up.env`, give the user plane both control planes, its
+own first:
+
+```
+OSVBNG_CP=<this box>:9500,<other box>:9500
+OSVBNG_CPRI=<this box>:9501,<other box>:9501
+```
+
+Then `systemctl restart osvbng-cp osvbng-up`. The witness is as
+above, on a third host. An update keeps both files
+([Update](packages.md#update)).
 
 ## The configuration
 
@@ -157,7 +194,8 @@ follows.
 
 ## Limitations
 
-- `pair.yml` has not run on two hosts (above).
+- `pair.yml` has not run on two hosts; a pair installed from the
+  packages has (above).
 - No TLS on the pair's ports.
 - The pair needs the third host. Without the witness a lost box leaves
   the other without a leader until the recovery above.

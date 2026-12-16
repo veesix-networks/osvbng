@@ -421,7 +421,7 @@ func TestRecordsReadSide(t *testing.T) {
 		if _, ok := sr.p.selectRef(r); ok {
 			t.Fatalf("stale ref %+v resolved", r)
 		}
-		if _, ok := sr.p.entry(r, sr.p.profiles.Load()); ok {
+		if _, ok := sr.p.entry(r, sr.p.profiles.Load(), nil); ok {
 			t.Fatalf("stale ref %+v rendered", r)
 		}
 	}

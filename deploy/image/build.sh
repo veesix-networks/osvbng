@@ -50,6 +50,22 @@ if [ -n "$key" ]; then
 fi
 "$vm" ssh "$dir" "cd /root && ./$(basename "$command") install --bundle $(basename "$bundle") --packages-only"
 
+# Debian's generic kernel in place of the cloud image's: the cloud
+# kernel carries the drivers of virtual NICs and few of real ones (no
+# i40e, iavf or ice), and the image's ports are real NICs passed
+# through (osvbng #621). The installer names a port by the driver it
+# is on, so a function with none is refused. The cloud kernel is the
+# one running, so its removal is told not to stop for that.
+"$vm" ssh "$dir" '
+set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get install -y -q linux-image-amd64 >/dev/null
+echo "linux-base linux-base/removing-running-kernel boolean false" | debconf-set-selections
+apt-get purge -y -q linux-image-cloud-amd64 "linux-image-*-cloud-amd64" >/dev/null
+apt-get autoremove -y -q --purge >/dev/null
+ls /boot/vmlinuz-* | grep -v cloud >/dev/null
+'
+
 # A booted guest back to an image: what was copied in and what this
 # boot made (the build's own login, the host keys, the machine id,
 # cloud-init's record of having run), so the first boot of a copy is

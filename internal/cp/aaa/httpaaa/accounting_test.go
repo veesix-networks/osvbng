@@ -363,18 +363,28 @@ func TestAnAccountingTransportErrorRetries(t *testing.T) {
 	sc := acctContext()
 	pr.Start(sc)
 	pr.Pass(time.Now())
-	for deadline := time.Now().Add(2 * time.Second); pr.counted()["e1/accounting-failures"] == 0; time.Sleep(5 * time.Millisecond) {
+	// The delivery counts its failure, marks the endpoint dead and only
+	// then, back under the provider's lock, schedules the retry: the
+	// retry's backoff is the last of the three, so it is what is waited
+	// for. Waiting on the failure counter read the other two a few
+	// instructions early on a loaded box.
+	backoff := func() time.Duration {
+		pr.mu.Lock()
+		defer pr.mu.Unlock()
+		if p := pr.queue[queueKey(pipeline.AckStart, sc.GetAccountingSessionId())]; p != nil {
+			return p.backoff
+		}
+		return 0
+	}
+	for deadline := time.Now().Add(2 * time.Second); backoff() == 0; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("no failure counted")
+			t.Fatalf("no retry scheduled: counters %v", pr.counted())
 		}
 	}
-	if c := pr.counted(); c["e1/transport-errors"] != 1 || c["e1/dead-since"] == 0 || len(a.all()) != 0 {
+	if c := pr.counted(); c["e1/accounting-failures"] != 1 || c["e1/transport-errors"] != 1 || c["e1/dead-since"] == 0 || len(a.all()) != 0 {
 		t.Fatalf("counters %v, acks %v", c, a.all())
 	}
-	pr.mu.Lock()
-	p := pr.queue[queueKey(pipeline.AckStart, sc.GetAccountingSessionId())]
-	pr.mu.Unlock()
-	if p == nil || p.backoff != 1*pr.unit {
-		t.Fatalf("queue %v", pr.queue)
+	if got := backoff(); got != 1*pr.unit {
+		t.Fatalf("backoff %v, want %v", got, 1*pr.unit)
 	}
 }

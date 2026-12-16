@@ -5,17 +5,19 @@
 *** Comments ***
 One box without Kubernetes (ADR 0088 point 4, ADR 0086, issue #607):
 the CP, Redis and one UP brought up by deploy/box's compose file as an
-operator runs it, on the mlx5 host's ConnectX-5 (context design/
-test-hosts.md), run by hw.yml on the hw-mlx5 runner. Nothing of the
+operator runs it, on the ConnectX-5 of an osvbng-dut node (ADR 0107,
+context design/test-hosts.md), run by hw.yml on a nic-cx5 runner.
+Nothing of the
 product is a containerlab node here: the topology beside this file is
 what stands around the box: bngblaster and a core router.
 
 The UP is on the host's network namespace with the five capabilities
 of the compose file and no privilege. Its access0 is the card's port 0
-(0000:01:00.0) through DPDK's mlx5_pci, named in the box's settings by
+(0000:12:00.0) through DPDK's mlx5_pci, named in the box's settings by
 its PCI address with no device plugin, the device left on mlx5_core;
-port 1, the far end of the trunk, is a port of the access bridge
-beside bngblaster. Its core0 is af_packet over a veth whose other end
+its cable goes to the peer node, which patches it to the 10G link
+back to this node's 10G port 1, a port of the access bridge beside
+bngblaster (tests/lib/peer.sh). Its core0 is af_packet over a veth whose other end
 is the core router's, reached by the box's static default routes, with
 bngblaster's network side behind it. The buffers are on the host's 2 MiB
 hugepages and VPP's threads are on the CPUs the settings name.
@@ -31,7 +33,7 @@ sessions the CP gives it again inside a CPE's echo tolerance
 (bngblaster gives a PPP session up after 3 unanswered echoes 10 s
 apart).
 
-Not proven here: a port on vfio-pci under compose (the X520 host), and
+Not proven here: a port on vfio-pci under compose (an X520 node), and
 a second box (the pair's CP failover is vbng #591).
 
 *** Settings ***
@@ -61,7 +63,7 @@ ${subscribers}      clab-${lab-name}-subscribers
 ${bridge}           osvbng-acc-box
 ${hw}               ${CURDIR}/../lib/hw-mlx5.sh
 ${logical-up}       up-box-1
-${port-pci}         0000:01:00.0
+${port-pci}         0000:12:00.0
 # box.env's OSVBNG_CPUS, 4-6: the main thread's, then the two workers'.
 @{cpus}             4    5    6
 # The compose file's capabilities and their bits in CapEff: NET_ADMIN
@@ -100,6 +102,22 @@ The UP Is On The Host's Network With The Compose File's Capabilities And No Priv
     # privileged container holds and this one does not.
     FOR    ${bit}    IN    16    17    22
         Should Be True    not (${held} >> ${bit} & 1)    capability bit ${bit} is held: ${eff}
+    END
+
+The UP Says What Its Host Lacks For Its Workers
+    [Documentation]    HOST-13 (ADR 0113 point 5): the user plane asked
+    ...    its kernel about the CPUs its workers poll on when its
+    ...    dataplane started. On a host booted with those CPUs
+    ...    adaptive-tick it found nothing; on any other, which is how a
+    ...    lab node boots, it warned in its log and the control plane
+    ...    shows the finding as its state.
+    ${nohz} =    Host Should Succeed    cat /sys/devices/system/cpu/nohz_full 2>/dev/null || true
+    ${warned} =    Count Log Lines    ${up}    "msg":"host not prepared"
+    IF    '${nohz.strip()}' in ('', '(null)')
+        Should Be True    ${warned} > 0    no warning in the user plane's log
+        Wait Until Keyword Succeeds    30s    2s    The CP Shows The Finding    cpus-not-adaptive-tick
+    ELSE
+        Log    this host is booted with nohz_full=${nohz}: the finding depends on the CPUs given
     END
 
 VPP Takes The Port By Its PCI Address Without A Bind Pass, Named By Role
@@ -193,6 +211,11 @@ A Restart Of The UP Container Brings The Sessions Back Without A Flap
     The Sessions Held
 
 *** Keywords ***
+The CP Shows The Finding
+    [Arguments]    ${code}
+    ${shown} =    Compose Should Succeed    exec -T cp osvbng show user-planes
+    Should Contain    ${shown}    ${code}
+
 Compose Should Succeed
     [Documentation]    One docker compose command on the box's files
     ...    with the suite's settings; its output.
@@ -213,7 +236,7 @@ The Sessions Held
 Deploy Box
     ${standing} =    Lab Is Standing    ${lab-file}
     IF    ${standing}    RETURN
-    # The card as host-setup.sh leaves it and no box from an earlier
+    # The card as osvbng-dut keeps it and no box from an earlier
     # run, whatever a cancelled run left behind, then the access
     # segment and the oracle. The box itself is brought up by the
     # first cases.
@@ -221,7 +244,7 @@ Deploy Box
     # `down -v` skips a volume Compose did not create itself: one made
     # by hand under the project's name carried the control plane's
     # journal, and another suite's configuration with it, from run to
-    # run on the mlx5 host.
+    # run on the old mlx5 host.
     Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Host Should Succeed    ${hw} reset
     Create Host Bridge    ${bridge}

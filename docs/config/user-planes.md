@@ -52,6 +52,13 @@ module: osvbng-user-planes
         |     |  +--rw name?          vt:name
         |     |  +--rw description?   string
         |     |  +--rw mtu?           uint16
+        |     +--rw aggregation
+        |     |  +--rw config
+        |     |     +--rw lag-type?        enumeration
+        |     |     +--rw hash?            enumeration
+        |     |     +--rw lacp-interval?   enumeration
+        |     |     +--rw lacp-mode?       enumeration
+        |     |     +--rw min-links?       uint8
         |     +--rw osvbng-qos:qos
         |        ...
         +--rw punt-policers
@@ -86,7 +93,7 @@ running. Core placement stays the node's.
 | Leaf | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `workers` | 0 to 1024 | 0 | Forwarding worker threads beside the main thread. 0, the main thread forwards. A user plane with fewer CPUs than the workers and the main thread need refuses it. |
-| `packet-buffers` | 1024 to 4194304 | 16384 | Packet buffers per NUMA node. |
+| `packet-buffers` | 1024 to 4194304 | 16384, plus the receive rings of ConnectX ports | Packet buffers per NUMA node. On a user plane with Mellanox ConnectX ports the default grows by what their receive rings hold, 8192 a port for each worker, so such a box starts with nothing set. A value set here is used as it is, and refused when those rings alone would fill it. |
 | `heap-size` | 64 to 1048576 MB | 512 | The dataplane's main memory. |
 | `stats-size` | 32 to 65536 MB | 256 | The dataplane's statistics memory. Every subscriber adds counters per thread for its adjacency, its FIB entries and its session, and the dataplane stops when this is full. 256 MB holds about 300,000 subscribers by the scale suite's measurement; 32 MB, VPP's own default, held about 46,600. |
 | `profile` | `BNG`, `CGNAT` | `BNG` | Which plugins the dataplane loads. `BNG` is every plugin: the session plugins (bng_ipoe, bng_pppoe), bng_punt, bng_srg, bng_qos and cgnat. `CGNAT` is the standalone translator: bng_punt, bng_srg, bng_qos and cgnat with no session plugin, see [CGNAT](cgnat.md). |
@@ -98,6 +105,35 @@ running. Core placement stays the node's.
 | `name` | name, 1 to 63 characters | - | The port's role name. |
 | `description` | string, up to 255 | unset | Free text. |
 | `mtu` | 68 to 9216 | 1500 | The port's L3 MTU, taken by every interface on the port that sets none of its own. A change applies live. The members of a resilience group carry the same MTU on each of the group's ports. A user plane whose port cannot carry it refuses the port; an af_packet port's kernel interface is sized to it. |
+
+### Aggregation
+
+A port is a link aggregate when its node binds its role to several
+devices (`access0:0000:01:00.0+0000:01:00.1`, see
+[One box](../deploy/one-box.md)). The devices are the node's, as one
+device is; what is set here is what both ends of the links must agree
+and how many of them the port needs. To everything else the port is
+one port: circuits, uplinks, resilience groups, QoS and counters name
+`access0` as before.
+
+| Leaf | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `lag-type` | `LACP`, `STATIC` | `LACP` | `LACP` negotiates each link with the far end, and a link that has not agreed carries nothing. `STATIC` hashes over the links that are up with no negotiation; it is refused on kernel interfaces, whose link the dataplane cannot see. |
+| `hash` | `L2`, `L23`, `L34` | `L34` | What a frame is hashed on to pick the link it leaves by: MAC addresses, MAC and IP addresses, or IP addresses and ports. |
+| `lacp-interval` | `FAST`, `SLOW` | `FAST` | `FAST` asks the far end for a PDU a second and gives a link up after three; `SLOW` one every thirty seconds and ninety. |
+| `lacp-mode` | `ACTIVE`, `PASSIVE` | `ACTIVE` | `PASSIVE` waits for the far end to speak first. |
+| `min-links` | 1 to 32 | 1 | The port's link is down while fewer links than this are in the aggregate. A resilience group that tracks the port then moves to its other member. The aggregate itself goes on forwarding with what it has. |
+
+`lag-type`, `hash`, `lacp-interval` and `lacp-mode` are fixed when the
+dataplane makes the aggregate, so they are launch settings like the
+ones above: a change needs `-acknowledge dataplane-restart`, the user
+plane reports `pending-dataplane-restart`, and it takes effect when
+the dataplane restarts. `min-links` applies live. A port bound to
+several devices with none of these set runs with the defaults.
+
+The aggregate's MAC is its first device's, the same after every
+restart; with LACP it is the system id the far end sees. LACP's
+system and port priorities are not settable.
 
 ### Punt policers
 
@@ -141,7 +177,7 @@ full` reasons, one per kind of message.
 
 | Leaf | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `protocol` | `DHCPV4`, `DHCPV6`, `PPPOE_DISCOVERY`, `PPPOE_SESSION`, `L2TP`, `ANY_TRIGGER`, `PPP` | mandatory | The punted protocol. `PPPOE_SESSION` is PPP control inside PPPoE sessions (LCP, authentication, NCPs); `ANY_TRIGGER` is the first frame of an L2GW line; `PPP` is PPP control of sessions an L2TP LNS terminates. |
+| `protocol` | `DHCPV4`, `DHCPV6`, `PPPOE_DISCOVERY`, `PPPOE_SESSION`, `L2TP`, `ANY_TRIGGER`, `PPP`, `ND_RS` | mandatory | The punted protocol. `PPPOE_SESSION` is PPP control inside PPPoE sessions (LCP, authentication, NCPs); `ANY_TRIGGER` is the first frame of an L2GW line; `PPP` is PPP control of sessions an L2TP LNS terminates; `ND_RS` is Router Solicitations on circuits that punt them. |
 | `rate-pps` | 1 to 10000000 | mandatory | The protocol's rate in packets a second, across all of the user plane's workers. |
 | `burst` | 1 to 1000000 packets | the protocol's own | The burst a worker passes above the rate. |
 
@@ -244,8 +280,8 @@ name      associated  dataplane  applied-generation  mirror-generation  desired-
 - `capabilities`: the contract and agent versions, the access
   technologies, transports and routing protocols the user plane
   offers, and whether it has IPv6, ND and LCP echo offload, MPLS, a
-  virtual MAC per group, VXLAN with EVPN and a dataplane restart, and
-  `max-sessions`;
+  virtual MAC per group, VXLAN with EVPN, port aggregation and a
+  dataplane restart, and `max-sessions`;
 - `applied-generation`, `mirror-generation` and `desired-generation`:
   the generation it has applied, the newest it holds, and the
   generation every user plane of the shard is driven towards;
@@ -255,10 +291,18 @@ name      associated  dataplane  applied-generation  mirror-generation  desired-
   `last-dataplane-exit`, how the dataplane last ended (for example
   `vpp died (signal: aborted)`). A dataplane that keeps dying shows its
   epoch climbing; the user plane waits longer between each restart, up
-  to 30 seconds.
+  to 30 seconds;
+- `host-findings`, what the host under the user plane lacks for the
+  CPUs its dataplane polls on, read when the dataplane started and
+  empty on a [prepared host](../deploy/host.md). A user plane with a
+  finding runs, and loses frames under load.
 
 A port's state adds `link-up` and `speed-mbps` (0 when the dataplane
-does not say). `.../dataplane/state` and `.../punt-policers` echo the
+does not say). For an aggregate, `link-up` is whether `min-links`
+links are in it, and `.../aggregation/members/member[index=N]/state`
+has each link by its position in the node's binding: `link-up`,
+`in-aggregate` and, with LACP, the `partner-system-id` and
+`partner-key` it heard. `.../dataplane/state` and `.../punt-policers` echo the
 committed settings.
 
 ## What is refused
@@ -267,7 +311,12 @@ committed settings.
 | --- | --- |
 | `dataplane-profile` | A `CGNAT` profile on a user plane that holds a port an access circuit rides, or a member of a resilience group a VXLAN terminator's circuits ride: `user-plane up-1: profile CGNAT loads no session plugin and circuit olt1 rides its port "access0"`. |
 | `group-port-mtu` | A port of a resilience group with different MTUs on two members. |
-| commit | A change under `dataplane` without `-acknowledge dataplane-restart`. |
+| commit | A change under `dataplane`, or of a port's `lag-type`, `hash`, `lacp-interval` or `lacp-mode`, without `-acknowledge dataplane-restart`. |
+
+A user plane refuses a port, with the reason in the control plane's
+log as an entity status: an aggregation set on a port its node binds
+to one device, `STATIC` on kernel interfaces, and `min-links` above
+the number of devices its node binds.
 
 Other modules refuse a circuit, uplink or group member that names a
 port no user plane holds; those refusals are on their pages.
@@ -275,6 +324,16 @@ port no user plane holds; those refusals are on their pages.
 ## Limitations
 
 - `restart-dataplane` has no CLI verb.
+- Aggregation: the links are physical ports, not virtual functions.
+  It is proven against the Linux kernel's 802.3ad bond: with kernel
+  interfaces as the links
+  ([tests/61-port-aggregation](https://github.com/veesix-networks/osvbng/tree/main/tests/61-port-aggregation))
+  and with two Intel X520 ports under DPDK against an X710
+  ([tests/62-hw-lag](https://github.com/veesix-networks/osvbng/tree/main/tests/62-hw-lag)).
+  A ConnectX pair and a vendor switch as the far end are not proven
+  yet. The Helm charts bind one device to a role, so an
+  aggregate is for a host installed from the packages or run under
+  Compose.
 - Which device carries a role, the CPUs and the hugepages are the
   node's, not the configuration's; see [One box](../deploy/one-box.md)
   and [Kubernetes](../deploy/kubernetes.md).

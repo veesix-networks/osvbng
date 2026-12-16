@@ -15,6 +15,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"flag"
+	"fmt"
 	"math/big"
 	"net"
 	"os"
@@ -92,12 +93,22 @@ var answers = map[string]string{
 	 {"name": "access", "state": {"name": "access", "applied-generation": "7", "desired-generation": "7", "last-diff-size": 0, "runs": 9, "failures": 0}},
 	 {"name": "ipam", "state": {"name": "ipam", "applied-generation": "6", "desired-generation": "7", "last-diff-size": 2, "runs": 8, "failures": 1, "last-error": "pool p6 overlaps p4"}}]`,
 	"/user-planes/user-plane": `[
-	 {"name": "up-1", "state": {"name": "up-1", "associated": true, "dataplane": "vpp", "applied-generation": "7", "mirror-generation": "7", "desired-generation": "7", "last-audit-clean": true, "pending-dataplane-restart": false}}]`,
+	 {"name": "up-1", "state": {"name": "up-1", "associated": true, "dataplane": "vpp", "applied-generation": "7", "mirror-generation": "7", "desired-generation": "7", "last-audit-clean": true, "pending-dataplane-restart": false,
+	   "host-findings": ["cpus-not-adaptive-tick", "siblings-not-isolated"]}}]`,
 	"/system": `{"state": {"name": "bng-1", "converged": true},
 	 "components": {"component": [{"name": "access", "state": {"name": "access", "applied-generation": "7", "runs": 9}}]}}`,
 	"/user-planes/user-plane[name=up-1]": `{"name": "up-1", "state": {"name": "up-1", "associated": true,
 	 "capabilities": {"contract-version": "1.4", "access-technology": ["IPOE", "PPPOE"]}, "applied-generation": "7"},
 	 "ports": {"port": [{"name": "access0", "state": {"name": "access0", "link-up": true, "speed-mbps": 10000}}]}}`,
+	// One subscriber as the detail view reads it, with its BFD session
+	// (ADR 0109 point 9, BFD-71).
+	"/subscriber-management/subscribers/subscriber[id=s-1]": `{"id": "s-1", "state": {"id": "s-1", "access-protocol": "IPOE", "status": "ESTABLISHED",
+	 "circuit": "ac-1", "forwarding-member": "up-1", "ipv4-address": "100.64.0.10",
+	 "counters": {"collected-at": "1794139260000000000", "in-octets": 1200, "in-packets": 10, "out-octets": 3400, "out-packets": 20, "probe-reflected-packets": 17},
+	 "bfd": {"state": "UP", "remote-state": "UP", "local-diagnostic": "CONTROL_DETECTION_TIME_EXPIRED", "remote-diagnostic": "NONE",
+	  "local-discriminator": 3000000007, "remote-discriminator": 42, "transmit-interval": 1000000, "detection-time": 3000000,
+	  "detect-multiplier": 3, "remote-detect-multiplier": 3, "last-change": "1794139200000000000",
+	  "rx-packets": 120, "tx-packets": 118, "rx-dropped": 2, "down-count": 1}}}`,
 	"/system/state/converged": `true`,
 	"/system/state/replica": `{"role": "LEADER", "name": "osvbng-cp-0", "holder": "osvbng-cp-0", "term": 3, "acquired-at": "1794139200000000000",
 	 "followers": {"follower": [{"name": "osvbng-cp-1", "state": {"name": "osvbng-cp-1", "acknowledged-generation": "41", "lag": "0", "last-ack-at": "1794139260000000000"}}]}}`,
@@ -282,6 +293,7 @@ func TestTreeInSourceOrder(t *testing.T) {
 	for _, c := range []struct{ golden, arg string }{
 		{"tree-system", "/system"},
 		{"tree-user-plane", "/user-planes/user-plane[name=up-1]"},
+		{"tree-subscriber-bfd", "/subscriber-management/subscribers/subscriber[id=s-1]"},
 		{"tree-leaf", "/system/state/converged"},
 		{"tree-show", "osvbng-show:/srg[user-plane=up-1]"},
 	} {
@@ -567,4 +579,36 @@ func selfSigned(t *testing.T, dir string) (tls.Certificate, string) {
 	ca := filepath.Join(dir, "ca.pem")
 	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, ca
+}
+
+// A list's reply is one message: `show subscribers` with more
+// subscribers than fit gRPC's default of 4 MiB is printed whole,
+// every row of it (found at 65,000 subscribers on the load rig, where
+// the reply is 56 MiB).
+func TestAListLargerThanTheDefaultMessageIsShown(t *testing.T) {
+	const n = 40000
+	var b strings.Builder
+	b.WriteString("[")
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"id": "s-%d", "state": {"id": "s-%d", "access-protocol": "IPOE", "status": "ESTABLISHED", "circuit": "ac-1", "mac-address": "02:00:00:00:00:01", "ipv4-address": "100.64.0.10"}}`, i, i)
+	}
+	b.WriteString("]")
+	if b.Len() < 5<<20 {
+		t.Fatalf("the reply is %d octets, under the default limit", b.Len())
+	}
+	const path = "/subscriber-management/subscribers/subscriber"
+	small := answers[path]
+	answers[path] = b.String()
+	t.Cleanup(func() { answers[path] = small })
+	addr := serve(t, &fake{}, nil)
+	out, errw, code := run(t, context.Background(), "-addr", addr, "show", "subscribers")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errw)
+	}
+	if rows := strings.Count(out, "ESTABLISHED"); rows != n {
+		t.Fatalf("%d rows of %d", rows, n)
+	}
 }

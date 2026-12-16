@@ -1,0 +1,448 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The load rig's generator side (ADR 0112, design/load.md).
+
+Runs beside a TRex server. It brings subscribers up on TRex's port 0,
+the access side, offers a mix of packet sizes through the box in both
+directions with port 1 as the core side, and writes every trial it ran
+to one JSON file (LOAD-18). A run is described by a spec, a JSON file:
+
+    {"name": "...", "subscribers": 1000, "vlans": [200],
+     "mix": "imix", "profile": "steady" | "ramp" | "search" | "churn",
+     "phases": [{"name": "...", "gbps": 10, "seconds": 60}],
+     "search": {"max_gbps": 50, "trial_seconds": 10, "final_seconds": 60,
+                "loss_goals": [0, 0.005], "precision": 0.02},
+     "churn": {"subscribers": 500, "per_second": 50, "hold_seconds": 5}}
+
+A rate is layer 1 gigabits a second offered in each direction, so the
+frame gap and preamble are counted as the wire counts them.
+"""
+
+import json
+import sys
+import threading
+import time
+
+sys.path.insert(0, '/opt/trex/automation/trex_control_plane/interactive')
+sys.path.insert(0, '/opt/load')
+
+from trex.stl.api import *                                    # noqa: E402,F401,F403
+from trex.common.services.trex_service_int import ServiceCtx  # noqa: E402
+
+from trex_ipoe import IPoE, Release                           # noqa: E402
+
+ACCESS, CORE = 0, 1
+FAR_FIRST, FAR_LAST = '48.0.0.1', '48.0.255.254'
+CORE_ADDRESS, CORE_NEXT_HOP = '10.100.0.2', '10.100.0.1'
+
+# rfc6985 section 5, a custom IMIX: sizes as the frame is on the core
+# side, untagged, with their weights. The largest is the path's MTU
+# (LOAD-6); 1518 is 1500 octets of IP.
+MIXES = {
+    'imix': [(64, 7), (594, 4), (1518, 1)],
+    '64': [(64, 1)], '128': [(128, 1)], '256': [(256, 1)], '512': [(512, 1)],
+    '1024': [(1024, 1)], '1280': [(1280, 1)], '1518': [(1518, 1)],
+}
+LATENCY_PPS = 1000
+PG_UP, PG_DOWN = 11, 12
+
+
+def ip_int(a):
+    p = [int(x) for x in a.split('.')]
+    return (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]
+
+
+def mac_of(index):
+    # Locally administered; the index is the low three octets, which is
+    # what the streams' field engine writes.
+    return '02:a0:00:%02x:%02x:%02x' % ((index >> 16) & 255, (index >> 8) & 255, index & 255)
+
+
+def runs_of(bound):
+    """Maximal runs of subscribers whose index and address rise together,
+    so one stream can stand for a run with one variable driving both the
+    MAC and the address."""
+    runs, start = [], 0
+    for i in range(1, len(bound) + 1):
+        if i == len(bound) or bound[i].index != bound[i - 1].index + 1 or \
+                ip_int(bound[i].ip) != ip_int(bound[i - 1].ip) + 1:
+            runs.append(bound[start:i])
+            start = i
+    return runs
+
+
+class Rig(object):
+    def __init__(self, spec):
+        self.spec = spec
+        self.mix = MIXES[spec.get('mix', 'imix')]
+        self.vlans = spec.get('vlans', [200])
+        self.c = STLClient(server='127.0.0.1')
+        self.result = {'spec': spec, 'started': time.time(), 'phases': [], 'events': []}
+        self.bound = []
+        self.gateway_mac = None
+
+    # ----- setup -----
+
+    def connect(self):
+        c = self.c
+        c.connect()
+        c.reset(ports=[ACCESS, CORE])
+        info = c.get_server_system_info()
+        ver = c.get_server_version()
+        self.result['generator'] = {
+            'trex': ver.get('version'), 'cores': info.get('dp_core_count'),
+            'core_type': info.get('core_type'), 'hostname': info.get('hostname'),
+            'ports': [{'driver': p.get('driver'), 'description': p.get('description'),
+                       'speed_gbps': p.get('speed'), 'numa': p.get('numa'), 'pci': p.get('pci_addr')}
+                      for p in info.get('ports', [])]}
+        c.set_service_mode(ports=[ACCESS, CORE], enabled=True)
+        c.set_l3_mode(port=CORE, src_ipv4=CORE_ADDRESS, dst_ipv4=CORE_NEXT_HOP)
+        self.core_mac = c.get_port_attr(CORE)['arp']
+
+    def bring_up(self, first_index, count, pps=2000):
+        """Bind `count` subscribers from MAC index `first_index`. Returns
+        those bound; the caller decides whether a shortfall fails."""
+        subs = [IPoE(mac_of(i), self.vlans, index=i) for i in range(first_index, first_index + count)]
+        t0 = time.time()
+        # A few thousand at a time: one context's capture holds the
+        # replies of everything it runs.
+        for at in range(0, len(subs), 2000):
+            ServiceCtx(self.c, ACCESS).run(subs[at:at + 2000], pps=pps)
+        bound = [s for s in subs if s.ip]
+        took = time.time() - t0
+        self.result['events'].append({'t': t0, 'event': 'bring_up', 'asked': count, 'bound': len(bound),
+                                      'seconds': round(took, 2),
+                                      'per_second': round(len(bound) / took, 1) if took else None})
+        return bound
+
+    # ----- streams -----
+
+    def _vm(self, writes):
+        return STLScVmRaw(writes + [
+            STLVmFlowVar('port', min_value=1025, max_value=65000, size=2, op='random'),
+            STLVmWrFlowVar(fv_name='port', pkt_offset='UDP.sport'),
+            STLVmFixIpv4(offset='IP')])
+
+    def _up(self, run, size, pps, flow_stats=None):
+        first = run[0]
+        base = Ether(src=first.mac, dst=self.gateway_mac)
+        for vid in self.vlans:
+            base = base / Dot1Q(vlan=vid)
+        base = base / IP(src=first.ip, dst=FAR_FIRST) / UDP(sport=1025, dport=12)
+        ip_at = len(Ether()) + 4 * len(self.vlans)
+        vm = self._vm([
+            # One variable is the subscriber: its index is the MAC's low
+            # octets and, by a constant, its address (runs_of).
+            STLVmFlowVar('sub', min_value=first.index, max_value=run[-1].index, size=4, op='random'),
+            STLVmWrFlowVar(fv_name='sub', pkt_offset=8),
+            STLVmWrFlowVar(fv_name='sub', pkt_offset=ip_at + 12, add_val=ip_int(first.ip) - first.index),
+            STLVmFlowVar('far', min_value=FAR_FIRST, max_value=FAR_LAST, size=4, op='random'),
+            STLVmWrFlowVar(fv_name='far', pkt_offset=ip_at + 16)])
+        # The size is the core side's; the access frame carries the tags.
+        pad = max(0, size + 4 * len(self.vlans) - 4 - len(base)) * 'x'
+        return STLStream(packet=STLPktBuilder(pkt=base / pad, vm=vm), mode=STLTXCont(pps=pps), flow_stats=flow_stats)
+
+    def _down(self, run, size, pps, flow_stats=None):
+        base = Ether(dst=self.core_mac) / IP(src=FAR_FIRST, dst=run[0].ip) / UDP(sport=1025, dport=12)
+        vm = self._vm([
+            STLVmFlowVar('sub', min_value=run[0].ip, max_value=run[-1].ip, size=4, op='random'),
+            STLVmWrFlowVar(fv_name='sub', pkt_offset='IP.dst'),
+            STLVmFlowVar('far', min_value=FAR_FIRST, max_value=FAR_LAST, size=4, op='random'),
+            STLVmWrFlowVar(fv_name='far', pkt_offset='IP.src')])
+        pad = max(0, size - 4 - len(base)) * 'x'
+        return STLStream(packet=STLPktBuilder(pkt=base / pad, vm=vm), mode=STLTXCont(pps=pps), flow_stats=flow_stats)
+
+    def load_streams(self):
+        c = self.c
+        c.remove_all_streams(ports=[ACCESS, CORE])
+        runs = runs_of(self.bound)
+        up, down = [], []
+        for run in runs:
+            share = float(len(run)) / len(self.bound)
+            for size, weight in self.mix:
+                up.append(self._up(run, size, weight * share))
+                down.append(self._down(run, size, weight * share))
+        c.add_streams(up, ports=[ACCESS])
+        c.add_streams(down, ports=[CORE])
+        # The mean frame on each side, for turning a wire rate into a
+        # multiplier of the streams' base rates.
+        total = float(sum(w for _, w in self.mix))
+        self.mean_core = sum(s * w for s, w in self.mix) / total
+        self.mean_access = self.mean_core + 4 * len(self.vlans)
+        self.base_pps = total
+        self.result['streams'] = {'runs': len(runs), 'per_direction': len(up),
+                                  'mean_frame_core': round(self.mean_core, 1),
+                                  'mean_frame_access': round(self.mean_access, 1)}
+        # One stream a direction carries sequence numbers and send
+        # times at a fixed low rate: latency, and loss counted a frame
+        # at a time, beside the totals the ports count.
+        run = runs[0]
+        lat_up = self._up(run, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))
+        lat_down = self._down(run, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_DOWN))
+        self.latency_profile = ([lat_up], [lat_down])
+
+    def pps_for(self, gbps):
+        # The same packet rate each way, set by the access side, whose
+        # frames are the longer: neither link is asked for more than
+        # the rate named (rfc2544 section 14).
+        return gbps * 1e9 / ((self.mean_access + 20) * 8)
+
+    # ----- one trial -----
+
+    def trial(self, name, gbps, seconds, sample=True):
+        c = self.c
+        pps = self.pps_for(gbps)
+        mult = pps / self.base_pps
+        c.clear_stats()
+        samples, stop = [], threading.Event()
+
+        def sampler():
+            while not stop.is_set():
+                try:
+                    st = c.get_stats(ports=[ACCESS, CORE])
+                    samples.append({'t': time.time(),
+                                    'up_tx': st[ACCESS]['opackets'], 'up_rx': st[CORE]['ipackets'],
+                                    'down_tx': st[CORE]['opackets'], 'down_rx': st[ACCESS]['ipackets'],
+                                    'up_tx_bytes': st[ACCESS]['obytes'], 'up_rx_bytes': st[CORE]['ibytes'],
+                                    'down_tx_bytes': st[CORE]['obytes'], 'down_rx_bytes': st[ACCESS]['ibytes'],
+                                    'cpu': st['global']['cpu_util'], 'queue_full': st['global']['queue_full']})
+                except Exception as e:                        # a missed sample is a gap, not a failed trial
+                    samples.append({'t': time.time(), 'error': str(e)[:80]})
+                stop.wait(1.0)
+
+        th = threading.Thread(target=sampler)
+        t0 = time.time()
+        c.start(ports=[ACCESS, CORE], mult=str(mult), duration=seconds, force=True)
+        if sample:
+            th.start()
+        c.wait_on_traffic(ports=[ACCESS, CORE])
+        t1 = time.time()
+        stop.set()
+        if sample:
+            th.join()
+        time.sleep(2)                                         # rfc2544 section 23 d: residual frames
+        st = c.get_stats()
+        phase = {'name': name, 'offered_gbps': gbps, 'offered_pps': round(pps), 'seconds': seconds,
+                 't_start': t0, 't_end': t1, 'samples': samples,
+                 'generator': {'cpu_util': st['global']['cpu_util'], 'queue_full': st['global']['queue_full']}}
+        for d, a, b, pg in (('upstream', ACCESS, CORE, PG_UP), ('downstream', CORE, ACCESS, PG_DOWN)):
+            tx, rx = st[a]['opackets'], st[b]['ipackets']
+            ent = {'tx': tx, 'rx': rx, 'lost': tx - rx, 'loss_ratio': (tx - rx) / float(tx) if tx else None,
+                   'tx_bytes': st[a]['obytes'], 'rx_bytes': st[b]['ibytes'],
+                   'tx_errors': st[a].get('oerrors'), 'rx_errors': st[b].get('ierrors'),
+                   'mpps': round(tx / 1e6 / seconds, 4),
+                   # The generator's octets include the FCS; the wire adds
+                   # the preamble and the gap, 20 octets a frame.
+                   'gbps_l1': round((st[a]['obytes'] + 20.0 * tx) * 8 / 1e9 / seconds, 3)}
+            fs = st.get('flow_stats', {}).get(pg)
+            lat = st.get('latency', {}).get(pg)
+            if fs:
+                ftx, frx = fs['tx_pkts']['total'], fs['rx_pkts']['total']
+                ent['probe'] = {'tx': ftx, 'rx': frx, 'lost': ftx - frx}
+                # In its software mode TRex does not count a probe
+                # that arrives behind a tag (the downstream one, on the
+                # access port): none is counted though the port
+                # received every frame. That is no loss, and it is not
+                # reported as one.
+                if frx == 0 and ftx > 0 and (tx - rx) < ftx / 2:
+                    ent['probe'] = {'tx': ftx, 'rx': None, 'lost': None, 'uncounted': True}
+            if lat:
+                l, e = lat.get('latency', {}), lat.get('err_cntrs', {})
+                ent['latency_usec'] = {'min': l.get('total_min'), 'average': l.get('average'),
+                                       'max': l.get('total_max'), 'jitter': l.get('jitter'),
+                                       'histogram': l.get('histogram')}
+                ent['probe_errors'] = {'dropped': e.get('dropped'), 'out_of_order': e.get('out_of_order'),
+                                       'duplicate': e.get('dup')}
+            phase[d] = ent
+        # The generator kept the rate when it sent what the rate asks
+        # for in the time asked for. Past its own limit TRex still
+        # sends every frame of a timed trial, only later (a minute at
+        # 45 Gb/s took 72 seconds at 37), so the count alone says
+        # nothing; and its queue_full counter is retries, in the
+        # hundreds of millions on trials that kept their rate.
+        wall = t1 - t0
+        phase['generator']['seconds_taken'] = round(wall, 2)
+        phase['generator']['short'] = wall > seconds * 1.01 + 0.3 or \
+            any(phase[d]['tx'] < 0.999 * pps * seconds for d in ('upstream', 'downstream'))
+        for d in ('upstream', 'downstream'):
+            phase[d]['mpps'] = round(phase[d]['tx'] / 1e6 / wall, 4)
+            phase[d]['gbps_l1'] = round((phase[d]['tx_bytes'] + 20.0 * phase[d]['tx']) * 8 / 1e9 / wall, 3)
+        self.result['phases'].append(phase)
+        self.log(name, gbps, seconds, phase)
+        time.sleep(5)                                         # rfc2544 section 23 e: the device restabilizes
+        return phase
+
+    def log(self, name, gbps, seconds, p):
+        print(json.dumps({'phase': name, 'gbps': gbps, 'seconds': seconds,
+                          'up_loss': p['upstream']['loss_ratio'], 'down_loss': p['downstream']['loss_ratio'],
+                          'up_mpps': p['upstream']['mpps'], 'generator_short': p['generator']['short']}),
+              file=sys.stderr, flush=True)
+
+    def start_traffic_mode(self):
+        """Out of service mode for traffic, with the latency streams
+        beside the load."""
+        c = self.c
+        c.set_service_mode(ports=[ACCESS, CORE], enabled=False)
+        c.add_streams(self.latency_profile[0], ports=[ACCESS])
+        c.add_streams(self.latency_profile[1], ports=[CORE])
+
+    # ----- profiles -----
+
+    def phases(self):
+        for ph in self.spec['phases']:
+            self.trial(ph.get('name', '%gG' % ph['gbps']), ph['gbps'], ph['seconds'])
+
+    def search(self):
+        """rfc2544 26.1 by binary search, once for each loss goal
+        (ADR 0112 point 4): the highest rate whose loss ratio in both
+        directions is within the goal, confirmed by one full-length
+        trial (rfc2544 section 24)."""
+        s = self.spec['search']
+        out = []
+        for goal in s.get('loss_goals', [0, 0.005]):
+            lo, hi, trials = 0.0, float(s['max_gbps']), []
+
+            def ok(p):
+                return all(p[d]['loss_ratio'] is not None and p[d]['loss_ratio'] <= goal and p[d]['lost'] >= -1000
+                           for d in ('upstream', 'downstream')) and not p['generator']['short']
+
+            rate = hi
+            while True:
+                p = self.trial('search goal %g at %.2fG' % (goal, rate), rate, s.get('trial_seconds', 10), sample=False)
+                trials.append({'gbps': rate, 'passed': ok(p), 'generator_short': p['generator']['short']})
+                if ok(p):
+                    lo = rate
+                else:
+                    hi = rate
+                if lo == float(s['max_gbps']) or (hi - lo) <= s.get('precision', 0.02) * hi:
+                    break
+                rate = (lo + hi) / 2.0
+            final = None
+            while lo > 0:
+                p = self.trial('confirm goal %g at %.2fG' % (goal, lo), lo, s.get('final_seconds', 60))
+                final = {'gbps': lo, 'passed': ok(p), 'phase': p['name']}
+                if final['passed']:
+                    break
+                # The long trial lost where the short ones did not:
+                # step down by the search's own precision and confirm
+                # again, so the figure is always one a full trial held.
+                lo = lo * (1 - s.get('precision', 0.02))
+            # The answer is the box's only if the rate above it failed
+            # by losing frames. Where it failed because the generator
+            # could not offer it, the box held all it was given
+            # (LOAD-13, LOAD-15).
+            above = [t for t in trials if not t['passed'] and t['gbps'] > lo]
+            bounded = bool(above) and min(above, key=lambda t: t['gbps'])['generator_short']
+            out.append({'loss_goal': goal, 'bounded_by_generator': bounded,
+                        'throughput_gbps': lo if final and final['passed'] else 0.0,
+                        'throughput_pps': round(self.pps_for(lo)) if final and final['passed'] else 0,
+                        'reached_max': lo == float(s['max_gbps']), 'trials': trials, 'confirmed_by': final})
+        self.result['search'] = out
+
+    def churn(self):
+        """Traffic on the held population while others are set up and
+        torn down (LOAD-14). The churning subscribers carry no traffic:
+        what is measured is what their setup costs the ones that do."""
+        ch = self.spec['churn']
+        c = self.c
+        first = self.bound[-1].index + 1000
+        stats = {'cycles': 0, 'asked': 0, 'bound': 0, 'released': 0, 'bind_seconds': []}
+        stop = threading.Event()
+
+        # The same connection as the load: a port has one owner, and a
+        # second client taking it leaves the first unable to end its
+        # trial. The port passes DHCP to the services while it sends
+        # (TRex's filtered service mode, mask DHCP), set while idle.
+        c.set_service_mode(ports=[ACCESS], enabled=False, filtered=True, mask=4)
+        # The client's own check wants full service mode before it will
+        # capture or push; the server serves both in filtered mode,
+        # which is what the mode is for.
+        c._is_service_req = lambda: False
+
+        def churner():
+            batch = max(1, min(int(ch['per_second']), ch['subscribers']))
+            try:
+                while not stop.is_set():
+                    t0 = time.time()
+                    subs = [IPoE(mac_of(first + i), self.vlans, index=first + i) for i in range(batch)]
+                    ServiceCtx(c, ACCESS).run(subs, pps=2000)
+                    got = [s for s in subs if s.ip]
+                    stats['asked'] += len(subs)
+                    stats['bound'] += len(got)
+                    stats['bind_seconds'].append(round(time.time() - t0, 3))
+                    stop.wait(ch.get('hold_seconds', 2))
+                    if got:
+                        ServiceCtx(c, ACCESS).run([Release(s) for s in got], pps=2000)
+                        stats['released'] += len(got)
+                    stats['cycles'] += 1
+                    left = 1.0 - (time.time() - t0)
+                    if left > 0:
+                        stop.wait(left)
+            except Exception as e:                            # the trial's own counts still stand
+                stats['error'] = str(e)[:200]
+
+        for ph in self.spec['phases']:
+            with_churn = ph.get('churn', True)
+            th = threading.Thread(target=churner)
+            stop.clear()
+            if with_churn:
+                th.start()
+            p = self.trial(ph.get('name', '%gG' % ph['gbps']), ph['gbps'], ph['seconds'])
+            stop.set()
+            # In the software mode this profile needs, TRex counts the
+            # probe that arrives behind a tag in part or not at all
+            # (none of 60,000 with no churn, 14,316 with it, while the
+            # port received every frame): its count is not offered as
+            # one. The box's ports are the count downstream.
+            pr = p['downstream'].get('probe')
+            if pr:
+                p['downstream']['probe'] = {'tx': pr['tx'], 'rx': None, 'lost': None, 'uncounted': True}
+                p['downstream'].pop('latency_usec', None)
+                p['downstream'].pop('probe_errors', None)
+            if with_churn:
+                th.join()
+                p['churn'] = dict(stats)
+                for k in ('cycles', 'asked', 'bound', 'released'):
+                    stats[k] = 0
+                stats['bind_seconds'] = []
+                stats.pop('error', None)
+
+    def run(self):
+        self.connect()
+        self.bound = self.bring_up(1, self.spec['subscribers'])
+        if len(self.bound) != self.spec['subscribers']:
+            self.result['failed'] = 'bound %d of %d subscribers' % (len(self.bound), self.spec['subscribers'])
+            return self.finish(1)
+        self.gateway_mac = self.bound[0].server_mac
+        self.result['subscribers'] = {'bound': len(self.bound), 'first': self.bound[0].ip, 'last': self.bound[-1].ip,
+                                      'gateway_mac': self.gateway_mac, 'lease_seconds': self.bound[0].lease}
+        self.load_streams()
+        self.start_traffic_mode()
+        # A short trial at a rate nothing loses at, before anything is
+        # measured: the box's neighbour and flow state are in place
+        # (rfc2544 section 23 a and b).
+        self.trial('warm-up', min(1.0, self.spec.get('warm_gbps', 1.0)), 5, sample=False)
+        self.result['phases'] = []
+        profile = self.spec.get('profile', 'steady')
+        if profile == 'search':
+            self.search()
+        elif profile == 'churn':
+            self.churn()
+        else:
+            self.phases()
+        return self.finish(0)
+
+    def finish(self, rc):
+        self.result['finished'] = time.time()
+        try:
+            self.c.disconnect()
+        except Exception:                                     # the result is what matters at this point
+            pass
+        json.dump(self.result, sys.stdout)
+        return rc
+
+
+if __name__ == '__main__':
+    sys.exit(Rig(json.load(open(sys.argv[1]))).run())

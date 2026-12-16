@@ -18,7 +18,7 @@ data:
         {
           "resourcePrefix": "veesix.net",
           "resourceName": "access0",
-          "selectors": [{"drivers": ["mlx5_core"], "pciAddresses": ["0000:01:00.0"], "isRdma": true}]
+          "selectors": [{"drivers": ["mlx5_core"], "pciAddresses": ["0000:12:00.0"], "isRdma": true}]
         }
       ]
     }

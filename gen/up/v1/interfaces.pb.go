@@ -30,6 +30,214 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type PortAggregation_LagType int32
+
+const (
+	// Unset reads as LACP, the default of the tree's leaf.
+	PortAggregation_LAG_TYPE_UNSPECIFIED PortAggregation_LagType = 0
+	PortAggregation_LAG_TYPE_LACP        PortAggregation_LagType = 1
+	// A hash over the members whose link is up, with no negotiation.
+	PortAggregation_LAG_TYPE_STATIC PortAggregation_LagType = 2
+)
+
+// Enum value maps for PortAggregation_LagType.
+var (
+	PortAggregation_LagType_name = map[int32]string{
+		0: "LAG_TYPE_UNSPECIFIED",
+		1: "LAG_TYPE_LACP",
+		2: "LAG_TYPE_STATIC",
+	}
+	PortAggregation_LagType_value = map[string]int32{
+		"LAG_TYPE_UNSPECIFIED": 0,
+		"LAG_TYPE_LACP":        1,
+		"LAG_TYPE_STATIC":      2,
+	}
+)
+
+func (x PortAggregation_LagType) Enum() *PortAggregation_LagType {
+	p := new(PortAggregation_LagType)
+	*p = x
+	return p
+}
+
+func (x PortAggregation_LagType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PortAggregation_LagType) Descriptor() protoreflect.EnumDescriptor {
+	return file_osvbng_up_v1_interfaces_proto_enumTypes[0].Descriptor()
+}
+
+func (PortAggregation_LagType) Type() protoreflect.EnumType {
+	return &file_osvbng_up_v1_interfaces_proto_enumTypes[0]
+}
+
+func (x PortAggregation_LagType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PortAggregation_LagType.Descriptor instead.
+func (PortAggregation_LagType) EnumDescriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{1, 0}
+}
+
+// What a frame is hashed on to pick its member.
+type PortAggregation_Hash int32
+
+const (
+	// Unset reads as L34.
+	PortAggregation_HASH_UNSPECIFIED PortAggregation_Hash = 0
+	PortAggregation_HASH_L2          PortAggregation_Hash = 1
+	PortAggregation_HASH_L23         PortAggregation_Hash = 2
+	PortAggregation_HASH_L34         PortAggregation_Hash = 3
+)
+
+// Enum value maps for PortAggregation_Hash.
+var (
+	PortAggregation_Hash_name = map[int32]string{
+		0: "HASH_UNSPECIFIED",
+		1: "HASH_L2",
+		2: "HASH_L23",
+		3: "HASH_L34",
+	}
+	PortAggregation_Hash_value = map[string]int32{
+		"HASH_UNSPECIFIED": 0,
+		"HASH_L2":          1,
+		"HASH_L23":         2,
+		"HASH_L34":         3,
+	}
+)
+
+func (x PortAggregation_Hash) Enum() *PortAggregation_Hash {
+	p := new(PortAggregation_Hash)
+	*p = x
+	return p
+}
+
+func (x PortAggregation_Hash) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PortAggregation_Hash) Descriptor() protoreflect.EnumDescriptor {
+	return file_osvbng_up_v1_interfaces_proto_enumTypes[1].Descriptor()
+}
+
+func (PortAggregation_Hash) Type() protoreflect.EnumType {
+	return &file_osvbng_up_v1_interfaces_proto_enumTypes[1]
+}
+
+func (x PortAggregation_Hash) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PortAggregation_Hash.Descriptor instead.
+func (PortAggregation_Hash) EnumDescriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{1, 1}
+}
+
+// How often the partner is asked to send: FAST a PDU a second,
+// expired after three; SLOW one every thirty, expired after ninety.
+type PortAggregation_LacpInterval int32
+
+const (
+	// Unset reads as FAST.
+	PortAggregation_LACP_INTERVAL_UNSPECIFIED PortAggregation_LacpInterval = 0
+	PortAggregation_LACP_INTERVAL_FAST        PortAggregation_LacpInterval = 1
+	PortAggregation_LACP_INTERVAL_SLOW        PortAggregation_LacpInterval = 2
+)
+
+// Enum value maps for PortAggregation_LacpInterval.
+var (
+	PortAggregation_LacpInterval_name = map[int32]string{
+		0: "LACP_INTERVAL_UNSPECIFIED",
+		1: "LACP_INTERVAL_FAST",
+		2: "LACP_INTERVAL_SLOW",
+	}
+	PortAggregation_LacpInterval_value = map[string]int32{
+		"LACP_INTERVAL_UNSPECIFIED": 0,
+		"LACP_INTERVAL_FAST":        1,
+		"LACP_INTERVAL_SLOW":        2,
+	}
+)
+
+func (x PortAggregation_LacpInterval) Enum() *PortAggregation_LacpInterval {
+	p := new(PortAggregation_LacpInterval)
+	*p = x
+	return p
+}
+
+func (x PortAggregation_LacpInterval) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PortAggregation_LacpInterval) Descriptor() protoreflect.EnumDescriptor {
+	return file_osvbng_up_v1_interfaces_proto_enumTypes[2].Descriptor()
+}
+
+func (PortAggregation_LacpInterval) Type() protoreflect.EnumType {
+	return &file_osvbng_up_v1_interfaces_proto_enumTypes[2]
+}
+
+func (x PortAggregation_LacpInterval) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PortAggregation_LacpInterval.Descriptor instead.
+func (PortAggregation_LacpInterval) EnumDescriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{1, 2}
+}
+
+type PortAggregation_LacpMode int32
+
+const (
+	// Unset reads as ACTIVE.
+	PortAggregation_LACP_MODE_UNSPECIFIED PortAggregation_LacpMode = 0
+	PortAggregation_LACP_MODE_ACTIVE      PortAggregation_LacpMode = 1
+	// Speaks only once the partner has.
+	PortAggregation_LACP_MODE_PASSIVE PortAggregation_LacpMode = 2
+)
+
+// Enum value maps for PortAggregation_LacpMode.
+var (
+	PortAggregation_LacpMode_name = map[int32]string{
+		0: "LACP_MODE_UNSPECIFIED",
+		1: "LACP_MODE_ACTIVE",
+		2: "LACP_MODE_PASSIVE",
+	}
+	PortAggregation_LacpMode_value = map[string]int32{
+		"LACP_MODE_UNSPECIFIED": 0,
+		"LACP_MODE_ACTIVE":      1,
+		"LACP_MODE_PASSIVE":     2,
+	}
+)
+
+func (x PortAggregation_LacpMode) Enum() *PortAggregation_LacpMode {
+	p := new(PortAggregation_LacpMode)
+	*p = x
+	return p
+}
+
+func (x PortAggregation_LacpMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PortAggregation_LacpMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_osvbng_up_v1_interfaces_proto_enumTypes[3].Descriptor()
+}
+
+func (PortAggregation_LacpMode) Type() protoreflect.EnumType {
+	return &file_osvbng_up_v1_interfaces_proto_enumTypes[3]
+}
+
+func (x PortAggregation_LacpMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PortAggregation_LacpMode.Descriptor instead.
+func (PortAggregation_LacpMode) EnumDescriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{1, 3}
+}
+
 // Contract v0.13 (ADR 0062 point 13): which plugins the dataplane
 // loads. BNG, the default, is every plugin; CGNAT is the standalone
 // translator, bng_punt, bng_srg, bng_qos and cgnat with no session
@@ -69,11 +277,11 @@ func (x DataplaneLaunch_Profile) String() string {
 }
 
 func (DataplaneLaunch_Profile) Descriptor() protoreflect.EnumDescriptor {
-	return file_osvbng_up_v1_interfaces_proto_enumTypes[0].Descriptor()
+	return file_osvbng_up_v1_interfaces_proto_enumTypes[4].Descriptor()
 }
 
 func (DataplaneLaunch_Profile) Type() protoreflect.EnumType {
-	return &file_osvbng_up_v1_interfaces_proto_enumTypes[0]
+	return &file_osvbng_up_v1_interfaces_proto_enumTypes[4]
 }
 
 func (x DataplaneLaunch_Profile) Number() protoreflect.EnumNumber {
@@ -82,7 +290,7 @@ func (x DataplaneLaunch_Profile) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DataplaneLaunch_Profile.Descriptor instead.
 func (DataplaneLaunch_Profile) EnumDescriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{1, 0}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{2, 0}
 }
 
 // DataplanePort names a role the UP serves and what the operator sets on
@@ -106,7 +314,12 @@ type DataplanePort struct {
 	// The port's L3 MTU; the interfaces riding it take it unless they set
 	// their own. Zero is 1500. A port whose device cannot carry it
 	// refuses the entity.
-	Mtu           uint32 `protobuf:"varint,7,opt,name=mtu,proto3" json:"mtu,omitempty"`
+	Mtu uint32 `protobuf:"varint,7,opt,name=mtu,proto3" json:"mtu,omitempty"`
+	// Contract v0.24 (ADR 0111): what the operator sets on a port its
+	// node binds to several devices. Absent on a port carried by one.
+	// Which devices, and how many, stays the node's (rule 5). A UP that
+	// holds the role as one device refuses the entity with this set.
+	Aggregation   *PortAggregation `protobuf:"bytes,8,opt,name=aggregation,proto3" json:"aggregation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -162,6 +375,99 @@ func (x *DataplanePort) GetMtu() uint32 {
 	return 0
 }
 
+func (x *DataplanePort) GetAggregation() *PortAggregation {
+	if x != nil {
+		return x.Aggregation
+	}
+	return nil
+}
+
+// PortAggregation is the operator's settings of a link aggregate (ADR
+// 0111 points 2 to 5). The type, the hash and the two LACP settings
+// are fixed when the dataplane makes the aggregate, so the UP holds
+// them for its next dataplane start and reports
+// StatusReport.dataplane_restart_pending until a dataplane started
+// with them runs (point 4), as it does DataplaneLaunch; min_links
+// applies at once.
+type PortAggregation struct {
+	state        protoimpl.MessageState       `protogen:"open.v1"`
+	LagType      PortAggregation_LagType      `protobuf:"varint,1,opt,name=lag_type,json=lagType,proto3,enum=osvbng.up.v1.PortAggregation_LagType" json:"lag_type,omitempty"`
+	Hash         PortAggregation_Hash         `protobuf:"varint,2,opt,name=hash,proto3,enum=osvbng.up.v1.PortAggregation_Hash" json:"hash,omitempty"`
+	LacpInterval PortAggregation_LacpInterval `protobuf:"varint,3,opt,name=lacp_interval,json=lacpInterval,proto3,enum=osvbng.up.v1.PortAggregation_LacpInterval" json:"lacp_interval,omitempty"`
+	LacpMode     PortAggregation_LacpMode     `protobuf:"varint,4,opt,name=lacp_mode,json=lacpMode,proto3,enum=osvbng.up.v1.PortAggregation_LacpMode" json:"lacp_mode,omitempty"`
+	// The port's link is reported down while fewer members than this
+	// are in the aggregate (point 5). Zero is 1. More than the node
+	// binds refuses the entity.
+	MinLinks      uint32 `protobuf:"varint,5,opt,name=min_links,json=minLinks,proto3" json:"min_links,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PortAggregation) Reset() {
+	*x = PortAggregation{}
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PortAggregation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PortAggregation) ProtoMessage() {}
+
+func (x *PortAggregation) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PortAggregation.ProtoReflect.Descriptor instead.
+func (*PortAggregation) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *PortAggregation) GetLagType() PortAggregation_LagType {
+	if x != nil {
+		return x.LagType
+	}
+	return PortAggregation_LAG_TYPE_UNSPECIFIED
+}
+
+func (x *PortAggregation) GetHash() PortAggregation_Hash {
+	if x != nil {
+		return x.Hash
+	}
+	return PortAggregation_HASH_UNSPECIFIED
+}
+
+func (x *PortAggregation) GetLacpInterval() PortAggregation_LacpInterval {
+	if x != nil {
+		return x.LacpInterval
+	}
+	return PortAggregation_LACP_INTERVAL_UNSPECIFIED
+}
+
+func (x *PortAggregation) GetLacpMode() PortAggregation_LacpMode {
+	if x != nil {
+		return x.LacpMode
+	}
+	return PortAggregation_LACP_MODE_UNSPECIFIED
+}
+
+func (x *PortAggregation) GetMinLinks() uint32 {
+	if x != nil {
+		return x.MinLinks
+	}
+	return 0
+}
+
 // DataplaneLaunch sizes the UP's dataplane (ADR 0048): settings the
 // dataplane takes only when it starts, so applying the entity changes
 // nothing running. The UP holds them for its next start and reports
@@ -192,7 +498,7 @@ type DataplaneLaunch struct {
 
 func (x *DataplaneLaunch) Reset() {
 	*x = DataplaneLaunch{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[1]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -204,7 +510,7 @@ func (x *DataplaneLaunch) String() string {
 func (*DataplaneLaunch) ProtoMessage() {}
 
 func (x *DataplaneLaunch) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[1]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -217,7 +523,7 @@ func (x *DataplaneLaunch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataplaneLaunch.ProtoReflect.Descriptor instead.
 func (*DataplaneLaunch) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{1}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *DataplaneLaunch) GetId() string {
@@ -275,7 +581,7 @@ type Vrf struct {
 
 func (x *Vrf) Reset() {
 	*x = Vrf{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[2]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -287,7 +593,7 @@ func (x *Vrf) String() string {
 func (*Vrf) ProtoMessage() {}
 
 func (x *Vrf) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[2]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -300,7 +606,7 @@ func (x *Vrf) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vrf.ProtoReflect.Descriptor instead.
 func (*Vrf) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{2}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Vrf) GetId() string {
@@ -357,7 +663,7 @@ type CoreInterface struct {
 
 func (x *CoreInterface) Reset() {
 	*x = CoreInterface{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[3]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -369,7 +675,7 @@ func (x *CoreInterface) String() string {
 func (*CoreInterface) ProtoMessage() {}
 
 func (x *CoreInterface) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[3]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -382,7 +688,7 @@ func (x *CoreInterface) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreInterface.ProtoReflect.Descriptor instead.
 func (*CoreInterface) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{3}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *CoreInterface) GetId() string {
@@ -514,7 +820,7 @@ type CoreUplink struct {
 
 func (x *CoreUplink) Reset() {
 	*x = CoreUplink{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[4]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -526,7 +832,7 @@ func (x *CoreUplink) String() string {
 func (*CoreUplink) ProtoMessage() {}
 
 func (x *CoreUplink) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[4]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -539,7 +845,7 @@ func (x *CoreUplink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreUplink.ProtoReflect.Descriptor instead.
 func (*CoreUplink) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{4}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CoreUplink) GetPort() string {
@@ -576,7 +882,7 @@ type CoreLoopback struct {
 
 func (x *CoreLoopback) Reset() {
 	*x = CoreLoopback{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[5]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -588,7 +894,7 @@ func (x *CoreLoopback) String() string {
 func (*CoreLoopback) ProtoMessage() {}
 
 func (x *CoreLoopback) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[5]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -601,7 +907,7 @@ func (x *CoreLoopback) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreLoopback.ProtoReflect.Descriptor instead.
 func (*CoreLoopback) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{5}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CoreLoopback) GetKernelMirror() bool {
@@ -615,11 +921,35 @@ var File_osvbng_up_v1_interfaces_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\n" +
-	"\x1dosvbng/up/v1/interfaces.proto\x12\fosvbng.up.v1\x1a\x1dosvbng/up/v1/attachment.proto\"\x8d\x01\n" +
+	"\x1dosvbng/up/v1/interfaces.proto\x12\fosvbng.up.v1\x1a\x1dosvbng/up/v1/attachment.proto\"\xce\x01\n" +
 	"\rDataplanePort\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x10\n" +
-	"\x03mtu\x18\a \x01(\rR\x03mtuJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\vpci_addressR\trx_queuesR\ttx_queuesR\vdescription\"\xb1\x02\n" +
+	"\x03mtu\x18\a \x01(\rR\x03mtu\x12?\n" +
+	"\vaggregation\x18\b \x01(\v2\x1d.osvbng.up.v1.PortAggregationR\vaggregationJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\vpci_addressR\trx_queuesR\ttx_queuesR\vdescription\"\x85\x05\n" +
+	"\x0fPortAggregation\x12@\n" +
+	"\blag_type\x18\x01 \x01(\x0e2%.osvbng.up.v1.PortAggregation.LagTypeR\alagType\x126\n" +
+	"\x04hash\x18\x02 \x01(\x0e2\".osvbng.up.v1.PortAggregation.HashR\x04hash\x12O\n" +
+	"\rlacp_interval\x18\x03 \x01(\x0e2*.osvbng.up.v1.PortAggregation.LacpIntervalR\flacpInterval\x12C\n" +
+	"\tlacp_mode\x18\x04 \x01(\x0e2&.osvbng.up.v1.PortAggregation.LacpModeR\blacpMode\x12\x1b\n" +
+	"\tmin_links\x18\x05 \x01(\rR\bminLinks\"K\n" +
+	"\aLagType\x12\x18\n" +
+	"\x14LAG_TYPE_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rLAG_TYPE_LACP\x10\x01\x12\x13\n" +
+	"\x0fLAG_TYPE_STATIC\x10\x02\"E\n" +
+	"\x04Hash\x12\x14\n" +
+	"\x10HASH_UNSPECIFIED\x10\x00\x12\v\n" +
+	"\aHASH_L2\x10\x01\x12\f\n" +
+	"\bHASH_L23\x10\x02\x12\f\n" +
+	"\bHASH_L34\x10\x03\"]\n" +
+	"\fLacpInterval\x12\x1d\n" +
+	"\x19LACP_INTERVAL_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12LACP_INTERVAL_FAST\x10\x01\x12\x16\n" +
+	"\x12LACP_INTERVAL_SLOW\x10\x02\"R\n" +
+	"\bLacpMode\x12\x19\n" +
+	"\x15LACP_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10LACP_MODE_ACTIVE\x10\x01\x12\x15\n" +
+	"\x11LACP_MODE_PASSIVE\x10\x02\"\xb1\x02\n" +
 	"\x0fDataplaneLaunch\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aworkers\x18\x02 \x01(\rR\aworkers\x12%\n" +
@@ -671,28 +1001,38 @@ func file_osvbng_up_v1_interfaces_proto_rawDescGZIP() []byte {
 	return file_osvbng_up_v1_interfaces_proto_rawDescData
 }
 
-var file_osvbng_up_v1_interfaces_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_osvbng_up_v1_interfaces_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_osvbng_up_v1_interfaces_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_osvbng_up_v1_interfaces_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_osvbng_up_v1_interfaces_proto_goTypes = []any{
-	(DataplaneLaunch_Profile)(0), // 0: osvbng.up.v1.DataplaneLaunch.Profile
-	(*DataplanePort)(nil),        // 1: osvbng.up.v1.DataplanePort
-	(*DataplaneLaunch)(nil),      // 2: osvbng.up.v1.DataplaneLaunch
-	(*Vrf)(nil),                  // 3: osvbng.up.v1.Vrf
-	(*CoreInterface)(nil),        // 4: osvbng.up.v1.CoreInterface
-	(*CoreUplink)(nil),           // 5: osvbng.up.v1.CoreUplink
-	(*CoreLoopback)(nil),         // 6: osvbng.up.v1.CoreLoopback
-	(PuntProtocol)(0),            // 7: osvbng.up.v1.PuntProtocol
+	(PortAggregation_LagType)(0),      // 0: osvbng.up.v1.PortAggregation.LagType
+	(PortAggregation_Hash)(0),         // 1: osvbng.up.v1.PortAggregation.Hash
+	(PortAggregation_LacpInterval)(0), // 2: osvbng.up.v1.PortAggregation.LacpInterval
+	(PortAggregation_LacpMode)(0),     // 3: osvbng.up.v1.PortAggregation.LacpMode
+	(DataplaneLaunch_Profile)(0),      // 4: osvbng.up.v1.DataplaneLaunch.Profile
+	(*DataplanePort)(nil),             // 5: osvbng.up.v1.DataplanePort
+	(*PortAggregation)(nil),           // 6: osvbng.up.v1.PortAggregation
+	(*DataplaneLaunch)(nil),           // 7: osvbng.up.v1.DataplaneLaunch
+	(*Vrf)(nil),                       // 8: osvbng.up.v1.Vrf
+	(*CoreInterface)(nil),             // 9: osvbng.up.v1.CoreInterface
+	(*CoreUplink)(nil),                // 10: osvbng.up.v1.CoreUplink
+	(*CoreLoopback)(nil),              // 11: osvbng.up.v1.CoreLoopback
+	(PuntProtocol)(0),                 // 12: osvbng.up.v1.PuntProtocol
 }
 var file_osvbng_up_v1_interfaces_proto_depIdxs = []int32{
-	0, // 0: osvbng.up.v1.DataplaneLaunch.profile:type_name -> osvbng.up.v1.DataplaneLaunch.Profile
-	5, // 1: osvbng.up.v1.CoreInterface.uplink:type_name -> osvbng.up.v1.CoreUplink
-	6, // 2: osvbng.up.v1.CoreInterface.loopback:type_name -> osvbng.up.v1.CoreLoopback
-	7, // 3: osvbng.up.v1.CoreInterface.punt_protocols:type_name -> osvbng.up.v1.PuntProtocol
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	6,  // 0: osvbng.up.v1.DataplanePort.aggregation:type_name -> osvbng.up.v1.PortAggregation
+	0,  // 1: osvbng.up.v1.PortAggregation.lag_type:type_name -> osvbng.up.v1.PortAggregation.LagType
+	1,  // 2: osvbng.up.v1.PortAggregation.hash:type_name -> osvbng.up.v1.PortAggregation.Hash
+	2,  // 3: osvbng.up.v1.PortAggregation.lacp_interval:type_name -> osvbng.up.v1.PortAggregation.LacpInterval
+	3,  // 4: osvbng.up.v1.PortAggregation.lacp_mode:type_name -> osvbng.up.v1.PortAggregation.LacpMode
+	4,  // 5: osvbng.up.v1.DataplaneLaunch.profile:type_name -> osvbng.up.v1.DataplaneLaunch.Profile
+	10, // 6: osvbng.up.v1.CoreInterface.uplink:type_name -> osvbng.up.v1.CoreUplink
+	11, // 7: osvbng.up.v1.CoreInterface.loopback:type_name -> osvbng.up.v1.CoreLoopback
+	12, // 8: osvbng.up.v1.CoreInterface.punt_protocols:type_name -> osvbng.up.v1.PuntProtocol
+	9,  // [9:9] is the sub-list for method output_type
+	9,  // [9:9] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_interfaces_proto_init() }
@@ -701,7 +1041,7 @@ func file_osvbng_up_v1_interfaces_proto_init() {
 		return
 	}
 	file_osvbng_up_v1_attachment_proto_init()
-	file_osvbng_up_v1_interfaces_proto_msgTypes[3].OneofWrappers = []any{
+	file_osvbng_up_v1_interfaces_proto_msgTypes[4].OneofWrappers = []any{
 		(*CoreInterface_Uplink)(nil),
 		(*CoreInterface_Loopback)(nil),
 	}
@@ -710,8 +1050,8 @@ func file_osvbng_up_v1_interfaces_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_interfaces_proto_rawDesc), len(file_osvbng_up_v1_interfaces_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   6,
+			NumEnums:      5,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -136,6 +136,8 @@ After The Reboot The Installer Asked For The Box Is Up By Itself
     Wait For The Guest    300
     ${cmdline} =    In The Guest Should Succeed    cat /proc/cmdline
     Should Contain    ${cmdline}    isolcpus=${vpp-cpus}
+    Should Contain    ${cmdline}    nohz_full=${vpp-cpus}
+    Should Contain    ${cmdline}    rcu_nocbs=${vpp-cpus}
     Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
     Unit Should Be    osvbng-cp    active
     Unit Should Be    osvbng-up    active
@@ -147,6 +149,20 @@ After The Reboot The Installer Asked For The Box Is Up By Itself
     Should Be Equal    ${affinity}    ${vpp-cpus}
     ${allowed} =    In The Guest Should Succeed    awk "/^Cpus_allowed_list/ {print \\$2}" /proc/$(pgrep -x vpp_main)/status
     Should Be Equal    ${allowed}    1
+
+The Installed Host Is One Its User Plane Finds Nothing Wrong With
+    [Documentation]    HOST-13, HOST-14 (ADR 0113): after the reboot the
+    ...    command says the CPUs are prepared, and the user plane, which
+    ...    asked the same of its kernel when its dataplane started, has
+    ...    no finding in its state or its log. What `osvbng install`
+    ...    wrote is what the check reads.
+    ${check} =    In The Guest Should Succeed    osvbng host check --cpus ${vpp-cpus}
+    Should Contain    ${check}    are prepared for a user plane
+    ${shown} =    In The Guest Should Succeed    osvbng show user-planes
+    Should Not Contain    ${shown}    cpus-not
+    Should Not Contain    ${shown}    siblings-not
+    ${rc}    ${warned} =    In The Guest    journalctl -u osvbng-up -b --no-pager | grep -c "host not prepared"
+    Should Be Equal As Integers    ${warned}    0
 
 An IPoE And A PPPoE Subscriber Come Online Through The Box With Every Flow Verified
     Start BNG Blaster In Background    ${subscribers}

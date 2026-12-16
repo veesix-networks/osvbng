@@ -133,7 +133,7 @@ A tunnel profile is how a tunnel runs, in either role.
 | `retransmission-cap` | seconds | 16 | The largest interval. Refused below 8. |
 | `max-retransmissions` | uint32 | 5 | Retransmissions on an established tunnel before it is cleared. At the defaults that is 47 seconds. |
 | `max-retransmissions-not-established` | uint32 | 5 | The same during SCCRQ, SCCRP and SCCCN. With several LNSs, 2 gives 7 seconds per dead peer. |
-| `receive-window` | uint16, 1.. | 4 | The Receive Window Size we offer. |
+| `receive-window` | uint16, 1.. | 16 | The Receive Window Size we offer: how many control messages the peer may have unacknowledged on a tunnel, so how many calls it sets up at once. rfc2661's own default is 4; at 4, 50,000 tunnelled subscribers over four tunnels took 68 s on the measured box, at 16 they took 52 s, and more gained nothing. |
 | `session-limit` | 1..65535 | - | Sessions per tunnel. A LAC opens a second tunnel to the same LNS when one is full; an LNS refuses the call. Unset, 65535. |
 | `tunnel-limit` | 1..65535 | - | Tunnels per peer. A LAC treats that LNS as unavailable; an LNS refuses the SCCRQ. Unset, 65535. |
 | `idle-timeout` | seconds | - | How long an empty tunnel is kept before its StopCCN. Unset, it is closed at once. |
@@ -267,7 +267,7 @@ tunnel groups need two groups or two instances.
 | `proxy-lcp` | `RENEGOTIATE`, `ADOPT` | RENEGOTIATE | Negotiate LCP afresh, or adopt the LAC's proxy LCP when present and acceptable. |
 | `proxy-authentication` | `RENEGOTIATE`, `ADOPT` | RENEGOTIATE | Authenticate afresh, or pass the LAC's proxy authentication to this CP's AAA as the subscriber's credentials. `ADOPT` needs `proxy-lcp ADOPT`. |
 | `authentication`, `echo-interval`, `echo-misses`, `restart-timer`, `max-configure`, `max-terminate`, `max-failure` | - | as PPPoE | The PPP settings, as on a [PPPoE profile](pppoe.md). |
-| `ipv6/config/...` | - | - | IPv6CP, the RA and in-band DHCPv6, as on a PPPoE profile. |
+| `ipv6/config/...` | - | - | IPv6CP, the RA and in-band DHCPv6, as on a PPPoE profile, its `mode` included: under `RELAY` and `PROXY` a session's DHCPv6 is [relayed or proxied](pppoe.md#dhcpv6-relay-and-proxy) from the first IPv6 address of the tunnel group circuit's `unnumbered-interface`. A session inside a tunnel has no link-layer address, so no Client Link-Layer Address option is added and `$mac-address$`, `$port$`, `$svlan$` and `$cvlan$` render empty. |
 
 ## Example
 

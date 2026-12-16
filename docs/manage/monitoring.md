@@ -41,6 +41,7 @@ current one. The help text is the leaf's YANG description.
 | `osvbng_user_plane_port_link_up`, `_speed_mbps` | `user_plane`, `port` | The ports each UP reports |
 | `osvbng_resilience_group_member_*` (requested state, operational state, condition) | `resilience_group`, `user_plane` | The members of each group |
 | `osvbng_subscriber_sessions` | `status`, `access_protocol`, `resilience_group`, `user_plane` | The session counts |
+| `osvbng_subscriber_bfd_sessions` | `bfd_state` | The sessions BFD is enabled for, by the state of their BFD session ([IPoE subscriber liveness](../config/subscriber-bfd.md)) |
 | `osvbng_subscriber_management_*_total`, `osvbng_subscriber_management_drops_total` | `reason` for drops | The pipeline's counters and drops |
 | `osvbng_ipoe_*_total`, `osvbng_ipoe_drops_total` | `reason` for drops | DHCPv4 and DHCPv6 counters |
 | `osvbng_ipoe_ipv4_server_last_reply_at_timestamp_seconds`, `osvbng_ipoe_ipv6_server_*` | `ipoe_profile`, `server` | Relay and proxy servers |

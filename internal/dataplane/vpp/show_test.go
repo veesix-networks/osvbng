@@ -257,7 +257,7 @@ func TestPuntShow(t *testing.T) {
 	d.translateFail.Add(2)
 	out, err := d.Show(context.Background(), upv1.RoutingShowQuery_KIND_PUNT)
 	want := `{"punted":1,"queue_drops":0,"queue_depth":1,"queue_capacity":4096,"queue_high_water":1,` +
-		`"translate_failed":2,"injected":0,"inject_drops":0,"backup_drops":0,"l2tp_unresolved":0,"events_forwarded":0,"events_unknown":0,` +
+		`"translate_failed":2,"injected":0,"inject_drops":0,"inject_held":0,"backup_drops":0,"l2tp_unresolved":0,"events_forwarded":0,"events_unknown":0,` +
 		`"nat_events_forwarded":0,"nat_events_unknown":0}`
 	if err != nil || out != want {
 		t.Fatalf("punt show %q %v", out, err)

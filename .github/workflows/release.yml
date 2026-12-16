@@ -7,15 +7,17 @@
 # ghcr.io as OCI artifacts, and the osvbng CLI as a binary, the signed
 # bundle of host packages and the VM image made from it (ADR 0098) on
 # the GitHub release. veesixnetworks/osvbng is v0's and gets nothing here.
-# On the dev box's vbng-lab runner and in the nightly's concurrency
-# group: VPP builds in the box's shared volumes, so a release waits for
-# a run of the release cycle and never builds beside one. A dispatch
+# On the vbng-lab runner (a lab node, ADR 0107) and in the nightly's
+# concurrency group: VPP builds in the node's shared volumes, so a
+# release waits for a run of the release cycle and never builds beside
+# one. A dispatch
 # with publish false builds everything and pushes nothing.
 #
 # Nothing is published from a commit the release cycle did not pass
-# (Brandon, 2026-12-09; the job `gate`): every suite on the dev box and
-# each hardware host's own, as the statuses `release-cycle`,
-# `release-cycle/hw-x520` and `release-cycle/hw-mlx5` on the Release
+# (Brandon, 2026-12-09; the job `gate`): every suite on the lab runner,
+# each NIC's own and the acceptance suite on the installed pair, as the
+# statuses `release-cycle`, `release-cycle/nic-x520`,
+# `release-cycle/nic-cx5` and `release-cycle/acceptance` on the Release
 # PR's last commit, which `make release-cycle` starts.
 
 name: release
@@ -45,7 +47,7 @@ jobs:
   # which is the point: the cycle is of the commit that is released.
   gate:
     if: github.event_name == 'push' || inputs.publish
-    runs-on: [self-hosted, vbng-ci]
+    runs-on: [self-hosted, vbng-trusted]
     timeout-minutes: 5
     permissions:
       contents: read
@@ -62,7 +64,7 @@ jobs:
             exit 1
           fi
           rc=0
-          for context in release-cycle release-cycle/hw-x520 release-cycle/hw-mlx5; do
+          for context in release-cycle release-cycle/nic-x520 release-cycle/nic-cx5 release-cycle/acceptance; do
             state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/status" -q ".statuses[] | select(.context == \"$context\") | .state" | head -1)
             echo "$context on ${head::8}: ${state:-not run}"
             if [ "$state" != success ]; then

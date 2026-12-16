@@ -15,6 +15,13 @@
 #   host-vm.sh up <dir> [<access bridge> <core bridge>]
 #   host-vm.sh running <dir>            exit 0 when the guest's QEMU runs
 #   host-vm.sh halt <dir>               power the guest off, keep its disk
+#   host-vm.sh power-off <dir>          the guest's power lost: QEMU killed
+#                                       where it stands, everything of the
+#                                       guest's kept
+#   host-vm.sh power-on <dir>           a guest that lost power or was
+#                                       halted, started again on its disk
+#   host-vm.sh is-off <dir>             exit 0 when the guest has a disk
+#                                       and no QEMU
 #   host-vm.sh wait <dir> [seconds]     until SSH answers and cloud-init is done
 #   host-vm.sh ssh <dir> <command>      as root in the guest
 #   host-vm.sh put <dir> <file>... <guest dir>
@@ -24,6 +31,16 @@
 # Without the bridges the guest has the first NIC alone, which is all
 # deploy/image/build.sh needs of it; OSVBNG_VM_BASE names another
 # image than Debian's to start from (a built osvbng image).
+#
+# What tests/60-acceptance's boxes add (context design/m2-acceptance.md,
+# "The rig"), each from the environment of `up`:
+#
+#   OSVBNG_VM_PASSTHROUGH  devices of this host given whole to the guest,
+#                          PCI addresses separated by spaces, in the
+#                          guest's slots 3, 4, ... in that order
+#   OSVBNG_VM_MGMT         "<bridge> <address/prefix>": a NIC after them
+#                          on the bridge, the address the guest's own
+#   OSVBNG_VM_NAME         the guest's hostname (bng1)
 #
 # QEMU and the taps are root's (sudo): the runner's account is not in
 # the kvm group. Everything else in <dir> is the caller's.
@@ -41,8 +58,9 @@ CACHE=${OSVBNG_VM_CACHE:-$HOME/.cache/osvbng-vm}
 SSH_PORT=2456
 TAP_ACCESS=osvbng-vm-acc
 TAP_CORE=osvbng-vm-core
+TAP_MGMT=osvbng-vm-mgmt
 
-cmd=${1:?usage: host-vm.sh up|running|wait|ssh|put|password|down <dir> ...}
+cmd=${1:?usage: host-vm.sh up|running|halt|power-off|power-on|is-off|wait|ssh|put|password|down <dir> ...}
 dir=${2:?usage: host-vm.sh $cmd <dir> ...}
 shift 2
 
@@ -68,6 +86,17 @@ image() {
   echo "$file"
 }
 
+# QEMU as `up` composed it, one argument a line in qemu.args, so
+# power-on starts the same machine: the taps and the functions on
+# vfio-pci outlive a QEMU, and the seed's instance id is the one the
+# disk has seen, so cloud-init does nothing a second time.
+start() {
+  local args
+  mapfile -t args <"$dir/qemu.args"
+  sudo qemu-system-x86_64 "${args[@]}"
+  sudo chown "$(id -u)" "$dir/console.sock" "$dir/serial.log"
+}
+
 down() {
   if running; then
     sudo kill "$(sudo cat "$dir/qemu.pid")" 2>/dev/null || true
@@ -76,6 +105,7 @@ down() {
   fi
   sudo ip link del "$TAP_ACCESS" 2>/dev/null || true
   sudo ip link del "$TAP_CORE" 2>/dev/null || true
+  sudo ip link del "$TAP_MGMT" 2>/dev/null || true
   sudo rm -rf "$dir"
 }
 
@@ -91,10 +121,11 @@ up)
   # guest is reachable from this host's loopback only.
   head -c 12 /dev/urandom | base64 | tr -d '/+=' > "$dir/password"
   mkdir "$dir/seed"
-  printf 'instance-id: osvbng-host-%s\nlocal-hostname: bng1\n' "$(date +%s)" > "$dir/seed/meta-data"
+  name=${OSVBNG_VM_NAME:-bng1}
+  printf 'instance-id: osvbng-host-%s\nlocal-hostname: %s\n' "$(date +%s)" "$name" > "$dir/seed/meta-data"
   cat > "$dir/seed/user-data" <<EOF
 #cloud-config
-hostname: bng1
+hostname: $name
 disable_root: false
 ssh_pwauth: false
 users:
@@ -108,7 +139,33 @@ chpasswd:
     - {name: root, password: $(cat "$dir/password"), type: text}
 growpart: {mode: auto, devices: ['/']}
 EOF
-  xorriso -as mkisofs -quiet -o "$dir/seed.iso" -V cidata -J -r "$dir/seed/user-data" "$dir/seed/meta-data" 2>"$dir/xorriso.log"
+  seed=("$dir/seed/user-data" "$dir/seed/meta-data")
+  mgmt=()
+  if [ -n "${OSVBNG_VM_MGMT:-}" ]; then
+    read -r mgmt_bridge mgmt_address <<<"$OSVBNG_VM_MGMT"
+    # Two boxes share the management segment across the nodes, so the
+    # NIC's MAC is the address's last octet's, unique on it.
+    octet=${mgmt_address%/*}
+    mgmt_mac=$(printf '52:54:00:60:00:%02x' "${octet##*.}")
+    # A seed's network-config replaces cloud-init's fallback (DHCP on
+    # the first NIC), so the first NIC is named here too.
+    cat > "$dir/seed/network-config" <<EOF
+version: 2
+ethernets:
+  mgmt-user:
+    match: {macaddress: "52:54:00:56:00:10"}
+    dhcp4: true
+  mgmt-pair:
+    match: {macaddress: "$mgmt_mac"}
+    addresses: [$mgmt_address]
+EOF
+    seed+=("$dir/seed/network-config")
+    sudo ip tuntap add dev "$TAP_MGMT" mode tap
+    sudo ip link set "$TAP_MGMT" master "$mgmt_bridge" up
+    mgmt=(-netdev "tap,id=pair,ifname=$TAP_MGMT,script=no,downscript=no"
+      -device "virtio-net-pci,netdev=pair,mac=$mgmt_mac")
+  fi
+  xorriso -as mkisofs -quiet -o "$dir/seed.iso" -V cidata -J -r "${seed[@]}" 2>"$dir/xorriso.log"
   qemu-img create -q -f qcow2 -F qcow2 -b "$base" "$dir/disk.qcow2" 12G
   ports=()
   if [ -n "$access_bridge" ]; then
@@ -133,17 +190,37 @@ EOF
       -device intel-iommu,intremap=on,caching-mode=on,aw-bits=48)
     # After the first NIC: cloud-init gives the guest's default route
     # to the first interface it finds.
-    ports+=(-device "vfio-pci,host=$OSVBNG_VM_PASSTHROUGH")
+    for device in $OSVBNG_VM_PASSTHROUGH; do
+      ports+=(-device "vfio-pci,host=$device")
+    done
   fi
-  sudo qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6144 -display none -daemonize \
+  ports+=("${mgmt[@]}")
+  printf '%s\n' -enable-kvm -cpu host -smp 4 -m 6144 -display none -daemonize \
     "${machine[@]}" \
     -pidfile "$dir/qemu.pid" \
-    -chardev "socket,id=con,path=$dir/console.sock,server=on,wait=off,logfile=$dir/serial.log" \
+    -chardev "socket,id=con,path=$dir/console.sock,server=on,wait=off,logfile=$dir/serial.log,logappend=on" \
     -serial chardev:con \
     -drive "file=$dir/disk.qcow2,if=virtio" -drive "file=$dir/seed.iso,media=cdrom" \
-    -netdev "user,id=mgmt,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" -device virtio-net-pci,netdev=mgmt \
-    "${ports[@]}"
-  sudo chown "$(id -u)" "$dir/console.sock" "$dir/serial.log"
+    -netdev "user,id=mgmt,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22" -device virtio-net-pci,netdev=mgmt,mac=52:54:00:56:00:10 \
+    "${ports[@]}" >"$dir/qemu.args"
+  start
+  ;;
+power-off)
+  # What a power failure is to the guest: no shutdown, no flush, its
+  # units killed with it (tests/60-acceptance ACC-11). SIGKILL, since
+  # QEMU answers SIGTERM by stopping in order.
+  running || { echo "the guest is not running" >&2; exit 1; }
+  sudo kill -9 "$(sudo cat "$dir/qemu.pid")"
+  for _ in $(seq 1 20); do running || exit 0; sleep 0.5; done
+  echo "the guest's QEMU did not die" >&2
+  exit 1
+  ;;
+power-on)
+  running && { echo "the guest is running" >&2; exit 1; }
+  start
+  ;;
+is-off)
+  [ -f "$dir/disk.qcow2" ] && ! running
   ;;
 halt)
   # A clean power off from inside, so the disk is whole; <dir> stays.

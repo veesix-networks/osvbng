@@ -175,25 +175,25 @@ the compose rig and the lab suites on your own Linux host.
    existing paths that are not are tracked (osvbng-vpp plugin guide,
    "Binapi is idempotent").
 
-13. **Subagents are sized to the work, and the default is none**
-   (Brandon, 2026-12-05, after vbng #593: four readers and three
-   builders, about two million tokens, for one branch in a decap,
-   one small node and a function that mirrored 150 lines of the
-   pppoe frontend; two readers reported the same fact). The session
-   reads and builds inline. A subagent is spawned only when the
-   work does not fit one context: an issue of dozens of ledger rows
-   across several packages, or reading that would fill the session
-   with file dumps. Before spawning, size the issue from its own
-   text and a few greps (the files it names, their length, the
-   ledger rows), and say in one line what each agent is for and
-   roughly what it costs. One agent per question that cannot be
-   answered by a grep, never one per area by habit; never two
-   agents over the same files. The one standing exception is the
-   reviewer told only to find defects in new protocol code, briefed
-   on the diff alone. A pattern recorded in a session handover
-   for a large issue is not a template for the next one, and a
-   skill that fans out (`/research`, `/implement-spec`) is used
-   only where this rule allows it.
+13. **No subagent unless Brandon asks for one in the session**
+   (Brandon, 2026-12-13, after #649: a research agent and two
+   implementers, about 1.46 million tokens, spawned on the session's
+   own reading of "does not fit one context"; and 2026-12-05, after
+   vbng #593: four readers and three builders, about two million
+   tokens, for one branch in a decap, one small node and a function
+   that mirrored 150 lines of the pppoe frontend). The session reads
+   and builds inline, however large the issue: a feature that spans
+   repositories is done one repository at a time, with a WIP commit
+   between them. A session that judges an agent worth its cost says
+   so in one line, with what the agent is for and roughly what it
+   costs, and waits for his answer; it never spawns first. That
+   covers every kind: a reader, an implementer, a reviewer, and the
+   skills that start one (`/research`, `/implement-spec`), which are
+   run only when he invokes them or says to. When he does ask: one
+   agent per question that cannot be answered by a grep, never one
+   per area by habit, never two over the same files, and a pattern
+   recorded in a session handover is not a template for the next
+   session.
 
 ## Feature lifecycle (ADR 0024)
 
@@ -248,19 +248,36 @@ the compose rig and the lab suites on your own Linux host.
    - Release, before a release and never per PR or on a schedule
      (Brandon, 2026-12-09, after a nightly that was red for days for
      three unrelated reasons and told nobody anything): every suite,
-     the full coverage column, and each hardware host's own suites.
+     the full coverage column, each NIC's own suites, and
+     tests/60-acceptance whole, slow cases included.
      `make release-cycle` starts it on the Release PR's branch
-     (nightly.yml on the dev box runner, hw.yml on the two hardware
-     hosts). Each run puts its result on the Release PR's last commit
-     and the status `release-gate` is green when all three passed
+     (nightly.yml on the lab runner, hw.yml on the nodes by NIC
+     label, then hw.yml's `acceptance` leg on both nodes). Each run
+     puts its result on the Release PR's last commit
+     and the status `release-gate` is green when all four passed
      (scripts/release-gate.sh). main requires `release-gate` of every
      pull request: an ordinary one gets it at once, the Release PR
      only from the cycle, so a release cannot merge without it, and
-     release.yml checks again before it publishes. A commit that
-     reaches main moves the Release PR and the cycle is run again on
-     what will be released. A failure in the cycle is fixed where it
+     release.yml checks again before it publishes. `make
+     release-cycle` merges main into the Release PR's branch first:
+     release-please moves that branch only for a commit that reaches
+     the changelog, so a test or ci fix would otherwise be missing
+     from what the cycle runs. A commit that reaches main after the
+     cycle started is not in what was tested, and the cycle is run
+     again. A failure in the cycle is fixed where it
      is found, in its own PR, before the release; never merge the
      Release PR with `--admin` past a gate that is not green.
+   - **Releasing is Brandon's decision alone** (Brandon, 2026-12-12,
+     after sessions kept starting, rerunning and gating work on a
+     1.1.0 nobody had asked for). No session merges the Release PR,
+     runs `make release-cycle`, dispatches nightly.yml or hw.yml for
+     a release, or writes a release into a handover or a prompt as a
+     next step, unless Brandon asks for that in the session. Finished
+     work merges to main as it is done and accumulates in the Release
+     PR, so it goes out together in the release he calls; no merge
+     is held back waiting for a release. This is the repo's answer to
+     "released where the repo says so": the repo says only when he
+     does.
 
 ## Design memory - context/ is the workflow, READ IT FIRST
 
@@ -304,7 +321,8 @@ Discord. Wording is corrected in the release PR's CHANGELOG diff, never
 on main; a merged title is corrected with `BEGIN_COMMIT_OVERRIDE` in its
 PR body and a dispatch of release-please. Read the proposed version
 before merging (`Release-As: X.Y.Z` in a commit footer corrects it).
-The session that cuts a release first lands `release-notes/<version>.md`
+A release is cut only when Brandon says so (feature lifecycle, point
+6). The session he asks to cut one first lands `release-notes/<version>.md`
 by a `docs` PR: one short line per change an operator can see; the
 docs site's Changelog page shows those notes in place of the generated
 entries (docs/hooks/changelog.py). Merging the release PR tags the version, announces it on
@@ -371,12 +389,22 @@ Consequences that bind every design:
   anything distro-specific.
 - UP survivability while the CP is unreachable is a first-class requirement,
   because a WAN will eventually sit between them.
-- Not built yet, and open work, not a plan to assume: CP failover
-  without Kubernetes. Leader election has one backend today, a
-  Kubernetes Lease (ADR 0055), and two boxes cannot hold a quorum by
-  themselves, so the compact pair's CP failover needs its research note
-  and ADR before any code. The UP side of the pair exists (a resilience
-  group across two UPs).
+- CP failover has two locks behind one surface (`replica.Leader`): a
+  Kubernetes Lease (ADR 0055) and, without Kubernetes, the pair's
+  lease from two of three voters (ADR 0090): `-lease pair` with the
+  other CP and a witness, `osvbng-cp -lease-witness`, as voters, since
+  two boxes cannot hold a quorum by themselves. tests/50-cp-pair and
+  ACC-2 prove it; the UP side of the pair is a resilience group across
+  the two UPs. A box and the witness lost together is the operator's
+  `-lease none`.
+- A host without containers is Debian 13 packages (ADR 0098,
+  `deploy/deb`): systemd units for the CP and the UP, installed by
+  `osvbng install` and updated in place from a signed bundle by
+  `osvbng update plan`, `apply` and `rollback` (tests/56-host-packages,
+  ACC-13). The VM image (ADR 0100, `deploy/image/build.sh`) is
+  Debian's cloud image with a release's packages in it, one qcow2 for
+  every role, and whoever boots it runs `osvbng install` there. Read
+  `docs/deploy/` before saying what is or is not packaged.
 
 ## Conventions
 
@@ -411,7 +439,8 @@ Consequences that bind every design:
   open PRs and merge them in this repo.** This differs from v0, where
   Brandon does all git operations. Still always work through the PR flow
   (branch, push, PR, squash merge with the PR title as the commit); announce
-  what was merged. Brandon can revoke or scope this at any time.
+  what was merged. Brandon can revoke or scope this at any time. The
+  Release PR is outside it: only Brandon decides when it merges.
 
 ## Build and CI
 
@@ -475,9 +504,10 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
   CP, Redis and one UP under Docker Compose, the UP on the host's
   network with its DPDK port named by PCI address
   (`OSVBNG_DPDK_PORTS=access0:0000:01:00.0`). Not the rig above: this is
-  what an operator runs, and tests/49-box-compose proves it on hw-mlx5
-  (a ConnectX port and a kernel interface; a vfio-pci port under
-  compose waits for the X520 host).
+  what an operator runs, and tests/49-box-compose proves it on a
+  nic-cx5 node (a ConnectX port and a kernel interface);
+  tests/62-hw-lag proves two X520 ports on vfio-pci under it, as one
+  aggregated port (`nic-vfio.yml`).
 - `make tools`: install buf, protoc plugins and the dead-code tools
   (pinned versions; generated code is byte-tied to the protoc plugins,
   so never bump casually).
@@ -508,39 +538,66 @@ org's free minutes in a month). Every workflow in osvbng, osvbng-context
 and osvbng-vpp names a self-hosted runner in `runs-on`; `ubuntu-latest`
 or any other hosted label never merges (`make runner-check`). The PR
 gate (ci.yml: lint, drift, build, unit tests, dead code, the DCO
-sign-off, with cancel-in-progress and a hard timeout) runs on the dev
-box's `vbng-ci` runner, one registered per repository
-(`tests/hw/runner-setup.sh vbng-ci <repo>`); a runner takes one job at
-a time, so PRs of one repo queue. A pull request from someone without
+sign-off, with cancel-in-progress and a hard timeout) runs on the lab
+nodes' `vbng-ci` runners, registered per repository by osvbng-dut; a
+runner takes one job at a time, so PRs of one repo queue, and the dev
+box runs no CI (ADR 0107). Those runners run a pull request's own
+Makefile and tests, a fork's included once its run is approved, so
+they run as a user with no sudo and no docker, and nothing with a
+write token or a secret runs on `vbng-ci`: a job like that which
+needs no lab names `vbng-trusted` (release-please, a release's
+gate). Approving a fork's run means its whole diff was read first. A pull request from someone without
 write access waits for a maintainer's approval before any workflow
 runs. Run `make ci` locally before pushing all the same. Heavy testing (robot/containerlab
 suites, dataplane, the coverage ratchet, anything long-running) stays
-off the PR gate, on the nightly and the hardware hosts. Never compile
+off the PR gate, on the nightly and the hardware legs. Never compile
 tools from source in CI (prebuilt binaries only). The runners are
 never org runners: the org's Default group admits public
 repositories.
 
-**Our own runners carry the release cycle** (ADR 0053, ADR 0063,
-`context/design/test-hosts.md`: the hosts by role, NICs, cabling,
-gotchas; their addresses and logins are the maintainers', in
-osvbng-internal). Three self-hosted runners on this repo only:
-`vbng-lab` (the dev box, every suite and the ratchet in
-`.github/workflows/nightly.yml`, which keeps its name and runs only by
-dispatch: the release cycle on the Release PR's branch, or named
-suites; and `release.yml` on a `v*` tag),
-`hw-x520` (the X520 host, an X520 loop with SR-IOV VFs) and `hw-mlx5`
-(the mlx5 host, a ConnectX-5 and two NUMA nodes).
-`.github/workflows/hw.yml` runs each hardware host's suites
-(`HW_SUITES_X520`, `HW_SUITES_MLX5`) on a PR labelled `hw` (only a
-writer can add it) and by workflow_dispatch with a host and suites
-(`both` and `all` are the release cycle's), and its perf job (`make vpp-perf` and the debug build
-with four workers) on a `v*` tag and by dispatch; each run builds VPP
-and the images on the host from its commit and destroys every lab
-afterwards, whatever the outcome. A suite that proves something only
-real NICs can joins the lists of the hosts whose NICs it needs:
-tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is the
-X520's alone and the nightly skips it. A new host is tests/hw/host-setup.sh,
-tests/hw/runner-setup.sh with its label and a row in test-hosts.md.
+**Our own runners carry the release cycle** (ADR 0053, ADR 0063, ADR
+0107, `context/design/test-hosts.md`: the nodes, NICs, cabling,
+gotchas; their addresses are the maintainers', in osvbng-internal).
+The lab is generic Debian 13 nodes deployed by Ansible from
+veesix-networks/osvbng-dut, whose inventory says what each node
+carries and which runners it holds. Runners are labelled by what a
+node carries, not by its name: `vbng-lab` (every suite and the
+ratchet in `.github/workflows/nightly.yml`, which keeps its name and
+runs only by dispatch: the release cycle on the Release PR's branch,
+or named suites; and `release.yml` on a `v*` tag), `vbng-hw` with
+`nic-x520`, `nic-cx5` or `nic-x710` (the NICs) and `numa2`.
+`.github/workflows/hw.yml` runs each NIC's suites (`HW_SUITES_X520`,
+`HW_SUITES_CX5`) on a PR labelled `hw` (only a writer can add it) and
+by workflow_dispatch with a NIC and suites (`both` and `all` are the
+release cycle's), one leg at a time, and its perf job (`make
+vpp-perf` and the debug build with four workers) on a `v*` tag and by
+dispatch; each run builds VPP and the images on its node from its
+commit and destroys every lab afterwards, whatever the outcome. Its
+`acceptance` job is tests/60-acceptance (m2-acceptance.md), the whole
+suite on the node with the X520 with the other node as box B, after
+the NIC legs and never beside one; alone it is a dispatch with
+`acceptance` set and `suites` none, and every run of it sets
+`release-cycle/acceptance` on its commit. Every
+cable crosses the two nodes, so a hardware suite drives the peer node
+too: it patches the far end of the suite's port back to this node and
+moves its carrier, over `ssh peer` (tests/lib/peer.sh). A suite that
+proves something only real NICs can joins the list of the NIC it
+needs: tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is
+the X520's and the nightly skips it. A new node is a Debian 13
+install, an entry in osvbng-dut's inventory and one playbook run.
+
+**Load is tests/66-load-mlx5, by hand** (ADR 0112, osvbng-context
+design/load.md, docs/hardware/throughput.md). The box is deploy/box
+on both ports of a node's ConnectX-5; the generator is TRex on the
+peer node (`tests/lib/load/run.sh generator-up`), which brings IPoE
+subscribers up through its own service (`trex_ipoe.py`). A figure is
+believed only where the generator, the box's ports and the box's
+graph agree (`merge.py`), and never without `tests/lib/load/node.sh
+isolate` before the user plane starts: on a lab node the kernel's
+periodic work lands on a polling worker's CPU and costs frames. Never
+read `show runtime` while a trial runs: it stops the workers. The
+profiles are `tests/66-load-mlx5/specs/*.json`; each run writes
+`result.json` and `report.html` under `tests/out/load/<profile>/`.
 
 **One holder of a test host at a time** (Brandon, 2026-12-09, after a
 day in which a build retagged the image under a running suite, a suite
@@ -557,7 +614,9 @@ measurement is done. A workflow's job takes the host once for all its
 steps and waits up to thirty minutes for it, then fails naming the
 holder: nothing is destroyed to make room, and a job that failed that
 way says why. `scripts/host-claim.sh show` says who holds a host. Never
-remove the claim file by hand to get past it.
+remove the claim file by hand to get past it. A hardware suite also
+holds the peer node while it patches the far end there, as a claim of
+kind `peer` that the suite's reset gives back (tests/lib/peer.sh).
 
 ## The plan
 
@@ -565,9 +624,18 @@ The phased plan and endgoal matrix live in
 `context/design/initial-plan-and-endgoal.md` (M0 walking skeleton, M1
 dual-stack IPoE plus PPPoE online, M2 shippable for a greenfield small ISP,
 M3 standalone CGNAT and wholesale/transports, M4 distribution). Repo layout
-is ADR 0004 (monorepo). Maintainers work the queue in
-`../osvbng-internal/todo.md` in order unless Brandon redirects;
-contributors pick from the issues.
+is ADR 0004 (monorepo).
+
+**The work is M2, proven together** (Brandon, 2026-12-12, after weeks
+of sessions moving between features with no proof that the whole
+worked). `context/design/m2-acceptance.md` is M2's definition of done
+as fourteen cases run by one suite on an installed pair; its red rows,
+in order, are the queue, and `../osvbng-internal/todo.md` lists
+nothing ahead of them. A session takes the top red row and ends with
+it green and merged. Scale, packaging, more transports and more
+protocol methods wait until Brandon opens them; a gap found on the way
+is written in the document's "Found on the way", not built.
+Contributors pick from the issues.
 
 osvbng was wound down on 2026-08-16 (ADR 0017) and reopened on 2026-10-16
 (ADR 0018): the management plane is now M1-critical and lands before
@@ -585,7 +653,10 @@ note from primary sources as a background agent; `/implement <issue>`
 runs one issue from its note to the squash merge; `/implement-spec
 <issue>` fans an issue's ledger rows out to implementer subagents on
 one integration branch; `/handoff` rewrites a maintainer's handoff.md and
-todo.md in osvbng-internal. A skill never relaxes a rule in this file.
+todo.md in osvbng-internal. A skill never relaxes a rule in this file:
+`/research` and `/implement-spec` start agents, so a session runs
+them only when Brandon invokes them or says to (rule 13), and writes
+a research note inline otherwise.
 
 ## Open decisions queue (each needs an ADR before the related work starts)
 

@@ -5,12 +5,14 @@
 *** Comments ***
 An mlx5 port on real hardware (ADR 0052 amendment of 2026-11-30,
 research/mlx5-dataplane-port.md MLX-1 to MLX-10; issues #519 and
-#509), on the mlx5 host's ConnectX-5 (context design/test-hosts.md), run by
-hw.yml on the hw-mlx5 runner. The card's two ports are joined by one
-trunk: port 0 (0000:01:00.0) is up1's access0 through DPDK's mlx5_pci
-with the device left on mlx5_core, port 1 is a port of the access
-bridge beside blaster and up2, whose access0 is af_packet. Both are
-members of srg-1 (the research note's option 6).
+#509), on the ConnectX-5 of an osvbng-dut node (ADR 0107, context
+design/test-hosts.md), run by hw.yml on a nic-cx5 runner. Port 0
+(0000:12:00.0) is up1's access0 through DPDK's mlx5_pci with the
+device left on mlx5_core; its cable, the trunk, goes to the peer
+node, which patches it to the 10G link back to this node's 10G port 1,
+a port of the access bridge beside blaster and up2, whose access0 is
+af_packet (tests/lib/peer.sh). Both are members of srg-1 (the research
+note's option 6).
 
 up1 runs as the operator installs it, in the one shape the chart has
 for such a port (deploy/helm/README.md, "Mellanox ConnectX ports"): a
@@ -74,9 +76,8 @@ ${subscribers}      clab-${lab-name}-subscribers
 ${bridge}           osvbng-acc
 ${hw}               ${CURDIR}/../lib/hw-mlx5.sh
 ${cp-config}        ${CURDIR}/../23-hw-x520/config/cp
-${port-pci}         0000:01:00.0
-${port-netdev}      enp1s0np0
-${far-netdev}       enp2s0np1
+${port-pci}         0000:12:00.0
+${port-netdev}      ens1f0np0
 # up1's chart sets no GOCOVERDIR, so only the CP and up2 are harvested.
 ${cover-nodes}      cp up2
 # The capabilities the chart gives a pod with an mlx5 port, and their
@@ -136,8 +137,10 @@ The Pod Is Unprivileged With The Chart's Five Capabilities And Its Port's Verbs 
     ...    and NET_RAW and sets no privilege; the container holds those
     ...    five and not SYS_MODULE, SYS_RAWIO or SYS_PTRACE, which a
     ...    privileged one would. Of /dev/infiniband it sees uverbs0,
-    ...    which is 0000:01:00.0's on the host, and not uverbs1, the
-    ...    far port's; nothing but the device plugin put it there.
+    ...    which is 0000:12:00.0's on the host, and not uverbs1, port
+    ...    1's, or a virtual function's, and of the rest only the port's
+    ...    own umad device and rdma_cm; nothing but the device plugin
+    ...    put them there.
     ${pod} =    UP Pod
     ${ctx} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${pod}    -o    jsonpath={.spec.containers[0].securityContext}
     Should Not Contain    ${ctx}    privileged
@@ -157,14 +160,27 @@ The Pod Is Unprivileged With The Chart's Five Capabilities And Its Port's Verbs 
     Should Be Equal    ${device}    ${port-pci}
     Host Should Succeed    test -c /dev/infiniband/uverbs1
     ${devices} =    Docker Exec Should Succeed    ${up1}    ls /dev/infiniband
-    Should Be Equal    ${devices.strip()}    uverbs0
+    @{devices} =    Split String    ${devices}
+    # Beside the verbs device the plugin hands over the port's own umad
+    # device and the shared rdma_cm when the node has ib_umad and
+    # rdma_ucm loaded, as Debian 13 does.
+    ${verbs} =    Evaluate    [d for d in $devices if d.startswith('uverbs')]
+    Should Be Equal    ${verbs}    ${{['uverbs0']}}    the pod holds verbs devices ${devices}
+    FOR    ${dev}    IN    @{devices}
+        IF    $dev.startswith('umad')
+            ${of} =    Host Should Succeed    cat /sys/class/infiniband_mad/${dev}/ibdev
+            Should Be Equal    ${of}    ${ibdev}    the pod holds ${dev}, ${of}'s
+        ELSE IF    not $dev.startswith('uverbs')
+            Should Be Equal    ${dev}    rdma_cm    the pod holds /dev/infiniband/${dev}
+        END
+    END
     ${volumes} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${pod}    -o    jsonpath={.spec.volumes}
     Should Not Contain    ${volumes}    /dev/infiniband
 
 The Host-Device Attachment Moves The Port's Netdev Into The Pod Under Its Role Name
     [Documentation]    MLX-3 (ADR 0052 amendment of 2026-11-30 point 3):
     ...    the chart rendered a host-device attachment for the port's
-    ...    device, and the netdev of 0000:01:00.0 is in the pod as
+    ...    device, and the netdev of 0000:12:00.0 is in the pod as
     ...    access0, gone from the node's namespace and the host's.
     ${nad} =    Kubectl Should Succeed    get    net-attach-def    -n    ${up-ns}    osvbng-up-access0    -o    jsonpath={.spec.config}
     Should Contain    ${nad}    "type":"host-device"
@@ -373,19 +389,35 @@ A Carrier Loss Is The Port's Link Down Within The Poll
     [Documentation]    MLX-10 (TR-459 R-117): the trunk loses its
     ...    carrier and up1 logs and reports access0 down within VPP's
     ...    100 ms poll; it comes back the same way and the subscribers'
-    ...    traffic resumes through the port. The lever is the far
-    ...    port's speed (tests/lib/hw-mlx5.sh carrier): its admin state
-    ...    does not move this card's carrier.
-    [Teardown]    Host Should Succeed    ${hw} carrier up
+    ...    traffic resumes through the port. The lever is the speed of
+    ...    port 0's far end on the peer node (tests/lib/hw-mlx5.sh
+    ...    carrier): its admin state does not move this card's carrier.
+    ...    The clock starts at the port's own carrier loss, which the
+    ...    pod's kernel sees on the port's netdev (an mlx5 port keeps
+    ...    it under DPDK), not at the lever. The port loses its carrier
+    ...    25 to 60 ms after the far end leaves 100G and the far end
+    ...    drops its own a second later (measured 2026-12-12, 55
+    ...    pulls, on a card looped to itself). One run in about sixty
+    ...    the agent's line came 1.09 s after the lever, the far end's
+    ...    second; timed from the lever that cannot be told from a user
+    ...    plane that was slow. The lever also crosses ssh to the peer.
+    [Teardown]    Run Keywords    Host Should Succeed    ${hw} carrier up
+    ...    AND    Docker Exec    ${up1}    pkill -x ip
     ${pod} =    UP Pod
     ${downs} =    Pod Log Count    ${up-ns}    ${pod}    ${port-link-down}
-    ${t0} =    Evaluate    time.time()    modules=time
+    Docker Exec Should Succeed    ${up1}    nohup ip -ts monitor link dev access0 > /tmp/carrier.mon 2>&1 &
+    Sleep    0.5s    the monitor is listening
     Host Should Succeed    ${hw} carrier down
     Wait Until Keyword Succeeds    10s    0.05s    Pod Log Count Exceeds    ${up-ns}    ${pod}    ${port-link-down}    ${downs}
     ${line} =    Pod Last Log Line    ${up-ns}    ${pod}    ${port-link-down}
     ${t1} =    Log Line Time    ${line}
+    ${seen} =    Docker Exec Should Succeed    ${up1}    cat /tmp/carrier.mon
+    ${lost} =    Get Regexp Matches    ${seen}    \\[([^\\]]+)\\][^\\n]*NO-CARRIER    1
+    Should Not Be Empty    ${lost}    the pod's kernel saw no carrier loss on access0: ${seen}
+    # The pod's clock is UTC, as the agent's log is.
+    ${t0} =    Evaluate    datetime.datetime.fromisoformat($lost[0] + '+00:00').timestamp()    modules=datetime
     ${lag} =    Evaluate    ${t1} - ${t0}
-    Log    up1's access0 down acted on ${lag} s after the far port left 100G    console=yes
+    Log    up1's access0 down acted on ${lag} s after the port lost its carrier    console=yes
     Should Be True    ${lag} < 0.5    the carrier loss took ${lag} s to act on
     VPP Hardware Should Show    ${up1}    access0    carrier down
     Wait For Port Link    ${cp}    up-lab-1    access0    down
@@ -485,8 +517,9 @@ Capture From The Trunk
     ...    the far port received from port 0, three seconds at most,
     ...    printed with their headers.
     [Arguments]    ${filter}    ${count}
+    ${far} =    Host Should Succeed    ${hw} far-netdev
     ${rc}    ${out} =    Run And Return Rc And Output
-    ...    sudo timeout 3 tcpdump -nn -e -Q in -c ${count} -i ${far-netdev} '${filter}' 2>/dev/null
+    ...    sudo timeout 3 tcpdump -nn -e -Q in -c ${count} -i ${far} '${filter}' 2>/dev/null
     Log    ${out}
     RETURN    ${out}
 
@@ -497,7 +530,7 @@ Deploy Hardware Lab
         Write Kubeconfig    ${k3s-addr}
         RETURN
     END
-    # The card as host-setup.sh leaves it before anything, whatever a
+    # The card as osvbng-dut keeps it before anything, whatever a
     # cancelled run left behind, then the access segment.
     Host Should Succeed    ${hw} reset
     Reset Coverage    ${cover-nodes}

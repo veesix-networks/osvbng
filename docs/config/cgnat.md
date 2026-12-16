@@ -101,6 +101,13 @@ module: osvbng-nat
               +--rw description?        string
               +--rw outside-address?    vt:ipv4-address
               +--rw port-start?         uint16
+     +--rw static-prefixes
+        +--rw static-prefix* [network-instance prefix]
+           +--rw config
+              +--rw network-instance?   vt:name
+              +--rw prefix?             vt:ipv4-prefix
+              +--rw pool                leafref
+              +--rw description?        string
 
   augment /subscriber-management/service-profiles/service-profile:
     +--rw nat
@@ -249,7 +256,35 @@ translations are static mappings:
 | `port-start` | uint16 | - | With `outside-address`, the first port of the pinned block, on a block boundary. |
 
 A mapping is placed on every user plane that holds an interface in
-its inside instance. The resilience group's `advertised-prefixes`
+its inside instance, and the user plane translates on every routed
+interface of that instance. So the inside instance is never the
+pool's `outside-network-instance`: translation would then run on the
+outside interface too and drop every reply as an inside packet with
+no mapping, and the commit refuses it. Put the inside interface in a
+network instance of its own and leak the outside's routes into it
+([VRF route leaking](routing.md#vrf-route-leaking)); a default route
+that is static in the outside instance is leaked when that instance's
+BGP family has `redistribute` `STATIC`.
+
+Only an inside address with a mapping is translated: a standalone
+box does not allocate for an address it has none for. A routed
+network behind it is named whole with a static prefix:
+
+| Leaf | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `static-prefix/config/network-instance` | name | - | The prefix's instance, the inside one. |
+| `prefix` | IPv4 prefix, no shorter than a /16 | - | Every host address of it is translated as a static mapping (every address of a /31 or a /32). Must lie in one of the pool's inside prefixes. |
+| `pool` | pool | mandatory | The pool each address's block comes from. |
+
+Each address holds a block from the commit on, whether it sends or
+not, so the pool needs a block for every one: with blocks of 1024
+ports an outside address carries 63 of them, and a /22 of hosts needs
+17 outside addresses. A commit the pool cannot cover is refused with
+the count. An address of the prefix that also has a `static-mapping`
+keeps it, its pool and its pin. A pool's `resilience-group` is what advertises its outside prefixes,
+by BGP from the group's active member, and needs BGP in the outside
+instance. A pool the upstream routes to the box statically names no
+group and needs none. The resilience group's `advertised-prefixes`
 draw the inside traffic (a default route into the inside instance)
 to the active member. The [standalone CGNAT
 guide](../guides/cgnat-standalone.md) builds a pair.

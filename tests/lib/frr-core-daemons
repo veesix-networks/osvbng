@@ -22,3 +22,7 @@ ldpd_options="   -A 127.0.0.1"
 # 0059); idle on a router whose frr.conf has no `router ospf6`.
 ospf6d=yes
 ospf6d_options=" -A ::1"
+# BFD for the boxes' BGP sessions of tests/60 (ADR 0038 point 11); idle
+# on a router whose frr.conf asks no neighbor for it.
+bfdd=yes
+bfdd_options="   -A 127.0.0.1"

@@ -79,6 +79,22 @@ type launchSettings struct {
 	// Profile is the plugin set (ADR 0062 point 13): "BNG" is every
 	// plugin, "CGNAT" the standalone translator with no session plugin.
 	Profile string `json:"profile"`
+	// Aggregations is what each aggregated role's bond was or will be
+	// made with (ADR 0111 point 4, aggregate.go desiredAggregations):
+	// VPP fixes a bond's mode and hash and a member's LACP flags when
+	// it makes them, so they are settings of a dataplane life like the
+	// rest. One string, roles sorted, so the struct stays comparable.
+	// Empty on a node that aggregates nothing.
+	Aggregations string `json:"aggregations,omitempty"`
+}
+
+// desiredSettings is what the next launch starts with: the held
+// DataplaneLaunch, or the defaults, and every aggregated role's held
+// aggregation. Called with launchMu held.
+func (d *Driver) desiredSettings() launchSettings {
+	s := d.cfg.Launch.settings(d.desired)
+	s.Aggregations = d.desiredAggregations()
+	return s
 }
 
 // The profiles' names as the record and the log carry them.
@@ -99,6 +115,21 @@ const (
 	defaultHeapSizeMB    = 512
 	defaultStatsSizeMB   = 256
 )
+
+// settings is the entity's settings on this node: settingsOf, and an
+// unset packet-buffers grown by what the receive rings of the node's
+// mlx5 ports hold (rxRingBuffers, MLX-15). The rings own their buffers
+// from the first moment, so the default is the 16384 the workers had
+// before, beside the rings, and a box with ConnectX ports starts with
+// no setting at all (ADR 0052 amendment of 2026-12-15). A value the
+// operator set is theirs and is never grown.
+func (lc launchConfig) settings(e *upv1.DataplaneLaunch) launchSettings {
+	s := settingsOf(e)
+	if e.GetPacketBuffers() == 0 {
+		s.PacketBuffers += rxRingBuffers(lc.DPDK, s.Workers)
+	}
+	return s
+}
 
 // settingsOf fills the entity's zeros with the defaults; nil is all
 // defaults (no entity held).
@@ -272,15 +303,31 @@ func (lc launchConfig) checkLaunch(ls launchSettings) error {
 				ls.Workers, ls.Workers, n, formatCPUList(cpus))
 		}
 	}
-	// The receive rings of the mlx5 ports own a buffer per descriptor
-	// from the first moment (rxRingBuffers, MLX-15). A pool they do
-	// not fit in fails the port's queue setup inside VPP; what the
-	// workers need beyond the rings is the operator's sizing, as it
-	// was before, and no margin is invented here.
-	if rings := rxRingBuffers(lc.DPDK, ls.Workers); rings >= ls.PacketBuffers {
-		return fmt.Errorf("launch settings refused: the receive rings of the mlx5 ports hold %d packet buffers (%d descriptors a queue, a queue a worker), packet-buffers is %d",
-			rings, mlx5RxDesc, ls.PacketBuffers)
+	if err := lc.checkRings(ls); err != nil {
+		return err
 	}
+	return lc.checkBudget(ls)
+}
+
+// errRingsFill is checkRings' refusal, so the agent's start can tell
+// it from a setting no life could run with (Open).
+var errRingsFill = errors.New("launch settings refused")
+
+// checkRings refuses a buffer pool the receive rings alone fill. The
+// rings of the mlx5 ports own a buffer per descriptor from the first
+// moment (rxRingBuffers, MLX-15), and a pool they do not fit in fails
+// the port's queue setup inside VPP; what the workers need beyond the
+// rings is the operator's sizing, and no margin is invented here.
+func (lc launchConfig) checkRings(ls launchSettings) error {
+	if rings := rxRingBuffers(lc.DPDK, ls.Workers); rings >= ls.PacketBuffers {
+		return fmt.Errorf("%w: the receive rings of the mlx5 ports hold %d packet buffers (%d descriptors a queue, a queue a worker), packet-buffers is %d",
+			errRingsFill, rings, mlx5RxDesc, ls.PacketBuffers)
+	}
+	return nil
+}
+
+// checkBudget refuses a buffer pool beyond the hugepage budget.
+func (lc launchConfig) checkBudget(ls launchSettings) error {
 	if lc.Hugepages > 0 {
 		if len(lc.DPDK) == 0 {
 			need := bufferPoolBytes(ls.PacketBuffers, lc.HugepageSize, bufferStride, bufferNodes())
@@ -311,7 +358,7 @@ func (d *Driver) applyLaunch(e *upv1.DataplaneLaunch) error {
 	if !d.cfg.LaunchVPP {
 		return fmt.Errorf("launch settings refused: this driver attaches to a vpp it does not launch")
 	}
-	if err := d.cfg.Launch.checkLaunch(settingsOf(e)); err != nil {
+	if err := d.cfg.Launch.checkLaunch(d.cfg.Launch.settings(e)); err != nil {
 		return err
 	}
 	d.launchMu.Lock()
@@ -341,7 +388,7 @@ func (d *Driver) RestartPending() bool {
 	if d.launched == nil {
 		return d.desired != nil
 	}
-	return settingsOf(d.desired) != *d.launched
+	return d.desiredSettings() != *d.launched
 }
 
 // errStoppedForRestart ends an attachment whose VPP the operator's
@@ -501,6 +548,10 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 	}
 	b.WriteString("  plugin default { disable }\n")
 	b.WriteString("  plugin af_packet_plugin.so { enable }\n")
+	// LACP for a port carried by several devices (ADR 0111). Loaded on
+	// every node, so the Hello's port_aggregation says what the
+	// dataplane can do, not what this node happens to bind.
+	b.WriteString("  plugin lacp_plugin.so { enable }\n")
 	if len(lc.DPDK) > 0 {
 		b.WriteString("  plugin dpdk_plugin.so { enable }\n")
 	}
@@ -591,11 +642,17 @@ func (d *Driver) ensureVPP() error {
 	// lowered priority.
 	d.launchMu.Lock()
 	workers := uint32(0)
-	if d.launched != nil {
+	known := d.launched != nil
+	if known {
 		workers = d.launched.Workers
 	}
 	d.launchMu.Unlock()
 	d.yield(workers)
+	// A VPP adopted with no record started with a worker count the
+	// driver does not know, so neither its polling CPUs (host.go).
+	if known {
+		d.checkHost(workers)
+	}
 	return nil
 }
 
@@ -690,8 +747,14 @@ func (d *Driver) launchVPP() error {
 	// before the process exists so no attach can read an older record
 	// beside a newer VPP.
 	d.launchMu.Lock()
-	ls := settingsOf(d.desired)
+	ls := d.desiredSettings()
 	d.launchMu.Unlock()
+	// The defaults pass the agent's start unchecked against the rings
+	// (Open), so a life with no DataplaneLaunch entity is refused
+	// here, by name, before a VPP whose ports would fail inside it.
+	if err := lc.checkRings(ls); err != nil {
+		return err
+	}
 	rec, _ := json.Marshal(ls)
 	if err := os.WriteFile(filepath.Join(lc.RunDir, launchRecord), rec, 0o644); err != nil {
 		return fmt.Errorf("launch: %w", err)
@@ -711,6 +774,21 @@ func (d *Driver) launchVPP() error {
 	d.log.Info("vpp launch settings", "profile", ls.Profile, "workers", ls.Workers,
 		"packet_buffers", ls.PacketBuffers, "heap_size_mb", ls.HeapSizeMB, "stats_size_mb", ls.StatsSizeMB,
 		"cpus", formatCPUList(cpus))
+
+	// The sockets of a life that ended stay behind as files (a
+	// container restarted keeps its run directory), and the wait below
+	// takes the API socket's file for this VPP's. With a stale one in
+	// place the launch returned at once, the connect was refused by a
+	// VPP still bringing its ports up, and the next attempt launched a
+	// second VPP beside it, which exited on the first one's listeners
+	// and took the statistics socket's file with it (found on two
+	// 100G mlx5 ports, osvbng #689). Nothing listens on them here:
+	// ensureVPP launches only when the API socket refuses.
+	for _, name := range []string{"api.sock", "cli.sock", "stats.sock"} {
+		if err := os.Remove(filepath.Join(lc.RunDir, name)); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("launch: %w", err)
+		}
+	}
 
 	cmd := exec.Command(lc.Binary, "-c", confPath)
 	cmd.Stdout = os.Stdout

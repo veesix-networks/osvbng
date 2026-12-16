@@ -4,12 +4,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Starts the release cycle on the Release PR's branch: every suite on
-# the dev box and each hardware host's own. Their results land on the
-# Release PR's last commit as `release-cycle`, `release-cycle/hw-x520`
-# and `release-cycle/hw-mlx5`, and `release-gate` follows them
-# (scripts/release-gate.sh); the Release PR merges when it is green. A
-# commit that reaches main afterwards moves the Release PR, and the
-# cycle is run again on what will be released.
+# the lab runner, each NIC's own on the nodes that carry it, and the
+# acceptance suite on the installed pair after them. Their
+# results land on the Release PR's last commit as `release-cycle`,
+# `release-cycle/nic-x520`, `release-cycle/nic-cx5` and
+# `release-cycle/acceptance`, and `release-gate` follows them
+# (scripts/release-gate.sh); the Release PR merges when it is green. The
+# branch is brought up to main first. A commit that reaches main
+# afterwards is not in what was tested: the cycle is run again.
 #
 #   make release-cycle            the Release PR's branch
 #   make release-cycle ref=main   any other ref, to see where main stands
@@ -21,7 +23,26 @@ ref=${1:-}
 if [ -z "$ref" ]; then
   ref=$(gh pr list -R "$repo" --state open --json headRefName -q '.[] | select(.headRefName | startswith("release-please--")) | .headRefName' | head -1)
   [ -n "$ref" ] || { echo "no Release PR is open; name a ref: make release-cycle ref=main" >&2; exit 1; }
+  # release-please rebuilds the Release PR's branch only when a change
+  # that reaches the changelog lands. A test, ci or docs commit leaves
+  # the branch on the main before it, and a cycle there runs the suites
+  # as they were: the first cycle of 1.1.0 would have failed again on
+  # five cases already corrected on main. What is released is main with
+  # the release's commit, so main is merged into the branch first and
+  # the cycle runs on that.
+  behind=$(gh api "repos/$repo/compare/$ref...main" -q .ahead_by)
+  if [ "$behind" -gt 0 ]; then
+    number=$(gh pr list -R "$repo" --state open --head "$ref" --json number -q '.[0].number')
+    was=$(gh api "repos/$repo/branches/$ref" -q .commit.sha)
+    gh pr update-branch "$number" -R "$repo"
+    for _ in $(seq 30); do
+      [ "$(gh api "repos/$repo/branches/$ref" -q .commit.sha)" != "$was" ] && break
+      sleep 2
+    done
+    [ "$(gh api "repos/$repo/branches/$ref" -q .commit.sha)" != "$was" ] || { echo "the Release PR's branch did not take main" >&2; exit 1; }
+    echo "the Release PR's branch was $behind commits behind main and now has them"
+  fi
 fi
 gh workflow run nightly.yml -R "$repo" --ref "$ref"
-gh workflow run hw.yml -R "$repo" --ref "$ref" -f host=both -f suites=all
+gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites=all -f acceptance=true
 echo "release cycle started on $ref: gh run list -R $repo --branch $ref"

@@ -38,6 +38,26 @@ if grep -q 'host\.robot' "$suite"/*.robot 2>/dev/null; then
   tests/lib/host-vm.sh down /tmp/vbng-lab/host-packages/vm || true
   [ -n "$topology" ] || { echo "lab $(basename "$suite") down"; exit 0; }
 fi
+# tests/62-hw-lag is deploy/box's compose project on two real ports,
+# with no topology: the project goes, then the ports and the peer are
+# given back (tests/lib/hw-lag.sh).
+if grep -q 'hw-lag\.sh' "$suite"/*.robot 2>/dev/null; then
+  sudo docker compose --env-file "$suite/box.env" -f deploy/box/docker-compose.yml -f deploy/box/nic-vfio.yml down -v || true
+  if [ "$(id -u)" = 0 ]; then tests/lib/hw-lag.sh reset; else sudo -E tests/lib/hw-lag.sh reset; fi
+  echo "lab $(basename "$suite") down"
+  exit 0
+fi
+# tests/66-load-mlx5 is the same compose project on the ConnectX-5's
+# two ports, with the generator on the peer and this node's CPUs
+# cleared for the run (tests/lib/load): all three are given back.
+if grep -q 'lib/load' "$suite"/*.robot 2>/dev/null; then
+  sudo docker compose --env-file "$suite/box.env" -f deploy/box/docker-compose.yml -f deploy/box/nic-mlx5.yml down -v || true
+  sudo tests/lib/load/run.sh generator-down || true
+  sudo tests/lib/peer.sh release || true
+  sudo tests/lib/load/node.sh restore || true
+  echo "lab $(basename "$suite") down"
+  exit 0
+fi
 [ -n "$topology" ] || { echo "no topology under $suite" >&2; exit 1; }
 
 # A suite whose product is deploy/box's compose project (tests/49)
@@ -52,13 +72,26 @@ if grep -q 'host\.robot' "$suite"/*.robot 2>/dev/null; then
   tests/lib/host-vm.sh down /tmp/vbng-lab/host-packages/vm || true
 fi
 
+# tests/60-acceptance's boxes are guests, box B's on the peer node, and
+# its real ports' functions are given back on both nodes after the
+# containers holding some of them are gone (tests/lib/acceptance-rig.sh).
+rig=
+if grep -q 'acceptance-rig\.sh' "$suite"/*.robot 2>/dev/null; then
+  rig=tests/lib/acceptance-rig.sh
+  tests/lib/host-vm.sh down /tmp/vbng-lab/acceptance/box-a || true
+fi
+
 sudo containerlab destroy -t "$topology" --cleanup || true
-python3 - "$topology" <<'PY' | while read -r bridge; do sudo ip link del "$bridge" 2>/dev/null || true; echo "bridge $bridge deleted"; done
-import sys, yaml
-with open(sys.argv[1]) as f:
-    topo = yaml.safe_load(f)
-for name, node in (topo.get("topology", {}).get("nodes") or {}).items():
-    if (node or {}).get("kind") == "bridge":
-        print(name)
-PY
+if [ -n "$rig" ]; then
+  # Root, as the suite runs it; sudo from root would name root as the
+  # user who reaches the peer, and only the node's own user can.
+  if [ "$(id -u)" = 0 ]; then "$rig" down; else sudo -E "$rig" down; fi
+fi
+# The bridge nodes, read with awk: the lab nodes' python3 has no
+# PyYAML, and the bridges stayed. A node is a four-space key under
+# topology.nodes, its kind six spaces in (every topology here).
+awk '/^  nodes:/ {n = 1; next} n && /^  [a-z]/ {n = 0}
+  n && /^    [^ #][^:]*:[ ]*$/ {sub(/^ +/, ""); sub(/:.*/, ""); node = $0}
+  n && /^      kind: bridge/ {print node}' "$topology" |
+  while read -r bridge; do sudo ip link del "$bridge" 2>/dev/null || true; echo "bridge $bridge deleted"; done
 echo "lab $(basename "$suite") down"

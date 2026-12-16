@@ -22,7 +22,7 @@ hugepages:
 ports:
   - role: access0
     resource: veesix.net/access0
-    device: enp1s0np0
+    device: ens1f0np0
   - role: core0
     device: eth1
 logLevel: debug

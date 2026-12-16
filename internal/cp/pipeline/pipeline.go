@@ -252,6 +252,17 @@ func (b Binding) AnyBound() bool {
 	return (b.Address != nil && b.Bound) || (b.NA != nil && b.NA.Bound) || (b.PD != nil && b.PD.Bound) || (b.SLAAC != nil && b.SLAAC.Bound)
 }
 
+// Leased reports whether a bound arm with a lease of its own exists:
+// the IPv4 address, the IA_NA address or the delegated prefix. A SLAAC
+// prefix is not one: nothing renews it and nothing releases it
+// (rfc8273 section 5: the router never knows when a subscriber stops
+// using addresses from a prefix), so it never holds a session by
+// itself. A session whose frontend holds no link (LinkHeld) ends with
+// its last lease, and its SLAAC prefix with it (ADR 0104 point 4).
+func (b Binding) Leased() bool {
+	return (b.Address != nil && b.Bound) || (b.NA != nil && b.NA.Bound) || (b.PD != nil && b.PD.Bound)
+}
+
 // Held reports whether the binding holds any arm at all, bound or
 // reserved.
 func (b Binding) Held() bool {
@@ -562,6 +573,11 @@ type AuthResult struct {
 	// over the service profile's nat/config/pool for this session; ""
 	// means the Accept gave none.
 	NatPool string
+	// Veesix-BFD (ADR 0109 point 5): the provider's word on the
+	// session's BFD session over the service profile's bfd enabled
+	// leaf, false for off and true for on; nil means the Accept gave
+	// none and the profile's leaf applies.
+	Bfd *bool
 	// Class, every instance, echoed in every Accounting-Request (rfc2865
 	// 5.25); the Accept's User-Name for accounting (5.1); Framed-Route
 	// texts (5.22) as the entity's framed routes.
@@ -625,6 +641,15 @@ type EntityCommon struct {
 	// MAC, the echo gate and the announce from it. "" when the circuit
 	// is in no group.
 	SrgID string
+	// Bfd is set when the services stage resolved BFD enabled for the
+	// session (ADR 0109 point 5; bfd.go), with the profile's timers, and
+	// MemberCapabilities beside it is what each associated user plane
+	// the session is placed on advertised, for the frontend's own rule
+	// on whether a BFD session is installed (BfdFrontend). Both nil for
+	// a session BFD is off for, which is every session of a frontend
+	// that reads neither.
+	Bfd                *Bfd
+	MemberCapabilities []*upv1.Capabilities
 }
 
 // Frontend is the protocol interface of the design doc (ADR 0032):
@@ -872,6 +897,9 @@ type session struct {
 	// runs (handoff.go): the provider already knows, so the routine
 	// does not call its Release. Memory only, under mu.
 	providerEnded bool
+	// bfd is the session's BFD status as its forwarding member last
+	// reported it (bfd.go). Memory only, under mu.
+	bfd bfdSeen
 }
 
 // Pipeline is one shard's instance (ADR 0011: inside the shard
@@ -937,7 +965,10 @@ type Pipeline struct {
 	admissions map[string]admission
 	drops      map[string]string // session id -> reason
 	stopping   map[string]*stopping
-	onGen      uint64
+	// stopBySession is stopping by the session's entity id, which is
+	// what a final report names; kept by addStop and dropStop.
+	stopBySession map[string][]*stopping
+	onGen         uint64
 	// The Place stage's memory (place.go), under mu: the subscribers
 	// placed and not yet installed, and the sessions by forwarding
 	// member, both derived and never journaled.
@@ -992,29 +1023,30 @@ type admission struct {
 
 func New(log *slog.Logger, store Store, injector Injector, ds *config.Datastore, j Journal, locker Locker, auth Authenticator, allocator Allocator, frontends ...Frontend) *Pipeline {
 	p := &Pipeline{
-		log:        log,
-		sample:     logging.NewSampler(log),
-		store:      store,
-		injector:   injector,
-		ds:         ds,
-		j:          j,
-		locker:     locker,
-		auth:       auth,
-		allocator:  allocator,
-		nat:        noNat{},
-		byProto:    make(map[cpriv1.Protocol]Frontend),
-		byAccess:   make(map[string]Frontend),
-		handoffs:   make(map[uint32]HandoffProvider),
-		now:        time.Now,
-		rand:       randomBytes,
-		keys:       make(map[string]*sync.Mutex),
-		sessions:   make(map[string]*session),
-		admissions: make(map[string]admission),
-		drops:      make(map[string]string),
-		stopping:   make(map[string]*stopping),
-		pending:    make(map[string]*pendingPlacement),
-		counts:     make(map[string]uint64),
-		discards:   make(map[string]uint64),
+		log:           log,
+		sample:        logging.NewSampler(log),
+		store:         store,
+		injector:      injector,
+		ds:            ds,
+		j:             j,
+		locker:        locker,
+		auth:          auth,
+		allocator:     allocator,
+		nat:           noNat{},
+		byProto:       make(map[cpriv1.Protocol]Frontend),
+		byAccess:      make(map[string]Frontend),
+		handoffs:      make(map[uint32]HandoffProvider),
+		now:           time.Now,
+		rand:          randomBytes,
+		keys:          make(map[string]*sync.Mutex),
+		sessions:      make(map[string]*session),
+		admissions:    make(map[string]admission),
+		drops:         make(map[string]string),
+		stopping:      make(map[string]*stopping),
+		stopBySession: make(map[string][]*stopping),
+		pending:       make(map[string]*pendingPlacement),
+		counts:        make(map[string]uint64),
+		discards:      make(map[string]uint64),
 	}
 	for _, fe := range frontends {
 		p.Register(fe)
@@ -1091,6 +1123,8 @@ type serviceProfile struct {
 	// The CGNAT pool the profile names (ADR 0062 point 8; nat.go), ""
 	// for an untranslated profile.
 	natPool string
+	// The profile's bfd container (ADR 0109 point 5; bfd.go).
+	bfd bfdProfile
 }
 
 // placement is where a session lives (ADR 0029, ADR 0065): every UP it
@@ -1212,6 +1246,9 @@ func (p *Pipeline) view() *profilesView {
 				TcpMssClamp struct {
 					Config mssConfig `json:"config"`
 				} `json:"tcp-mss-clamp"`
+				Bfd struct {
+					Config bfdConfig `json:"config"`
+				} `json:"bfd"`
 			} `json:"service-profile"`
 		} `json:"service-profiles"`
 	}
@@ -1301,7 +1338,7 @@ func (p *Pipeline) view() *profilesView {
 		names := profilePolicers[s.Config.Name]
 		v.services[s.Config.Name] = serviceProfile{sessionTimeout: s.Config.SessionTimeout, idleTimeout: s.Config.IdleTimeout, statsInterval: s.Config.StatsInterval, mss: s.TcpMssClamp.Config.policy(),
 			upstream: policerList[names.Upstream], downstream: policerList[names.Downstream], upstreamName: names.Upstream, downstreamName: names.Downstream,
-			scheduler: names.Scheduler, downstreamRate: names.DownstreamRate, natPool: profileNat[s.Config.Name]}
+			scheduler: names.Scheduler, downstreamRate: names.DownstreamRate, natPool: profileNat[s.Config.Name], bfd: s.Bfd.Config.profile()}
 	}
 	p.profiles.Store(v)
 	return v
@@ -1339,6 +1376,36 @@ func (p *Pipeline) HandlePunt(logicalUP string, frame *cpriv1.UpFrame) {
 		},
 		payload: frame.GetPayload(),
 	})
+}
+
+// ReplyTaker is a frontend that forwards its subscribers' messages
+// through the core side and so may be whom a server's reply redirected
+// from there is for (ADR 0106 point 3). A protocol has one frontend
+// here (Register), and a reply carries nothing that says which access
+// type its subscriber is on: the protocol's frontend offers what is not
+// its own, and the frontend whose record the reply matches takes it.
+// TakeReply reports whether the frame was this frontend's; false means
+// nothing was done with it.
+type ReplyTaker interface {
+	TakeReply(fctx *FrameContext) bool
+}
+
+// OfferReply hands the frame to every other frontend that takes
+// replies, in a stable order, until one says it was its own. The
+// frontend that owns the frame's protocol calls it for a reply that
+// matches no transaction of its own and drops the frame when nobody
+// took it. Neither it nor the core learns who did.
+func (f *FrameContext) OfferReply() bool {
+	for _, fe := range f.p.frontends() {
+		taker, ok := fe.(ReplyTaker)
+		if !ok || fe == f.fe {
+			continue
+		}
+		if taker.TakeReply(&FrameContext{p: f.p, fe: fe, trigger: f.trigger, payload: f.payload}) {
+			return true
+		}
+	}
+	return false
 }
 
 // Identify is stage 2: the subscriber key from the arrival context and
@@ -1657,6 +1724,15 @@ func (f *FrameContext) Allocator() Allocator {
 	return f.p.allocator
 }
 
+// SubscriberProfileOf is the subscriber profile a circuit is bound to
+// in the core's own module, "" when the operator set none: what
+// Trigger.SubscriberProfile is for the frame's own circuit, for a
+// frame that did not arrive on the circuit it acts for (a server's
+// reply redirected from the core side).
+func (f *FrameContext) SubscriberProfileOf(acID string) string {
+	return f.p.view().byCircuit[acID]
+}
+
 // Commit is stage 6, delayed mode: the session context is journaled
 // (RS-2), the admission ends, and the session entity is installed
 // through the journal. The frontend's fill sets the protocol's arm of
@@ -1718,6 +1794,7 @@ func (f *FrameContext) Commit(adm *Admission, bind Binding, fill func(*journalv1
 			AaaTimers:           aaaTimers(adm.AuthResult, now),
 			AaaRates:            aaaRates(adm.AuthResult),
 			AaaNatPool:          aaaNatPool(adm.AuthResult),
+			AaaBfd:              aaaBfd(adm.Bfd),
 		}
 		a := addressing(sc, bind)
 		sc.Ipv4Address, sc.Ipv6Address, sc.DelegatedPrefix, sc.SlaacPrefix = a.Ipv4Address, a.Ipv6Address, a.DelegatedPrefix, a.SlaacPrefix
@@ -1850,7 +1927,8 @@ func (p *Pipeline) install(s *session, bind Binding) error {
 func (p *Pipeline) entity(sc *journalv1.SessionContext, key, circuit string, bind Binding) *upv1.Entity {
 	fe := p.byAccess[sc.GetAccessProtocol()]
 	v := p.view()
-	return fe.Entity(sc, EntityCommon{
+	pl := v.placementFor(sc)
+	common := EntityCommon{
 		ID:         SessionID(key),
 		Circuit:    circuit,
 		ClientMAC:  sc.GetMacAddress(),
@@ -1859,8 +1937,16 @@ func (p *Pipeline) entity(sc *journalv1.SessionContext, key, circuit string, bin
 		// The group as the placement resolves the record's (place.go):
 		// a record from before the session carried its group names the
 		// circuit's one group here, so every member is told the same.
-		SrgID: v.placementFor(sc).group,
-	})
+		SrgID: pl.group,
+	}
+	// The BFD half of the services stage (bfd.go): resolved here for
+	// Commit, a re-assert and a CoA alike, so a CoA that turns BFD on or
+	// off changes the entity with no code of its own. The members'
+	// capabilities are read only for a session BFD is enabled for.
+	if bfd := resolveBfd(sc, v.services[sc.GetServiceProfile()]); bfd != nil {
+		common.Bfd, common.MemberCapabilities = bfd, p.memberCapabilities(pl.members)
+	}
+	return fe.Entity(sc, common)
 }
 
 // aaaTimers is the Accept's timers as the context's AAA layer (ADR 0045
@@ -2016,7 +2102,7 @@ func (p *Pipeline) narrow(key string, cause journalv1.TerminateCause) (ended boo
 		return false, nil
 	}
 	// An installed session's record names a registered frontend (Commit).
-	if (!held || !bind.AnyBound()) && !p.byAccess[sc.GetAccessProtocol()].LinkHeld(sc) {
+	if (!held || !bind.Leased()) && !p.byAccess[sc.GetAccessProtocol()].LinkHeld(sc) {
 		return true, p.terminate(key, cause)
 	}
 	var w journalWrites
@@ -2136,7 +2222,7 @@ func (p *Pipeline) terminate(key string, cause journalv1.TerminateCause) error {
 			p.mu.Lock()
 			p.sessions[id] = s
 			p.loadChanged(s, true)
-			p.drops[id] = "withdrawal refused: " + err.Error()
+			p.drops[id] = withdrawalRefused + err.Error()
 			p.mu.Unlock()
 		}
 		return fmt.Errorf("terminate: %w", err)
@@ -2232,6 +2318,11 @@ func (p *Pipeline) OnSessionEvent(ev bus.Event) {
 	}
 	switch e.GetType() {
 	case upv1.SessionEvent_TYPE_KEEPALIVE_TIMEOUT:
+	case upv1.SessionEvent_TYPE_BFD_STATE:
+		// The session's BFD status and, where its profile says so, its
+		// ending (bfd.go; ADR 0109 point 7).
+		p.onBfdState(e, ev.Key)
+		return
 	case upv1.SessionEvent_TYPE_NAT_PORTS_EXHAUSTED, upv1.SessionEvent_TYPE_NAT_SESSION_LIMIT:
 		// The forwarding member's refusal report (nat.go): the next
 		// block when the pool allows, or the quota record. A backup's
@@ -2454,7 +2545,7 @@ func (p *Pipeline) Restore() (sessions, withdrawn int, err error) {
 	err = p.j.Replay(journalv1.Kind_KIND_SESSION_CONTEXT, func(rec *journalv1.Record) error {
 		if rec.GetDeleted() {
 			delete(p.sessions, rec.GetKey())
-			delete(p.stopping, rec.GetKey())
+			p.dropStop(rec.GetKey())
 			return nil
 		}
 		sc := rec.GetSessionContext()
@@ -2470,7 +2561,7 @@ func (p *Pipeline) Restore() (sessions, withdrawn int, err error) {
 			// (RS-12): resumed, not withdrawn; the final report was
 			// lost with the process, so the Stop goes from the
 			// baseline at once (ADR 0033 point 5).
-			p.stopping[rec.GetKey()] = &stopping{sc: sc, deadline: now}
+			p.addStop(rec.GetKey(), &stopping{sc: sc, deadline: now})
 			return nil
 		}
 		p.sessions[rec.GetKey()] = &session{sc: sc, key: sc.GetSubscriberKey(), circuit: sc.GetCircuit(), entityType: entityTypeOf(fe, sc, rec.GetKey()), timeoutAt: at(sc.GetSessionTimeoutAt()), acct: p.newClocks(sc, now)}
