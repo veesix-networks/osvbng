@@ -127,6 +127,14 @@ class Rig(object):
     # subscribers out of order made hundreds of streams of them, and
     # TRex offers less than it is asked and in bursts across that many.
     EACH = dict(op='inc', split_to_cores=False)
+    # TRex takes a request of a megabyte: a stream's lists hold this
+    # many subscribers, and a larger population is a few streams.
+    LIST = 16000
+
+    def _streams(self, make):
+        parts = [self.bound[at:at + self.LIST] for at in range(0, len(self.bound), self.LIST)]
+        return [make(part, size, weight * float(len(part)) / len(self.bound))
+                for part in parts for size, weight in self.mix]
 
     def _up(self, subs, size, pps, flow_stats=None):
         first = subs[0]
@@ -160,8 +168,7 @@ class Rig(object):
     def load_streams(self):
         c = self.c
         c.remove_all_streams(ports=[ACCESS, CORE])
-        up = [self._up(self.bound, size, weight) for size, weight in self.mix]
-        down = [self._down(self.bound, size, weight) for size, weight in self.mix]
+        up, down = self._streams(self._up), self._streams(self._down)
         c.add_streams(up, ports=[ACCESS])
         c.add_streams(down, ports=[CORE])
         # The mean frame on each side, for turning a wire rate into a
@@ -176,8 +183,8 @@ class Rig(object):
         # One stream a direction carries sequence numbers and send
         # times at a fixed low rate: latency, and loss counted a frame
         # at a time, beside the totals the ports count.
-        lat_up = self._up(self.bound, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))
-        lat_down = self._down(self.bound, 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_DOWN))
+        lat_up = self._up(self.bound[:self.LIST], 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))
+        lat_down = self._down(self.bound[:self.LIST], 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_DOWN))
         self.latency_profile = ([lat_up], [lat_down])
 
     def pps_for(self, gbps):
