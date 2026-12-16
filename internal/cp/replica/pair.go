@@ -59,6 +59,13 @@ type Pair struct {
 	// started with one -replica-name never both hold it.
 	instance string
 
+	// asking counts the requests of rounds still out. An acquisition's
+	// round returns at a majority with the last voter's request in
+	// flight, and an in-process voter goes on to store its answer: a
+	// test waits for it here before its voters' directories are
+	// removed (the removal failed about once in a few hundred runs).
+	asking sync.WaitGroup
+
 	mu         sync.Mutex
 	leading    bool
 	term       int32
@@ -128,7 +135,9 @@ func (p *Pair) round(ctx context.Context, term int32, wait time.Duration, early 
 	answers := make(chan answer, len(p.voters))
 	req := &leasev1.VoteRequest{Lease: p.opts.Lease, Candidate: p.opts.Identity, Instance: p.instance, Term: term, DurationMs: uint32(p.opts.LeaseDuration / time.Millisecond)}
 	for i, v := range p.voters {
+		p.asking.Add(1)
 		go func() {
+			defer p.asking.Done()
 			r, err := v.Vote(rctx, req)
 			answers <- answer{i, r, err}
 		}()
