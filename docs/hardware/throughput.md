@@ -127,8 +127,9 @@ spinning program off its CPU for 4.0 ms every 61 seconds and about
 rcu_nocbs=1-13`, four such programs ran 140 seconds with no gap over
 0.36 ms, and the five-minute run lost nothing twice with no node
 preparation at all: the eight workers' CPUs gave 0.19 ms in total to
-anything else in 200 seconds. `osvbng install` writes all three for
-the user plane's CPUs. A host prepared by hand needs all three.
+anything else in 200 seconds. [`osvbng host prepare`](../deploy/host.md)
+writes all three for the user plane's CPUs, and `osvbng install`
+with it.
 
 ## The report
 

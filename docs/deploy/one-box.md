@@ -46,16 +46,12 @@ way and are not proven under Compose.
 ## The host
 
 - Docker Engine with the Compose plugin, on Linux x86-64.
-- Hugepages reserved at boot, for VPP's buffers and DPDK, for example
-  `default_hugepagesz=2M hugepagesz=2M hugepages=1024` on the kernel
-  command line. `grep Huge /proc/meminfo` shows them. A kernel
-  interface port alone needs none.
-- CPUs for VPP that the host leaves alone: `isolcpus=`, `nohz_full=`
-  and `rcu_nocbs=` with the same list on the kernel command line.
-  `isolcpus=` alone, or a systemd `CPUAffinity=` that excludes them,
-  keeps programs off them and not the kernel's own periodic work,
-  which costs frames under load. The
-  first of them is VPP's main thread, shared with FRR; each worker the
+- The host [prepared](host.md) for the CPUs of `OSVBNG_CPUS` and the
+  hugepages VPP's buffers and DPDK take: `osvbng host prepare --cpus
+  1-5 --hugepages 1024`, then a reboot. `grep Huge /proc/meminfo`
+  shows the pages and `osvbng host check --cpus 1-5` the rest. A
+  kernel interface port alone needs no hugepages. Of those CPUs the
+  first is VPP's main thread, shared with FRR; each worker the
   configuration asks for runs on one of the others at 100 percent; the
   agent runs on what is left. Give the set one CPU more than the main
   thread and the workers need: with none left the agent shares the

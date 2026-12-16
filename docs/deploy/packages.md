@@ -142,7 +142,7 @@ Reboot this host: the user plane's CPUs and hugepages are on the kernel command 
 | check the host and the bundle | Root, Debian 13, the bundle's signature and contents, every port named present |
 | install the packages | Masks VPP's and FRR's own units, installs this role's packages with apt (their dependencies come from Debian), keeps the bundle for a later rollback |
 | write the node's settings | `/etc/osvbng/up.env`, the user plane's `CPUAffinity`, and `cp.env` for a control plane alone |
-| prepare the host | The user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the IOMMU on for a port on vfio-pci, and the kernel modules the DPDK ports need (the verbs modules for a ConnectX port, vfio-pci for an Intel one) |
+| prepare the host | What [`osvbng host prepare`](host.md) does: the user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the IOMMU on for a port on vfio-pci, and the kernel modules the DPDK ports need (the verbs modules for a ConnectX port, vfio-pci for an Intel one) |
 | start the services | Starts the control plane and waits for it to be healthy; enables the user plane |
 
 The user plane is enabled and not started: VPP is launched with the

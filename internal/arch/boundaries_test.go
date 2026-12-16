@@ -13,6 +13,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -299,6 +300,48 @@ func TestCmdPackagesAreWiringOnly(t *testing.T) {
 					"to the owning package, with tests.",
 					path, fn.Name.Name, lines)
 			}
+		}
+	}
+}
+
+// TestOnlyHostprepNamesAKernelIsolationParameter enforces ADR 0113
+// point 1 (HOST-14): what a host is booted with for a user plane and
+// what a running kernel is checked for are one list, in
+// internal/hostprep. A string literal that names one of the
+// parameters anywhere else is a second copy of the list, which is how
+// the installer wrote isolcpus alone while the measurements asked for
+// more.
+func TestOnlyHostprepNamesAKernelIsolationParameter(t *testing.T) {
+	for _, root := range []string{"../../internal", "../../cmd"} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") ||
+				strings.Contains(filepath.ToSlash(path), "internal/hostprep/") {
+				return nil
+			}
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				return err
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				for _, param := range []string{"isolcpus", "nohz_full", "rcu_nocbs"} {
+					if strings.Contains(lit.Value, param) {
+						t.Errorf("%s: %s names %s outside internal/hostprep", fset.Position(lit.Pos()), lit.Value, param)
+					}
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

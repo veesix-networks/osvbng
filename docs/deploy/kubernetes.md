@@ -49,6 +49,12 @@ images and the charts into its own registry and sets `image.registry`
 
 Every UP node needs, before the UP chart is installed:
 
+0. **The host [prepared](host.md)** for the CPUs the UP pod will be
+   given: `osvbng host prepare --cpus 2-7`, then a reboot. The static
+   CPU manager below keeps other pods off those CPUs; this keeps the
+   kernel's own work off them. The CPUs prepared are every CPU that is
+   not in `reserved-cpus`.
+
 1. **The static CPU manager**, so the UP pod's whole CPUs are its own,
    with at least one CPU reserved for the system:
 

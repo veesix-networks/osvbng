@@ -10,9 +10,8 @@ needs beyond a Linux x86-64 host; this page is about the user plane.
 - Hugepages reserved at boot for VPP's buffers and DPDK, for example
   `default_hugepagesz=2M hugepagesz=2M hugepages=1024` on the kernel
   command line.
-- CPUs the host leaves to VPP: `isolcpus=`, `nohz_full=` and
-  `rcu_nocbs=` with the same list on the kernel command line, which
-  is what `osvbng install` writes ([why](throughput.md)). The first
+- CPUs the host leaves to VPP, by [preparing the
+  host](../deploy/host.md). The first
   is VPP's main thread, shared with FRR; each worker runs on one of
   the others at 100 percent; the agent runs on what is left, so count
   one CPU more than the main thread and the workers. With none left
