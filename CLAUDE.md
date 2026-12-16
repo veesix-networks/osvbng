@@ -601,7 +601,13 @@ frame: with pause on, a box past its limit slows the generator and
 loses nothing, and every limit reads as the generator's. Never
 read `show runtime` while a trial runs: it stops the workers. The
 profiles are `tests/66-load-mlx5/specs/*.json`; each run writes
-`result.json` and `report.html` under `tests/out/load/<profile>/`.
+`result.json` and `report.html` under `tests/out/load/<profile>/`. Its
+limits are TRex's to find; that each access protocol forwards under
+load at all is tests/67-load-steady's (ADR 0116): BNG Blaster with
+its DPDK I/O mode on the peer node (`tests/lib/load/blaster.sh`, the
+image `veesixnetworks/bngblaster:<version>-dpdk`), a case a protocol,
+a thousand subscribers under the mix for five minutes with no flow
+losing a packet.
 
 **One holder of a test host at a time** (Brandon, 2026-12-09, after a
 day in which a build retagged the image under a running suite, a suite

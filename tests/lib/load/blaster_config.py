@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""BNG Blaster's configuration for one steady load case (ADR 0116,
+osvbng #711): `blaster_config.py <access> <gbps> <sessions>`.
+
+The subscribers of one access circuit of tests/66-load-mlx5's
+configuration on the first port, the core side on the second, both
+under DPDK, and the mix of packet sizes on every session in both
+directions at a rate that makes `gbps` of layer 1 each way.
+"""
+
+import json
+import sys
+
+ACCESS, CORE = '0000:12:00.0', '0000:12:00.1'
+
+# Packet lengths as BNG Blaster takes them, layer 3, with the mix's
+# weights (ADR 0112 point 5). Its shortest stream packet is 76 octets,
+# so the mix's 64 octet frame is a 94 octet one here; the largest is
+# what the access protocol carries.
+SHORT, MIDDLE = 76, 576
+WEIGHTS = (7, 4, 1)
+
+# What each case is on the wire: the circuit's tags, the octets its
+# encapsulation puts before the IP packet on the access side, and the
+# largest IP packet.
+CASES = {
+    'ipoe': {'tags': [200], 'encap': 0, 'mtu': 1500},
+    # Four short of PPPoE's 1492: BNG Blaster leaves its DPDK port at
+    # the driver's default MTU, which on a ConnectX port is a frame of
+    # 1522 octets, and the full packet behind two tags is 1526.
+    'pppoe': {'tags': [100, 7], 'encap': 8, 'mtu': 1488},
+    # The same two circuits with IPv6 beside IPv4: an address and a
+    # delegated prefix by DHCPv6 for IPoE, an address by SLAAC and a
+    # prefix by DHCPv6 inside PPP. The streams are IPv6 alone, half to
+    # the address and half into the prefix.
+    'ipoe6': {'tags': [200], 'encap': 0, 'mtu': 1500, 'v6': True},
+    'pppoe6': {'tags': [100, 7], 'encap': 8, 'mtu': 1488, 'v6': True},
+    # The box as LAC: PPPoE subscribers of the circuit behind tags 100
+    # and 8, tunnelled to four LNSs which BNG Blaster is. The packet
+    # leaves the box inside IP, UDP, L2TP and PPP, 40 octets more, on
+    # a 1500 octet core.
+    'l2tp-lac': {'tags': [100, 8], 'encap': 8, 'mtu': 1400},
+    # The box as LNS: the calls of four LACs, which BNG Blaster is,
+    # arrive on the core port and the subscribers' traffic leaves by
+    # it, so the access port carries nothing.
+    'l2tp-lns': {'tags': [], 'encap': 40, 'mtu': 1400},
+}
+PPP = {'authentication': {'username': 'user1', 'password': 'test', 'timeout': 10, 'retry': 10},
+       'lcp': {'conf-request-timeout': 5, 'conf-request-retry': 10, 'keepalive-interval': 30, 'keepalive-retry': 3},
+       'ipcp': {'enable': True}, 'ip6cp': {'enable': False}}
+
+
+def link(pci, tx, rx):
+    # Three threads each way a port, each on a CPU of its own among
+    # those the generator node keeps from its kernel: what held 6.2
+    # million packets a second each way with none lost at the
+    # generator. Past about 8 million its receive threads drop.
+    return {'interface': pci, 'io-mode': 'dpdk', 'tx-threads': len(tx), 'tx-cpuset': tx,
+            'rx-threads': len(rx), 'rx-cpuset': rx}
+
+
+def config(access, gbps, sessions):
+    case = CASES[access]
+    lengths = (SHORT, MIDDLE, case['mtu'])
+    total = float(sum(WEIGHTS))
+    # The mean frame on the access side, the longer of the two: 14 of
+    # Ethernet, 4 a tag, the encapsulation, the packet and 4 of FCS,
+    # with 20 of preamble and gap on the wire.
+    mean = sum((14 + 4 * len(case['tags']) + case['encap'] + n + 4) * w for n, w in zip(lengths, WEIGHTS)) / total
+    pps = gbps * 1e9 / ((mean + 20) * 8)
+    v6 = case.get('v6', False)
+    kind = access.rstrip('6')
+    network = {'interface': CORE, 'address': '10.100.0.2/24', 'gateway': '10.100.0.1'}
+    if v6:
+        network.update({'address-ipv6': '2001:db8:ffff::2/64', 'gateway-ipv6': '2001:db8:ffff::1'})
+    if access == 'l2tp-lns':
+        circuit = {'interface': CORE, 'type': 'pppol2tp', 'l2tp-client-group-id': 1, 'vlan-mode': 'N:1',
+                   'outer-vlan': 100, 'authentication-protocol': 'CHAP', 'stream-group-id': 1}
+    else:
+        circuit = {'interface': ACCESS, 'network-interface': CORE, 'type': 'ipoe' if kind == 'ipoe' else 'pppoe',
+                   'vlan-mode': 'N:1', 'outer-vlan': case['tags'][0], 'stream-group-id': 1}
+        if len(case['tags']) > 1:
+            circuit['inner-vlan'] = case['tags'][1]
+    # One stream a size for IPv4; for IPv6 one to the subscriber's
+    # address and one into its prefix, each at half the size's rate.
+    types = [('ipv6', 0.5), ('ipv6pd', 0.5)] if v6 else [('ipv4', 1.0)]
+    doc = {
+        'interfaces': {
+            'io-slots': 32768,
+            'links': [link(ACCESS, [1, 2, 3], [4, 5, 6]), link(CORE, [7, 8, 9], [10, 11, 12])],
+            'network': [network],
+            'access': [circuit]},
+        'sessions': {'count': sessions, 'max-outstanding': 200, 'start-rate': 200},
+        'streams': [{'name': '%s-%d' % (t, n), 'stream-group-id': 1, 'type': t, 'direction': 'both',
+                     'pps': round(pps / sessions * w / total * share, 2), 'length': n, 'network-interface': CORE}
+                    for n, w in zip(lengths, WEIGHTS) for t, share in types],
+        'dhcpv6': {'enable': v6}}
+    if kind == 'ipoe':
+        doc['dhcp'] = {'enable': True, 'retry': 30}
+        doc['ipoe'] = {'ipv6': v6}
+    else:
+        doc['ppp'] = dict(PPP, ip6cp={'enable': v6})
+    if circuit['type'] == 'pppoe':
+        circuit['authentication-protocol'] = 'CHAP'
+        doc['pppoe'] = {'reconnect': False, 'discovery-timeout': 5, 'discovery-retry': 10, 'host-uniq': True}
+    # The tunnels' names and addresses are the configuration's: its
+    # tunnel set lns-scale for the LAC, the peers of its tunnel group
+    # tg-scale at srg-lns's local address for the LNS.
+    if access == 'l2tp-lac':
+        doc['l2tp-server'] = [{'name': 'lns-%d' % i, 'address': '10.100.9.%d' % (9 + i), 'receive-window-size': 64}
+                              for i in range(1, 5)]
+    if access == 'l2tp-lns':
+        # LCP starts when the ICCN is acknowledged, as tests/55 has it
+        # and for its reason (ADR 0087).
+        doc['l2tp-client'] = [{'group-id': 1, 'name': 'lac-%d' % i, 'network-interface': CORE,
+                               'client-address': '10.100.9.%d' % (19 + i), 'server-address': '192.0.2.2',
+                               'receive-window-size': 64, 'lcp-start': 'iccn-ack'} for i in range(1, 5)]
+    return doc, pps
+
+
+if __name__ == '__main__':
+    doc, pps = config(sys.argv[1], float(sys.argv[2]), int(sys.argv[3]))
+    json.dump(doc, sys.stdout, indent=1)
+    print(round(pps), file=sys.stderr)

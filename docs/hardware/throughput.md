@@ -98,6 +98,29 @@ full-size frames, at a third of the packets.
 | 65,000 subscribers, the whole address pool | 10 and 20 Gb/s, two minutes each | All bound, at 230 a second; none lost at either rate, delay 12 microseconds on average and 55 at most. Fifteen streams carry them, each listing 16,000 subscribers |
 | While subscribers come and go | 10 Gb/s for a minute, 2,200 other subscribers bound and released meanwhile | Every one bound; the box's ports lost no frame |
 
+## Each access protocol, held steady
+
+A second suite holds a thousand subscribers of each access protocol
+under the mix for five minutes and counts loss a flow at a time,
+with BNG Blaster as the subscribers. Its rates are well inside the
+box's limits, which are the search's to find: what it says is that a
+protocol forwards under load with nothing lost.
+
+| Subscribers | Each way | Result |
+| --- | --- | --- |
+| IPoE | 15 Gb/s | 6,000 flows, none lost |
+| PPPoE | 5 Gb/s | 6,000 flows, none lost |
+| IPv6 of IPoE, an address and a delegated prefix | 15 Gb/s | 12,000 flows, none lost |
+| IPv6 of PPPoE, an address and a delegated prefix | 5 Gb/s | 12,000 flows, none lost |
+| PPPoE tunnelled to four LNSs (the box as LAC) | 5 Gb/s | 6,000 flows, none lost |
+| The calls of four LACs (the box as LNS) | 5 Gb/s | 6,000 flows, none lost |
+
+PPPoE's rate is lower for a reason that is the hardware's: no card
+measured hashes inside a PPPoE frame, so everything a port receives
+from PPPoE subscribers arrives on one queue and one worker carries
+it, whatever the worker count. Traffic towards them spreads as any
+other does.
+
 Subscribers coming and going were also tried at 20 and 30 Gb/s.
 The box's ports lost nothing at either in any run, but the
 generator, which answers DHCP beside the load only in a slower mode,

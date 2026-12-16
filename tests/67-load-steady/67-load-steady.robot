@@ -1,0 +1,191 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+*** Comments ***
+Steady load, a case an access protocol (ADR 0116, osvbng #711). The
+box is tests/66-load-mlx5's: deploy/box on this node with both ports
+of the ConnectX-5 under DPDK and that suite's configuration. The
+generator is BNG Blaster on the peer node, built with its DPDK I/O
+mode, on the far ends of the two 100G links: it brings a thousand
+subscribers of the protocol up, holds the mix of packet sizes on every
+one of them in both directions and counts loss a flow at a time.
+
+The rate is well inside the box's limit, which is tests/66's to find:
+a case says that a protocol's subscribers forward under load with
+nothing lost, not how much they could. It passes when every session
+came up, every flow was verified, no flow lost a packet, and neither
+the box's ports nor the generator's own discarded a frame: a frame
+the generator's port discarded would read as the box's loss.
+
+    make lab suite=67-load-steady ROBOT_ARGS="-v workers:8"
+
+*** Settings ***
+Library             OperatingSystem
+Library             String
+Library             Process
+Library             Collections
+Resource            ../common.robot
+Resource            ../osvbng.robot
+Resource            ../gnmi.robot
+Resource            ../hw.robot
+
+Suite Setup         Deploy Box
+Suite Teardown      Destroy Box
+
+*** Variables ***
+${lab-name}         osvbng-load-steady
+${box}              ${CURDIR}/../../deploy/box
+${of-66}            ${CURDIR}/../66-load-mlx5
+${compose}          docker compose --env-file ${of-66}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml
+${cp}               osvbng-cp-1
+${up}               osvbng-up-1
+${redis}            osvbng-redis-1
+${logical-up}       up-box-1
+${load}             ${CURDIR}/../lib/load
+${peer}             ${CURDIR}/../lib/peer.sh
+${cpus}             1-13
+${workers}          8
+# As tests/66 has it: a lab node not prepared at boot has the user
+# plane's CPUs cleared by the suite; a prepared one says -v prepare:no.
+${prepare}          yes
+# Layer 1 gigabits a second each way, subscribers and seconds a case.
+# IPoE's is inside what the generator's own receive threads count
+# without loss for minutes on end (at 20 one port of it discarded 753
+# frames of 1.9 billion); PPPoE's is inside what one worker carries: the card does not
+# hash inside PPPoE, so the whole upstream half arrives on one queue.
+${gbps}             15
+${gbps-pppoe}       5
+${sessions}         1000
+${seconds}          300
+
+*** Test Cases ***
+The Box Comes Up On Both Ports
+    Compose Should Succeed    up -d cp redis
+    Wait For Log Line    ${cp}    "msg":"gnmi serving"    30s
+    ${config} =    Config With Workers
+    Configure CP Should Succeed    ${cp}    ${config}
+    IF    '${prepare}' == 'yes'
+        Host Should Succeed    ${load}/node.sh isolate ${cpus}
+    END
+    Compose Should Succeed    up -d up
+    Wait For UP Attached    ${up}    120s
+    Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
+    Host Should Succeed    ${peer} take load-mlx5
+
+IPoE Subscribers Hold The Mix With Nothing Lost
+    [Tags]    slow
+    Protocol Should Hold Steady    ipoe    ${gbps}
+
+PPPoE Subscribers Hold The Mix With Nothing Lost
+    [Documentation]    Every upstream frame of a PPPoE subscriber
+    ...    arrives on one receive queue of the box, whose card does not
+    ...    hash inside PPPoE: one worker carries the upstream half.
+    [Tags]    slow
+    Protocol Should Hold Steady    pppoe    ${gbps-pppoe}
+
+IPv6 Of IPoE Subscribers Holds The Mix With Nothing Lost
+    [Documentation]    An address and a delegated prefix by DHCPv6 on
+    ...    every subscriber, and the mix as IPv6 to both.
+    [Tags]    slow
+    Protocol Should Hold Steady    ipoe6    ${gbps}
+
+IPv6 Of PPPoE Subscribers Holds The Mix With Nothing Lost
+    [Documentation]    An address by SLAAC and a prefix by DHCPv6
+    ...    inside PPP, and the mix as IPv6 to both.
+    [Tags]    slow
+    Protocol Should Hold Steady    pppoe6    ${gbps-pppoe}
+
+The Box As LAC Holds The Mix With Nothing Lost
+    [Documentation]    PPPoE subscribers tunnelled to four LNSs, which
+    ...    the generator is. Every tunnel takes its share of the
+    ...    thousand: on a real port a peer's ZLB arrives padded, and
+    ...    one dropped as malformed stops a tunnel at its window of 64
+    ...    (osvbng #715).
+    [Tags]    slow
+    Protocol Should Hold Steady    l2tp-lac    ${gbps-pppoe}
+
+The Box As LNS Holds The Mix With Nothing Lost
+    [Documentation]    The calls of four LACs, which the generator
+    ...    is, arrive on the core port, and the subscribers' traffic
+    ...    leaves by it.
+    [Tags]    slow
+    Protocol Should Hold Steady    l2tp-lns    ${gbps-pppoe}
+
+*** Keywords ***
+Protocol Should Hold Steady
+    [Arguments]    ${access}    ${gbps}
+    ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load-steady", $access)    modules=os
+    ${missed-before} =    Box Ports Missed
+    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/blaster.sh run ${access} ${gbps} ${sessions} ${seconds} ${out} 2>&1
+    Should Be Equal As Integers    ${rc}    0    the ${access} run failed: ${log}
+    ${missed-after} =    Box Ports Missed
+    ${text} =    Get File    ${out}/report.json
+    ${r} =    Evaluate    json.loads($text)["report"]    modules=json
+    Log    ${r}[traffic-streams]    console=yes
+    Should Be Equal As Integers    ${r}[sessions-established]    ${sessions}
+    ${flows} =    Set Variable    ${r}[traffic-streams]
+    Should Be Equal As Integers    ${flows}[verified-flows]    ${flows}[total-flows]
+    Should Be Equal As Integers    ${flows}[flow-rx-packet-loss-max]    0    a flow lost ${flows}[flow-rx-packet-loss-max] packets
+    # The generator sent what was asked: a run it could not keep up
+    # with is no proof of the rate named.
+    ${asked} =    Get File    ${out}/offered-pps
+    ${asked} =    Strip String    ${asked}
+    # Both directions together: BNG Blaster counts the LNS case, whose
+    # two directions share a port, on that port's one interface.
+    ${sent} =    Evaluate    sum(i["tx-stream-packets"] for i in $r["network-interfaces"] + $r["access-interfaces"])
+    Should Be True    ${sent} >= 0.98 * 2 * ${asked} * ${seconds}    the generator sent ${sent} packets, ${asked} a second each way were asked for ${seconds} seconds
+    Should Be Equal As Integers    ${missed-after}    ${missed-before}    the box's ports missed frames
+    FOR    ${node}    IN    box    generator
+        ${before} =    Discarded    ${out}/pause-${node}-before.json
+        ${after} =    Discarded    ${out}/pause-${node}-after.json
+        Should Be Equal As Integers    ${after}    ${before}    the ${node}'s ports discarded frames
+    END
+
+Box Ports Missed
+    [Documentation]    Frames the box's ports had no buffer for, both
+    ...    ports together. Read between runs, never during one.
+    ${hw} =    Execute VPP Command    ${up}    show hardware-interfaces
+    ${counts} =    Get Regexp Matches    ${hw}    rx_missed_errors\\s+(\\d+)    1
+    ${sum} =    Evaluate    sum(int(c) for c in $counts)
+    RETURN    ${sum}
+
+Discarded
+    [Arguments]    ${path}
+    ${text} =    Get File    ${path}
+    ${sum} =    Evaluate    sum(p["discarded"] for p in json.loads($text).values())    modules=json
+    RETURN    ${sum}
+
+Config With Workers
+    ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load-steady")    modules=os
+    Create Directory    ${out}
+    ${text} =    Get File    ${of-66}/config/cp/config.json
+    ${doc} =    Evaluate    json.loads($text)    modules=json
+    Set To Dictionary    ${doc}[user-planes][user-plane][0][dataplane][config]    workers=${${workers}}
+    ${path} =    Set Variable    ${out}/config.json
+    ${dump} =    Evaluate    json.dumps($doc)    modules=json
+    Create File    ${path}    ${dump}
+    RETURN    ${path}
+
+Compose Should Succeed
+    [Arguments]    ${command}
+    ${rc}    ${out} =    Run And Return Rc And Output    ${compose} ${command} 2>&1
+    Should Be Equal As Integers    ${rc}    0    docker compose ${command}: ${out}
+    RETURN    ${out}
+
+Deploy Box
+    Run And Return Rc And Output    ${compose} down -v
+    Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
+    Run And Return Rc And Output    sudo ${load}/node.sh restore
+
+Destroy Box
+    ${keep} =    Lab Is Kept
+    Create Directory    ${TEST_LOG_DIR}
+    FOR    ${container}    IN    ${cp}    ${up}    ${redis}
+        Run And Return Rc And Output    docker logs ${container} > ${TEST_LOG_DIR}/${lab-name}-${container}.log 2>&1
+    END
+    IF    ${keep}    RETURN
+    Run And Return Rc And Output    sudo ${load}/blaster.sh down
+    Run And Return Rc And Output    sudo ${peer} release
+    Run And Return Rc And Output    ${compose} down -v
+    Run And Return Rc And Output    sudo ${load}/node.sh restore
