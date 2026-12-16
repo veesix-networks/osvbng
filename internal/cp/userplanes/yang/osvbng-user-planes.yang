@@ -401,7 +401,9 @@ module osvbng-user-planes {
          beside the dataplane), cpus-not-adaptive-tick (the kernel's
          periodic work runs on them and holds a worker off for
          milliseconds), rcu-callbacks-on-cpus, siblings-not-isolated
-         (a hyperthread on a worker's core is the host's). A host with
+         (a hyperthread on a worker's core is the host's),
+         interrupts-on-cpus (device interrupts are placed on them by
+         default). A host with
          a finding loses frames under load; `osvbng host prepare` on it
          and a reboot clear them (ADR 0113).";
     }
