@@ -19,7 +19,9 @@ COPY . .
 ARG VERSION=dev
 # GOFLAGS=-cover for the lab image (ADR 0027), empty for a release.
 ARG GOFLAGS=
-RUN CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -ldflags "-X main.version=${VERSION}" -o /out/osvbng-up ./cmd/osvbng-up
+# A build cache that outlives the layer, as in docker/Dockerfile.
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -ldflags "-X main.version=${VERSION}" -o /out/osvbng-up ./cmd/osvbng-up
 
 # Debian 13, the base the VPP debs are built on (ADR 0098 point 1): a
 # host installed from the packages and this image run the same debs.
@@ -63,6 +65,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY docker/frr-daemons /etc/frr/daemons
 COPY docker/frr-restart.sh /usr/bin/frr-restart
 
+# The VPP core these debs were built from (osvbng-vpp build/builder.sh
+# core_id): the development cycle's plugin sync compares it with the
+# core its plugins were built against and refuses a mismatch
+# (scripts/lab-sync.sh). After the heavy layers, so a new id rebuilds
+# nothing above it.
+COPY vpp/dist/vpp-core /usr/share/osvbng/vpp-core
 COPY --from=build /out/osvbng-up /usr/bin/osvbng-up
 COPY docker/up-entrypoint.sh /usr/bin/up-entrypoint
 RUN chmod +x /usr/bin/up-entrypoint /usr/bin/frr-restart

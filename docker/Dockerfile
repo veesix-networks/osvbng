@@ -12,7 +12,12 @@ ARG VERSION=dev
 # run writes coverage into GOCOVERDIR (ADR 0027); release builds leave
 # it empty.
 ARG GOFLAGS=
-RUN CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -ldflags "-X main.version=${VERSION}" -o /out/osvbng-cp ./cmd/osvbng-cp \
+# The COPY above changes with every edit, so without a build cache that
+# outlives the layer each image build compiled the whole tree again
+# (about 100 s). Go's cache is keyed by content, so a release build that
+# finds it produces the same binaries.
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -ldflags "-X main.version=${VERSION}" -o /out/osvbng-cp ./cmd/osvbng-cp \
  && CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -ldflags "-X main.version=${VERSION}" -o /out/osvbng-up ./cmd/osvbng-up \
  && CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -o /out/yangtree ./cmd/yangtree \
  && CGO_ENABLED=0 GOFLAGS="${GOFLAGS}" go build -o /out/osvbng ./cmd/osvbng
