@@ -85,6 +85,45 @@ var pciKernelDriver = func(addr string) string {
 	return filepath.Base(link)
 }
 
+// pciNetdev names the kernel interface of a PCI device, which a
+// ConnectX port keeps while DPDK holds it; empty when the device has
+// none (an Intel port on vfio-pci). A variable so a test names one
+// without a device.
+var pciNetdev = func(addr string) string {
+	entries, err := os.ReadDir("/sys/bus/pci/devices/" + addr + "/net")
+	if err != nil || len(entries) == 0 {
+		return ""
+	}
+	return entries[0].Name()
+}
+
+// sizeDPDKKernel gives the kernel interface of each of the port's
+// DPDK devices that keeps one the port's MTU and room for two tags,
+// as an af_packet port's has (kernelTagRoom). A ConnectX port's frame
+// limit is its kernel interface's MTU even under DPDK, and VPP sizes
+// the device by the room for tags its PMD reports, which for mlx5 is
+// one: a full-size packet behind two tags, 1526 octets, was refused at
+// transmit and on receive, counted by the card (`tx_errors_phy`) and
+// by nothing of VPP's (osvbng #712). VPP's own hardware MTU cannot
+// carry the room: linux-cp ties it to the packet MTU of the port's
+// interface, which must stay the port's. Called after everything that
+// sets an MTU through VPP, each of which writes the device's again.
+func (d *Driver) sizeDPDKKernel(id, name string, mtu uint32) error {
+	for _, p := range d.cfg.Launch.DPDK {
+		if (p.Role != name && p.Of != name) || p.PCI == "" {
+			continue
+		}
+		ifname := pciNetdev(p.PCI)
+		if ifname == "" {
+			continue
+		}
+		if err := setHostInterfaceMTU(ifname, mtu+kernelTagRoom); err != nil {
+			return fmt.Errorf("dataplane_port %s: the kernel interface %s of its device refuses mtu %d (the port's %d and two tags): %w", id, ifname, mtu+kernelTagRoom, mtu, err)
+		}
+	}
+	return nil
+}
+
 // rxRingBuffers is the packet buffers the receive rings of the ports
 // hold at all times: every descriptor of every queue of an mlx5 port
 // owns one. The vfio and vdev ports keep VPP's default ring, which the

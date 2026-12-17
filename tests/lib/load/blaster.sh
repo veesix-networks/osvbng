@@ -31,7 +31,16 @@ case "${1:-}" in
 run)
   access=$2 gbps=$3 sessions=$4 seconds=$5 out=$6
   mkdir -p "$out"
-  python3 "$here/blaster_config.py" "$access" "$gbps" "$sessions" > "$out/blaster.json" 2> "$out/offered-pps"
+  # A case whose frames are past what BNG Blaster's DPDK port sends
+  # (it leaves the port at the driver's default MTU) runs through the
+  # generator's kernel interfaces, their MTU raised for the run. Slow,
+  # which such a case does not mind: it asks whether a frame passes.
+  kernel=
+  if [ "$access" = pppoe-full ]; then
+    kernel=$(peer 'for p in 0000:12:00.0 0000:12:00.1; do n=$(ls /sys/bus/pci/devices/$p/net); sudo ip link set "$n" mtu 1600 up; printf "%s " "$n"; done')
+  fi
+  # shellcheck disable=SC2086
+  python3 "$here/blaster_config.py" "$access" "$gbps" "$sessions" $kernel > "$out/blaster.json" 2> "$out/offered-pps"
   peer 'mkdir -p /srv/trex/blaster && sudo rm -f /srv/trex/blaster/report.json /srv/trex/blaster/blaster.log'
   as_user scp -q "$out/blaster.json" "$here/node.sh" "$PEER":/srv/trex/blaster/
   # No pause frames either way and each port's count before, as run.sh
@@ -67,6 +76,9 @@ run)
   done
   peer 'sudo docker logs blaster 2>&1 | tail -n 40' > "$out/blaster.out" || true
   peer 'sudo docker rm -f blaster >/dev/null 2>&1; sudo rm -f /dev/hugepages/rtemap_*' || true
+  if [ -n "$kernel" ]; then
+    peer "for n in $kernel; do sudo ip link set \$n mtu 1500; done" || true
+  fi
   peer 'cat /srv/trex/blaster/blaster.log' > "$out/blaster.log" || true
   "$here/node.sh" pause > "$out/pause-box-after.json"
   peer 'sudo bash /srv/trex/blaster/node.sh pause' > "$out/pause-generator-after.json"

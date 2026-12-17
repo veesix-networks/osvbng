@@ -4,7 +4,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """BNG Blaster's configuration for one steady load case (ADR 0116,
-osvbng #711): `blaster_config.py <access> <gbps> <sessions>`.
+osvbng #711): `blaster_config.py <access> <gbps> <sessions>`, and
+with `<access-if> <core-if>` after them the same case through the
+generator's kernel interfaces in place of DPDK.
 
 The subscribers of one access circuit of tests/66-load-mlx5's
 configuration on the first port, the core side on the second, both
@@ -15,7 +17,7 @@ directions at a rate that makes `gbps` of layer 1 each way.
 import json
 import sys
 
-ACCESS, CORE = '0000:12:00.0', '0000:12:00.1'
+PCI_ACCESS, PCI_CORE = '0000:12:00.0', '0000:12:00.1'
 
 # Packet lengths as BNG Blaster takes them, layer 3, with the mix's
 # weights (ADR 0112 point 5). Its shortest stream packet is 76 octets,
@@ -39,6 +41,10 @@ CASES = {
     # the address and half into the prefix.
     'ipoe6': {'tags': [200], 'encap': 0, 'mtu': 1500, 'v6': True},
     'pppoe6': {'tags': [100, 7], 'encap': 8, 'mtu': 1488, 'v6': True},
+    # PPPoE's whole 1492 octets behind two tags, a frame of 1526: what
+    # a port sized for one tag drops (osvbng #712). Run through the
+    # generator's kernel interfaces, whose MTU the run raises.
+    'pppoe-full': {'tags': [100, 7], 'encap': 8, 'mtu': 1492},
     # The box as LAC: PPPoE subscribers of the circuit behind tags 100
     # and 8, tunnelled to four LNSs which BNG Blaster is. The packet
     # leaves the box inside IP, UDP, L2TP and PPP, 40 octets more, on
@@ -63,7 +69,7 @@ def link(pci, tx, rx):
             'rx-threads': len(rx), 'rx-cpuset': rx}
 
 
-def config(access, gbps, sessions):
+def config(access, gbps, sessions, kernel=None):
     case = CASES[access]
     lengths = (SHORT, MIDDLE, case['mtu'])
     total = float(sum(WEIGHTS))
@@ -73,7 +79,8 @@ def config(access, gbps, sessions):
     mean = sum((14 + 4 * len(case['tags']) + case['encap'] + n + 4) * w for n, w in zip(lengths, WEIGHTS)) / total
     pps = gbps * 1e9 / ((mean + 20) * 8)
     v6 = case.get('v6', False)
-    kind = access.rstrip('6')
+    kind = 'pppoe' if access == 'pppoe-full' else access.rstrip('6')
+    ACCESS, CORE = kernel or (PCI_ACCESS, PCI_CORE)
     network = {'interface': CORE, 'address': '10.100.0.2/24', 'gateway': '10.100.0.1'}
     if v6:
         network.update({'address-ipv6': '2001:db8:ffff::2/64', 'gateway-ipv6': '2001:db8:ffff::1'})
@@ -90,8 +97,6 @@ def config(access, gbps, sessions):
     types = [('ipv6', 0.5), ('ipv6pd', 0.5)] if v6 else [('ipv4', 1.0)]
     doc = {
         'interfaces': {
-            'io-slots': 32768,
-            'links': [link(ACCESS, [1, 2, 3], [4, 5, 6]), link(CORE, [7, 8, 9], [10, 11, 12])],
             'network': [network],
             'access': [circuit]},
         'sessions': {'count': sessions, 'max-outstanding': 200, 'start-rate': 200},
@@ -99,6 +104,9 @@ def config(access, gbps, sessions):
                      'pps': round(pps / sessions * w / total * share, 2), 'length': n, 'network-interface': CORE}
                     for n, w in zip(lengths, WEIGHTS) for t, share in types],
         'dhcpv6': {'enable': v6}}
+    if not kernel:
+        doc['interfaces'].update({'io-slots': 32768, 'links': [link(ACCESS, [1, 2, 3], [4, 5, 6]),
+                                                             link(CORE, [7, 8, 9], [10, 11, 12])]})
     if kind == 'ipoe':
         doc['dhcp'] = {'enable': True, 'retry': 30}
         doc['ipoe'] = {'ipv6': v6}
@@ -123,6 +131,6 @@ def config(access, gbps, sessions):
 
 
 if __name__ == '__main__':
-    doc, pps = config(sys.argv[1], float(sys.argv[2]), int(sys.argv[3]))
+    doc, pps = config(sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), tuple(sys.argv[4:6]) or None)
     json.dump(doc, sys.stdout, indent=1)
     print(round(pps), file=sys.stderr)

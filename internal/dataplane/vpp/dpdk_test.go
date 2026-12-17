@@ -476,6 +476,52 @@ func TestDPDKPortMTU(t *testing.T) {
 	mustFail(t, d.ApplyEntity("dataplane_port", "access0", portEntity("access0", 9216)), "the device refuses mtu 9216")
 }
 
+// osvbng #712: a DPDK device that keeps a kernel interface (a ConnectX
+// port) has it sized for the port's MTU and two tags, after everything
+// set through VPP and on an apply that changes nothing too, since VPP
+// launched the device at its own limit. A device with no kernel
+// interface is VPP's alone, and a kernel that refuses refuses the
+// port.
+func TestDPDKPortKernelInterfaceCarriesTwoTags(t *testing.T) {
+	d, api := newDPDKDriver(t, []ifDetail{{Index: 1, Sup: 1, Name: "access0", MTU: 1500}})
+	if _, err := d.adopt(context.Background(), api); err != nil {
+		t.Fatal(err)
+	}
+	savedDev, savedMTU := pciNetdev, setHostInterfaceMTU
+	t.Cleanup(func() { pciNetdev, setHostInterfaceMTU = savedDev, savedMTU })
+	netdev := "ens1f0np0"
+	pciNetdev = func(addr string) string {
+		if addr != "0000:3b:02.6" {
+			t.Errorf("the kernel interface of %s was asked for", addr)
+		}
+		return netdev
+	}
+	var sized []string
+	setHostInterfaceMTU = func(ifname string, mtu uint32) error {
+		// After VPP's own calls of this apply, never before them.
+		sized = append(sized, fmt.Sprintf("%s %d after %d", ifname, mtu, len(api.calls)))
+		return nil
+	}
+	api.calls = nil
+	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 1500))
+	if len(sized) != 1 || !strings.HasPrefix(sized[0], "ens1f0np0 1508 after ") {
+		t.Errorf("an apply that changes no MTU sized the kernel interface %v, want 1508", sized)
+	}
+	sized, api.calls = nil, nil
+	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 9000))
+	if len(sized) != 1 || !strings.HasPrefix(sized[0], "ens1f0np0 9008 after ") || sized[0] == "ens1f0np0 9008 after 0" {
+		t.Errorf("a grown port sized its kernel interface %v, want 9008 after VPP's calls", sized)
+	}
+	netdev, sized = "", nil
+	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 9000))
+	if len(sized) != 0 {
+		t.Errorf("a device with no kernel interface had one sized: %v", sized)
+	}
+	netdev = "ens1f0np0"
+	setHostInterfaceMTU = func(string, uint32) error { return fmt.Errorf("invalid argument") }
+	mustFail(t, d.ApplyEntity("dataplane_port", "access0", portEntity("access0", 9000)), "the kernel interface ens1f0np0 of its device refuses mtu 9008 (the port's 9000 and two tags)")
+}
+
 // DPP-18, ADR 0038 point 9: a DPDK port's link follows VPP's interface
 // events, the CP told first; an event for a sub-interface or anything
 // not a DPDK port moves nothing, and the dump after registering

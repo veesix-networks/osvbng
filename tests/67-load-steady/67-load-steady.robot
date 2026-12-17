@@ -112,9 +112,19 @@ The Box As LNS Holds The Mix With Nothing Lost
     [Tags]    slow
     Protocol Should Hold Steady    l2tp-lns    ${gbps-pppoe}
 
+PPPoE's Whole Packet Passes Behind Two Tags
+    [Documentation]    osvbng #712: 1492 octets of IP inside PPPoE
+    ...    behind two tags is a frame of 1526, four more than a port
+    ...    sized for one tag carries, and a ConnectX port refused it
+    ...    both ways with nothing of VPP's counting it. Ten
+    ...    subscribers and a trickle through the generator's kernel
+    ...    interfaces, whose MTU the run raises: BNG Blaster's DPDK
+    ...    port cannot send the frame.
+    Protocol Should Hold Steady    pppoe-full    0.05    sessions=10    seconds=20
+
 *** Keywords ***
 Protocol Should Hold Steady
-    [Arguments]    ${access}    ${gbps}
+    [Arguments]    ${access}    ${gbps}    ${sessions}=${sessions}    ${seconds}=${seconds}
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load-steady", $access)    modules=os
     ${missed-before} =    Box Ports Missed
     ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/blaster.sh run ${access} ${gbps} ${sessions} ${seconds} ${out} 2>&1
