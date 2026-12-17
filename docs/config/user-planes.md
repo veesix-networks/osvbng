@@ -104,7 +104,7 @@ running. Core placement stays the node's.
 | --- | --- | --- | --- |
 | `name` | name, 1 to 63 characters | - | The port's role name. |
 | `description` | string, up to 255 | unset | Free text. |
-| `mtu` | 68 to 9216 | 1500 | The port's L3 MTU, taken by every interface on the port that sets none of its own. A change applies live. The members of a resilience group carry the same MTU on each of the group's ports. A user plane whose port cannot carry it refuses the port; an af_packet port's kernel interface is sized to it. |
+| `mtu` | 68 to 9216 | 1500 | The port's L3 MTU, taken by every interface on the port that sets none of its own. A change applies live. The members of a resilience group carry the same MTU on each of the group's ports. VLAN tags are not counted in it: a port's device carries the MTU behind two tags, so a QinQ subscriber's full-size packet passes with nothing set. A user plane whose port cannot carry it refuses the port; the kernel interface of an af_packet port and of a ConnectX port is sized for it. |
 
 ### Aggregation
 
