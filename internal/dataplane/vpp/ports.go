@@ -155,6 +155,11 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 			}
 		}
 	}
+	// Last, and on every apply: VPP launched the device at its own
+	// frame limit, and each MTU set through VPP above wrote it again.
+	if err := d.sizeDPDKKernel(id, name, mtu); err != nil {
+		return err
+	}
 	d.circuits.setNamed(name, true)
 	if err := d.syncPortAdmin(ctx, api, name); err != nil {
 		return fmt.Errorf("dataplane_port %s: %w", id, err)
