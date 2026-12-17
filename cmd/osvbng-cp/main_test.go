@@ -341,16 +341,34 @@ func (f *fakeAPI) setFail(fail bool) {
 	f.mu.Unlock()
 }
 
-// freePort is an address nothing listens on until main binds it.
+// freePort is an address nothing listens on until main binds it, and
+// one no earlier call of this process was given: the kernel hands a
+// port just closed out again, and a start whose gNMI and SCi listeners
+// were given the same one failed on "address already in use" and read
+// as a control plane that never served.
 func freePort(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := l.Addr().String()
+		l.Close()
+		handedMu.Lock()
+		fresh := !handed[addr]
+		handed[addr] = true
+		handedMu.Unlock()
+		if fresh {
+			return addr
+		}
 	}
-	defer l.Close()
-	return l.Addr().String()
 }
+
+var (
+	handedMu sync.Mutex
+	handed   = map[string]bool{}
+)
 
 func refused(addr string) bool {
 	c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
