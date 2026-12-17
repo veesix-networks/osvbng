@@ -341,33 +341,45 @@ func (f *fakeAPI) setFail(fail bool) {
 	f.mu.Unlock()
 }
 
-// freePort is an address nothing listens on until main binds it, and
-// one no earlier call of this process was given: the kernel hands a
-// port just closed out again, and a start whose gNMI and SCi listeners
-// were given the same one failed on "address already in use" and read
-// as a control plane that never served.
+// freePort is an address nothing listens on until main binds it. The
+// port is below the range the kernel hands out for a bind to port 0,
+// and one no earlier call of this process was given. A control plane
+// binds its SCi only once it leads, seconds after the port was picked:
+// a port from the kernel's own range was taken in that time by another
+// listener that asked for any (this test's voters, the control
+// plane's own metrics and vote listeners, another package's tests),
+// and the start failed on "address already in use" and read as a
+// control plane that never served.
 func freePort(t *testing.T) string {
 	t.Helper()
-	for {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
+	handedMu.Lock()
+	defer handedMu.Unlock()
+	for tries := 0; tries < portSpan; tries++ {
+		port := portBase + (nextPort % portSpan)
+		nextPort++
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		l, err := net.Listen("tcp", addr)
 		if err != nil {
-			t.Fatal(err)
+			continue
 		}
-		addr := l.Addr().String()
 		l.Close()
-		handedMu.Lock()
-		fresh := !handed[addr]
-		handed[addr] = true
-		handedMu.Unlock()
-		if fresh {
-			return addr
-		}
+		return addr
 	}
+	t.Fatal("no free port below the kernel's range")
+	return ""
 }
+
+// 20000 to 29999: below the default ip_local_port_range, 32768 up.
+// The first port is the process's own, so two test binaries on one
+// host start in different places.
+const (
+	portBase = 20000
+	portSpan = 10000
+)
 
 var (
 	handedMu sync.Mutex
-	handed   = map[string]bool{}
+	nextPort = os.Getpid() * 31
 )
 
 func refused(addr string) bool {
