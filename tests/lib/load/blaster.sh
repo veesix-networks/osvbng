@@ -48,8 +48,11 @@ run)
   fi
   # shellcheck disable=SC2086
   python3 "$here/blaster_config.py" "$access" "$gbps" "$sessions" $kernel > "$out/blaster.json" 2> "$out/offered-pps"
-  peer 'mkdir -p /srv/trex/blaster && sudo rm -f /srv/trex/blaster/report.json /srv/trex/blaster/blaster.log'
-  as_user scp -q "$out/blaster.json" "$here/node.sh" "$PEER":/srv/trex/blaster/
+  # Written on the peer as root: whoever ran the rig there last, a
+  # session's user or a runner's, owns what is in the directory.
+  peer 'sudo mkdir -p /srv/trex/blaster && sudo rm -f /srv/trex/blaster/report.json /srv/trex/blaster/blaster.log'
+  peer 'sudo tee /srv/trex/blaster/blaster.json > /dev/null' < "$out/blaster.json"
+  peer 'sudo tee /srv/trex/blaster/node.sh > /dev/null' < "$here/node.sh"
   # No pause frames either way and each port's count before, as run.sh
   # has them for TRex and for the same reason: the generator's ports
   # here, the box's by the user plane itself (ADR 0115).
