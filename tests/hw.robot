@@ -27,17 +27,6 @@ Resource            frr.robot
 Resource            k3s.robot
 
 *** Keywords ***
-UP Pod
-    ${name} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    -l    app.kubernetes.io/name\=osvbng-up
-    ...    --field-selector\=status.phase\=Running    -o    jsonpath={.items[0].metadata.name}
-    Should Not Be Empty    ${name}    no running UP pod
-    RETURN    ${name}
-
-UP Pod Should Be Running
-    ${name} =    UP Pod
-    ${ready} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    ${name}    -o    jsonpath={.status.containerStatuses[0].ready}
-    Should Be Equal    ${ready}    true
-
 UP Pods Should Be Gone
     ${out} =    Kubectl Should Succeed    get    pod    -n    ${up-ns}    -o    name
     Should Be Empty    ${out}
