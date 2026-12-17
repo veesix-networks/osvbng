@@ -10,6 +10,12 @@
 #   blaster.sh run <access> <gbps> <sessions> <seconds> <out-dir>
 #   blaster.sh down
 #
+# BLASTER_PCI names the generator's two ports, the access side first
+# (the ConnectX-5's unless given); BLASTER_IO=kernel runs every case
+# through their kernel interfaces, for a card BNG Blaster's image has
+# no DPDK driver bound for, at the rate one thread of the kernel path
+# carries.
+#
 # The result is BNG Blaster's own report, <out-dir>/report.json, with
 # the box's and the generator's port counts before and after beside
 # it. The peer is reached as `ssh peer`, as run.sh reaches it.
@@ -18,6 +24,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 PEER=${PEER:-peer}
 IMAGE=${BLASTER_IMAGE:-veesixnetworks/bngblaster:1.3.0-dpdk}
+PCI=${BLASTER_PCI:-0000:12:00.0,0000:12:00.1}
 
 user=${SUDO_USER:-$(id -un)}
 if [ "$user" = root ]; then
@@ -36,8 +43,8 @@ run)
   # generator's kernel interfaces, their MTU raised for the run. Slow,
   # which such a case does not mind: it asks whether a frame passes.
   kernel=
-  if [ "$access" = pppoe-full ]; then
-    kernel=$(peer 'for p in 0000:12:00.0 0000:12:00.1; do n=$(ls /sys/bus/pci/devices/$p/net); sudo ip link set "$n" mtu 1600 up; printf "%s " "$n"; done')
+  if [ "$access" = pppoe-full ] || [ "${BLASTER_IO:-}" = kernel ]; then
+    kernel=$(peer "for p in ${PCI//,/ }; do n=\$(ls /sys/bus/pci/devices/\$p/net); sudo ip link set \$n mtu 1600 up; printf '%s ' \$n; done")
   fi
   # shellcheck disable=SC2086
   python3 "$here/blaster_config.py" "$access" "$gbps" "$sessions" $kernel > "$out/blaster.json" 2> "$out/offered-pps"

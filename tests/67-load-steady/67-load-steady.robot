@@ -20,6 +20,12 @@ the generator's port discarded would read as the box's loss.
 
     make lab suite=67-load-steady ROBOT_ARGS="-v workers:8"
 
+The box runs on the node's X520 as well, both functions on vfio-pci,
+with the generator on the peer's X710 through its kernel interfaces,
+at the rate one thread of that path carries:
+
+    make lab suite=67-load-steady ROBOT_ARGS="-v workers:4 -v box-env:$PWD/tests/67-load-steady/box-x520.env -v overlay:nic-vfio.yml -v bind:yes -v generator-io:kernel -v generator-pci:0000:37:00.0,0000:37:00.1 -v gbps:0.2 -v gbps-pppoe:0.2 -v seconds:60"
+
 *** Settings ***
 Library             OperatingSystem
 Library             String
@@ -37,7 +43,19 @@ Suite Teardown      Destroy Box
 ${lab-name}         osvbng-load-steady
 ${box}              ${CURDIR}/../../deploy/box
 ${of-66}            ${CURDIR}/../66-load-mlx5
-${compose}          docker compose --env-file ${of-66}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml
+# The box's settings and the compose file of its card: the ConnectX-5
+# unless a run names another (box-x520.env with nic-vfio.yml).
+${box-env}          ${of-66}/box.env
+${overlay}          nic-mlx5.yml
+${compose}          docker compose --env-file ${box-env} -f ${box}/docker-compose.yml -f ${box}/${overlay}
+# yes puts the ports the box's settings name on vfio-pci before the
+# user plane starts; a ConnectX card stays on its kernel driver.
+${bind}             no
+# The generator's two ports on the peer node, the access side first,
+# and how BNG Blaster drives them (blaster.sh): `dpdk`, or `kernel`
+# for a card its image has no DPDK driver bound for.
+${generator-pci}    0000:12:00.0,0000:12:00.1
+${generator-io}     dpdk
 ${cp}               osvbng-cp-1
 ${up}               osvbng-up-1
 ${redis}            osvbng-redis-1
@@ -67,6 +85,10 @@ The Box Comes Up On Both Ports
     Configure CP Should Succeed    ${cp}    ${config}
     IF    '${prepare}' == 'yes'
         Host Should Succeed    ${load}/node.sh isolate ${cpus}
+    END
+    IF    '${bind}' == 'yes'
+        ${ports} =    Host Should Succeed    sed -n s/^OSVBNG_DPDK_PORTS=//p ${box-env}
+        Host Should Succeed    ${CURDIR}/../lib/hw-lag.sh bind "${ports}"
     END
     Compose Should Succeed    up -d up
     Wait For UP Attached    ${up}    120s
@@ -127,7 +149,7 @@ Protocol Should Hold Steady
     [Arguments]    ${access}    ${gbps}    ${sessions}=${sessions}    ${seconds}=${seconds}
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load-steady", $access)    modules=os
     ${missed-before} =    Box Ports Missed
-    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/blaster.sh run ${access} ${gbps} ${sessions} ${seconds} ${out} 2>&1
+    ${rc}    ${log} =    Run And Return Rc And Output    sudo BLASTER_IO=${generator-io} BLASTER_PCI=${generator-pci} ${load}/blaster.sh run ${access} ${gbps} ${sessions} ${seconds} ${out} 2>&1
     Should Be Equal As Integers    ${rc}    0    the ${access} run failed: ${log}
     ${missed-after} =    Box Ports Missed
     ${text} =    Get File    ${out}/report.json
@@ -198,4 +220,7 @@ Destroy Box
     Run And Return Rc And Output    sudo ${load}/blaster.sh down
     Run And Return Rc And Output    sudo ${peer} release
     Run And Return Rc And Output    ${compose} down -v
+    IF    '${bind}' == 'yes'
+        Run And Return Rc And Output    sudo ${CURDIR}/../lib/hw-lag.sh reset
+    END
     Run And Return Rc And Output    sudo ${load}/node.sh restore

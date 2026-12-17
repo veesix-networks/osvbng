@@ -38,23 +38,27 @@ if grep -q 'host\.robot' "$suite"/*.robot 2>/dev/null; then
   tests/lib/host-vm.sh down /tmp/vbng-lab/host-packages/vm || true
   [ -n "$topology" ] || { echo "lab $(basename "$suite") down"; exit 0; }
 fi
-# tests/62-hw-lag is deploy/box's compose project on two real ports,
-# with no topology: the project goes, then the ports and the peer are
-# given back (tests/lib/hw-lag.sh).
-if grep -q 'hw-lag\.sh' "$suite"/*.robot 2>/dev/null; then
-  sudo docker compose --env-file "$suite/box.env" -f deploy/box/docker-compose.yml -f deploy/box/nic-vfio.yml down -v || true
-  if [ "$(id -u)" = 0 ]; then tests/lib/hw-lag.sh reset; else sudo -E tests/lib/hw-lag.sh reset; fi
-  echo "lab $(basename "$suite") down"
-  exit 0
-fi
-# tests/66-load-mlx5 is the same compose project on the ConnectX-5's
-# two ports, with the generator on the peer and this node's CPUs
-# cleared for the run (tests/lib/load): all three are given back.
-if grep -q 'lib/load' "$suite"/*.robot 2>/dev/null; then
-  sudo docker compose --env-file "$suite/box.env" -f deploy/box/docker-compose.yml -f deploy/box/nic-mlx5.yml down -v || true
-  sudo tests/lib/load/run.sh generator-down || true
-  sudo tests/lib/peer.sh release || true
-  sudo tests/lib/load/node.sh restore || true
+# deploy/box's compose project on real ports, with no topology
+# (tests/62-hw-lag on two vfio ports, tests/66-load-mlx5 and
+# tests/67-load-steady with a generator on the peer). The project goes
+# first and by its name, whatever settings file the run gave it: the
+# user plane holds a vfio port's device, and handing the port back to
+# its kernel driver waits for as long as it does (a lab-down that
+# reset the X520 under a running box stood for nine hours). Then what
+# the suite took is given back.
+if grep -q 'hw-lag\.sh\|lib/load' "$suite"/*.robot 2>/dev/null; then
+  sudo docker compose -p osvbng down -v || true
+  if grep -q 'lib/load' "$suite"/*.robot; then
+    sudo tests/lib/load/run.sh generator-down || true
+    sudo tests/lib/load/blaster.sh down || true
+    sudo tests/lib/peer.sh release || true
+    sudo tests/lib/load/node.sh restore || true
+  fi
+  if grep -q 'hw-lag\.sh' "$suite"/*.robot; then
+    # Only ports left on vfio-pci are handed back; a run on a card
+    # that stays on its kernel driver left none.
+    if [ "$(id -u)" = 0 ]; then timeout 120 tests/lib/hw-lag.sh reset; else sudo -E timeout 120 tests/lib/hw-lag.sh reset; fi
+  fi
   echo "lab $(basename "$suite") down"
   exit 0
 fi
