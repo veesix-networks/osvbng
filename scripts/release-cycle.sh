@@ -4,11 +4,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Starts the release cycle on the Release PR's branch: every suite on
-# the lab runner, each NIC's own on the nodes that carry it, and the
-# acceptance suite on the installed pair after them. Their
-# results land on the Release PR's last commit as `release-cycle`,
-# `release-cycle/nic-x520`, `release-cycle/nic-cx5` and
-# `release-cycle/acceptance`, and `release-gate` follows them
+# the lab runner, each NIC's own on the nodes that carry it, the
+# acceptance suite on the installed pair after them, and the load leg
+# last. Their results land on the Release PR's last commit as
+# `release-cycle`, `release-cycle/nic-x520`, `release-cycle/nic-cx5`,
+# `release-cycle/acceptance` and `release-cycle/load`, and
+# `release-gate` follows them
 # (scripts/release-gate.sh); the Release PR merges when it is green. The
 # branch is brought up to main first. A commit that reaches main
 # afterwards is not in what was tested: the cycle is run again.
@@ -43,6 +44,19 @@ if [ -z "$ref" ]; then
     echo "the Release PR's branch was $behind commits behind main and now has them"
   fi
 fi
+# The load leg (ADR 0116 point 2): a patch release holds each access
+# protocol steady under traffic; a minor or a major one, and any ref
+# named by hand, runs the limits and the soak as well. Which it is is
+# read from the Release PR's title against the last tag.
+load=full
+if [ -n "${number:-}" ] || number=$(gh pr list -R "$repo" --state open --head "$ref" --json number -q '.[0].number') && [ -n "$number" ]; then
+  next=$(gh pr view "$number" -R "$repo" --json title -q .title | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)
+  last=$(gh api "repos/$repo/releases/latest" -q .tag_name 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)
+  if [ -n "$next" ] && [ -n "$last" ] && [ "${next%.*}" = "${last%.*}" ]; then
+    load=steady
+  fi
+fi
 gh workflow run nightly.yml -R "$repo" --ref "$ref"
-gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites=all -f acceptance=true
+gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites=all -f acceptance=true -f load="$load"
+echo "the load leg is $load"
 echo "release cycle started on $ref: gh run list -R $repo --branch $ref"

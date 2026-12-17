@@ -252,9 +252,12 @@ the compose rig and the lab suites on your own Linux host.
      tests/60-acceptance whole, slow cases included.
      `make release-cycle` starts it on the Release PR's branch
      (nightly.yml on the lab runner, hw.yml on the nodes by NIC
-     label, then hw.yml's `acceptance` leg on both nodes). Each run
+     label, then hw.yml's `acceptance` leg on both nodes and its
+     `load` leg last: each access protocol held steady under traffic
+     for a patch release, the limits and the soak as well for a minor
+     or a major one, ADR 0116). Each run
      puts its result on the Release PR's last commit
-     and the status `release-gate` is green when all four passed
+     and the status `release-gate` is green when all five passed
      (scripts/release-gate.sh). main requires `release-gate` of every
      pull request: an ordinary one gets it at once, the Release PR
      only from the cycle, so a release cannot merge without it, and
@@ -586,7 +589,8 @@ needs: tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is
 the X520's and the nightly skips it. A new node is a Debian 13
 install, an entry in osvbng-dut's inventory and one playbook run.
 
-**Load is tests/66-load-mlx5, by hand** (ADR 0112, osvbng-context
+**Load is tests/66-load-mlx5, by hand or as the release cycle's
+last leg** (ADR 0112, ADR 0116, osvbng-context
 design/load.md, docs/hardware/throughput.md). The box is deploy/box
 on both ports of a node's ConnectX-5; the generator is TRex on the
 peer node (`tests/lib/load/run.sh generator-up`), which brings IPoE
