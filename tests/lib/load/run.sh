@@ -37,7 +37,7 @@ peer() { as_user ssh -o BatchMode=yes "$PEER" "$@"; }
 
 push() { # the rig's files to the peer and into the container
   peer 'mkdir -p /srv/trex/load'
-  as_user scp -q "$here"/loadrig.py "$here"/trex_ipoe.py "$here"/trex.Dockerfile "$here"/trex_cfg.yaml "$here"/node.sh "$PEER":/srv/trex/load/
+  as_user scp -q "$here"/loadrig.py "$here"/trex_ipoe.py "$here"/trex_pppoe.py "$here"/trex.Dockerfile "$here"/trex_cfg.yaml "$here"/node.sh "$PEER":/srv/trex/load/
 }
 
 case "${1:-}" in

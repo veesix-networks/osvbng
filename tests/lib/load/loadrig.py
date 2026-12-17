@@ -9,7 +9,7 @@ the access side, offers a mix of packet sizes through the box in both
 directions with port 1 as the core side, and writes every trial it ran
 to one JSON file (LOAD-18). A run is described by a spec, a JSON file:
 
-    {"name": "...", "subscribers": 1000, "vlans": [200],
+    {"name": "...", "subscribers": 1000, "access": "ipoe" | "pppoe", "vlans": [200],
      "mix": "imix", "profile": "steady" | "ramp" | "search" | "churn",
      "phases": [{"name": "...", "gbps": 10, "seconds": 60}],
      "search": {"max_gbps": 50, "trial_seconds": 10, "final_seconds": 60,
@@ -21,6 +21,7 @@ frame gap and preamble are counted as the wire counts them.
 """
 
 import json
+import struct
 import sys
 import threading
 import time
@@ -32,6 +33,7 @@ from trex.stl.api import *                                    # noqa: E402,F401,
 from trex.common.services.trex_service_int import ServiceCtx  # noqa: E402
 
 from trex_ipoe import IPoE, Release                           # noqa: E402
+from trex_pppoe import PPPoE, Hangup                          # noqa: E402
 
 ACCESS, CORE = 0, 1
 FAR_FIRST, FAR_LAST = '48.0.0.1', '48.0.255.254'
@@ -45,6 +47,11 @@ MIXES = {
     '64': [(64, 1)], '128': [(128, 1)], '256': [(256, 1)], '512': [(512, 1)],
     '1024': [(1024, 1)], '1280': [(1280, 1)], '1518': [(1518, 1)],
 }
+# What a PPPoE subscriber's frame carries before its IP packet
+# (rfc2516 section 4 and 6: six octets of header, two of PPP protocol),
+# and the tags of each access circuit of the suite's configuration.
+PPPOE_HEADER = 8
+VLANS = {'ipoe': [200], 'pppoe': [100, 7]}
 LATENCY_PPS = 1000
 PG_UP, PG_DOWN = 11, 12
 
@@ -63,8 +70,15 @@ def mac_of(index):
 class Rig(object):
     def __init__(self, spec):
         self.spec = spec
-        self.mix = MIXES[spec.get('mix', 'imix')]
-        self.vlans = spec.get('vlans', [200])
+        self.access = spec.get('access', 'ipoe')
+        self.pppoe = self.access == 'pppoe'
+        # Inside PPPoE the largest packet is 1492 octets (rfc2516
+        # section 7), so the mix's largest frame is eight shorter: the
+        # path's MTU still (LOAD-6).
+        self.mix = [(min(size, 1518 - PPPOE_HEADER) if self.pppoe else size, weight)
+                    for size, weight in MIXES[spec.get('mix', 'imix')]]
+        self.vlans = spec.get('vlans', VLANS[self.access])
+        self.encap = 4 * len(self.vlans) + (PPPOE_HEADER if self.pppoe else 0)
         # TRex's server sends its client nothing while it starts or
         # stops thousands of streams, and the client's default gives
         # the connection up after five seconds of that: across 65,000
@@ -96,26 +110,37 @@ class Rig(object):
     def bring_up(self, first_index, count, pps=2000):
         """Bind `count` subscribers from MAC index `first_index`. Returns
         those bound; the caller decides whether a shortfall fails."""
-        subs = [IPoE(mac_of(i), self.vlans, index=i) for i in range(first_index, first_index + count)]
+        kind = PPPoE if self.pppoe else IPoE
+        subs = [kind(mac_of(i), self.vlans, index=i) for i in range(first_index, first_index + count)]
         t0 = time.time()
         # A few thousand at a time: one context's capture holds the
-        # replies of everything it runs.
-        for at in range(0, len(subs), 2000):
-            ServiceCtx(self.c, ACCESS).run(subs[at:at + 2000], pps=pps)
+        # replies of everything it runs, ten thousand frames of them. A
+        # PPPoE subscriber is a dozen frames where an IPoE one is two.
+        step = 500 if self.pppoe else 2000
+        for at in range(0, len(subs), step):
+            ServiceCtx(self.c, ACCESS).run(subs[at:at + step], pps=pps)
         bound = [s for s in subs if s.ip]
         took = time.time() - t0
-        self.result['events'].append({'t': t0, 'event': 'bring_up', 'asked': count, 'bound': len(bound),
-                                      'seconds': round(took, 2),
-                                      'per_second': round(len(bound) / took, 1) if took else None})
+        event = {'t': t0, 'event': 'bring_up', 'asked': count, 'bound': len(bound), 'seconds': round(took, 2),
+                 'per_second': round(len(bound) / took, 1) if took else None}
+        stopped = {}
+        for s in subs:
+            if not s.ip and getattr(s, 'failed', None):
+                stopped[s.failed] = stopped.get(s.failed, 0) + 1
+        if stopped:
+            event['stopped_at'] = stopped
+        self.result['events'].append(event)
         return bound
 
     # ----- streams -----
 
-    def _vm(self, writes):
+    def _vm(self, writes, ip_at):
+        # Offsets by number: a PPPoE frame's IP packet is past a header
+        # the builder does not find by name.
         return STLScVmRaw(writes + [
             STLVmFlowVar('port', min_value=1025, max_value=65000, size=2, op='random'),
-            STLVmWrFlowVar(fv_name='port', pkt_offset='UDP.sport'),
-            STLVmFixIpv4(offset='IP')])
+            STLVmWrFlowVar(fv_name='port', pkt_offset=ip_at + 20),
+            STLVmFixIpv4(offset=ip_at)])
 
     # One stream stands for every subscriber, whatever order the box
     # gave out its addresses in: what is a subscriber's own in a frame
@@ -138,22 +163,36 @@ class Rig(object):
 
     def _up(self, subs, size, pps, flow_stats=None):
         first = subs[0]
-        base = Ether(src=first.mac, dst=self.gateway_mac)
-        for vid in self.vlans:
-            base = base / Dot1Q(vlan=vid)
-        base = base / IP(src=first.ip, dst=FAR_FIRST) / UDP(sport=1025, dport=12)
-        ip_at = len(Ether()) + 4 * len(self.vlans)
-        vm = self._vm([
+        tags_at = len(Ether())
+        ip_at = tags_at + self.encap
+        packet = IP(src=first.ip, dst=FAR_FIRST) / UDP(sport=1025, dport=12)
+        # The size is the core side's; the access frame carries the
+        # tags and, for PPPoE, its header before the packet.
+        packet = packet / (max(0, size - 4 - len(Ether()) - len(packet)) * 'x')
+        last = 0x8864 if self.pppoe else 0x0800
+        base = Ether(src=first.mac, dst=self.gateway_mac, type=0x8100 if self.vlans else last)
+        for i, vid in enumerate(self.vlans):
+            base = base / Dot1Q(vlan=vid, type=last if i == len(self.vlans) - 1 else 0x8100)
+        writes = [
             # The MAC's low octets are the subscriber's index (mac_of).
             STLVmFlowVar('mac', value_list=[x.index for x in subs], size=4, **self.EACH),
             STLVmWrFlowVar(fv_name='mac', pkt_offset=8),
             STLVmFlowVar('sub', value_list=[ip_int(x.ip) for x in subs], size=4, **self.EACH),
             STLVmWrFlowVar(fv_name='sub', pkt_offset=ip_at + 12),
             STLVmFlowVar('far', min_value=FAR_FIRST, max_value=FAR_LAST, size=4, op='random'),
-            STLVmWrFlowVar(fv_name='far', pkt_offset=ip_at + 16)])
-        # The size is the core side's; the access frame carries the tags.
-        pad = max(0, size + 4 * len(self.vlans) - 4 - len(base)) * 'x'
-        return STLStream(packet=STLPktBuilder(pkt=base / pad, vm=vm), mode=STLTXCont(pps=pps), flow_stats=flow_stats)
+            STLVmWrFlowVar(fv_name='far', pkt_offset=ip_at + 16)]
+        if self.pppoe:
+            # rfc2516 section 6: version and type 1, CODE 0, the
+            # session's id, LENGTH the PPP protocol and the packet,
+            # protocol 0x0021. The box draws each session id at random
+            # (LPP-10), so it is a third list beside the MAC's and the
+            # address's, stepped with them.
+            base = base / Raw(struct.pack('!BBHHH', 0x11, 0, first.session, len(packet) + 2, 0x0021))
+            writes += [
+                STLVmFlowVar('session', value_list=[x.session for x in subs], size=2, **self.EACH),
+                STLVmWrFlowVar(fv_name='session', pkt_offset=tags_at + 4 * len(self.vlans) + 2)]
+        return STLStream(packet=STLPktBuilder(pkt=base / packet, vm=self._vm(writes, ip_at)),
+                         mode=STLTXCont(pps=pps), flow_stats=flow_stats)
 
     def _down(self, subs, size, pps, flow_stats=None):
         base = Ether(dst=self.core_mac) / IP(src=FAR_FIRST, dst=subs[0].ip) / UDP(sport=1025, dport=12)
@@ -161,7 +200,7 @@ class Rig(object):
             STLVmFlowVar('sub', value_list=[ip_int(x.ip) for x in subs], size=4, **self.EACH),
             STLVmWrFlowVar(fv_name='sub', pkt_offset='IP.dst'),
             STLVmFlowVar('far', min_value=FAR_FIRST, max_value=FAR_LAST, size=4, op='random'),
-            STLVmWrFlowVar(fv_name='far', pkt_offset='IP.src')])
+            STLVmWrFlowVar(fv_name='far', pkt_offset='IP.src')], len(Ether()))
         pad = max(0, size - 4 - len(base)) * 'x'
         return STLStream(packet=STLPktBuilder(pkt=base / pad, vm=vm), mode=STLTXCont(pps=pps), flow_stats=flow_stats)
 
@@ -175,7 +214,7 @@ class Rig(object):
         # multiplier of the streams' base rates.
         total = float(sum(w for _, w in self.mix))
         self.mean_core = sum(s * w for s, w in self.mix) / total
-        self.mean_access = self.mean_core + 4 * len(self.vlans)
+        self.mean_access = self.mean_core + self.encap
         self.base_pps = total
         self.result['streams'] = {'per_direction': len(up),
                                   'mean_frame_core': round(self.mean_core, 1),
@@ -308,6 +347,20 @@ class Rig(object):
         c.add_streams(self.latency_profile[0], ports=[ACCESS])
         c.add_streams(self.latency_profile[1], ports=[CORE])
 
+    def hang_up(self):
+        """Every PPPoE session ended from the subscriber's side: with
+        no echo from the box (research/load-pppoe.md, option 1) a
+        session left standing is there for the next run, whose
+        subscribers have the same MACs."""
+        c = self.c
+        c.remove_all_streams(ports=[ACCESS, CORE])
+        c.set_service_mode(ports=[ACCESS, CORE], enabled=True)
+        t0 = time.time()
+        for at in range(0, len(self.bound), 500):
+            ServiceCtx(c, ACCESS).run([Hangup(s) for s in self.bound[at:at + 500]], pps=2000)
+        self.result['events'].append({'t': t0, 'event': 'hang_up', 'sessions': len(self.bound),
+                                      'seconds': round(time.time() - t0, 2)})
+
     # ----- profiles -----
 
     def phases(self):
@@ -367,6 +420,9 @@ class Rig(object):
         what is measured is what their setup costs the ones that do."""
         ch = self.spec['churn']
         c = self.c
+        if self.pppoe:
+            # TRex's filtered service mode passes DHCP, not PPPoE.
+            raise ValueError('the churn profile is IPoE\'s')
         first = self.bound[-1].index + 1000
         stats = {'cycles': 0, 'asked': 0, 'bound': 0, 'released': 0, 'bind_seconds': []}
         stop = threading.Event()
@@ -437,7 +493,11 @@ class Rig(object):
             return self.finish(1)
         self.gateway_mac = self.bound[0].server_mac
         self.result['subscribers'] = {'bound': len(self.bound), 'first': self.bound[0].ip, 'last': self.bound[-1].ip,
-                                      'gateway_mac': self.gateway_mac, 'lease_seconds': self.bound[0].lease}
+                                      'access': self.access, 'gateway_mac': self.gateway_mac}
+        if self.pppoe:
+            self.result['subscribers']['session_ids'] = len(set(s.session for s in self.bound))
+        else:
+            self.result['subscribers']['lease_seconds'] = self.bound[0].lease
         self.load_streams()
         self.start_traffic_mode()
         # A short trial at a rate nothing loses at, before anything is
@@ -454,6 +514,8 @@ class Rig(object):
             self.churn()
         else:
             self.phases()
+        if self.pppoe:
+            self.hang_up()
         return self.finish(0)
 
     def finish(self, rc):

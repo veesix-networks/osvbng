@@ -462,7 +462,8 @@
           {
             "config": {
               "name": "ppp-std",
-              "ac-name": "osvbng-scale"
+              "ac-name": "osvbng-scale",
+              "echo-interval": 0
             },
             "ipv6": {
               "config": {

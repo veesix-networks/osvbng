@@ -64,6 +64,12 @@ ${siblings}         ${EMPTY}
 # boot (isolcpus, nohz_full and rcu_nocbs on those CPUs, as `osvbng
 # install` writes) that is not wanted: -v prepare:no.
 ${prepare}          yes
+# What the subscribers are: ipoe, or pppoe (research/load-pppoe.md),
+# brought up by the generator's own PPPoE client on the circuit behind
+# tags 100 and 7. A PPPoE frame is one the card's hash does not read,
+# so every upstream frame arrives on one receive queue: the figures
+# are one worker's upstream whatever the worker count (LPP-11).
+${access}           ipoe
 # The half-hour soak is asked for by name: -v soak:yes.
 ${soak}             no
 
@@ -111,7 +117,7 @@ IMIX Held Steady Loses Nothing
     [Tags]    slow
     ${r} =    Load Run    steady
     Trial Should Lose Nothing    ${r}[phases][0]
-    Workers Should Share The Load    ${r}
+    IF    '${access}' == 'ipoe'    Workers Should Share The Load    ${r}
 
 IMIX Stepped Up A Minute A Step
     [Documentation]    LOAD-2, LOAD-9: 10, 20, 30, 40 and 45 Gb/s each
@@ -143,6 +149,7 @@ Full-Size Frames Stepped Up
     ...    carry and no more: every worker still receives and the
     ...    buffer pool is not run dry (osvbng #713).
     [Tags]    slow
+    Skip If    '${access}' != 'ipoe'    this case is IPoE's
     ${r} =    Load Run    large
     Trial Should Lose Nothing    ${r}[phases][0]
     ${last} =    Set Variable    ${r}[phases][-1]
@@ -155,6 +162,7 @@ IMIX Held Across A Large Population
     ...    every one carrying traffic, the mix at 10 and at 20 Gb/s each
     ...    way for two minutes each with nothing lost.
     [Tags]    slow
+    Skip If    '${access}' != 'ipoe'    this case is IPoE's
     ${r} =    Load Run    subscribers
     Should Be Equal As Integers    ${r}[subscribers][bound]    65000
     Trial Should Lose Nothing    ${r}[phases][0]
@@ -169,8 +177,8 @@ IMIX Held While Subscribers Come And Go
     ...    its services beside the load only in its software mode, so
     ...    the generator is restarted in it for this case.
     [Tags]    slow
-    [Setup]    Host Should Succeed    TREX_FLAGS=--software ${load}/run.sh generator-up
-    [Teardown]    Host Should Succeed    ${load}/run.sh generator-up
+    Skip If    '${access}' != 'ipoe'    this case is IPoE's
+    Host Should Succeed    TREX_FLAGS=--software ${load}/run.sh generator-up
     ${r} =    Load Run    churn
     ${churned} =    Set Variable    ${r}[phases][1][churn]
     Should Be True    ${churned}[cycles] > 0    no subscriber was churned: ${churned}
@@ -187,6 +195,7 @@ IMIX Held While Subscribers Come And Go
             Should Be Equal As Integers    ${phase}[${direction}][box_missed]    0    ${phase}[name] ${direction}: the box's ports missed frames
         END
     END
+    [Teardown]    Run Keyword If    '${access}' == 'ipoe'    Host Should Succeed    ${load}/run.sh generator-up
 
 IMIX Held For Half An Hour
     [Documentation]    The soak, asked for by name (-v soak:yes): the mix at
@@ -218,7 +227,14 @@ Load Run
     ...    what it can offer).
     [Arguments]    ${profile}
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load", $profile)    modules=os
-    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/run.sh run ${CURDIR}/specs/${profile}.json ${out} ${up} 2>&1
+    Create Directory    ${out}
+    # The profile's spec with the access asked for, and without the
+    # tags it names for IPoE: the generator knows each circuit's.
+    ${text} =    Get File    ${CURDIR}/specs/${profile}.json
+    ${spec} =    Evaluate    {k: v for k, v in dict(json.loads($text), access=$access).items() if k != "vlans" or $access == "ipoe"}    modules=json
+    ${dump} =    Evaluate    json.dumps($spec)    modules=json
+    Create File    ${out}/spec.json    ${dump}
+    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/run.sh run ${out}/spec.json ${out} ${up} 2>&1
     Should Be Equal As Integers    ${rc}    0    the ${profile} run failed: ${log}
     ${text} =    Get File    ${out}/result.json
     ${r} =    Evaluate    json.loads($text)    modules=json
@@ -230,7 +246,13 @@ Trial Should Lose Nothing
     [Arguments]    ${phase}
     FOR    ${direction}    IN    upstream    downstream
         Should Be True    ${phase}[${direction}][lost] <= 0    ${phase}[name] ${direction}: ${phase}[${direction}][lost] frames lost
-        Should Be Equal As Integers    ${phase}[${direction}][probe][lost]    0    ${phase}[name] ${direction}: probes lost
+        # A probe that comes back inside PPPoE is one TRex does not
+        # count (research/load-pppoe.md, option 5); the ports' counts
+        # above and the box's own below are the count there.
+        ${probe} =    Set Variable    ${phase}[${direction}][probe]
+        IF    'uncounted' not in $probe
+            Should Be Equal As Integers    ${probe}[lost]    0    ${phase}[name] ${direction}: probes lost
+        END
         Should Be Equal As Integers    ${phase}[${direction}][box_missed]    0    ${phase}[name] ${direction}: the box's ports missed frames
     END
 
