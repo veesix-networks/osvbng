@@ -51,8 +51,8 @@ run)
   peer 'mkdir -p /srv/trex/blaster && sudo rm -f /srv/trex/blaster/report.json /srv/trex/blaster/blaster.log'
   as_user scp -q "$out/blaster.json" "$here/node.sh" "$PEER":/srv/trex/blaster/
   # No pause frames either way and each port's count before, as run.sh
-  # has them for TRex and for the same reason.
-  "$here/node.sh" flow-control-off
+  # has them for TRex and for the same reason: the generator's ports
+  # here, the box's by the user plane itself (ADR 0115).
   peer 'sudo bash /srv/trex/blaster/node.sh flow-control-off'
   "$here/node.sh" pause > "$out/pause-box-before.json"
   peer 'sudo bash /srv/trex/blaster/node.sh pause' > "$out/pause-generator-before.json"
