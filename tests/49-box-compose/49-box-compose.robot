@@ -236,7 +236,39 @@ A Restart Of The UP Container Brings The Sessions Back Without A Flap
     Wait For PPPoE Sessions In VPP    ${up}    1
     The Sessions Held
 
+A Port Past One Buffer Waits For A Dataplane That Carries Jumbo Frames
+    [Documentation]    SSR-1 to SSR-4 (ADR 0114): the dataplane was
+    ...    launched single-segment, so the ConnectX port is on its
+    ...    driver's fast receive path and a frame is one buffer. A
+    ...    port's mtu of 9000 is taken by the control plane, which then
+    ...    wants jumbo frames of the dataplane and says a restart is
+    ...    pending; nothing changes under the running one. Restarted,
+    ...    VPP is launched without no-multi-seg and the port carries
+    ...    9000, its kernel interface with room for two tags. Last in
+    ...    the suite: the dataplane it leaves is not the others'.
+    ${state} =    Set Variable    /user-planes/user-plane[name=${logical-up}]/state/pending-dataplane-restart
+    ${conf} =    Docker Exec Should Succeed    ${up}    cat /run/vpp/startup.conf
+    Should Contain    ${conf}    no-multi-seg
+    ${epochs} =    Count Log Lines    ${up}    dataplane epoch started
+    Compose Should Succeed    exec -T cp osvbng configure
+    Compose Should Succeed    exec -T cp osvbng set /user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/mtu 9000
+    Compose Should Succeed    exec -T cp osvbng commit -m jumbo -acknowledge dataplane-restart
+    Wait For State Leaf    ${cp}    ${state}    True
+    ${mtu} =    Host Should Succeed    cat /sys/bus/pci/devices/${port-pci}/net/*/mtu
+    Should Be Equal As Integers    ${mtu}    1508    the running dataplane's port moved before its restart
+    Invoke Action    ${cp}    /user-planes/user-plane[name=${logical-up}]/restart-dataplane    {"acknowledge-disruption": true, "message": "jumbo frames"}
+    Wait For New Dataplane Epoch    ${up}    ${epochs}    90s
+    Wait For State Leaf    ${cp}    ${state}    False
+    ${conf} =    Docker Exec Should Succeed    ${up}    cat /run/vpp/startup.conf
+    Should Not Contain    ${conf}    no-multi-seg
+    Wait Until Keyword Succeeds    30s    1s    Port Kernel MTU Should Be    9008
+
 *** Keywords ***
+Port Kernel MTU Should Be
+    [Arguments]    ${want}
+    ${mtu} =    Host Should Succeed    cat /sys/bus/pci/devices/${port-pci}/net/*/mtu
+    Should Be Equal As Integers    ${mtu}    ${want}
+
 Port Flow Control Should Be
     [Documentation]    What `ethtool -a` says of the ConnectX port's
     ...    kernel interface: both directions on, or both off.
