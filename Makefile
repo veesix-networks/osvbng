@@ -146,12 +146,14 @@ vpp-perf:
 lab:
 	./tests/rf-run.sh ./tests/$(suite) $(ROBOT_ARGS)
 
-# The development cycle (ADR 0063): lab-up runs a suite once without its
-# slow cases and leaves the topology standing with the state the cases
-# made; lab-sync puts host-built binaries into the running containers
-# (SYNC_ARGS=--plugins adds the dev build's plugins); lab-case runs one
-# case on the standing lab (Robot's --test, a glob); lab-down destroys
-# the topology and its bridges. Edit, lab-sync, lab-case: minutes.
+# The development cycle (ADR 0063): lab-case runs the cases a glob names
+# (Robot's --test) on the standing lab, deploying it first when none
+# stands, in seconds; lab-up runs every case but the slow ones, in
+# minutes, for a change that needs the state a whole suite makes;
+# lab-sync puts what changed of the host-built binaries into the
+# running containers (SYNC_ARGS=--plugins adds the dev build's
+# plugins); lab-down destroys the topology and its bridges. Edit,
+# lab-sync, lab-case: seconds.
 lab-up:
 	./tests/rf-run.sh ./tests/$(suite) --keep --exclude slow $(ROBOT_ARGS)
 

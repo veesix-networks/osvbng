@@ -482,14 +482,22 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
   block only with `// covskip: <reason>` for a branch no input can
   reach.
 - `make lab-up suite=` / `lab-sync` / `lab-case suite= case=` /
-  `lab-down suite=`: the development cycle (ADR 0063). lab-up runs a
-  suite with `tests/rf-run.sh --keep` (KEEP_LAB) and without its
-  `slow` cases and leaves the topology standing with the state the
-  cases made; lab-sync builds the binaries on the host and puts them
-  into the running cp and up containers (the CP restarted on its
-  bound data, the UP agent respawned under a VPP that keeps
-  forwarding; `SYNC_ARGS=--plugins` adds the dev build's plugins and
-  restarts VPP); lab-case runs one case on the standing lab; lab-down
+  `lab-down suite=`: the development cycle (ADR 0063). lab-case
+  deploys the suite's topology when none is standing (seconds), runs
+  the cases its glob names with `tests/rf-run.sh --keep` (KEEP_LAB)
+  and leaves the lab standing; lab-up runs every case but the `slow`
+  ones the same way (minutes), for a change that needs the state a
+  whole suite makes. lab-sync builds the binaries on the host and puts
+  into the running containers only what changed since the last sync
+  there (a CP change restarts the CP on its bound data, a UP change
+  respawns the agent under a VPP that keeps forwarding) and returns
+  once the CP has acknowledged the full sync of every UP that
+  associated again: a few seconds. `make vpp-dev` then `make lab-sync
+  SYNC_ARGS=--plugins` does the same for the plugins and restarts VPP;
+  both refuse plugins built against another VPP core (the tag and the
+  patch queue) than the one the image runs, which `make vpp-build` and
+  `tests/build-images.sh` bring up to date. Image builds keep Go's
+  build cache, so a rebuild after an edit is seconds. lab-down
   destroys the topology and its bridges. `make lab-all` is the
   release cycle's every-suite run.
 - `go run ./cmd/yangtree [-dir d1,d2] [-model a.yang,b]`: print YANG

@@ -42,9 +42,11 @@ suite and the coverage ratchet are the nightly's.
    against the index). Every new branch arrives with its test; the
    baseline is the nightly's to bump (ADR 0063), never this PR's.
 7. Verify against reality in the development cycle (ADR 0063): the
-   suite the issue's exit names once as a standing lab (`make
-   vpp-build`, `tests/build-images.sh`, `make lab-up suite=`), then
-   per change `make lab-sync` and `make lab-case suite= case=` for
+   suite the issue's exit names as a standing lab (`make vpp-build`
+   and `tests/build-images.sh` once, then `make lab-case suite=
+   case=`, which deploys it), then per change `make lab-sync` (and
+   `make vpp-dev` with `SYNC_ARGS=--plugins` for a plugin) and `make
+   lab-case suite= case=` for
    the case that proves it, in the background, read from the logs. A
    change on a shared path (the pipeline core, the driver, the agent,
    the shared keyword files) also runs the suite most likely to break.

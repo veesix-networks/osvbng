@@ -22,6 +22,13 @@ ls vpp/dist/vpp_*.deb >/dev/null 2>&1 || {
   echo "vpp/dist is empty: run make vpp-build first" >&2
   exit 1
 }
+# The UP image records the VPP core its debs came from, which the plugin
+# sync checks (scripts/lab-sync.sh); a dist from before the record has
+# none, and one release build writes it.
+[ -s vpp/dist/vpp-core ] || {
+  echo "vpp/dist has no vpp-core record: run make vpp-build" >&2
+  exit 1
+}
 
 # Some of archive.ubuntu.com's addresses accept a connection and then
 # send nothing (seen from every host on 2026-11-10), and apt waits on
