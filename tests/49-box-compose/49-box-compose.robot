@@ -192,9 +192,14 @@ The UP Turned Flow Control Off On The Port It Took, And A Leaf Turns It On
     ...    the port was named. The port's flow-control leaf turns both
     ...    on, live, and removing it turns them off again.
     Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    off
-    Compose Should Succeed    exec -T cp sh -c "osvbng configure && osvbng set '/user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/flow-control' true && osvbng commit -m 'flow control on'"
+    # One command an exec: the CP's image holds no shell.
+    Compose Should Succeed    exec -T cp osvbng configure
+    Compose Should Succeed    exec -T cp osvbng set /user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/flow-control true
+    Compose Should Succeed    exec -T cp osvbng commit -m flow-control-on
     Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    on
-    Compose Should Succeed    exec -T cp sh -c "osvbng configure && osvbng delete '/user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/flow-control' && osvbng commit -m 'flow control off'"
+    Compose Should Succeed    exec -T cp osvbng configure
+    Compose Should Succeed    exec -T cp osvbng delete /user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/flow-control
+    Compose Should Succeed    exec -T cp osvbng commit -m flow-control-off
     Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    off
 
 An IPoE And A PPPoE Subscriber Come Online Through The Port With Every Flow Verified
