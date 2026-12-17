@@ -115,6 +115,12 @@ protocol forwards under load with nothing lost.
 | PPPoE tunnelled to four LNSs (the box as LAC) | 5 Gb/s | 6,000 flows, none lost |
 | The calls of four LACs (the box as LNS) | 5 Gb/s | 6,000 flows, none lost |
 
+The same six run with the box on an Intel X520 (two 10G ports on
+vfio-pci, four workers) at 0.2 Gb/s each way, which is what the
+generator's kernel path offers there: every flow verified, none
+lost. That run found the default buffer pool too small for an Intel
+box with four workers, fixed since.
+
 PPPoE's rate is lower for a reason that is the hardware's: no card
 measured hashes inside a PPPoE frame, so everything a port receives
 from PPPoE subscribers arrives on one queue and one worker carries
