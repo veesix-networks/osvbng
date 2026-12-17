@@ -326,11 +326,11 @@ var errRingsFill = errors.New("launch settings refused")
 func (lc launchConfig) checkRings(ls launchSettings) error {
 	rx := rxRingBuffers(lc.DPDK, ls.Workers)
 	if rx >= ls.PacketBuffers {
-		return fmt.Errorf("%w: the receive rings of the mlx5 ports hold %d packet buffers (%d descriptors a queue, a queue a worker), packet-buffers is %d",
-			errRingsFill, rx, mlx5RxDesc, ls.PacketBuffers)
+		return fmt.Errorf("%w: the receive rings of the ports hold %d packet buffers (a queue a worker, %d descriptors a queue on a ConnectX port and %d on any other), packet-buffers is %d",
+			errRingsFill, rx, mlx5RxDesc, rxDesc, ls.PacketBuffers)
 	}
 	if tx := txRingBuffers(lc.DPDK, ls.Workers); rx > 0 && rx+tx >= ls.PacketBuffers {
-		return fmt.Errorf("%w: the receive rings of the mlx5 ports hold %d packet buffers and the transmit rings of the ports can hold %d more (%d descriptors a queue, a queue a thread), packet-buffers is %d",
+		return fmt.Errorf("%w: the receive rings of the ports hold %d packet buffers and their transmit rings can hold %d more (%d descriptors a queue, a queue a thread), packet-buffers is %d",
 			errRingsFill, rx, tx, txDesc, ls.PacketBuffers)
 	}
 	return nil

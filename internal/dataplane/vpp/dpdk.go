@@ -124,25 +124,38 @@ func (d *Driver) sizeDPDKKernel(id, name string, mtu uint32) error {
 	return nil
 }
 
-// rxRingBuffers is the packet buffers the receive rings of the ports
-// hold at all times: every descriptor of every queue of an mlx5 port
-// owns one. The vfio and vdev ports keep VPP's default ring, which the
-// default pool has always carried, and are not counted.
+// rxRingBuffers is the packet buffers the receive rings of the PCI
+// ports hold at all times: every descriptor of every queue owns one,
+// 8192 a queue on an mlx5 port and VPP's default of 1024 on any other.
+// The others were once left to the default pool, which carried them
+// while a box had a worker or two: two X520 ports and four workers
+// are 8192 buffers of receive ring and 10240 of transmit in a pool of
+// 16384, and the load rig's box on the X520 had none free and dropped
+// every DHCPDISCOVER (`rx-no-buf`; osvbng #719). A vdev's ring is its
+// kernel interface's and holds none of the pool.
 func rxRingBuffers(ports []dpdkPort, workers uint32) uint32 {
 	var n uint32
 	for _, p := range ports {
-		if p.mlx5() {
+		switch {
+		case p.vdev():
+		case p.mlx5():
 			n += max(workers, 1) * mlx5RxDesc
+		default:
+			n += max(workers, 1) * rxDesc
 		}
 	}
 	return n
 }
 
-// txDesc is the transmit descriptors of one queue of a DPDK port,
-// VPP's default, which nothing here changes.
-const txDesc = 1024
+// rxDesc and txDesc are the descriptors of one receive and one
+// transmit queue of a DPDK port, VPP's defaults, which nothing here
+// changes but an mlx5 port's receive ring (mlx5RxDesc).
+const (
+	rxDesc = 1024
+	txDesc = 1024
+)
 
-// txRingBuffers is the packet buffers the transmit rings of the mlx5
+// txRingBuffers is the packet buffers the transmit rings of the PCI
 // ports can hold: VPP gives a port a transmit queue a thread, the main
 // thread and each worker, and a PMD frees a sent buffer only when that
 // queue next transmits, so a ring that filled keeps its buffers for as
@@ -150,14 +163,11 @@ const txDesc = 1024
 // dry on the load rig (osvbng #713): full-size frames at 50 Gb/s each
 // way backed the rings up, the receive queues of five workers of
 // eight could no longer be refilled, those workers then sent nothing,
-// and their rings never gave the buffers back. Counted where the
-// receive rings are, on the ports whose rings take most of the pool;
-// a vfio port's rings are VPP's defaults in the default pool, as they
-// were.
+// and their rings never gave the buffers back.
 func txRingBuffers(ports []dpdkPort, workers uint32) uint32 {
 	var n uint32
 	for _, p := range ports {
-		if p.mlx5() {
+		if !p.vdev() {
 			n += (workers + 1) * txDesc
 		}
 	}
