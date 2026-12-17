@@ -38,6 +38,23 @@ import (
 // default itself; this covers a zero on the wire.
 const defaultPortMTU = 1500
 
+// singleSegmentMTU is the largest L3 MTU of a DPDK port on a dataplane
+// started with no-multi-seg (ADR 0114 point 4). One buffer holds 2,048
+// octets of frame (VPP's default data size, which the dpdk plugin
+// makes the port's largest frame when multi-segment is off); 2,000
+// leaves the Ethernet header, three tags and the FCS their room. The
+// CP holds the same number to decide what a user plane with no
+// jumbo-frames leaf is sent (internal/cp/userplanes).
+const singleSegmentMTU = 2000
+
+// startedSingleSegment is whether the running dataplane's launch is
+// known and was without jumbo frames.
+func (d *Driver) startedSingleSegment() bool {
+	d.launchMu.Lock()
+	defer d.launchMu.Unlock()
+	return d.launched != nil && !d.launched.Jumbo
+}
+
 // kernelTagRoom is what an af_packet port's kernel interface carries
 // above the port's MTU: two 802.1Q or 802.1ad tags, the most a
 // circuit's handover stacks.
@@ -73,6 +90,14 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 	}
 	if d.isDPDK(name) && mtu > 0xffff { // covskip: the CP's range stops far below; hw_interface_set_mtu carries a u16
 		return fmt.Errorf("dataplane_port %s: mtu %d beyond a device mtu", id, mtu)
+	}
+	// SSR-4 (ADR 0114 point 4): a dataplane started single-segment
+	// carries no frame over one buffer on a DPDK port, and says which
+	// setting does. Refused here by name, before the dpdk plugin
+	// refuses the device's MTU with "invalid MTU". A VPP whose start
+	// this agent has no record of is not judged.
+	if d.isDPDK(name) && mtu > singleSegmentMTU && d.startedSingleSegment() {
+		return fmt.Errorf("dataplane_port %s: mtu %d is over one receive buffer (%d) and this dataplane was started without jumbo frames: set dataplane/config/jumbo-frames on the user plane, or restart its dataplane if it is set", id, mtu, singleSegmentMTU)
 	}
 
 	// A role the node binds to several devices (aggregate.go, ADR

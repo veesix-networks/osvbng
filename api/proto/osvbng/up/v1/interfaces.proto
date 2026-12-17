@@ -134,6 +134,14 @@ message DataplaneLaunch {
   // 46,600 IPoE subscribers on the scale suite (tests/55-scale-mlx5),
   // and VPP aborts when it does. Zero is the UP's default.
   uint32 stats_size_mb = 6;
+  // Contract v0.27 (ADR 0114): the UP carries frames longer than one
+  // receive buffer. False, the default, the dataplane receives
+  // single-segment and a port takes its driver's fastest receive
+  // path; a port's MTU over one buffer (2,000) is then refused. The
+  // CP sets it from the operator's leaf, and with the leaf not given
+  // from the UP's ports: true when one of them has an MTU over one
+  // buffer. A dataplane without the distinction ignores it.
+  bool jumbo_frames = 7;
 }
 
 message Vrf {

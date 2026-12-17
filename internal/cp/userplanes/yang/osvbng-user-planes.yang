@@ -14,7 +14,11 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.12.0";
+  osvbng:version "0.13.0";
+  revision 2026-12-17 {
+    description "ADR 0114: the dataplane's jumbo-frames, whether a user plane carries frames longer than one receive buffer.";
+    reference "ADR 0114; contract v0.27";
+  }
   revision 2026-12-16 {
     description "ADR 0113: the state's host-findings, what the host under a user plane lacks for the CPUs its dataplane polls on. ADR 0115: a port's flow-control.";
     reference "ADR 0113 point 5; contract v0.25. ADR 0115; contract v0.28";
@@ -119,6 +123,21 @@ module osvbng-user-planes {
          session, and the dataplane stops when this is full. Unset is
          256, room for about 300,000 subscribers by the scale suite's
          measurement (32 MB, VPP's own default, held about 46,600).";
+    }
+    leaf jumbo-frames {
+      type boolean;
+      osvbng:help "Carry frames longer than one receive buffer (a port MTU over 2000)";
+      description
+        "Whether the user plane's DPDK ports carry frames longer than
+         one receive buffer. False, the dataplane receives
+         single-segment and a port takes its driver's fastest receive
+         path, and a DPDK port's MTU over 2000 is refused by the user
+         plane. True, a port carries up to its device's MTU through the
+         slower path. Not set, the ports decide: the user plane carries
+         jumbo frames exactly when one of its ports has an MTU over
+         2000. Taken at the dataplane's next start; a difference from
+         the running one shows as pending-dataplane-restart.";
+      reference "ADR 0114";
     }
     leaf profile {
       type enumeration {

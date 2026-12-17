@@ -186,3 +186,33 @@ func TestLaunchEntityPlacedPerUP(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// SSR-3 (ADR 0114 point 3): the leaf given is the operator's word; not
+// given, a user plane with a port over one buffer is sent jumbo frames
+// and one without is sent nothing for it, so a configuration from
+// before the setting keeps its jumbo ports.
+func TestLaunchFollowsThePortsWhenJumboIsNotGiven(t *testing.T) {
+	p := &fakePlacer{byUP: map[string]map[string]*upv1.Entity{}}
+	comp := startPlaced(t, p)
+	doc := `{"user-plane":[
+	 {"config":{"name":"up1"},"ports":{"port":[{"config":{"name":"access0"}},{"config":{"name":"core0","mtu":9000}}]}},
+	 {"config":{"name":"up2"},"ports":{"port":[{"config":{"name":"access0","mtu":2000}}]}},
+	 {"config":{"name":"up3"},"dataplane":{"config":{"jumbo-frames":false}},"ports":{"port":[{"config":{"name":"core0","mtu":9000}}]}},
+	 {"config":{"name":"up4"},"dataplane":{"config":{"jumbo-frames":true}}}]}`
+	if _, err := commit(t, comp, doc, config.DataplaneRestart); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "placed", func() bool { return p.launch("up1") != nil && p.launch("up4") != nil })
+	if !p.launch("up1").GetJumboFrames() {
+		t.Fatalf("up1 has a port at 9000 and no leaf: %v", p.launch("up1"))
+	}
+	if p.launch("up2") != nil {
+		t.Fatalf("up2's ports fit one buffer and it set nothing: %v", p.launch("up2"))
+	}
+	if l := p.launch("up3"); l != nil && l.GetJumboFrames() {
+		t.Fatalf("up3 said false: %v", l)
+	}
+	if !p.launch("up4").GetJumboFrames() {
+		t.Fatalf("up4 said true: %v", p.launch("up4"))
+	}
+}

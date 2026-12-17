@@ -728,3 +728,31 @@ func TestParseHostPorts(t *testing.T) {
 		t.Fatal("bare interface must be rejected")
 	}
 }
+
+// SSR-5 (ADR 0114 point 2): jumbo frames are part of what a dataplane
+// life starts with, so asking for them after a launch without is a
+// restart pending, and the launch that follows is multi-segment.
+func TestJumboIsARestartPending(t *testing.T) {
+	dir := t.TempDir()
+	lc := defaultLaunchConfig()
+	lc.RunDir = dir
+	lc.Binary = "/bin/false" // exits at once: the launch fails after recording
+	lc.FilePrefix = "p"
+	lc.DPDK = []dpdkPort{{Role: "access0", PCI: "0000:3b:02.6"}}
+	d := New(slog.Default(), Config{LaunchVPP: true, Launch: lc, ShmPath: "/dev/shm/x", SocketPath: "/x.evt"}, nil)
+	_ = d.launchVPP()
+	if d.RestartPending() || !d.startedSingleSegment() {
+		t.Fatal("a launch with nothing held is single-segment and owes nothing")
+	}
+	if err := d.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", JumboFrames: true})); err != nil {
+		t.Fatal(err)
+	}
+	if !d.RestartPending() {
+		t.Fatal("jumbo frames asked for after a single-segment launch: pending")
+	}
+	_ = d.launchVPP()
+	conf, err := os.ReadFile(filepath.Join(dir, "startup.conf"))
+	if err != nil || strings.Contains(string(conf), "no-multi-seg") || d.RestartPending() || d.startedSingleSegment() {
+		t.Fatalf("the launch after: %v pending=%v\n%s", err, d.RestartPending(), conf)
+	}
+}

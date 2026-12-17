@@ -38,22 +38,19 @@ measured yet (see [What is not tested](../project/testing.md#what-is-not-tested)
 
 ## What bounds these figures
 
-- With one, two and four workers the CPU is the limit: a worker's
-  vectors fill and its receive queues overflow.
-- With six and eight the card's receive path is the limit, not the
-  CPU. At the rates below the workers take vectors of 5 to 11 packets
-  of a possible 256 and the port itself discards what arrives beyond
-  them. VPP asks every port for scattered receive, for frames longer
-  than one buffer, and with it the ConnectX driver cannot use its
-  vectorized receive
-  ([#699](https://github.com/veesix-networks/osvbng/issues/699)).
-  The same box with scatter off held 45 Gb/s each way with eight
-  workers and 35.5 with four; that is not what a release does yet,
-  so it is not in the tables.
-- Both machines run their 100G card in a PCIe 3.0 slot. With scatter
-  off the box levelled at 27.6 million packets a second through the
-  card, about 80 Gb/s of frames in each direction of the slot, with
-  CPU to spare. 100 Gb/s in both directions on both ports at once
+- With one and two workers the CPU is the limit: a worker's vectors
+  fill and its receive queues overflow.
+- From four up the card and its slot take over, and a worker's share
+  falls.
+- A user plane receives single-segment unless it is asked to carry
+  jumbo frames (`jumbo-frames`, or a port's `mtu` over 2000), and a
+  ConnectX port is then on its driver's vectorized receive path. With
+  jumbo frames VPP asks the port for scattered receive and the driver
+  falls back to its scalar path: the same box forwards about a sixth
+  less. The tables say which they were measured with.
+- Both machines run their 100G card in a PCIe 3.0 slot, which
+  carries about 90 Gb/s of frames in each direction between the card
+  and the machine. 100 Gb/s in both directions on both ports at once
   cannot be carried here.
 
 ## How a figure is believed
@@ -85,6 +82,10 @@ The same box that carries 34 Gb/s of the mix each way carries 45 of
 full-size frames, at a third of the packets.
 
 ## Results with eight workers
+
+These rows were taken with jumbo frames carried, the slower receive
+path, so each is a floor for a box as it starts: the search by
+worker count below has both.
 
 | Test | Offered each way | Result |
 | --- | --- | --- |
@@ -152,18 +153,28 @@ the packet rate is the total through the box:
 
 | Workers | Zero loss | Within 0.5 percent loss | A worker, at zero loss |
 | --- | --- | --- | --- |
+| 1 | 10.6 Gb/s each way, 6.8 million packets a second | 13.4 Gb/s each way, 8.7 million | 6.8 million packets a second |
+| 2 | 21.1 Gb/s each way, 13.7 million | 23.9 Gb/s each way, 15.5 million | 6.8 million |
+| 4 | 35.9 Gb/s each way, 23.2 million | 36.6 Gb/s each way, 23.7 million | 5.8 million |
+| 8 | 40.9 Gb/s each way, 26.5 million | 42.2 Gb/s each way, 27.3 million | 3.3 million |
+
+The same searches with jumbo frames carried:
+
+| Workers | Zero loss | Within 0.5 percent loss | A worker, at zero loss |
+| --- | --- | --- | --- |
 | 1 | 9.96 Gb/s each way, 6.5 million packets a second | 12.3 Gb/s each way, 8.0 million | 6.5 million packets a second |
 | 2 | 19.8 Gb/s each way, 12.9 million | 22.9 Gb/s each way, 14.8 million | 6.4 million |
 | 4 | 29.5 Gb/s each way, 19.1 million | 31.6 Gb/s each way, 20.5 million | 4.8 million |
 | 6 | 32.3 Gb/s each way, 20.9 million | 35.2 Gb/s each way, 22.8 million | 3.5 million |
-| 8 | 35.9 Gb/s each way, 23.2 million | 38.0 Gb/s each way, 24.6 million | 2.9 million |
+| 8 | 34.4 to 35.9 Gb/s each way, 22.3 to 23.2 million | 38.0 Gb/s each way, 24.6 million | 2.9 million |
 
-Two workers forward twice what one does. From four up the card's
-receive path takes over from the CPU as the limit (above), which is
-why a worker's share falls: at eight a worker is mostly waiting.
+Two workers forward twice what one does, and four nearly four
+times. Past that the card and its slot are the limit (above), which
+is why a worker's share falls: at eight a worker is mostly waiting.
 
-A worker at its limit spent about 277 CPU cycles a packet across the
-whole graph, with 41 packets to a vector. On another CPU a first
+A worker at its limit, with jumbo frames carried, spent about 277
+CPU cycles a packet across the whole graph, with 41 packets to a
+vector. On another CPU a first
 estimate is its clock rate divided by that; the suite replaces the
 estimate with a measurement.
 
