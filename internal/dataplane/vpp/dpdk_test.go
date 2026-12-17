@@ -72,11 +72,13 @@ func TestMlx5PortGetsItsReceiveRing(t *testing.T) {
 		}
 	}
 
-	if got := rxRingBuffers(ports, 0); got != 8192 {
-		t.Errorf("no workers: the rings hold %d buffers, want 8192", got)
+	// The mlx5 port's ring of 8192 a queue and the vfio port's of
+	// VPP's 1024 (osvbng #719).
+	if got := rxRingBuffers(ports, 0); got != 8192+1024 {
+		t.Errorf("no workers: the rings hold %d buffers, want 9216", got)
 	}
-	if got := rxRingBuffers(ports, 4); got != 32768 {
-		t.Errorf("four workers: the rings hold %d buffers, want 32768", got)
+	if got := rxRingBuffers(ports, 4); got != 4*(8192+1024) {
+		t.Errorf("four workers: the rings hold %d buffers, want 36864", got)
 	}
 	if err := lc.checkLaunch(launchSettings{PacketBuffers: 16384, HeapSizeMB: 512}); err != nil {
 		t.Errorf("one queue in the default pool: %v", err)
@@ -84,13 +86,18 @@ func TestMlx5PortGetsItsReceiveRing(t *testing.T) {
 	// Asked with no workers, so the CPU check before it has nothing to
 	// refuse on a small host: a pool of exactly the ring leaves VPP
 	// no buffer.
-	err = lc.checkLaunch(launchSettings{PacketBuffers: 8192, HeapSizeMB: 512})
-	if err == nil || !strings.Contains(err.Error(), "the receive rings of the mlx5 ports hold 8192 packet buffers (8192 descriptors a queue, a queue a worker), packet-buffers is 8192") {
-		t.Errorf("a pool the ring fills: %v", err)
+	err = lc.checkLaunch(launchSettings{PacketBuffers: 9216, HeapSizeMB: 512})
+	if err == nil || !strings.Contains(err.Error(), "the receive rings of the ports hold 9216 packet buffers (a queue a worker, 8192 descriptors a queue on a ConnectX port and 1024 on any other), packet-buffers is 9216") {
+		t.Errorf("a pool the rings fill: %v", err)
 	}
+	// A vfio port alone: its receive ring and its transmit ring are
+	// 2048 buffers, refused in a pool of that and taken in one more.
 	lc.DPDK = ports[1:]
-	if err := lc.checkLaunch(launchSettings{PacketBuffers: 8192, HeapSizeMB: 512}); err != nil {
-		t.Errorf("a vfio port alone asks nothing of the pool: %v", err)
+	if err := lc.checkLaunch(launchSettings{PacketBuffers: 2048, HeapSizeMB: 512}); !errors.Is(err, errRingsFill) {
+		t.Errorf("a pool a vfio port's two rings fill: %v, want the rings' refusal", err)
+	}
+	if err := lc.checkLaunch(launchSettings{PacketBuffers: 2049, HeapSizeMB: 512}); err != nil {
+		t.Errorf("a pool one buffer past a vfio port's rings: %v", err)
 	}
 }
 
@@ -131,7 +138,7 @@ func TestTwoMlx5PortsOpenWithTheDefaultPool(t *testing.T) {
 	// A set pool that holds the receive rings and not the transmit
 	// rings beside them starts and then runs dry: refused by name.
 	tight := launchSettings{Workers: 4, PacketBuffers: 2*4*mlx5RxDesc + 2*5*txDesc}
-	if err := lc.checkRings(tight); !errors.Is(err, errRingsFill) || !strings.Contains(err.Error(), "the transmit rings of the ports can hold 10240 more") {
+	if err := lc.checkRings(tight); !errors.Is(err, errRingsFill) || !strings.Contains(err.Error(), "their transmit rings can hold 10240 more") {
 		t.Errorf("a pool the two sets of rings fill: %v, want the rings' refusal", err)
 	}
 	tight.PacketBuffers++
@@ -263,7 +270,9 @@ func TestOpenDPDK(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", kv, err, want)
 		}
 	}
-	d, err := open(t, "launch=true,dpdk-ports=access0:veesix.net/access0;core9:veesix.net/core9,hugepage-size=2M,hugepages=56M")
+	// 60 MiB: the default pool with the one port's receive and transmit
+	// rings beside it is 18432 buffers, 22 pages, and the EAL's 8.
+	d, err := open(t, "launch=true,dpdk-ports=access0:veesix.net/access0;core9:veesix.net/core9,hugepage-size=2M,hugepages=60M")
 	if err != nil {
 		t.Fatal(err)
 	}
