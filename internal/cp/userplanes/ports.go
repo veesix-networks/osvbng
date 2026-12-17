@@ -35,8 +35,8 @@ func (a *aggregationConfig) set() bool {
 // the devices behind an aggregated one (ADR 0111 point 1, AGG-1). An
 // aggregation the operator set is rendered with every leaf's default
 // filled in, for the same reason the MTU is (AGG-5).
-func portEntity(name string, mtu *uint32, agg *aggregationConfig) *upv1.Entity {
-	e := &upv1.DataplanePort{Id: name, Name: name, Mtu: DefaultMTU}
+func portEntity(name string, mtu *uint32, flowControl bool, agg *aggregationConfig) *upv1.Entity {
+	e := &upv1.DataplanePort{Id: name, Name: name, Mtu: DefaultMTU, FlowControl: flowControl}
 	if mtu != nil {
 		e.Mtu = *mtu
 	}

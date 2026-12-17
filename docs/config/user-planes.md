@@ -52,6 +52,7 @@ module: osvbng-user-planes
         |     |  +--rw name?          vt:name
         |     |  +--rw description?   string
         |     |  +--rw mtu?           uint16
+        |     |  +--rw flow-control?  boolean
         |     +--rw aggregation
         |     |  +--rw config
         |     |     +--rw lag-type?        enumeration
@@ -105,6 +106,7 @@ running. Core placement stays the node's.
 | `name` | name, 1 to 63 characters | - | The port's role name. |
 | `description` | string, up to 255 | unset | Free text. |
 | `mtu` | 68 to 9216 | 1500 | The port's L3 MTU, taken by every interface on the port that sets none of its own. A change applies live. The members of a resilience group carry the same MTU on each of the group's ports. VLAN tags are not counted in it: a port's device carries the MTU behind two tags, so a QinQ subscriber's full-size packet passes with nothing set. A user plane whose port cannot carry it refuses the port; the kernel interface of an af_packet port and of a ConnectX port is sized for it. |
+| `flow-control` | true, false | false | Whether the port sends and obeys Ethernet pause frames. Off, a user plane past what it can forward discards and counts it; on, it pauses its neighbours instead. A ConnectX port comes up with it on, and the user plane turns it off when it takes the port. It is set on the port's kernel interface and applies live. An Intel port under DPDK has it off from its driver and is refused when true. |
 
 ### Aggregation
 

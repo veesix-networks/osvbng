@@ -86,6 +86,15 @@ Configuration Commits Over gNMI Before The UP Exists
     ...    before its first VPP starts, so no dataplane restart is owed.
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json
 
+The ConnectX Port Sends And Obeys Pause Frames Before The UP Takes It
+    [Documentation]    The ground of the next flow control case: the
+    ...    kernel's mlx5 driver brings a port up with flow control on,
+    ...    and the suite puts it there whatever the last run left.
+    ${dev} =    Host Should Succeed    ls /sys/bus/pci/devices/0000:12:00.0/net
+    Set Suite Variable    ${cx5-dev}    ${dev.strip()}
+    Host Should Succeed    sudo ethtool -A ${cx5-dev} autoneg off rx on tx on || true
+    Port Flow Control Should Be    on
+
 The UP Comes Up And Attaches To Its Dataplane
     Compose Should Succeed    up -d up
     Wait For UP Attached    ${up}    90s
@@ -176,6 +185,23 @@ The UP Converges And The CLI Shows It
     ${out} =    Compose Should Succeed    exec -T cp osvbng show user-planes
     Should Match Regexp    ${out}    (?m)^${logical-up}\\s+true
 
+The UP Turned Flow Control Off On The Port It Took, And A Leaf Turns It On
+    [Documentation]    PFC-1, PFC-2 (ADR 0115): the ConnectX port's flow
+    ...    control is its kernel interface's even under DPDK, and the
+    ...    user plane turned sending and obeying pause frames off when
+    ...    the port was named. The port's flow-control leaf turns both
+    ...    on, live, and removing it turns them off again.
+    Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    off
+    # One command an exec: the CP's image holds no shell.
+    Compose Should Succeed    exec -T cp osvbng configure
+    Compose Should Succeed    exec -T cp osvbng set /user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/flow-control true
+    Compose Should Succeed    exec -T cp osvbng commit -m flow-control-on
+    Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    on
+    Compose Should Succeed    exec -T cp osvbng configure
+    Compose Should Succeed    exec -T cp osvbng delete /user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/flow-control
+    Compose Should Succeed    exec -T cp osvbng commit -m flow-control-off
+    Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    off
+
 An IPoE And A PPPoE Subscriber Come Online Through The Port With Every Flow Verified
     Start BNG Blaster In Background    ${subscribers}
     Wait For Sessions Established    ${subscribers}    ${sessions}
@@ -211,6 +237,14 @@ A Restart Of The UP Container Brings The Sessions Back Without A Flap
     The Sessions Held
 
 *** Keywords ***
+Port Flow Control Should Be
+    [Documentation]    What `ethtool -a` says of the ConnectX port's
+    ...    kernel interface: both directions on, or both off.
+    [Arguments]    ${state}
+    ${out} =    Host Should Succeed    sudo ethtool -a ${cx5-dev}
+    Should Match Regexp    ${out}    RX:\\s+${state}
+    Should Match Regexp    ${out}    TX:\\s+${state}
+
 The CP Shows The Finding
     [Arguments]    ${code}
     ${shown} =    Compose Should Succeed    exec -T cp osvbng show user-planes

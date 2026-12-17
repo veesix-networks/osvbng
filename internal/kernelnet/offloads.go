@@ -50,12 +50,18 @@ type ethtoolIfreq struct {
 // caller's network namespace; a variable so a test proves the steps
 // without an interface that has the features.
 var ethtool = func(ifname string, v *ethtoolValue) error {
+	return ethtoolIoctl(ifname, unsafe.Pointer(v))
+}
+
+// ethtoolIoctl hands one ethtool command structure to the interface's
+// driver.
+func ethtoolIoctl(ifname string, data unsafe.Pointer) error {
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil { // covskip: a datagram socket in the caller's own namespace always opens
 		return err
 	}
 	defer unix.Close(fd)
-	ifr := ethtoolIfreq{data: unsafe.Pointer(v)}
+	ifr := ethtoolIfreq{data: data}
 	copy(ifr.name[:unix.IFNAMSIZ-1], ifname)
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.SIOCETHTOOL, uintptr(unsafe.Pointer(&ifr))); errno != 0 {
 		return errno

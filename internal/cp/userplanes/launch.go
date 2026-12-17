@@ -187,7 +187,7 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 	for _, up := range cfg.UserPlane {
 		name := up.Config.Name
 		for _, p := range up.Ports.Port {
-			desired[name] = append(desired[name], portEntity(p.Config.Name, p.Config.MTU, p.Aggregation.Config))
+			desired[name] = append(desired[name], portEntity(p.Config.Name, p.Config.MTU, p.Config.FlowControl, p.Aggregation.Config))
 		}
 		for _, p := range up.PuntPolicers.PuntPolicer {
 			pp := &upv1.PuntPolicer{Id: p.Config.Protocol,

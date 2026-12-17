@@ -72,9 +72,9 @@ run)
   # time line: the box's clock less the peer's, the ssh round trip halved.
   a=$(date +%s.%N); g=$(peer 'date +%s.%N'); b=$(date +%s.%N)
   offset=$(python3 -c "print(round(($a + $b) / 2 - $g, 4))")
-  # No pause frames either way (node.sh), and each port's count of
-  # them before the run, for merge.py to hold the run to.
-  "$here/node.sh" flow-control-off
+  # No pause frames either way: the generator's ports are turned off
+  # here, the box's by the user plane itself (ADR 0115), which
+  # merge.py then holds the run to with each port's count before it.
   peer 'sudo bash /srv/trex/load/node.sh flow-control-off'
   "$here/node.sh" pause > "$out/pause-box-before.json"
   peer 'sudo bash /srv/trex/load/node.sh pause' > "$out/pause-generator-before.json"

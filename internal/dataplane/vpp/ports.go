@@ -6,9 +6,11 @@ package vpp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
 // Dataplane ports (ADR 0052 points 4 and 5, DPP-1, DPP-16, DPP-26).
@@ -160,9 +162,70 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 	if err := d.sizeDPDKKernel(id, name, mtu); err != nil {
 		return err
 	}
+	if err := d.applyFlowControl(id, name, e.GetFlowControl()); err != nil {
+		return err
+	}
 	d.circuits.setNamed(name, true)
 	if err := d.syncPortAdmin(ctx, api, name); err != nil {
 		return fmt.Errorf("dataplane_port %s: %w", id, err)
+	}
+	return nil
+}
+
+// setPause is the kernel's side of a port's flow control; a variable
+// so a test proves the port's apply without a NIC.
+var setPause = kernelnet.SetPause
+
+// applyFlowControl makes the port send and obey pause frames, or
+// neither (ADR 0115). It is set on the port's kernel interfaces: an
+// af_packet port's, and each ConnectX device's of a DPDK port, whose
+// flow control is the kernel interface's even under DPDK (the mlx5
+// PMD's own call is the same ioctl). Off is the default and what the
+// kernel's mlx5 driver does not leave a port at.
+//
+// A port with no kernel interface (an Intel port on vfio-pci) has
+// flow control off from its DPDK driver and no call in VPP to change
+// it: off is already so, and on is refused (PFC-3). An interface
+// without pause parameters (a veth) is the same (PFC-4). A kernel
+// that refuses to turn it off (a missing capability) does not refuse
+// the port: forwarding matters more than the default, and the log
+// says what was left on.
+func (d *Driver) applyFlowControl(id, name string, on bool) error {
+	var ifnames []string
+	kernel := true
+	if ifname, ok := d.hostIfOf(name); ok {
+		ifnames = append(ifnames, ifname)
+	}
+	for _, p := range d.cfg.Launch.DPDK {
+		if p.Role != name && p.Of != name {
+			continue
+		}
+		switch {
+		case p.Iface != "":
+			// A kernel interface DPDK reads through a vdev.
+			ifnames = append(ifnames, p.Iface)
+		case p.PCI != "" && pciNetdev(p.PCI) != "":
+			ifnames = append(ifnames, pciNetdev(p.PCI))
+		default:
+			kernel = false
+		}
+	}
+	if on && (!kernel || len(ifnames) == 0) {
+		return fmt.Errorf("dataplane_port %s: flow control cannot be turned on: the port's device is its DPDK driver's alone, which keeps it off", id)
+	}
+	for _, ifname := range ifnames {
+		err := setPause(ifname, on)
+		switch {
+		case err == nil:
+		case errors.Is(err, kernelnet.ErrNoPause):
+			if on {
+				return fmt.Errorf("dataplane_port %s: flow control cannot be turned on: interface %s has none", id, ifname)
+			}
+		case on:
+			return fmt.Errorf("dataplane_port %s: %w", id, err)
+		default:
+			d.log.Warn("flow control left on", "port", name, "err", err)
+		}
 	}
 	return nil
 }

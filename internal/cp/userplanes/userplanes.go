@@ -80,6 +80,9 @@ type tree struct {
 				Config struct {
 					Name string  `json:"name"`
 					MTU  *uint32 `json:"mtu"`
+					// FlowControl is the port's flow-control leaf (ADR
+					// 0115): absent and false are the same, off.
+					FlowControl bool `json:"flow-control"`
 				} `json:"config"`
 				Aggregation struct {
 					Config *aggregationConfig `json:"config"`

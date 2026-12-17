@@ -14,10 +14,10 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.11.0";
+  osvbng:version "0.12.0";
   revision 2026-12-16 {
-    description "ADR 0113: the state's host-findings, what the host under a user plane lacks for the CPUs its dataplane polls on.";
-    reference "ADR 0113 point 5; contract v0.25";
+    description "ADR 0113: the state's host-findings, what the host under a user plane lacks for the CPUs its dataplane polls on. ADR 0115: a port's flow-control.";
+    reference "ADR 0113 point 5; contract v0.25. ADR 0115; contract v0.28";
   }
   revision 2026-12-15 {
     description "ADR 0111: a port's aggregation container, for a port its node binds to several devices, and the capability port-aggregation.";
@@ -172,6 +172,21 @@ module osvbng-user-planes {
          it refuses the port; an af_packet port's kernel interface is
          sized to it, and refused when the kernel refuses.";
       reference "ADR 0052 point 4";
+    }
+    leaf flow-control {
+      type boolean;
+      default "false";
+      osvbng:help "Send and obey Ethernet pause frames on the port";
+      description
+        "Whether the port sends and obeys Ethernet pause frames. False,
+         the user plane turns both off on the port, so that past what
+         it can forward it discards instead of pausing its neighbours.
+         True turns both on. A change applies live. It is set on the
+         port's kernel interface, which a ConnectX port keeps under
+         DPDK; a port whose flow control the user plane cannot set (an
+         Intel port under DPDK, off from its driver) is refused when
+         true.";
+      reference "ADR 0115";
     }
   }
 
