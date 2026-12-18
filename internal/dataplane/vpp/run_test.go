@@ -507,6 +507,29 @@ func TestLaunchVPPFailures(t *testing.T) {
 	mustFail(t, d.launchVPP(), "launch:")
 	os.Remove(filepath.Join(dir, "startup.conf"))
 
+	// A punt region larger than the filesystem it is made on is
+	// refused before any VPP: a container's 64 MB of shared memory
+	// holds four workers' rings and not eight's, and one that cannot
+	// be read refuses nothing.
+	realFS := filesystemBytes
+	t.Cleanup(func() { filesystemBytes = realFS })
+	filesystemBytes = func(string) (uint64, error) { return 64 << 20, nil }
+	if err := checkPuntRegion("/dev/shm/osvbng-punt", 4); err != nil {
+		t.Errorf("four workers in 64 MB: %v", err)
+	}
+	if err := checkPuntRegion("/dev/shm/osvbng-punt", 8); !errors.Is(err, errPuntRegion) ||
+		!strings.Contains(err.Error(), "/dev/shm holds 64 MB and the punt rings of 8 workers need 88 MB") {
+		t.Errorf("eight workers in 64 MB: %v, want the region's refusal", err)
+	}
+	d = New(slog.Default(), Config{Launch: lc}, nil)
+	d.desired = &upv1.DataplaneLaunch{Workers: 8}
+	mustFail(t, d.launchVPP(), "punt region refused")
+	filesystemBytes = func(string) (uint64, error) { return 0, errors.New("no such filesystem") }
+	if err := checkPuntRegion("/nowhere/osvbng-punt", 8); err != nil {
+		t.Errorf("a filesystem that cannot be read: %v", err)
+	}
+	filesystemBytes = realFS
+
 	lc.Binary = filepath.Join(dir, "no-such-vpp")
 	d = New(slog.Default(), Config{Launch: lc}, nil)
 	mustFail(t, d.launchVPP(), "launch "+lc.Binary)

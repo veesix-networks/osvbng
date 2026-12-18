@@ -78,6 +78,12 @@ services:
     cpuset: ${OSVBNG_CPUS:?set OSVBNG_CPUS in .env}
     ulimits:
       memlock: -1
+    # VPP's threads and the agent pass control frames through a region
+    # of shared memory, 8.4 MB a thread and as much again for the
+    # agent's way back. Docker's 64 MB holds four workers' and the
+    # agent refuses a launch whose region does not fit; this holds
+    # fifty-eight's. Only what is written is taken from the host.
+    shm_size: 512m
     environment:
       OSVBNG_CP: 127.0.0.1:9500
       OSVBNG_CPRI: 127.0.0.1:9501
