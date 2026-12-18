@@ -37,7 +37,13 @@ MPLS FIB Holds VRF Demuxes
     Should Be Equal    ${ip6}    ${demux}    ${up}'s demuxes do not each look IPv6 up in the VRF's table: ${fib}
 
 Demux Dispatched Both Families
-    [Arguments]    ${up}
+    [Documentation]    The demux node handed payloads of both families
+    ...    to their dispositions; ipv6=${False} for a suite whose VRF
+    ...    carries IPv4 alone.
+    [Arguments]    ${up}    ${ipv6}=${True}
     ${n4} =    VPP Node Counter    ${up}    ${demux-node}    ipv4 payloads
     ${n6} =    VPP Node Counter    ${up}    ${demux-node}    ipv6 payloads
-    Should Be True    ${n4} > 0 and ${n6} > 0    ${up}'s demux dispatched ${n4} IPv4 and ${n6} IPv6 payloads
+    Should Be True    ${n4} > 0    ${up}'s demux dispatched ${n4} IPv4 payloads
+    IF    ${ipv6}
+        Should Be True    ${n6} > 0    ${up}'s demux dispatched ${n6} IPv6 payloads
+    END
