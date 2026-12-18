@@ -218,6 +218,31 @@ the compose rig and the lab suites on your own Linux host.
    next (TI-LFA, micro-loop avoidance) has no room for seconds nobody
    can explain.
 
+15. **Timers are the operator's; the product never times failover or
+   the subscriber dataplane with its own** (Brandon, 2026-12-18, said
+   twice in one session before it was written down: a hold timer was
+   proposed for a group that moved by itself, and after that was
+   refused the same session left a 2 s wait it had itself put into
+   every VPP restart, osvbng-vpp patch 0011 through linux-cp's
+   `sync_attempt_delay_ms`, and offered the agent's relaunch backoff
+   as an option to weigh). The only timers on a failover or recovery
+   path are the protocol timers the operator configured (a hello and
+   dead interval, a hold time, BFD). Everything the product does there
+   is started by the event that makes it possible: a process exiting,
+   an interface or a pair existing, a restore ending, a group
+   changing state, a message arriving. No hold time, settle delay,
+   backoff, debounce, grace period or poll interval of the product's
+   own decides when a group moves, when a dataplane is relaunched,
+   when routes are read or advertised, or when a subscriber forwards.
+   Where an event is missing, the work is to get the event, never to
+   wait a number chosen in code. A backoff belongs only where it
+   protects something from a loop that is already failing (a process
+   that dies again at once), it never delays a first attempt, and it
+   is named in the design with what it protects. Lengthening or
+   tuning a timer is never a fix, in the product or in a test. A
+   change that adds a constant duration to one of these paths says so
+   in its first line and does not merge without Brandon's word.
+
 ## Feature lifecycle (ADR 0024)
 
 1. A GitHub issue from one of the templates (feature, research, work
