@@ -1,0 +1,15 @@
+# The three PPPoE subscribers of VRF customer-a, one a VLAN, blaster's
+# session N as userN. user1 takes the profile's pool. user2 is the case
+# of osvbng #585: an address in no pool and a routed block tagged 100,
+# which SESSION-ROUTES turns into local preference 50. user3 keeps a
+# pool address and carries a block tagged 200, local preference 200.
+# Every one of them reaches the PE as a VPN route through
+# subscriber-routes; the blaster's far end can reach user2 by no other.
+user1	Cleartext-Password := "test"
+	Session-Timeout := 86400
+user2	Cleartext-Password := "test"
+	Framed-IP-Address := 198.51.100.7,
+	Framed-IP-Netmask := 255.255.255.255,
+	Framed-Route := "192.0.2.64/29 0.0.0.0 200 tag 100"
+user3	Cleartext-Password := "test"
+	Framed-Route := "192.0.2.128/29 0.0.0.0 tag 200"
