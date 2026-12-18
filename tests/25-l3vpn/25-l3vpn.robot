@@ -514,6 +514,49 @@ A Restarted VPP Holds The VPN Labels Again And Forwards For The VRF
     ...    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
     ...    AND    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
 
+A VPP Restart On The Active Member Is No Event To The Routing Stack
+    [Documentation]    ADR 0120, DRI-1, DRI-2 and DRI-10: the kernel
+    ...    devices that mirror the dataplane's interfaces are persistent
+    ...    and the agent holds their carrier, so a VPP that has run its
+    ...    healthy life and dies is relaunched under a routing stack
+    ...    that is told nothing. The kernel sees no link down, no lost
+    ...    carrier and nothing deleted. The LDP session with the P and
+    ...    the BGP session with the PE are the ones of before on both
+    ...    ends, and go on being used: each end reads the other's
+    ...    KEEPALIVEs again and is still up after more of them than the
+    ...    9 s hold time spans, which a session that only looks up is
+    ...    not. The group stays on up1, the labels are back and every
+    ...    flow runs with no session flapped.
+    [Tags]    slow
+    # A VPP that dies sooner is a failed relaunch and its carrier is
+    # let go (vpp.HealthyLife, two minutes): the case waits for the
+    # attachment to be that old, which no shorter wait can stand for.
+    Wait Until Keyword Succeeds    180s    5s    Dataplane Attached Longer Than    ${up1}    125
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
+    ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    ${bgp-up} =    BGP Session Counters    ${up1}    ip netns exec dataplane vtysh    ${lo-pe}
+    ${bgp-pe} =    BGP Session Counters    ${pe}    vtysh    ${lo-up1}
+    ${ldp-up} =    LDP Session Uptime    ${up1}    ip netns exec dataplane vtysh    ${lo-p1}
+    ${ldp-p} =    LDP Session Uptime    ${p1}    vtysh    ${lo-up1}
+    Docker Exec Should Succeed    ${up1}    ip -n dataplane monitor link address > /tmp/dri10.mon 2>&1 & echo $! > /tmp/dri10.pid
+    Kill VPP    ${up1}
+    Wait For New Dataplane Epoch    ${up1}    ${epochs}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    MPLS FIB Holds VRF Demuxes    ${up1}    2
+    Wait Until Keyword Succeeds    30s    1s
+    ...    BGP Session Read Keepalives Since    ${up1}    ip netns exec dataplane vtysh    ${lo-pe}    ${bgp-up}    4
+    Wait Until Keyword Succeeds    30s    1s
+    ...    BGP Session Read Keepalives Since    ${pe}    vtysh    ${lo-up1}    ${bgp-pe}    4
+    ${events} =    Docker Exec Should Succeed    ${up1}    kill $(cat /tmp/dri10.pid); cat /tmp/dri10.mon
+    Should Not Match Regexp    ${events}    state DOWN|NO-CARRIER|(?m)^Deleted    the kernel saw an interface event across the restart: ${events}
+    ${after} =    LDP Session Uptime    ${up1}    ip netns exec dataplane vtysh    ${lo-p1}
+    Should Be True    ${after} > ${ldp-up}    up1's LDP session with the P was reset: up ${after} s, ${ldp-up} s before the kill
+    ${after} =    LDP Session Uptime    ${p1}    vtysh    ${lo-up1}
+    Should Be True    ${after} > ${ldp-p}    the P's LDP session with up1 was reset: up ${after} s, ${ldp-p} s before the kill
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
+    Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
+    Verify No Session Flaps    ${subscribers}
+
 # --- A router-id change ---
 
 A Router Id Change Takes Effect After The Driver Clears The Process
@@ -551,6 +594,46 @@ Destroy L3VPN Lab
     Destroy Topology    ${lab-file}    ${cp}    ${up1}    ${up2}
     Delete Host Bridge    ${bridge}
     Harvest Coverage    25-l3vpn    ${cover-nodes}
+
+Dataplane Attached Longer Than
+    [Documentation]    The member's agent has logged no attachment to a
+    ...    VPP in the last seconds given: the one it holds is that old.
+    [Arguments]    ${up}    ${seconds}
+    ${rc}    ${recent} =    Run And Return Rc And Output
+    ...    docker logs --since ${seconds}s ${up} 2>&1 | grep -c "vpp punt attached"
+    Should Be Equal As Integers    ${recent}    0    ${up} attached to its VPP less than ${seconds} s ago
+
+BGP Session Counters
+    [Documentation]    One BGP neighbour as the daemon reached by the
+    ...    vtysh given holds it: it must be Established, and the
+    ...    KEEPALIVEs read from it and the times the session dropped are
+    ...    returned for a later comparison.
+    [Arguments]    ${node}    ${vtysh}    ${neighbor}
+    ${out} =    Docker Exec Should Succeed    ${node}    ${vtysh} -c "show bgp neighbors ${neighbor} json"
+    ${peers} =    Evaluate    json.loads($out)    modules=json
+    ${peer} =    Evaluate    list($peers.values())[0]
+    Should Be Equal    ${peer}[bgpState]    Established    ${node}'s BGP session with ${neighbor}
+    ${counters} =    Create Dictionary    keepalives=${peer}[messageStats][keepalivesRecv]    dropped=${peer}[connectionsDropped]
+    RETURN    ${counters}
+
+BGP Session Read Keepalives Since
+    [Documentation]    The session is the one counted before (it never
+    ...    dropped) and has read at least the given number of KEEPALIVEs
+    ...    more: the far end still holds it and the path carries it.
+    [Arguments]    ${node}    ${vtysh}    ${neighbor}    ${before}    ${more}
+    ${now} =    BGP Session Counters    ${node}    ${vtysh}    ${neighbor}
+    Should Be Equal As Integers    ${now}[dropped]    ${before}[dropped]    ${node}'s BGP session with ${neighbor} dropped across the restart
+    Should Be True    ${now}[keepalives] >= ${before}[keepalives] + ${more}    ${node} read ${now}[keepalives] KEEPALIVEs from ${neighbor}, ${before}[keepalives] before the kill
+
+LDP Session Uptime
+    [Documentation]    The seconds one LDP neighbour has been
+    ...    OPERATIONAL, from the daemon reached by the vtysh given.
+    [Arguments]    ${node}    ${vtysh}    ${neighbor}
+    ${out} =    Docker Exec Should Succeed    ${node}    ${vtysh} -c "show mpls ldp neighbor"
+    ${rows} =    Get Regexp Matches    ${out}    (?m)^ipv4\\s+${neighbor}\\s+OPERATIONAL\\s+\\S+\\s+(\\d+):(\\d+):(\\d+)    1    2    3
+    Length Should Be    ${rows}    1    ${node} holds no OPERATIONAL LDP session with ${neighbor}: ${out}
+    ${seconds} =    Evaluate    int($rows[0][0]) * 3600 + int($rows[0][1]) * 60 + int($rows[0][2])
+    RETURN    ${seconds}
 
 UP Route To The PE Carries A Label
     [Documentation]    The member's route to the PE's loopback in either
