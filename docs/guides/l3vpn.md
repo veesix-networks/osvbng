@@ -498,5 +498,7 @@ to `up-2` and the subscribers stay online.
 The lab suite
 [25-l3vpn](https://github.com/veesix-networks/osvbng/tree/main/tests/25-l3vpn)
 proves this with traffic both ways in both families, including the
-labels on the wire and a switchover each way. See
+labels on the wire, a switchover each way, and a member whose
+dataplane restarted holding its VPN labels again and forwarding for
+the VRF. See
 [routing](../config/routing.md#mpls-l3vpn) for every leaf.

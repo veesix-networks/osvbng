@@ -79,3 +79,15 @@ func (c *govppClient) LcpPairDump(ctx context.Context) ([]lcpPair, error) {
 		}
 	}
 }
+
+// LcpKernelResync has linux-cp's netlink listener read the kernel
+// again (osvbng-vpp patch 0011): a dump of its links, addresses,
+// neighbours and routes, the synchronization it runs by itself after
+// a socket error. VPP answers at once and reads afterwards. A VPP
+// with no listener loaded mirrors nothing, which is no error here.
+func (c *govppClient) LcpKernelResync(ctx context.Context) error {
+	if _, err := c.lcp.LcpKernelResync(ctx, &lcp.LcpKernelResync{}); err != nil && !errors.Is(err, api.FEATURE_DISABLED) {
+		return fmt.Errorf("lcp_kernel_resync: %w", err)
+	}
+	return nil
+}

@@ -203,6 +203,9 @@ type apiClient interface {
 	LcpPairAdd(ctx context.Context, swIfIndex uint32, name string) error
 	LcpPairDel(ctx context.Context, swIfIndex uint32) error
 	LcpPairDump(ctx context.Context) ([]lcpPair, error)
+	// The kernel's state read again by linux-cp (osvbng-vpp patch
+	// 0011), after a restore.
+	LcpKernelResync(ctx context.Context) error
 
 	// The vxlan plugin on osvbng-vpp's patch (ADR 0091 point 1,
 	// design/vxlan.md "The UP"): a terminator's tunnel (errTunnelExists

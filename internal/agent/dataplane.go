@@ -123,6 +123,20 @@ type Dataplane interface {
 	// name; a dataplane with no groups refuses every call.
 	AnnounceSrg(ctx context.Context, srgID string) error
 
+	// ResyncKernelRoutes has a dataplane that mirrors the kernel's
+	// routes read them again, which the agent asks for once a new
+	// dataplane life is reprogrammed. A mirror fed by change
+	// notifications alone never learns what the kernel already held,
+	// and a route through a device the dataplane does not own (the
+	// per-VRF label of an L3VPN and a route leaked between VRFs, both
+	// through the VRF device) survives the dataplane's death in the
+	// kernel and is never announced again: every labelled packet for
+	// the VRF was dropped until bgpd restarted (osvbng #585's report).
+	// Asked after the restore and never before, since such a route
+	// resolves against tables the restore creates. A dataplane that
+	// mirrors nothing returns nil.
+	ResyncKernelRoutes(ctx context.Context) error
+
 	// RestartPending reports whether the launch settings this
 	// dataplane holds (a DataplaneLaunch entity, or their absence)
 	// differ from those its running life started with, carried in
@@ -187,6 +201,8 @@ type Mock struct {
 	// counterReads counts SessionCounters calls.
 	counterReads int
 	announced    []string
+	// kernelResyncs counts ResyncKernelRoutes.
+	kernelResyncs int
 	// The remotes SetVxlanRemote gave, the calls made, and a staged
 	// refusal.
 	remotes    map[string]netip.Addr
@@ -246,6 +262,22 @@ func (m *Mock) AnnounceSrg(_ context.Context, srgID string) error {
 		}
 	}
 	return errors.New("mock dataplane: group " + srgID + " is not held active")
+}
+
+// ResyncKernelRoutes counts the requests; KernelResyncs reads them.
+func (m *Mock) ResyncKernelRoutes(context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kernelResyncs++
+	return nil
+}
+
+// KernelResyncs is how many times the kernel's routes were asked for
+// again.
+func (m *Mock) KernelResyncs() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.kernelResyncs
 }
 
 // Announced is every group AnnounceSrg accepted, in order.

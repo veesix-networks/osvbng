@@ -303,9 +303,17 @@ func TestDataplaneRestartAnnouncesActiveGroups(t *testing.T) {
 	if got := dp.Announced(); len(got) != 2 || got[0] != "srg-1" || got[1] != "srg-3" {
 		t.Fatalf("announced %v after a new dataplane life", got)
 	}
+	// A new life has the kernel's routes read again, once, after the
+	// restore (osvbng #585's report: the VPN labels the kernel kept).
+	if n := dp.KernelResyncs(); n != 1 {
+		t.Fatalf("%d kernel resyncs after a new dataplane life, want 1", n)
+	}
 	a.OnDataplaneEpoch("shm:1:1")
 	if got := dp.Announced(); len(got) != 2 {
 		t.Fatalf("an adoption announced: %v", got)
+	}
+	if n := dp.KernelResyncs(); n != 1 {
+		t.Fatalf("an adoption asked for the kernel's routes again: %d", n)
 	}
 	// The next life announces again.
 	dp.SetSrgStatuses([]*upv1.SrgStatus{{SrgId: "srg-1", OperationalState: upv1.SrgStatus_OPERATIONAL_STATE_ACTIVE}})

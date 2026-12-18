@@ -171,6 +171,22 @@ func (d *Driver) deleteKernelVrf(id string) error {
 	return nil
 }
 
+// ResyncKernelRoutes has linux-cp read the kernel again
+// (agent.Dataplane): the agent asks once a new VPP holds its pairs and
+// tables. linux-cp mirrors the kernel from change notifications alone,
+// and a route through a VRF device (an L3VPN's per-VRF label, a route
+// leaked between VRFs; osvbng-vpp patch 0005) outlives VPP in the
+// kernel, so nothing announces it to the new one. Never asked while
+// pairs are being made: a pair added during linux-cp's
+// synchronization can lose its link state (VyOS T9481).
+func (d *Driver) ResyncKernelRoutes(ctx context.Context) error {
+	api, err := d.api()
+	if err != nil {
+		return err
+	}
+	return api.LcpKernelResync(ctx)
+}
+
 // reconcileMirror brings an interface's pair and its VRF membership to
 // the intent. The pair is made after the interface carries its table,
 // addresses and admin state, so lcp-sync copies them to the tap at

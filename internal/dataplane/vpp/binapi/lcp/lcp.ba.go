@@ -7,7 +7,7 @@
 //
 // Contents:
 // -  1 enum
-// - 31 messages
+// - 33 messages
 package lcp
 
 import (
@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "lcp"
-	APIVersion = "1.0.0"
-	VersionCrc = 0x68b5c2b5
+	APIVersion = "1.1.0"
+	VersionCrc = 0xc81f1236
 )
 
 // LcpItfHostType defines enum 'lcp_itf_host_type'.
@@ -948,6 +948,80 @@ func (m *LcpItfPairReplaceEndReply) Unmarshal(b []byte) error {
 	return nil
 }
 
+// Read the kernel's state again
+//
+//	The netlink listener learns the kernel's links, addresses,
+//	neighbours and routes from change notifications alone, so what the
+//	kernel already held when the listener's socket opened is never
+//	mirrored: after a restart, a route the kernel kept (one through a
+//	device VPP does not own, a VRF device among them) is missing until
+//	something rewrites it. This starts the listener's synchronization,
+//	the one it runs by itself after a socket error: a dump of each
+//	kind, what is missing added and what the kernel no longer holds
+//	removed. For an agent to call once it has put the interface pairs
+//	and tables back. Refused with FEATURE_DISABLED when no listener
+//	is loaded.
+//
+// LcpKernelResync defines message 'lcp_kernel_resync'.
+type LcpKernelResync struct{}
+
+func (m *LcpKernelResync) Reset()               { *m = LcpKernelResync{} }
+func (*LcpKernelResync) GetMessageName() string { return "lcp_kernel_resync" }
+func (*LcpKernelResync) GetCrcString() string   { return "51077d14" }
+func (*LcpKernelResync) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *LcpKernelResync) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	return size
+}
+func (m *LcpKernelResync) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	return buf.Bytes(), nil
+}
+func (m *LcpKernelResync) Unmarshal(b []byte) error {
+	return nil
+}
+
+// LcpKernelResyncReply defines message 'lcp_kernel_resync_reply'.
+type LcpKernelResyncReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *LcpKernelResyncReply) Reset()               { *m = LcpKernelResyncReply{} }
+func (*LcpKernelResyncReply) GetMessageName() string { return "lcp_kernel_resync_reply" }
+func (*LcpKernelResyncReply) GetCrcString() string   { return "e8d4e804" }
+func (*LcpKernelResyncReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *LcpKernelResyncReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *LcpKernelResyncReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *LcpKernelResyncReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
 // Enable passthrough for a given OSI protocol
 //   - osi_proto - the OSI protocol to enable
 //
@@ -1255,6 +1329,8 @@ func file_lcp_binapi_init() {
 	api.RegisterMessage((*LcpItfPairReplaceBeginReply)(nil), "lcp_itf_pair_replace_begin_reply_e8d4e804")
 	api.RegisterMessage((*LcpItfPairReplaceEnd)(nil), "lcp_itf_pair_replace_end_51077d14")
 	api.RegisterMessage((*LcpItfPairReplaceEndReply)(nil), "lcp_itf_pair_replace_end_reply_e8d4e804")
+	api.RegisterMessage((*LcpKernelResync)(nil), "lcp_kernel_resync_51077d14")
+	api.RegisterMessage((*LcpKernelResyncReply)(nil), "lcp_kernel_resync_reply_e8d4e804")
 	api.RegisterMessage((*LcpOsiProtoEnable)(nil), "lcp_osi_proto_enable_bdd70c87")
 	api.RegisterMessage((*LcpOsiProtoEnableReply)(nil), "lcp_osi_proto_enable_reply_e8d4e804")
 	api.RegisterMessage((*LcpOsiProtoGet)(nil), "lcp_osi_proto_get_51077d14")
@@ -1291,6 +1367,8 @@ func AllMessages() []api.Message {
 		(*LcpItfPairReplaceBeginReply)(nil),
 		(*LcpItfPairReplaceEnd)(nil),
 		(*LcpItfPairReplaceEndReply)(nil),
+		(*LcpKernelResync)(nil),
+		(*LcpKernelResyncReply)(nil),
 		(*LcpOsiProtoEnable)(nil),
 		(*LcpOsiProtoEnableReply)(nil),
 		(*LcpOsiProtoGet)(nil),
