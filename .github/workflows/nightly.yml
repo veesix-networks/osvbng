@@ -87,6 +87,8 @@ jobs:
           cache: false
       - name: Build VPP
         run: make vpp-build
+      - name: Build FRR
+        run: make frr-build
       - name: Build images
         run: tests/build-images.sh
       # A run that was cancelled hard skips its teardown, and the lab it

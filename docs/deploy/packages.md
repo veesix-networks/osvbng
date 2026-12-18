@@ -59,7 +59,7 @@ A release that has packages lists three more assets:
 
 | Asset | What it is |
 | --- | --- |
-| `osvbng-<version>-debian13-amd64.bundle` | One archive of every package a host installs: osvbng's own, VPP with the osvbng plugins built in, and FRR at the version the release was tested with |
+| `osvbng-<version>-debian13-amd64.bundle` | One archive of every package a host installs: osvbng's own, VPP with the osvbng plugins built in, and osvbng's build of FRR |
 | `osvbng-<version>-debian13-amd64.bundle.sig` | Its signature, made with the project's release key |
 | `osvbng-<version>-debian13-amd64.qcow2` | A VM image: Debian 13 with the bundle's packages installed, see [The VM image](#the-vm-image) |
 
@@ -72,11 +72,12 @@ The packages inside:
 | `osvbng-up` | The user plane's agent | The agent only: VPP keeps forwarding |
 | `osvbng-dataplane` | The user plane's supervisor, `osvbng-up.service`, `/etc/osvbng/up.env` | The user plane |
 | `vpp`, `vpp-plugin-core`, `vpp-plugin-dpdk`, `libvppinfra` | VPP 26.06 with the osvbng patches and plugins | The user plane |
-| `frr`, `frr-pythontools`, `libyang3` | FRR | The user plane |
+| `frr`, `frr-pythontools` | FRR 10.7.1 from FRR's own packaging, built by osvbng with realms on (a kernel route's realm is its route tag) | The user plane |
 
-`osvbng-dataplane` and the VPP packages are versioned by their
-content, not by the release: a release that changes neither ships the
-same ones, and updating to it restarts no user plane.
+`osvbng-dataplane`, the VPP packages and the FRR packages are
+versioned by their content, not by the release: a release that
+changes none of them ships the same ones, and updating to it restarts
+no user plane.
 
 There is no apt repository. A host is updated with `osvbng update`,
 which checks the bundle's signature and the health of what it

@@ -7,7 +7,7 @@ export PATH := $(PATH):$(GOBIN)
 
 # up/ is a real directory in this tree (the VPP plugin sources), so the
 # compose targets must be phony or make calls them up to date.
-.PHONY: build test dead-check cover-check cover-update up down rig-check proto proto-lint proto-breaking proto-drift adr-check arch-check runner-check pin-check fmt-check helm-check helm-package helm-push ci tools binapi vpp-build vpp-dev vpp-perf lab lab-up lab-sync lab-case lab-down lab-all release-cycle
+.PHONY: build test dead-check cover-check cover-update up down rig-check proto proto-lint proto-breaking proto-drift adr-check arch-check runner-check pin-check fmt-check helm-check helm-package helm-push ci tools binapi vpp-build vpp-dev vpp-perf frr-build lablab-up lab-sync lab-case lab-down lab-all release-cycle
 
 build:
 	go build ./...
@@ -140,6 +140,13 @@ vpp-dev:
 # The perf rig drives this tree's agent as the ring drainer.
 vpp-perf:
 	./scripts/host-claim.sh run vpp-perf -- env OSVBNG_SRC=$(CURDIR) $(MAKE) -C vpp vpp-perf
+
+# The routing stack is the frr/ submodule (osvbng-frr, ADR 0117): FRR's
+# own packaging at the pinned release with osvbng's options and patch
+# queue. Artifacts land in frr/dist, which the UP image and the host
+# packages install in place of the FRR project's package.
+frr-build:
+	./scripts/host-claim.sh run frr-build -- $(MAKE) -C frr frr-build
 
 # Lab suites (Robot Framework, testing-strategy layer 3; local only,
 # never the PR gate): make lab suite=03-srg-switchover

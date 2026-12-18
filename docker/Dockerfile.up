@@ -48,20 +48,16 @@ RUN apt-get update && VPP_INSTALL_SKIP_SYSCTL=1 apt-get install -y --no-install-
     /tmp/debs/vpp-plugin-core_*.deb /tmp/debs/vpp-plugin-dpdk_*.deb \
     && rm -rf /tmp/debs /var/lib/apt/lists/*
 
-# The routing stack (ADR 0038 point 2): FRR from its own apt
-# repository, pinned to one release so the lab image and the
-# production image run the same daemons, with frr-pythontools for
-# frr-reload.py. The daemons are started by the entrypoint under
+# The routing stack (ADR 0038 point 2, ADR 0117): osvbng's own FRR
+# build from the frr/ submodule's dist (make frr-build), so the lab
+# image, the production image and the host packages run the same
+# daemons, with frr-pythontools for frr-reload.py. Its dependencies
+# are Debian 13's own. The daemons are started by the entrypoint under
 # watchfrr and never by the agent.
-ARG FRR_VERSION=10.7.1-0~deb13u1
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
-    && curl -fsSL https://deb.frrouting.org/frr/keys.gpg | gpg --dearmor -o /usr/share/keyrings/frrouting.gpg \
-    && echo "deb [signed-by=/usr/share/keyrings/frrouting.gpg] https://deb.frrouting.org/frr trixie frr-10.7" \
-       > /etc/apt/sources.list.d/frr.list \
-    && apt-get update && apt-get install -y --no-install-recommends \
-       frr=${FRR_VERSION} frr-pythontools=${FRR_VERSION} \
-    && apt-get purge -y curl gnupg && apt-get autoremove -y \
-    && rm -rf /var/lib/apt/lists/*
+COPY frr/dist/frr_*.deb frr/dist/frr-pythontools_*.deb /tmp/frr/
+RUN apt-get update && apt-get install -y --no-install-recommends \
+       /tmp/frr/frr_*.deb /tmp/frr/frr-pythontools_*.deb \
+    && rm -rf /tmp/frr /var/lib/apt/lists/*
 COPY docker/frr-daemons /etc/frr/daemons
 COPY docker/frr-restart.sh /usr/bin/frr-restart
 

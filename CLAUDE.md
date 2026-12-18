@@ -461,6 +461,12 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
   submodule (osvbng-vpp, ADR 0025); artifacts in `vpp/dist`. `make
   binapi` regenerates the committed bindings from that build (ADR
   0013). Builds run on the build host, never in the PR gate.
+- `make frr-build`: delegates to the `frr/` submodule (osvbng-frr, ADR
+  0117, GPL-2.0-or-later): FRR's own packaging at the pinned release
+  with the options of its `build/config.site` (realms on) and its patch
+  queue; debs in `frr/dist`, which the UP image, the host packages and
+  the VM image install in place of the FRR project's package. A change
+  to FRR is a PR in osvbng-frr, then the pin moves here.
 - `make ci`: everything CI runs (.github/workflows/ci.yml).
 - `make pin-check`: a submodule pin is origin/main's or a descendant of
   it. A branch cut before a pin moved carries the old pin, and

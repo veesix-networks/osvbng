@@ -125,6 +125,8 @@ jobs:
           cache: false
       - name: Build VPP
         run: make vpp-build
+      - name: Build FRR
+        run: make frr-build
       - name: Build images
         run: tests/build-images.sh
       - name: Suites
@@ -229,9 +231,12 @@ jobs:
           go-version-file: go.mod
           cache: false
       # The release the boxes install carries the VPP packages of
-      # vpp/dist (tests/lib/host-bundles.sh).
+      # vpp/dist and the FRR packages of frr/dist
+      # (tests/lib/host-bundles.sh).
       - name: Build VPP
         run: make vpp-build
+      - name: Build FRR
+        run: make frr-build
       # As root: the rig's keywords write the ports' functions, and
       # reach the peer as the user who ran sudo
       # (tests/lib/acceptance-rig.sh).
