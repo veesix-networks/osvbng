@@ -80,6 +80,15 @@ connected). No writer moves a group onto it, and an operator's
 switchover onto a member that is not ready is held and completes by
 itself once the member is ready.
 
+After a dataplane restart a BGP neighbor counts as connected only once
+a message has been read from it since: a session between loopbacks
+outlives the dataplane it crossed and shows Established on both ends
+until its hold time runs out, whatever happened to the far end. A
+member is therefore `NOT_READY` after a restart until its neighbor's
+next KEEPALIVE at the latest, which is your own BGP timer. A group
+that is active on the member stays there meanwhile; only a move onto
+it waits.
+
 When a member's state is lost (it returned with a new state epoch) or
 it was silent past the fault window, the CP ends only that member's
 sessions that are in no group of two or more members. The grouped
