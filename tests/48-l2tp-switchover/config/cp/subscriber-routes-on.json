@@ -1,0 +1,7 @@
+{
+  "network-instances": {"network-instance": [{"config": {"name": "default"}, "protocols": {"protocol": [
+    {"config": {"identifier": "BGP", "name": "bgp"}, "bgp": {"address-families": {"address-family": [
+      {"config": {"afi-safi": "IPV4_UNICAST", "redistribute": ["SUBSCRIBER"]}}]}}}]}}]},
+  "access": {"resilience-groups": {"resilience-group": [
+    {"config": {"name": "srg-lns", "subscriber-routes": true}}]}}
+}

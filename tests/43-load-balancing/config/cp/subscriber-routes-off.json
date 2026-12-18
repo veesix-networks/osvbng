@@ -1,0 +1,5 @@
+{
+  "access": {"resilience-groups": {"resilience-group": [
+    {"config": {"name": "srg-1", "subscriber-routes": false}},
+    {"config": {"name": "srg-2", "subscriber-routes": false}}]}}
+}

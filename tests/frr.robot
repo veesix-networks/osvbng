@@ -313,11 +313,16 @@ Core VPN Paths
     ...    address on an IPv4 session). The VRF's own table shows an
     ...    imported route as local, so the VPN table is where the member
     ...    is read. A path FRR marks removed is skipped, as Core BGP
-    ...    Paths does.
+    ...    Paths does. FRR answers a prefix it does not hold with the
+    ...    longest match that covers it (a pool for a session's /32), so
+    ...    an entry for another prefix is no path at all.
     [Arguments]    ${core}    ${rd}    ${prefix}
     ${family} =    Set Variable If    ':' in '${prefix}'    ipv6    ipv4
     ${t} =    Core JSON    ${core}    show bgp ${family} vpn rd ${rd} ${prefix}
-    ${paths} =    Evaluate    [{"peer": p.get("peer", {}).get("peerId", ""), "locPrf": p.get("locPrf"), "best": bool(p.get("bestpath", {}).get("overall")), "label": p.get("remoteLabel"), "nexthop": (p.get("nexthops") or [{}])[0].get("ip", "")} for p in $t.get("${rd}", {}).get("paths", []) if not p.get("removed")]
+    ${entry} =    Evaluate    $t.get("${rd}", {})
+    ${exact} =    Evaluate    bool($entry.get("prefix")) and ipaddress.ip_network($entry["prefix"]) == ipaddress.ip_network($prefix)    modules=ipaddress
+    IF    not ${exact}    RETURN    @{EMPTY}
+    ${paths} =    Evaluate    [{"peer": p.get("peer", {}).get("peerId", ""), "locPrf": p.get("locPrf"), "best": bool(p.get("bestpath", {}).get("overall")), "label": p.get("remoteLabel"), "nexthop": (p.get("nexthops") or [{}])[0].get("ip", "")} for p in $entry.get("paths", []) if not p.get("removed")]
     RETURN    ${paths}
 
 Core VPN Path Count Should Be

@@ -122,6 +122,18 @@ topology:
       binds:
         - config/subscribers/config-ipoe.json:/config/config.json:ro
 
+    # PPPoE subscribers on the same shared handoff, a second BNG Blaster
+    # so the six IPoE sessions the later cases rely on are never touched;
+    # its mac-modifier keeps its clients' MACs apart from theirs (osvbng
+    # #585: each group's sessions advertised from their own member, for
+    # PPPoE as for IPoE).
+    pppoe-subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config-pppoe.json:/config/config.json:ro
+
     osvbng-acc:
       kind: bridge
 
@@ -131,6 +143,8 @@ topology:
     - endpoints: [up2:eth1, osvbng-acc:acc-up2]
       mtu: 1500
     - endpoints: [subscribers:eth1, osvbng-acc:acc-sub]
+      mtu: 1500
+    - endpoints: [pppoe-subscribers:eth1, osvbng-acc:acc-ppp]
       mtu: 1500
     - endpoints: [up1:eth2, core:eth1]
       mtu: 1500

@@ -2367,6 +2367,10 @@ type SessionContext struct {
 	// the entity's SubscriberAddressing.framed_routes with the session
 	// as next hop; kept so a restored CP rebuilds the same entity.
 	FramedRoutes []string `protobuf:"bytes,41,rep,name=framed_routes,json=framedRoutes,proto3" json:"framed_routes,omitempty"`
+	// The route tag of a framed route that carried one (ADR 0118),
+	// keyed by the route as framed_routes holds it, rendered to
+	// SubscriberAddressing.framed_route_tags.
+	FramedRouteTags map[string]uint32 `protobuf:"bytes,62,rep,name=framed_route_tags,json=framedRouteTags,proto3" json:"framed_route_tags,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	// The address bound at Commit, so an Accounting-Request after the
 	// entity and the lease are gone carries the address actually
 	// assigned (rfc2866 4.1); the IPv6 address and the delegated prefix
@@ -2722,6 +2726,13 @@ func (x *SessionContext) GetAccountingPreviousMarkDataplaneEpoch() uint64 {
 func (x *SessionContext) GetFramedRoutes() []string {
 	if x != nil {
 		return x.FramedRoutes
+	}
+	return nil
+}
+
+func (x *SessionContext) GetFramedRouteTags() map[string]uint32 {
+	if x != nil {
+		return x.FramedRouteTags
 	}
 	return nil
 }
@@ -4649,7 +4660,7 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\rupstream_duid\x18\f \x01(\fR\fupstreamDuid\x12J\n" +
 	"\x13upstream_expires_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\x11upstreamExpiresAt\x12J\n" +
 	"\x13upstream_renewal_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\x11upstreamRenewalAt\x12T\n" +
-	"\x18upstream_preferred_until\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x16upstreamPreferredUntil\"\xc4\x16\n" +
+	"\x18upstream_preferred_until\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x16upstreamPreferredUntil\"\xec\x17\n" +
 	"\x0eSessionContext\x12'\n" +
 	"\x0faccess_protocol\x18\x01 \x01(\tR\x0eaccessProtocol\x12\x18\n" +
 	"\acircuit\x18\x02 \x01(\tR\acircuit\x12)\n" +
@@ -4689,7 +4700,8 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"!accounting_member_dataplane_epoch\x182 \x01(\x04R\x1eaccountingMemberDataplaneEpoch\x12B\n" +
 	"\x0flast_interim_at\x183 \x01(\v2\x1a.google.protobuf.TimestampR\rlastInterimAt\x12V\n" +
 	"(accounting_previous_mark_dataplane_epoch\x184 \x01(\x04R$accountingPreviousMarkDataplaneEpoch\x12#\n" +
-	"\rframed_routes\x18) \x03(\tR\fframedRoutes\x12!\n" +
+	"\rframed_routes\x18) \x03(\tR\fframedRoutes\x12b\n" +
+	"\x11framed_route_tags\x18> \x03(\v26.osvbng.journal.v1.SessionContext.FramedRouteTagsEntryR\x0fframedRouteTags\x12!\n" +
 	"\fipv4_address\x18* \x01(\tR\vipv4Address\x12!\n" +
 	"\fipv6_address\x18. \x01(\tR\vipv6Address\x12)\n" +
 	"\x10delegated_prefix\x18/ \x01(\tR\x0fdelegatedPrefix\x12!\n" +
@@ -4710,7 +4722,10 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\x04l2gw\x18: \x01(\v2\x1f.osvbng.journal.v1.L2gwEvidenceR\x04l2gw\x12:\n" +
 	"\aipoe_rs\x18; \x01(\v2!.osvbng.journal.v1.IpoeRsEvidenceR\x06ipoeRs\x122\n" +
 	"\aaaa_bfd\x18< \x01(\x0e2\x19.osvbng.journal.v1.AaaBfdR\x06aaaBfd\x125\n" +
-	"\bipoe_bfd\x18= \x01(\v2\x1a.osvbng.journal.v1.IpoeBfdR\aipoeBfdB\n" +
+	"\bipoe_bfd\x18= \x01(\v2\x1a.osvbng.journal.v1.IpoeBfdR\aipoeBfd\x1aB\n" +
+	"\x14FramedRouteTagsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01B\n" +
 	"\n" +
 	"\bevidence\"_\n" +
 	"\aIpoeBfd\x12/\n" +
@@ -4903,7 +4918,7 @@ func file_osvbng_journal_v1_journal_proto_rawDescGZIP() []byte {
 }
 
 var file_osvbng_journal_v1_journal_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_osvbng_journal_v1_journal_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_osvbng_journal_v1_journal_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_osvbng_journal_v1_journal_proto_goTypes = []any{
 	(Kind)(0),                            // 0: osvbng.journal.v1.Kind
 	(LeaseStatus)(0),                     // 1: osvbng.journal.v1.LeaseStatus
@@ -4944,13 +4959,14 @@ var file_osvbng_journal_v1_journal_proto_goTypes = []any{
 	(*L2TpTunnelRecord_Call)(nil),        // 36: osvbng.journal.v1.L2tpTunnelRecord.Call
 	(*NatEventRecord_Configuration)(nil), // 37: osvbng.journal.v1.NatEventRecord.Configuration
 	(*NatMappingRecord_Block)(nil),       // 38: osvbng.journal.v1.NatMappingRecord.Block
-	(*v1.Apply)(nil),                     // 39: osvbng.up.v1.Apply
-	(*timestamppb.Timestamp)(nil),        // 40: google.protobuf.Timestamp
-	(*v1.SessionCounters)(nil),           // 41: osvbng.up.v1.SessionCounters
+	nil,                                  // 39: osvbng.journal.v1.SessionContext.FramedRouteTagsEntry
+	(*v1.Apply)(nil),                     // 40: osvbng.up.v1.Apply
+	(*timestamppb.Timestamp)(nil),        // 41: google.protobuf.Timestamp
+	(*v1.SessionCounters)(nil),           // 42: osvbng.up.v1.SessionCounters
 }
 var file_osvbng_journal_v1_journal_proto_depIdxs = []int32{
 	0,  // 0: osvbng.journal.v1.Record.kind:type_name -> osvbng.journal.v1.Kind
-	39, // 1: osvbng.journal.v1.Record.apply:type_name -> osvbng.up.v1.Apply
+	40, // 1: osvbng.journal.v1.Record.apply:type_name -> osvbng.up.v1.Apply
 	20, // 2: osvbng.journal.v1.Record.lease:type_name -> osvbng.journal.v1.Lease
 	22, // 3: osvbng.journal.v1.Record.session_context:type_name -> osvbng.journal.v1.SessionContext
 	35, // 4: osvbng.journal.v1.Record.admission:type_name -> osvbng.journal.v1.Admission
@@ -4965,68 +4981,69 @@ var file_osvbng_journal_v1_journal_proto_depIdxs = []int32{
 	7,  // 13: osvbng.journal.v1.L2tpTunnelRecord.role:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Role
 	8,  // 14: osvbng.journal.v1.L2tpTunnelRecord.state:type_name -> osvbng.journal.v1.L2tpTunnelRecord.State
 	36, // 15: osvbng.journal.v1.L2tpTunnelRecord.calls:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Call
-	40, // 16: osvbng.journal.v1.L2tpTunnelRecord.established_at:type_name -> google.protobuf.Timestamp
+	41, // 16: osvbng.journal.v1.L2tpTunnelRecord.established_at:type_name -> google.protobuf.Timestamp
 	7,  // 17: osvbng.journal.v1.L2tpEvidence.role:type_name -> osvbng.journal.v1.L2tpTunnelRecord.Role
 	9,  // 18: osvbng.journal.v1.L2tpEvidence.proxy_lcp:type_name -> osvbng.journal.v1.L2tpEvidence.Proxy
 	9,  // 19: osvbng.journal.v1.L2tpEvidence.proxy_authentication:type_name -> osvbng.journal.v1.L2tpEvidence.Proxy
 	10, // 20: osvbng.journal.v1.NatEventRecord.kind:type_name -> osvbng.journal.v1.NatEventRecord.Kind
-	40, // 21: osvbng.journal.v1.NatEventRecord.at:type_name -> google.protobuf.Timestamp
+	41, // 21: osvbng.journal.v1.NatEventRecord.at:type_name -> google.protobuf.Timestamp
 	37, // 22: osvbng.journal.v1.NatEventRecord.configuration:type_name -> osvbng.journal.v1.NatEventRecord.Configuration
-	40, // 23: osvbng.journal.v1.NatPoolRecord.created_at:type_name -> google.protobuf.Timestamp
+	41, // 23: osvbng.journal.v1.NatPoolRecord.created_at:type_name -> google.protobuf.Timestamp
 	38, // 24: osvbng.journal.v1.NatMappingRecord.blocks:type_name -> osvbng.journal.v1.NatMappingRecord.Block
 	1,  // 25: osvbng.journal.v1.Lease.status:type_name -> osvbng.journal.v1.LeaseStatus
-	40, // 26: osvbng.journal.v1.Lease.expires_at:type_name -> google.protobuf.Timestamp
-	40, // 27: osvbng.journal.v1.Lease.renewal_at:type_name -> google.protobuf.Timestamp
-	40, // 28: osvbng.journal.v1.Lease.rebinding_at:type_name -> google.protobuf.Timestamp
-	40, // 29: osvbng.journal.v1.Lease.release_at:type_name -> google.protobuf.Timestamp
-	40, // 30: osvbng.journal.v1.Lease.upstream_expires_at:type_name -> google.protobuf.Timestamp
-	40, // 31: osvbng.journal.v1.Lease.upstream_renewal_at:type_name -> google.protobuf.Timestamp
+	41, // 26: osvbng.journal.v1.Lease.expires_at:type_name -> google.protobuf.Timestamp
+	41, // 27: osvbng.journal.v1.Lease.renewal_at:type_name -> google.protobuf.Timestamp
+	41, // 28: osvbng.journal.v1.Lease.rebinding_at:type_name -> google.protobuf.Timestamp
+	41, // 29: osvbng.journal.v1.Lease.release_at:type_name -> google.protobuf.Timestamp
+	41, // 30: osvbng.journal.v1.Lease.upstream_expires_at:type_name -> google.protobuf.Timestamp
+	41, // 31: osvbng.journal.v1.Lease.upstream_renewal_at:type_name -> google.protobuf.Timestamp
 	21, // 32: osvbng.journal.v1.Lease.ia_na:type_name -> osvbng.journal.v1.Lease6
 	21, // 33: osvbng.journal.v1.Lease.ia_pd:type_name -> osvbng.journal.v1.Lease6
 	21, // 34: osvbng.journal.v1.Lease.slaac:type_name -> osvbng.journal.v1.Lease6
 	1,  // 35: osvbng.journal.v1.Lease6.status:type_name -> osvbng.journal.v1.LeaseStatus
-	40, // 36: osvbng.journal.v1.Lease6.preferred_until:type_name -> google.protobuf.Timestamp
-	40, // 37: osvbng.journal.v1.Lease6.expires_at:type_name -> google.protobuf.Timestamp
-	40, // 38: osvbng.journal.v1.Lease6.release_at:type_name -> google.protobuf.Timestamp
-	40, // 39: osvbng.journal.v1.Lease6.renewal_at:type_name -> google.protobuf.Timestamp
-	40, // 40: osvbng.journal.v1.Lease6.rebinding_at:type_name -> google.protobuf.Timestamp
-	40, // 41: osvbng.journal.v1.Lease6.upstream_expires_at:type_name -> google.protobuf.Timestamp
-	40, // 42: osvbng.journal.v1.Lease6.upstream_renewal_at:type_name -> google.protobuf.Timestamp
-	40, // 43: osvbng.journal.v1.Lease6.upstream_preferred_until:type_name -> google.protobuf.Timestamp
-	40, // 44: osvbng.journal.v1.SessionContext.established_at:type_name -> google.protobuf.Timestamp
-	41, // 45: osvbng.journal.v1.SessionContext.accounting_baseline:type_name -> osvbng.up.v1.SessionCounters
-	40, // 46: osvbng.journal.v1.SessionContext.session_timeout_at:type_name -> google.protobuf.Timestamp
+	41, // 36: osvbng.journal.v1.Lease6.preferred_until:type_name -> google.protobuf.Timestamp
+	41, // 37: osvbng.journal.v1.Lease6.expires_at:type_name -> google.protobuf.Timestamp
+	41, // 38: osvbng.journal.v1.Lease6.release_at:type_name -> google.protobuf.Timestamp
+	41, // 39: osvbng.journal.v1.Lease6.renewal_at:type_name -> google.protobuf.Timestamp
+	41, // 40: osvbng.journal.v1.Lease6.rebinding_at:type_name -> google.protobuf.Timestamp
+	41, // 41: osvbng.journal.v1.Lease6.upstream_expires_at:type_name -> google.protobuf.Timestamp
+	41, // 42: osvbng.journal.v1.Lease6.upstream_renewal_at:type_name -> google.protobuf.Timestamp
+	41, // 43: osvbng.journal.v1.Lease6.upstream_preferred_until:type_name -> google.protobuf.Timestamp
+	41, // 44: osvbng.journal.v1.SessionContext.established_at:type_name -> google.protobuf.Timestamp
+	42, // 45: osvbng.journal.v1.SessionContext.accounting_baseline:type_name -> osvbng.up.v1.SessionCounters
+	41, // 46: osvbng.journal.v1.SessionContext.session_timeout_at:type_name -> google.protobuf.Timestamp
 	31, // 47: osvbng.journal.v1.SessionContext.auth_evidence:type_name -> osvbng.journal.v1.AuthEvidence
 	3,  // 48: osvbng.journal.v1.SessionContext.accounting_state:type_name -> osvbng.journal.v1.AccountingState
 	5,  // 49: osvbng.journal.v1.SessionContext.terminate_cause:type_name -> osvbng.journal.v1.TerminateCause
-	40, // 50: osvbng.journal.v1.SessionContext.terminated_at:type_name -> google.protobuf.Timestamp
+	41, // 50: osvbng.journal.v1.SessionContext.terminated_at:type_name -> google.protobuf.Timestamp
 	4,  // 51: osvbng.journal.v1.SessionContext.acct_authentic:type_name -> osvbng.journal.v1.AcctAuthentic
-	41, // 52: osvbng.journal.v1.SessionContext.accounting_member_base:type_name -> osvbng.up.v1.SessionCounters
-	41, // 53: osvbng.journal.v1.SessionContext.accounting_floor:type_name -> osvbng.up.v1.SessionCounters
-	41, // 54: osvbng.journal.v1.SessionContext.accounting_previous_mark:type_name -> osvbng.up.v1.SessionCounters
-	40, // 55: osvbng.journal.v1.SessionContext.last_interim_at:type_name -> google.protobuf.Timestamp
-	29, // 56: osvbng.journal.v1.SessionContext.aaa_addressing:type_name -> osvbng.journal.v1.AaaAddressing
-	27, // 57: osvbng.journal.v1.SessionContext.aaa_timers:type_name -> osvbng.journal.v1.AaaTimers
-	28, // 58: osvbng.journal.v1.SessionContext.aaa_rates:type_name -> osvbng.journal.v1.AaaRates
-	34, // 59: osvbng.journal.v1.SessionContext.dhcpv4:type_name -> osvbng.journal.v1.Dhcpv4Evidence
-	32, // 60: osvbng.journal.v1.SessionContext.pppoe:type_name -> osvbng.journal.v1.PppoeEvidence
-	33, // 61: osvbng.journal.v1.SessionContext.ppp:type_name -> osvbng.journal.v1.PppEvidence
-	30, // 62: osvbng.journal.v1.SessionContext.dhcpv6:type_name -> osvbng.journal.v1.Dhcpv6Evidence
-	16, // 63: osvbng.journal.v1.SessionContext.l2tp:type_name -> osvbng.journal.v1.L2tpEvidence
-	26, // 64: osvbng.journal.v1.SessionContext.tunnel:type_name -> osvbng.journal.v1.TunnelAttributes
-	25, // 65: osvbng.journal.v1.SessionContext.l2gw:type_name -> osvbng.journal.v1.L2gwEvidence
-	24, // 66: osvbng.journal.v1.SessionContext.ipoe_rs:type_name -> osvbng.journal.v1.IpoeRsEvidence
-	2,  // 67: osvbng.journal.v1.SessionContext.aaa_bfd:type_name -> osvbng.journal.v1.AaaBfd
-	23, // 68: osvbng.journal.v1.SessionContext.ipoe_bfd:type_name -> osvbng.journal.v1.IpoeBfd
-	40, // 69: osvbng.journal.v1.AaaTimers.session_timeout_at:type_name -> google.protobuf.Timestamp
-	6,  // 70: osvbng.journal.v1.Admission.stage:type_name -> osvbng.journal.v1.AdmissionStage
-	40, // 71: osvbng.journal.v1.Admission.started_at:type_name -> google.protobuf.Timestamp
-	40, // 72: osvbng.journal.v1.NatMappingRecord.Block.allocated_at:type_name -> google.protobuf.Timestamp
-	73, // [73:73] is the sub-list for method output_type
-	73, // [73:73] is the sub-list for method input_type
-	73, // [73:73] is the sub-list for extension type_name
-	73, // [73:73] is the sub-list for extension extendee
-	0,  // [0:73] is the sub-list for field type_name
+	42, // 52: osvbng.journal.v1.SessionContext.accounting_member_base:type_name -> osvbng.up.v1.SessionCounters
+	42, // 53: osvbng.journal.v1.SessionContext.accounting_floor:type_name -> osvbng.up.v1.SessionCounters
+	42, // 54: osvbng.journal.v1.SessionContext.accounting_previous_mark:type_name -> osvbng.up.v1.SessionCounters
+	41, // 55: osvbng.journal.v1.SessionContext.last_interim_at:type_name -> google.protobuf.Timestamp
+	39, // 56: osvbng.journal.v1.SessionContext.framed_route_tags:type_name -> osvbng.journal.v1.SessionContext.FramedRouteTagsEntry
+	29, // 57: osvbng.journal.v1.SessionContext.aaa_addressing:type_name -> osvbng.journal.v1.AaaAddressing
+	27, // 58: osvbng.journal.v1.SessionContext.aaa_timers:type_name -> osvbng.journal.v1.AaaTimers
+	28, // 59: osvbng.journal.v1.SessionContext.aaa_rates:type_name -> osvbng.journal.v1.AaaRates
+	34, // 60: osvbng.journal.v1.SessionContext.dhcpv4:type_name -> osvbng.journal.v1.Dhcpv4Evidence
+	32, // 61: osvbng.journal.v1.SessionContext.pppoe:type_name -> osvbng.journal.v1.PppoeEvidence
+	33, // 62: osvbng.journal.v1.SessionContext.ppp:type_name -> osvbng.journal.v1.PppEvidence
+	30, // 63: osvbng.journal.v1.SessionContext.dhcpv6:type_name -> osvbng.journal.v1.Dhcpv6Evidence
+	16, // 64: osvbng.journal.v1.SessionContext.l2tp:type_name -> osvbng.journal.v1.L2tpEvidence
+	26, // 65: osvbng.journal.v1.SessionContext.tunnel:type_name -> osvbng.journal.v1.TunnelAttributes
+	25, // 66: osvbng.journal.v1.SessionContext.l2gw:type_name -> osvbng.journal.v1.L2gwEvidence
+	24, // 67: osvbng.journal.v1.SessionContext.ipoe_rs:type_name -> osvbng.journal.v1.IpoeRsEvidence
+	2,  // 68: osvbng.journal.v1.SessionContext.aaa_bfd:type_name -> osvbng.journal.v1.AaaBfd
+	23, // 69: osvbng.journal.v1.SessionContext.ipoe_bfd:type_name -> osvbng.journal.v1.IpoeBfd
+	41, // 70: osvbng.journal.v1.AaaTimers.session_timeout_at:type_name -> google.protobuf.Timestamp
+	6,  // 71: osvbng.journal.v1.Admission.stage:type_name -> osvbng.journal.v1.AdmissionStage
+	41, // 72: osvbng.journal.v1.Admission.started_at:type_name -> google.protobuf.Timestamp
+	41, // 73: osvbng.journal.v1.NatMappingRecord.Block.allocated_at:type_name -> google.protobuf.Timestamp
+	74, // [74:74] is the sub-list for method output_type
+	74, // [74:74] is the sub-list for method input_type
+	74, // [74:74] is the sub-list for extension type_name
+	74, // [74:74] is the sub-list for extension extendee
+	0,  // [0:74] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_journal_v1_journal_proto_init() }
@@ -5058,7 +5075,7 @@ func file_osvbng_journal_v1_journal_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_journal_v1_journal_proto_rawDesc), len(file_osvbng_journal_v1_journal_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   28,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

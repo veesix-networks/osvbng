@@ -51,6 +51,11 @@ enum RedistributeSource {
   REDISTRIBUTE_SOURCE_OSPF = 4;
   REDISTRIBUTE_SOURCE_OSPFV3 = 5;
   REDISTRIBUTE_SOURCE_ISIS = 6;
+  // Contract v0.29 (ADR 0118): the routes of the sessions of a group
+  // with Srg.subscriber_routes, the subscriber route class operators
+  // know from other BNGs. How the stack holds them is its own: the FRR
+  // driver's are kernel routes under kernelnet.SubscriberRouteProtocol.
+  REDISTRIBUTE_SOURCE_SUBSCRIBER = 7;
 }
 
 message Redistribute {

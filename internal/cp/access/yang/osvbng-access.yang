@@ -15,7 +15,11 @@ module osvbng-access {
      them active. A new transport is one new HANDOVER_PARENT identity
      and its own entity module; the circuit and the tag stack do not
      change.";
-  osvbng:version "0.13.0";
+  osvbng:version "0.14.0";
+  revision 2026-12-18 {
+    description "osvbng #585: a resilience group's subscriber-routes leaf, which hands every session's routes to the members' routing stacks and accepts a framed route outside the group's prefixes.";
+    reference "ADR 0118, design/routing.md Subscriber routes";
+  }
   revision 2026-12-11 {
     description "ADR 0105: the ND_RS identity of PUNT_PROTOCOL, a Router Solicitation as what starts an IPoE session.";
     reference "ADR 0105, research/ipoe-rs-trigger.md";
@@ -426,6 +430,22 @@ module osvbng-access {
       default false;
       osvbng:help "Demote the old active without waiting for the new one to report active (4.5.47.2 fast variant)";
       description "Speed over loss: both members may be active for a moment.";
+    }
+    leaf subscriber-routes {
+      type boolean;
+      default false;
+      osvbng:help "Hand every session's addresses, IPv6 prefixes and framed routes to the user planes' routing stack, for the operator's policy to advertise (ADR 0118)";
+      description
+        "Set, every session of the group hands its address, its IPv6
+         prefixes and its framed routes to the routing stack of the
+         member that holds the group active, never of a backup whatever
+         advertise-when-backup says, covered by a prefix of the group
+         or not, as kernel routes the operator redistributes in the
+         network instance with the RADIUS tag as the route tag; a framed
+         route outside the group's prefixes is accepted. Unset, nothing
+         reaches the routing stack and an uncovered framed route is
+         refused (ADR 0038 point 4). Hitless: it changes only what the
+         members hand their stack.";
     }
     leaf advertise-when-backup {
       type boolean;

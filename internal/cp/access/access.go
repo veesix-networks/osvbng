@@ -175,6 +175,9 @@ type groupConfig struct {
 		Placement           string `json:"placement"`
 		OverlapSwitchover   bool   `json:"overlap-switchover"`
 		AdvertiseWhenBackup bool   `json:"advertise-when-backup"`
+		// SubscriberRoutes hands the group's session routes to the
+		// members' routing stacks (ADR 0118).
+		SubscriberRoutes bool `json:"subscriber-routes"`
 		// PromoteOnPortDown is the CP's policy on the active member
 		// reporting its port down (ADR 0038 point 9), acted on by the
 		// Promoter; TrackLogicalPort hands the decision to the members
@@ -1273,6 +1276,7 @@ func (r *reconciler) render(cfg accessConfig, ports userplanes.Ports, prefixes m
 				Prefixes:             srgPrefixes,
 				LocalAddresses:       locals[gc.Name],
 				OverlapSwitchover:    gc.OverlapSwitchover,
+				SubscriberRoutes:     gc.SubscriberRoutes,
 			}}})
 		}
 	}

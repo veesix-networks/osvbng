@@ -471,6 +471,7 @@
     }
   },
   "subscriber-management": {
+    "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp-std", "ac-name": "vbng-lab", "echo-interval": 5, "echo-misses": 3}}]}},
     "service-profiles": {
       "service-profile": [
         {
@@ -569,11 +570,14 @@
           "config": {
             "id": "ac-shared",
             "punt-protocol": [
-              "DHCPV4"
+              "DHCPV4",
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
             ],
             "unnumbered-interface": "ci-lo0",
             "subscriber-profile": "homes",
-            "ipoe-profile": "dhcp-std"
+            "ipoe-profile": "dhcp-std",
+            "pppoe-profile": "ppp-std"
           },
           "handover": {
             "config": {

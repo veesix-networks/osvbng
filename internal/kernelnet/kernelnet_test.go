@@ -36,6 +36,11 @@ func TestTrackerConnectedWhileADynamicRouteIsPresent(t *testing.T) {
 	if tr.Apply(ev(MainTable, "0.0.0.0/0", unix.RTPROT_STATIC, true)) {
 		t.Fatal("a static route changed connectivity")
 	}
+	// The agent's own subscriber routes (ADR 0118) are the UP's
+	// sessions, nothing learned from the core.
+	if tr.Apply(ev(MainTable, "198.51.100.7/32", SubscriberRouteProtocol, true)) {
+		t.Fatal("a subscriber route changed connectivity")
+	}
 	if tr.Apply(ev(unix.RT_TABLE_LOCAL, "10.0.0.1/32", unix.RTPROT_BGP, true)) {
 		t.Fatal("the local table counted")
 	}

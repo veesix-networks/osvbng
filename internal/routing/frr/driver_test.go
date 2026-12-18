@@ -607,6 +607,12 @@ func (vrfList) EnsureEvpnMirror(kernelnet.EvpnMirror) error { return nil }
 func (vrfList) DeleteEvpnMirror(uint32) error               { return nil }
 func (vrfList) EvpnMirrorVNIs() ([]uint32, error)           { return nil, nil }
 
+// The subscriber routes are subroutes_test.go's kernelRoutes'; a VRF
+// listing holds none.
+func (vrfList) SubscriberRoutes() ([]kernelnet.SubscriberRoute, error) { return nil, nil }
+func (vrfList) SetSubscriberRoute(kernelnet.SubscriberRoute) error     { return nil }
+func (vrfList) DeleteSubscriberRoute(kernelnet.SubscriberRoute) error  { return nil }
+
 // A VRF instance's table is the one its device carries; a listing that
 // fails leaves every VRF isolated rather than guessed. OSPFv3-only VRFs
 // are routed instances too.

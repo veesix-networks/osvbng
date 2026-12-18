@@ -32,6 +32,13 @@ covers the control plane's own redundancy.
   `advertise-when-backup`, a backup member advertises them too, with
   the `backup-policy`, so the core already holds the backup path and
   prefers the active one by policy.
+- **Subscriber routes.** With `subscriber-routes`, the member active
+  for the group also hands every session's own routes to its routing
+  stack: its IPv4 address as a /32, its IPv6 address as a /128, its
+  delegated and SLAAC prefixes, and its framed routes, each with the
+  RADIUS tag as the route tag. The operator advertises them with the
+  `SUBSCRIBER` redistribution source and a policy, see
+  [Subscriber routes](#subscriber-routes).
 - **The switchover.** A switchover is a change of `active-member`,
   committed like any other configuration change (TR-459 4.5.47.2's
   CP-managed switchover). The CP requests the new member ACTIVE,
@@ -141,6 +148,7 @@ references. A leafref's target is written as `leafref`:
 | `promote-on-port-down` | boolean | true | Promote a healthy member when the active member reports a logical port of the group down |
 | `promote-on-member-loss` | boolean | true | Promote a healthy member when the active member's association is declared down |
 | `promote-on-isolation` | boolean | true | Promote a ready member when the active member reports the group down with its ports up |
+| `subscriber-routes` | boolean | false | The active member hands every session's addresses, IPv6 prefixes and framed routes to its routing stack, and a framed route outside the group's prefixes is accepted. See [Subscriber routes](#subscriber-routes). A change is hitless |
 | `members/member/logical-port` | names | - | The ports of this UP, and VXLAN terminators of this group, that the group spans. A port named by several members must carry the same `mtu` on each. None is a group that holds only L2TP LNS tunnel groups |
 | `advertised-prefixes/prefix` | instance, IPv4 prefix | - | A prefix the group advertises beside its pools', with an active and a backup policy (both or neither); never a pool's own prefix in the same instance. A standalone CGNAT group's attractor into its inside instance is the use |
 | `local-addresses/local-address` | instance, address | - | An address every member owns whatever the group's state, its host route advertised by the group's state. An L2TP tunnel's local endpoint is the use |
@@ -221,6 +229,66 @@ Two actions act on groups:
   member of every BALANCED group and commits the result as one
   generation; it has no CLI verb in this release (NETCONF `<action>`).
 
+## Subscriber routes
+
+A group's pools are advertised as whole prefixes. That fits one
+active member per pool, but not two cases:
+
+- Two groups active on different members share a pool's subscribers
+  (`placement BALANCED`), and the core must send each subscriber's
+  traffic to the member active for its group. Each member then
+  advertises the /32 and /128 of the sessions it is active for.
+- A session holds a static address or a framed route outside every
+  prefix of its group (Framed-IP-Address, Framed-Route,
+  Framed-IPv6-Route). Without `subscriber-routes` such a static
+  address is served but nothing advertises it, and such a framed
+  route is refused at admission (`framed-routes-refused`). With it,
+  both are advertised from the member active for the group.
+
+With `subscriber-routes` set, the member active for the group installs
+each session's routes as kernel routes in the network instance of the
+session, which FRR reads. The `SUBSCRIBER` source of a BGP family's
+`redistribute` (or an OSPF process's) brings them in, and the
+`redistribute-policy` chooses what is advertised and with which
+attributes, matching the route's tag with `match-tag`. Nothing is
+advertised until a family redistributes `SUBSCRIBER`.
+
+- **The tag.** A Framed-Route or Framed-IPv6-Route that carries
+  `tag N` (Cisco's convention) gives its route the tag N. Other
+  numbers on the attribute are metrics and are ignored. A session's
+  addresses and prefixes carry no tag.
+- **Active member only.** A backup member hands nothing to its routing
+  stack, whatever `advertise-when-backup` says: the core learns a
+  subscriber's routes from the member that forwards for it. A
+  switchover moves them with the group, the new active member adding
+  them and the old one removing its own.
+- **Restarts.** An agent restart withdraws nothing. When a member's
+  VPP restarts, its routes are removed with its sessions and written
+  again once the sessions forward. A route removed from the kernel by
+  anything else is written back.
+- **A routing stack is needed.** A user plane running without one
+  (the UP started with `-routing none`) refuses a group with
+  `subscriber-routes`.
+
+Two groups balanced over two members, each advertising the sessions
+it is active for, with framed routes RADIUS tagged 100 at a lower
+local preference:
+
+```json
+{
+  "network-instances": {"network-instance": [{"config": {"name": "default"}, "protocols": {"protocol": [
+    {"config": {"identifier": "BGP", "name": "bgp"}, "bgp": {"address-families": {"address-family": [
+      {"config": {"afi-safi": "IPV4_UNICAST", "redistribute": ["SUBSCRIBER"], "redistribute-policy": "session-routes"}}]}}}]}}]},
+  "routing-policy": {"policy-definitions": {"policy-definition": [
+    {"config": {"name": "session-routes"}, "statements": {"statement": [
+      {"config": {"sequence": 10, "match-tag": 100, "set-local-preference": 50}},
+      {"config": {"sequence": 20}}]}}]}},
+  "access": {"resilience-groups": {"resilience-group": [
+    {"config": {"name": "srg-1", "subscriber-routes": true}},
+    {"config": {"name": "srg-2", "subscriber-routes": true}}]}}
+}
+```
+
 ## What is refused
 
 The commit refuses these, each answered as `InvalidArgument: candidate
@@ -243,10 +311,10 @@ active, unless the disruption is acknowledged.
 | --- | --- |
 | [tests/03-srg-switchover](https://github.com/veesix-networks/osvbng/tree/main/tests/03-srg-switchover) | IPoE on two members: sessions on the backup, the backup punting nothing and answering no gateway ping, IPv6 ND and RA from the active only, switchover both ways with the core's path following and no session flapped, port failure held by the member alone, the CP's promotion on port down, track-logical-port, admission with the backup stopped |
 | [tests/10-pppoe-switchover](https://github.com/veesix-networks/osvbng/tree/main/tests/10-pppoe-switchover) | The same for PPPoE: echoes from the active only and moving with the switchover, the MSS clamp following, no flap |
-| [tests/13-radius-switchover](https://github.com/veesix-networks/osvbng/tree/main/tests/13-radius-switchover) | A switchover sends no RADIUS packet; accounting counts both members' forwarding; framed routes forward on the new active |
+| [tests/13-radius-switchover](https://github.com/veesix-networks/osvbng/tree/main/tests/13-radius-switchover) | A switchover sends no RADIUS packet; accounting counts both members' forwarding; framed routes forward on the new active; with `subscriber-routes` an uncovered framed route admitted and advertised from the active member with its tag's policy, following the group through switchovers and restarts of the agent, FRR and VPP |
 | [tests/20-restart-survival](https://github.com/veesix-networks/osvbng/tree/main/tests/20-restart-survival) | IPoE and PPPoE on a group through a CP restart, agent and VPP kills on either member, wiped mirrors, the active member stopped dead and promoted away, with no session flapped and only the ungrouped session ended |
 | [tests/30-radius-failover](https://github.com/veesix-networks/osvbng/tree/main/tests/30-radius-failover) | The active member stopped dead is promoted away on its missed heartbeats with no RADIUS Start, Stop or Access-Request for a live session |
-| [tests/43-load-balancing](https://github.com/veesix-networks/osvbng/tree/main/tests/43-load-balancing) | Two BALANCED groups active on opposite members, subscribers split between them, a switchover of one group hitless and unseen by the other, rebalance, a member's core cut moving only its group, a held switchover onto a member not ready |
+| [tests/43-load-balancing](https://github.com/veesix-networks/osvbng/tree/main/tests/43-load-balancing) | Two BALANCED groups active on opposite members, subscribers split between them, a switchover of one group hitless and unseen by the other, rebalance, a member's core cut moving only its group, a held switchover onto a member not ready, each member advertising the /32 of every IPoE and PPPoE session it is active for |
 | [tests/48-l2tp-switchover](https://github.com/veesix-networks/osvbng/tree/main/tests/48-l2tp-switchover) | L2TP LAC and LNS groups switched over with the tunnels and calls up |
 
 ## Limitations

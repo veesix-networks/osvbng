@@ -181,6 +181,11 @@ message SubscriberAddressing {
   // Contract v0.21 (ADR 0104): an IPoE session's too, advertised to
   // the one subscriber by IpoeSession.slaac.
   string slaac_prefix = 7;
+  // Contract v0.29 (ADR 0118): the route tag RADIUS gave a framed
+  // route ("tag N" in its metrics, research/framed-route.md FR-14),
+  // keyed by the route as framed_routes holds it; a route without one
+  // is absent. The routing stack's policy matches it.
+  map<string, uint32> framed_route_tags = 8;
 }
 
 message IpoeSession {

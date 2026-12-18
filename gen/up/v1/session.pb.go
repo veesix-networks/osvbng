@@ -759,9 +759,14 @@ type SubscriberAddressing struct {
 	// forms its addresses with identifiers of its own, rfc5072 sec 5).
 	// Contract v0.21 (ADR 0104): an IPoE session's too, advertised to
 	// the one subscriber by IpoeSession.slaac.
-	SlaacPrefix   string `protobuf:"bytes,7,opt,name=slaac_prefix,json=slaacPrefix,proto3" json:"slaac_prefix,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SlaacPrefix string `protobuf:"bytes,7,opt,name=slaac_prefix,json=slaacPrefix,proto3" json:"slaac_prefix,omitempty"`
+	// Contract v0.29 (ADR 0118): the route tag RADIUS gave a framed
+	// route ("tag N" in its metrics, research/framed-route.md FR-14),
+	// keyed by the route as framed_routes holds it; a route without one
+	// is absent. The routing stack's policy matches it.
+	FramedRouteTags map[string]uint32 `protobuf:"bytes,8,rep,name=framed_route_tags,json=framedRouteTags,proto3" json:"framed_route_tags,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *SubscriberAddressing) Reset() {
@@ -841,6 +846,13 @@ func (x *SubscriberAddressing) GetSlaacPrefix() string {
 		return x.SlaacPrefix
 	}
 	return ""
+}
+
+func (x *SubscriberAddressing) GetFramedRouteTags() map[string]uint32 {
+	if x != nil {
+		return x.FramedRouteTags
+	}
+	return nil
 }
 
 type IpoeSession struct {
@@ -1763,7 +1775,7 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"\bMssClamp\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x19\n" +
 	"\bipv4_mss\x18\x02 \x01(\rR\aipv4Mss\x12\x19\n" +
-	"\bipv6_mss\x18\x03 \x01(\rR\aipv6Mss\"\x8a\x02\n" +
+	"\bipv6_mss\x18\x03 \x01(\rR\aipv6Mss\"\xb3\x03\n" +
 	"\x14SubscriberAddressing\x12\x15\n" +
 	"\x06vrf_id\x18\x01 \x01(\tR\x05vrfId\x12!\n" +
 	"\fipv4_address\x18\x02 \x01(\tR\vipv4Address\x12!\n" +
@@ -1771,7 +1783,11 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"\x10delegated_prefix\x18\x04 \x01(\tR\x0fdelegatedPrefix\x12\"\n" +
 	"\ripv6_next_hop\x18\x05 \x01(\tR\vipv6NextHop\x12#\n" +
 	"\rframed_routes\x18\x06 \x03(\tR\fframedRoutes\x12!\n" +
-	"\fslaac_prefix\x18\a \x01(\tR\vslaacPrefix\"\x9b\x03\n" +
+	"\fslaac_prefix\x18\a \x01(\tR\vslaacPrefix\x12c\n" +
+	"\x11framed_route_tags\x18\b \x03(\v27.osvbng.up.v1.SubscriberAddressing.FramedRouteTagsEntryR\x0fframedRouteTags\x1aB\n" +
+	"\x14FramedRouteTagsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\x9b\x03\n" +
 	"\vIpoeSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05ac_id\x18\x02 \x01(\tR\x04acId\x12\x1d\n" +
@@ -1871,7 +1887,7 @@ func file_osvbng_up_v1_session_proto_rawDescGZIP() []byte {
 }
 
 var file_osvbng_up_v1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_osvbng_up_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_osvbng_up_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_osvbng_up_v1_session_proto_goTypes = []any{
 	(Policer_Type)(0),            // 0: osvbng.up.v1.Policer.Type
 	(PolicerAction_Type)(0),      // 1: osvbng.up.v1.PolicerAction.Type
@@ -1891,8 +1907,9 @@ var file_osvbng_up_v1_session_proto_goTypes = []any{
 	(*L2TpBridge)(nil),           // 15: osvbng.up.v1.L2tpBridge
 	(*L2TpTunnel)(nil),           // 16: osvbng.up.v1.L2tpTunnel
 	(*L2TpSession)(nil),          // 17: osvbng.up.v1.L2tpSession
-	(*Ipv6RaPrefix)(nil),         // 18: osvbng.up.v1.Ipv6RaPrefix
-	(*Ipv6Ra)(nil),               // 19: osvbng.up.v1.Ipv6Ra
+	nil,                          // 18: osvbng.up.v1.SubscriberAddressing.FramedRouteTagsEntry
+	(*Ipv6RaPrefix)(nil),         // 19: osvbng.up.v1.Ipv6RaPrefix
+	(*Ipv6Ra)(nil),               // 20: osvbng.up.v1.Ipv6Ra
 }
 var file_osvbng_up_v1_session_proto_depIdxs = []int32{
 	0,  // 0: osvbng.up.v1.Policer.type:type_name -> osvbng.up.v1.Policer.Type
@@ -1906,25 +1923,26 @@ var file_osvbng_up_v1_session_proto_depIdxs = []int32{
 	3,  // 8: osvbng.up.v1.ServiceBundle.upstream_policer:type_name -> osvbng.up.v1.Policer
 	3,  // 9: osvbng.up.v1.ServiceBundle.downstream_policer:type_name -> osvbng.up.v1.Policer
 	6,  // 10: osvbng.up.v1.ServiceBundle.downstream_scheduler:type_name -> osvbng.up.v1.DownstreamScheduler
-	10, // 11: osvbng.up.v1.IpoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
-	5,  // 12: osvbng.up.v1.IpoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	18, // 13: osvbng.up.v1.IpoeSession.slaac:type_name -> osvbng.up.v1.Ipv6RaPrefix
-	13, // 14: osvbng.up.v1.IpoeSession.neighbor_probe:type_name -> osvbng.up.v1.NeighborProbe
-	12, // 15: osvbng.up.v1.IpoeSession.bfd:type_name -> osvbng.up.v1.SubscriberBfd
-	10, // 16: osvbng.up.v1.PppoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
-	5,  // 17: osvbng.up.v1.PppoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	8,  // 18: osvbng.up.v1.PppoeSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
-	19, // 19: osvbng.up.v1.PppoeSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
-	15, // 20: osvbng.up.v1.PppoeSession.l2tp:type_name -> osvbng.up.v1.L2tpBridge
-	10, // 21: osvbng.up.v1.L2tpSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
-	5,  // 22: osvbng.up.v1.L2tpSession.services:type_name -> osvbng.up.v1.ServiceBundle
-	8,  // 23: osvbng.up.v1.L2tpSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
-	19, // 24: osvbng.up.v1.L2tpSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	18, // 11: osvbng.up.v1.SubscriberAddressing.framed_route_tags:type_name -> osvbng.up.v1.SubscriberAddressing.FramedRouteTagsEntry
+	10, // 12: osvbng.up.v1.IpoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
+	5,  // 13: osvbng.up.v1.IpoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
+	19, // 14: osvbng.up.v1.IpoeSession.slaac:type_name -> osvbng.up.v1.Ipv6RaPrefix
+	13, // 15: osvbng.up.v1.IpoeSession.neighbor_probe:type_name -> osvbng.up.v1.NeighborProbe
+	12, // 16: osvbng.up.v1.IpoeSession.bfd:type_name -> osvbng.up.v1.SubscriberBfd
+	10, // 17: osvbng.up.v1.PppoeSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
+	5,  // 18: osvbng.up.v1.PppoeSession.services:type_name -> osvbng.up.v1.ServiceBundle
+	8,  // 19: osvbng.up.v1.PppoeSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
+	20, // 20: osvbng.up.v1.PppoeSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
+	15, // 21: osvbng.up.v1.PppoeSession.l2tp:type_name -> osvbng.up.v1.L2tpBridge
+	10, // 22: osvbng.up.v1.L2tpSession.addressing:type_name -> osvbng.up.v1.SubscriberAddressing
+	5,  // 23: osvbng.up.v1.L2tpSession.services:type_name -> osvbng.up.v1.ServiceBundle
+	8,  // 24: osvbng.up.v1.L2tpSession.lcp_echo_offload:type_name -> osvbng.up.v1.LcpEchoOffload
+	20, // 25: osvbng.up.v1.L2tpSession.ipv6_ra:type_name -> osvbng.up.v1.Ipv6Ra
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_session_proto_init() }
@@ -1945,7 +1963,7 @@ func file_osvbng_up_v1_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_session_proto_rawDesc), len(file_osvbng_up_v1_session_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

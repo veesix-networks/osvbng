@@ -170,6 +170,11 @@ const (
 	RedistributeSource_REDISTRIBUTE_SOURCE_OSPF        RedistributeSource = 4
 	RedistributeSource_REDISTRIBUTE_SOURCE_OSPFV3      RedistributeSource = 5
 	RedistributeSource_REDISTRIBUTE_SOURCE_ISIS        RedistributeSource = 6
+	// Contract v0.29 (ADR 0118): the routes of the sessions of a group
+	// with Srg.subscriber_routes, the subscriber route class operators
+	// know from other BNGs. How the stack holds them is its own: the FRR
+	// driver's are kernel routes under kernelnet.SubscriberRouteProtocol.
+	RedistributeSource_REDISTRIBUTE_SOURCE_SUBSCRIBER RedistributeSource = 7
 )
 
 // Enum value maps for RedistributeSource.
@@ -182,6 +187,7 @@ var (
 		4: "REDISTRIBUTE_SOURCE_OSPF",
 		5: "REDISTRIBUTE_SOURCE_OSPFV3",
 		6: "REDISTRIBUTE_SOURCE_ISIS",
+		7: "REDISTRIBUTE_SOURCE_SUBSCRIBER",
 	}
 	RedistributeSource_value = map[string]int32{
 		"REDISTRIBUTE_SOURCE_UNSPECIFIED": 0,
@@ -191,6 +197,7 @@ var (
 		"REDISTRIBUTE_SOURCE_OSPF":        4,
 		"REDISTRIBUTE_SOURCE_OSPFV3":      5,
 		"REDISTRIBUTE_SOURCE_ISIS":        6,
+		"REDISTRIBUTE_SOURCE_SUBSCRIBER":  7,
 	}
 )
 
@@ -3641,7 +3648,7 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\x1bADDRESS_FAMILY_IPV6_UNICAST\x10\x02\x12\x1b\n" +
 	"\x17ADDRESS_FAMILY_IPV4_VPN\x10\x03\x12\x1b\n" +
 	"\x17ADDRESS_FAMILY_IPV6_VPN\x10\x04\x12\x1d\n" +
-	"\x19ADDRESS_FAMILY_L2VPN_EVPN\x10\x05*\xf5\x01\n" +
+	"\x19ADDRESS_FAMILY_L2VPN_EVPN\x10\x05*\x99\x02\n" +
 	"\x12RedistributeSource\x12#\n" +
 	"\x1fREDISTRIBUTE_SOURCE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dREDISTRIBUTE_SOURCE_CONNECTED\x10\x01\x12\x1e\n" +
@@ -3649,7 +3656,8 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\x17REDISTRIBUTE_SOURCE_BGP\x10\x03\x12\x1c\n" +
 	"\x18REDISTRIBUTE_SOURCE_OSPF\x10\x04\x12\x1e\n" +
 	"\x1aREDISTRIBUTE_SOURCE_OSPFV3\x10\x05\x12\x1c\n" +
-	"\x18REDISTRIBUTE_SOURCE_ISIS\x10\x06*_\n" +
+	"\x18REDISTRIBUTE_SOURCE_ISIS\x10\x06\x12\"\n" +
+	"\x1eREDISTRIBUTE_SOURCE_SUBSCRIBER\x10\a*_\n" +
 	"\fPolicyAction\x12\x1d\n" +
 	"\x19POLICY_ACTION_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14POLICY_ACTION_PERMIT\x10\x01\x12\x16\n" +

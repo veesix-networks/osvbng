@@ -127,6 +127,12 @@ func (v *profilesView) coverFramedRoutes(acID string, pl placement, profile stri
 	if pl.group == "" {
 		return fmt.Errorf("framed route %s: circuit %s is in no resilience group, so no prefix is advertised for it (ADR 0038 point 4)", res.FramedRoutes[0], acID)
 	}
+	if v.subscriberRoutes[pl.group] {
+		// The group hands its sessions' routes to the members' routing
+		// stacks, which advertise each route by the operator's policy
+		// (FR-13, ADR 0118): an uncovered route attracts its traffic.
+		return nil
+	}
 	for _, r := range res.FramedRoutes {
 		pfx, err := netip.ParsePrefix(r)
 		if err != nil {
