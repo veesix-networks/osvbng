@@ -472,6 +472,47 @@ Each Session's Addresses Are VPN Routes From The Active Member
     Core VPN Path Count Should Be    ${pe}    ${rd}    ${pool}    1
     Verify No Session Flaps    ${subscribers}
 
+# --- A VPP restart ---
+
+A Restarted VPP Holds The VPN Labels Again And Forwards For The VRF
+    [Documentation]    osvbng #585's report, in 1.0.0 too (osvbng-vpp
+    ...    patch 0011): a VPN label is a kernel route through the VRF
+    ...    device, which outlives VPP, so nothing announces it to a new
+    ...    VPP and every labelled packet for the VRF was dropped until
+    ...    bgpd restarted. up2's VPP is killed while it is backup; the
+    ...    kernel keeps both labels, the agent has linux-cp read the
+    ...    kernel again once the restore is over, and the new VPP holds
+    ...    both demuxes over the VRF's tables. srg-1 moved to up2, both
+    ...    families flow through it from the PE with no session flapped,
+    ...    and the group goes back to up1.
+    ${labels} =    Docker Exec Should Succeed    ${up2}    ip -n dataplane -f mpls route show proto bgp
+    ${kernel} =    Get Regexp Matches    ${labels}    (?m)^(\\d+) dev ${vrf}    1
+    Length Should Be    ${kernel}    2    up2's kernel holds the VRF labels ${kernel}: ${labels}
+    ${epochs} =    Count Log Lines    ${up2}    dataplane epoch started
+    ${resyncs} =    Count Log Lines    ${up2}    kernel routes read again after the dataplane restart
+    Kill VPP    ${up2}
+    Wait For New Dataplane Epoch    ${up2}    ${epochs}
+    Wait For New Log Line    ${up2}    kernel routes read again after the dataplane restart    ${resyncs}    30s
+    ${labels} =    Docker Exec Should Succeed    ${up2}    ip -n dataplane -f mpls route show proto bgp
+    ${after} =    Get Regexp Matches    ${labels}    (?m)^(\\d+) dev ${vrf}    1
+    Should Be Equal    ${after}    ${kernel}    the kernel's VRF labels changed across the VPP restart, so the case proves nothing: ${labels}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    MPLS FIB Holds VRF Demuxes    ${up2}    2
+    Wait For SRG State    ${cp}    up-lab-2    BACKUP    timeout=60s
+    ${tx0} =    IPoE Sessions TX Packets    ${up2}
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up2.json
+    Wait For SRG State    ${cp}    up-lab-2    ACTIVE
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core VPN Best Path Should Be From    ${pe}    ${rd}    ${pool}    ${lo-up2}    200
+    Wait Until Keyword Succeeds    30s    1s
+    ...    IPoE Sessions TX Packets Exceed    ${up2}    ${tx0}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Demux Dispatched Both Families    ${up2}
+    Verify No Session Flaps    ${subscribers}
+    [Teardown]    Run Keywords
+    ...    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    ...    AND    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
+
 # --- A router-id change ---
 
 A Router Id Change Takes Effect After The Driver Clears The Process

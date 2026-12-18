@@ -433,6 +433,7 @@ func (a *Agent) OnDataplaneEpoch(identity string) bool {
 	} else {
 		a.log.Info("dataplane epoch started, reprogrammed from mirror",
 			"epoch", epoch, "applied", applied, "pending", failed)
+		a.resyncKernelRoutes()
 		a.announceRestored()
 	}
 	// An attach can change what the dataplane offers (the SCi
@@ -472,6 +473,23 @@ func (a *Agent) withdrawSessionRoutes() {
 	if err := r.WithdrawSubscriberRoutes(); err != nil {
 		a.log.Error("subscriber routes not withdrawn at the new dataplane life", "err", err)
 	}
+}
+
+// resyncKernelRoutes asks a new dataplane life, once the restore has
+// put its interfaces and tables back, to read the kernel's routes
+// again (Dataplane.ResyncKernelRoutes): what the kernel kept through
+// the dataplane's death is otherwise never mirrored. Only a new life
+// needs it; an adopted dataplane never lost its mirror. A refusal is
+// logged and not retried: the next dataplane life asks again, and a
+// dataplane too old to know the request forwards as it did before.
+func (a *Agent) resyncKernelRoutes() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.dp.ResyncKernelRoutes(ctx); err != nil {
+		a.log.Warn("kernel routes not read again after the dataplane restart", "err", err)
+		return
+	}
+	a.log.Info("kernel routes read again after the dataplane restart")
 }
 
 // announceRestored is the activation announce of every group a new

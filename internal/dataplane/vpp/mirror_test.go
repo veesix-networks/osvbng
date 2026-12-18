@@ -48,6 +48,10 @@ func (f *fakeAPI) LcpPairDump(context.Context) ([]lcpPair, error) {
 	return f.pairs, f.dump("lcp_pairs")
 }
 
+func (f *fakeAPI) LcpKernelResync(context.Context) error {
+	return f.record("lcp_kernel_resync")
+}
+
 func (f *fakeAPI) MplsTableAdd(context.Context) error {
 	return f.record("mpls_table add")
 }
