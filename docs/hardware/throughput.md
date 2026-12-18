@@ -110,23 +110,36 @@ protocol forwards under load with nothing lost.
 | Subscribers | Each way | Result |
 | --- | --- | --- |
 | IPoE | 15 Gb/s | 6,000 flows, none lost |
-| PPPoE | 5 Gb/s | 6,000 flows, none lost |
+| PPPoE, steered to the workers by the card | 15 Gb/s | 6,000 flows, none lost |
+| PPPoE, spread over the workers in software | 15 Gb/s | 6,000 flows, none lost |
 | IPv6 of IPoE, an address and a delegated prefix | 15 Gb/s | 12,000 flows, none lost |
-| IPv6 of PPPoE, an address and a delegated prefix | 5 Gb/s | 12,000 flows, none lost |
+| IPv6 of PPPoE, an address and a delegated prefix | 10 Gb/s | 12,000 flows, none lost |
 | PPPoE tunnelled to four LNSs (the box as LAC) | 5 Gb/s | 6,000 flows, none lost |
 | The calls of four LACs (the box as LNS) | 5 Gb/s | 6,000 flows, none lost |
 
-The same six run with the box on an Intel X520 (two 10G ports on
+The same run with the box on an Intel X520 (two 10G ports on
 vfio-pci, four workers) at 0.2 Gb/s each way, which is what the
 generator's kernel path offers there: every flow verified, none
 lost. That run found the default buffer pool too small for an Intel
 box with four workers, fixed since.
 
-PPPoE's rate is lower for a reason that is the hardware's: no card
-measured hashes inside a PPPoE frame, so everything a port receives
-from PPPoE subscribers arrives on one queue and one worker carries
-it, whatever the worker count. Traffic towards them spreads as any
-other does.
+No card measured hashes inside a PPPoE frame, so everything a port
+receives from PPPoE subscribers arrives on one of its queues. The
+box brings each session's frames to one worker all the same, the
+sessions shared between the workers, in one of two ways it finds for
+itself. A card that takes a rule on a source MAC, as the ConnectX-5
+does, is given one a session and delivers the session to its
+worker's queue. A card that refuses, as the X520 does, leaves the
+worker that polls the queue to read each frame's session and hand it
+on, which bounds the port by what that one worker can receive: with
+eight workers the mix held at 15 Gb/s each way with nothing lost and
+lost 14 % of the upstream at 20, where the card's rules lost none of
+it. Before either, 18 % of the upstream was lost at 15. IPv6 of
+PPPoE is held at 10 Gb/s because the generator loses count of its
+twelve thousand flows above that, with nothing missed on the box's
+ports. The tunnels' rate is what their four outer flows let the
+workers share. Traffic towards subscribers spreads as any other
+does.
 
 Subscribers coming and going were also tried at 20 and 30 Gb/s.
 The box's ports lost nothing at either in any run, but the
