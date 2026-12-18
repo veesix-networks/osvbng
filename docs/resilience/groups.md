@@ -253,6 +253,11 @@ session, which FRR reads. The `SUBSCRIBER` source of a BGP family's
 attributes, matching the route's tag with `match-tag`. Nothing is
 advertised until a family redistributes `SUBSCRIBER`.
 
+- **Which sessions.** IPoE, PPPoE and L2TP LNS sessions, whatever
+  gave them their addresses: a pool, a LOCAL user or RADIUS. A LAC's
+  session has no routes of its own, since its address is the LNS's to
+  give and advertise; what a LAC needs routed is its tunnel's local
+  address, which `local-addresses` advertises.
 - **The tag.** A Framed-Route or Framed-IPv6-Route that carries
   `tag N` (Cisco's convention) gives its route the tag N. Other
   numbers on the attribute are metrics and are ignored. A session's
@@ -315,7 +320,7 @@ active, unless the disruption is acknowledged.
 | [tests/20-restart-survival](https://github.com/veesix-networks/osvbng/tree/main/tests/20-restart-survival) | IPoE and PPPoE on a group through a CP restart, agent and VPP kills on either member, wiped mirrors, the active member stopped dead and promoted away, with no session flapped and only the ungrouped session ended |
 | [tests/30-radius-failover](https://github.com/veesix-networks/osvbng/tree/main/tests/30-radius-failover) | The active member stopped dead is promoted away on its missed heartbeats with no RADIUS Start, Stop or Access-Request for a live session |
 | [tests/43-load-balancing](https://github.com/veesix-networks/osvbng/tree/main/tests/43-load-balancing) | Two BALANCED groups active on opposite members, subscribers split between them, a switchover of one group hitless and unseen by the other, rebalance, a member's core cut moving only its group, a held switchover onto a member not ready, each member advertising the /32 of every IPoE and PPPoE session it is active for |
-| [tests/48-l2tp-switchover](https://github.com/veesix-networks/osvbng/tree/main/tests/48-l2tp-switchover) | L2TP LAC and LNS groups switched over with the tunnels and calls up |
+| [tests/48-l2tp-switchover](https://github.com/veesix-networks/osvbng/tree/main/tests/48-l2tp-switchover) | L2TP LAC and LNS groups switched over with the tunnels and calls up; every LNS call authenticated through RADIUS, one with a static address and a tagged Framed-Route advertised from the member holding the call, across a switchover and back |
 
 ## Limitations
 

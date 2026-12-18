@@ -258,6 +258,14 @@ it; there is no Calling-Station-Id.
 A resilience group holds one tunnel group at a local address, so two
 tunnel groups need two groups or two instances.
 
+A session's static address (Framed-IP-Address) and its framed routes
+are advertised from the member that holds the call when the tunnel
+group's resilience group sets `subscriber-routes`, with a
+Framed-Route's `tag N` as the route tag for the operator's policy.
+Without it a static address outside the group's pools is served but
+not advertised, and a framed route outside them is refused. See
+[Subscriber routes](../resilience/groups.md#subscriber-routes).
+
 ### l2tp profiles
 
 | Leaf | Type | Default | What it does |

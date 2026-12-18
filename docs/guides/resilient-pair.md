@@ -192,6 +192,12 @@ gives each PPPoE subscriber a /64 for SLAAC on its link; the IPoE
 subscribers here take IA_NA addresses from `homes6`, and would be
 given a /64 each too if their profile named a `slaac-pool`.
 
+The pools are advertised whole, from the active member. A subscriber
+with an address or a routed block outside them, or two groups sharing
+a pool active on different members, needs each session's own routes
+advertised instead: see
+[Subscriber routes](../resilience/groups.md#subscriber-routes).
+
 ### Subscribers
 
 IPoE subscribers on VLAN 200 are accepted by MAC address
