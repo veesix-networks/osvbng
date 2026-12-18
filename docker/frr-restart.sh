@@ -37,4 +37,11 @@ if [ "$daemon" = bgpd ]; then
     export OSVBNG_BGPD_FORWARDING_PRESERVED=1
   fi
 fi
-exec /usr/lib/frr/watchfrr.sh restart "$daemon"
+# watchfrr runs this from inside the dataplane namespace it entered at
+# start (--netns in docker/frr-daemons), and its children inherit it.
+# Run by hand through `docker exec`, it starts in the container's own
+# namespace, and a daemon started there sees none of the kernel mirror:
+# zebra comes up with no routes and the member's routing stays down
+# until the user plane restarts. Entering the namespace again is a
+# no-op from inside it.
+exec nsenter --net=/run/netns/dataplane /usr/lib/frr/watchfrr.sh restart "$daemon"
