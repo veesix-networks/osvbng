@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
 // circuitRegistry is the driver's one map between node-local handles
@@ -932,6 +933,28 @@ func (r *circuitRegistry) coreIfByID(id string) (*coreIf, bool) {
 	defer r.mu.RUnlock()
 	c, ok := r.coreIfs[id]
 	return c, ok
+}
+
+// mirrorNames is every name a kernel device of this dataplane life may
+// stand under: each core interface's id, mirrored or not yet, and each
+// port's role name, under which a port is paired for its vlan uplinks.
+// It errs toward keeping: a device is removed only when nothing this
+// life knows could own it (mirror.go sweepDevices).
+func (r *circuitRegistry) mirrorNames() map[string]bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]bool, len(r.coreIfs)+len(r.portByName))
+	for id := range r.coreIfs {
+		if name, err := kernelnet.DeviceName(id); err == nil {
+			out[name] = true
+		}
+	}
+	for port := range r.portByName {
+		if name, err := kernelnet.DeviceName(port); err == nil {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 func (r *circuitRegistry) putCoreIf(c *coreIf) {

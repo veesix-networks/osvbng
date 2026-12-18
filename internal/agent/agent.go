@@ -442,6 +442,11 @@ func (a *Agent) OnDataplaneEpoch(identity string) bool {
 	} else {
 		a.log.Info("dataplane epoch started, reprogrammed from mirror",
 			"epoch", epoch, "applied", applied, "pending", failed)
+		if failed == 0 {
+			// Every entity is back: a kernel device left with no
+			// interface is one removed while the dataplane was away.
+			a.dp.SweepMirrorDevices()
+		}
 		a.resyncKernelRoutes()
 		a.announceRestored()
 	}

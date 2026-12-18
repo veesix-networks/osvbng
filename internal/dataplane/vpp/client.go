@@ -52,7 +52,9 @@ type apiClient interface {
 		isAdd bool) error
 	SetInterfaceTable(ctx context.Context, swIfIndex uint32, isIP6 bool,
 		tableID uint32) error
-	CreateLoopback(ctx context.Context) (uint32, error)
+	// CreateLoopback makes a loopback with the address, or with one of
+	// VPP's choosing when mac is nil.
+	CreateLoopback(ctx context.Context, mac net.HardwareAddr) (uint32, error)
 	DeleteLoopback(ctx context.Context, swIfIndex uint32) error
 	AddDelAddress(ctx context.Context, swIfIndex uint32, cidr string,
 		isAdd bool) error
@@ -375,8 +377,12 @@ func (c *govppClient) SetInterfaceTable(ctx context.Context, swIfIndex uint32,
 	return nil
 }
 
-func (c *govppClient) CreateLoopback(ctx context.Context) (uint32, error) {
-	reply, err := c.ifc.CreateLoopback(ctx, &interfaces.CreateLoopback{})
+func (c *govppClient) CreateLoopback(ctx context.Context, mac net.HardwareAddr) (uint32, error) {
+	req := &interfaces.CreateLoopback{}
+	if len(mac) == len(req.MacAddress) {
+		copy(req.MacAddress[:], mac)
+	}
+	reply, err := c.ifc.CreateLoopback(ctx, req)
 	if err != nil {
 		return 0, fmt.Errorf("create_loopback: %w", err)
 	}

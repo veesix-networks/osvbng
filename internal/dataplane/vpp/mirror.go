@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"slices"
 	"strings"
 
@@ -39,6 +41,13 @@ type kernel interface {
 	// namespace can take the write at all, which is the capability.
 	SetMplsPlatformLabels(n uint32) error
 	MplsWritable() bool
+	// The devices that outlive a dataplane (kernelnet/taps.go, ADR
+	// 0120): a queue held on a tap for its carrier, the devices of the
+	// kinds a pair makes, and the removal of one.
+	HoldTap(name string) (io.Closer, error)
+	LinkMAC(name string) (net.HardwareAddr, bool, error)
+	MirrorDevices() ([]string, error)
+	DeleteLink(name string) error
 }
 
 // mplsPlatformLabels is the kernel's maximum (mpls-sysctl.md: possible
@@ -187,6 +196,114 @@ func (d *Driver) ResyncKernelRoutes(ctx context.Context) error {
 	return api.LcpKernelResync(ctx)
 }
 
+// The mirror taps are persistent (linux-cp's persistent-taps,
+// osvbng-vpp patch 0016; ADR 0120 points 1, 2 and 11): the kernel
+// keeps a pair's device when VPP ends, with its addresses and the
+// routes through it, and the next VPP's pair opens it by name. Two
+// things the kernel then no longer does for the driver. A tap with no
+// queue attached has no carrier, which the routing stack reads as the
+// link going down, so the driver holds a detached queue of each tap
+// for as long as its pair is wanted. And nothing removes a device when
+// its pair goes, so the driver does: with the pair, and after a
+// restore for every device nothing was restored over.
+
+// deviceMAC is the address the kernel device of a mirrored interface
+// already has, nil when there is no device yet or no mirror is asked
+// for. VPP numbers a loopback's address by the order it was made in,
+// which a restore does not repeat, and linux-cp writes the interface's
+// address onto the tap: without this a device that outlived the last
+// dataplane changed its address under the routing stack (ADR 0120
+// point 10; tests/52 saw two loopbacks exchange theirs).
+func (d *Driver) deviceMAC(id string, mirrored bool) net.HardwareAddr {
+	if !mirrored {
+		return nil
+	}
+	name, err := kernelnet.DeviceName(id)
+	if err != nil {
+		return nil
+	}
+	k, err := d.kernelNet()
+	if err != nil {
+		return nil
+	}
+	mac, ok, err := k.LinkMAC(name)
+	if err != nil || !ok {
+		return nil
+	}
+	return mac
+}
+
+// holdTap takes the queue that keeps the named tap's carrier, once an
+// agent life. A VLAN device has no queue of its own and follows its
+// parent's tap; it is not held.
+func (d *Driver) holdTap(name string) {
+	k, err := d.kernelNet()
+	if err != nil {
+		return
+	}
+	d.kernelMu.Lock()
+	defer d.kernelMu.Unlock()
+	if d.taps[name] != nil {
+		return
+	}
+	q, err := k.HoldTap(name)
+	if err != nil {
+		// The device still outlives VPP; its carrier will not, and the
+		// routing stack sees a link flap at the next restart.
+		d.log.Warn("mirror tap's carrier is not held across a dataplane restart", "device", name, "err", err)
+		return
+	}
+	if d.taps == nil {
+		d.taps = map[string]io.Closer{}
+	}
+	d.taps[name] = q
+}
+
+// dropDevice lets a device go for good: the queue held on it and the
+// device itself, which linux-cp's pair delete leaves in the kernel.
+func (d *Driver) dropDevice(name string) {
+	k, err := d.kernelNet()
+	if err != nil {
+		return
+	}
+	d.kernelMu.Lock()
+	if q := d.taps[name]; q != nil {
+		_ = q.Close()
+		delete(d.taps, name)
+	}
+	d.kernelMu.Unlock()
+	if err := k.DeleteLink(name); err != nil {
+		d.log.Warn("mirror device not removed", "device", name, "err", err)
+	}
+}
+
+// SweepMirrorDevices removes the devices of pairs this dataplane life
+// has no interface for (agent.Dataplane): a mirror the CP removed
+// while the dataplane was away, whose device the last life left. The
+// agent asks after a restore that put every entity back, never after
+// one that left something pending: an interface that failed to apply
+// is not in the registry, and its device carries addresses and the
+// routing stack's sessions on them.
+func (d *Driver) SweepMirrorDevices() {
+	k, err := d.kernelNet()
+	if err != nil {
+		return
+	}
+	have, err := k.MirrorDevices()
+	if err != nil {
+		d.log.Warn("mirror devices not listed, none swept", "err", err)
+		return
+	}
+	wanted := d.circuits.mirrorNames()
+	for _, name := range have {
+		if wanted[name] {
+			continue
+		}
+		d.log.Info("mirror device of no interface removed", "device", name)
+		d.dropDevice(name)
+	}
+}
+
 // reconcileMirror brings an interface's pair and its VRF membership to
 // the intent. The pair is made after the interface carries its table,
 // addresses and admin state, so lcp-sync copies them to the tap at
@@ -202,6 +319,9 @@ func (d *Driver) reconcileMirror(ctx context.Context, api apiClient, c *coreIf, 
 			if err := api.LcpPairDel(ctx, c.SwIfIndex); err != nil {
 				return fmt.Errorf("core_interface %s: %w", c.ID, err)
 			}
+			// The pair is gone and its device is the kernel's to keep
+			// unless it is removed here.
+			d.dropDevice(c.Mirror)
 			c.Mirror, c.MirrorEnslaved, c.MirrorSynced = "", false, false
 		}
 		return d.releaseParentPair(ctx, api, c)
@@ -222,6 +342,16 @@ func (d *Driver) reconcileMirror(ctx context.Context, api apiClient, c *coreIf, 
 			return fmt.Errorf("core_interface %s: %w", c.ID, err)
 		}
 		c.Mirror, c.MirrorEnslaved = name, false
+	}
+	if !c.OwnsIf || c.IsLoopback {
+		// A tap of its own (a vlan uplink's device is a VLAN on its
+		// port's): held here on every reconcile, so a pair this agent
+		// life adopted from a running VPP is held too.
+		d.holdTap(c.Mirror)
+	} else if d.circuits.parentHeld(c.Port) {
+		if parent, err := kernelnet.DeviceName(c.Port); err == nil {
+			d.holdTap(parent)
+		}
 	}
 	if !c.MirrorEnslaved || c.MirrorVrf != c.VrfID {
 		// The VRF device carries the VRF's id, which applyVrf checked
@@ -349,6 +479,9 @@ func (d *Driver) releaseParentPair(ctx context.Context, api apiClient, c *coreIf
 		return fmt.Errorf("core_interface %s: port %q's pair: %w", c.ID, c.Port, err)
 	}
 	d.circuits.holdParent(c.Port, false)
+	if parent, err := kernelnet.DeviceName(c.Port); err == nil {
+		d.dropDevice(parent)
+	}
 	return nil
 }
 

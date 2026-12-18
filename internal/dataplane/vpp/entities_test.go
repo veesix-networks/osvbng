@@ -254,10 +254,14 @@ func (f *fakeAPI) SetInterfaceTable(_ context.Context, swIfIndex uint32,
 	return f.record("set_table %d ip6=%v table=%d", swIfIndex, isIP6, tableID)
 }
 
-func (f *fakeAPI) CreateLoopback(_ context.Context) (uint32, error) {
+func (f *fakeAPI) CreateLoopback(_ context.Context, mac net.HardwareAddr) (uint32, error) {
 	f.nextIdx++
 	idx := 100 + f.nextIdx
-	if err := f.record("create_loopback -> %d", idx); err != nil {
+	with := ""
+	if mac != nil {
+		with = " mac=" + mac.String()
+	}
+	if err := f.record("create_loopback%s -> %d", with, idx); err != nil {
 		return 0, err
 	}
 	return idx, nil

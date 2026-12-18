@@ -702,7 +702,13 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 		// skip-route-protocol (osvbng-vpp patch 0010) keeps the
 		// subscriber routes written for FRR out of the FIB, where they
 		// would be a second source on every session's entry (ADR 0118).
-		fmt.Fprintf(&b, "linux-cp {\n  default netns %s\n  lcp-sync\n  skip-route-protocol %d\n}\n",
+		// persistent-taps (osvbng-vpp patch 0016, ADR 0120): a pair's
+		// device stays in the kernel when this VPP ends, and the next
+		// one's pair takes it up again by name, so a restart of the
+		// dataplane is no interface event to the routing stack. The
+		// driver holds the taps' carrier and removes the devices
+		// (mirror.go).
+		fmt.Fprintf(&b, "linux-cp {\n  default netns %s\n  lcp-sync\n  persistent-taps\n  skip-route-protocol %d\n}\n",
 			lc.Netns, kernelnet.SubscriberRouteProtocol)
 	}
 	return b.String()

@@ -7,7 +7,9 @@ package vpp
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -78,6 +80,10 @@ type fakeKernel struct {
 	failVrfs bool
 	failAddr bool // the tap's addresses cannot be listed
 	noMpls   bool // the label table cannot be sized here
+
+	holding, devices, deleted         []string
+	failHold, failDevices, failDelete bool
+	macs                              map[string]net.HardwareAddr
 }
 
 func (k *fakeKernel) record(format string, args ...any) error {
@@ -127,6 +133,48 @@ func (k *fakeKernel) SetMplsPlatformLabels(n uint32) error {
 }
 
 func (k *fakeKernel) MplsWritable() bool { return !k.noMpls }
+
+// The devices that outlive a dataplane are kept apart from calls, which
+// the older cases read whole: the taps a queue is held on (open until
+// closed), the devices the namespace holds and the ones removed.
+type heldQueue struct {
+	k    *fakeKernel
+	name string
+}
+
+func (q heldQueue) Close() error {
+	q.k.holding = slices.DeleteFunc(q.k.holding, func(n string) bool { return n == q.name })
+	return nil
+}
+
+func (k *fakeKernel) HoldTap(name string) (io.Closer, error) {
+	if k.failHold {
+		return nil, fmt.Errorf("injected failure at hold %s", name)
+	}
+	k.holding = append(k.holding, name)
+	return heldQueue{k, name}, nil
+}
+
+func (k *fakeKernel) LinkMAC(name string) (net.HardwareAddr, bool, error) {
+	mac, ok := k.macs[name]
+	return mac, ok, nil
+}
+
+func (k *fakeKernel) MirrorDevices() ([]string, error) {
+	if k.failDevices {
+		return nil, fmt.Errorf("injected failure at devices")
+	}
+	return slices.Clone(k.devices), nil
+}
+
+func (k *fakeKernel) DeleteLink(name string) error {
+	k.deleted = append(k.deleted, name)
+	k.devices = slices.DeleteFunc(k.devices, func(n string) bool { return n == name })
+	if k.failDelete {
+		return fmt.Errorf("injected failure at delete %s", name)
+	}
+	return nil
+}
 
 func (k *fakeKernel) Vrfs() (map[string]uint32, error) {
 	if k.failVrfs {
@@ -555,7 +603,7 @@ func TestStartupConfLoadsLinuxCpWithANamespace(t *testing.T) {
 	lc.Netns = "dataplane"
 	conf := renderStartupConf(lc, settingsOf(nil), "/dev/shm/x", "/run/x")
 	for _, want := range []string{"plugin tap_plugin.so { enable }", "plugin linux_cp_plugin.so { enable }", "plugin linux_nl_plugin.so { enable }",
-		"linux-cp {\n  default netns dataplane\n  lcp-sync\n  skip-route-protocol 230\n}"} {
+		"linux-cp {\n  default netns dataplane\n  lcp-sync\n  persistent-taps\n  skip-route-protocol 230\n}"} {
 		if !strings.Contains(conf, want) {
 			t.Fatalf("missing %q:\n%s", want, conf)
 		}

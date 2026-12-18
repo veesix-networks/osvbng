@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -217,6 +218,12 @@ type Driver struct {
 	// and mu is what every inject takes.
 	kernelMu sync.Mutex
 	kernel   kernel
+	// taps is one queue held on each mirror tap, by device name
+	// (mirror.go holdTap; ADR 0120 point 2): the tap keeps its carrier
+	// while no VPP is attached to it. It is the agent life's, not an
+	// attachment's, and is never emptied with the registry: holding
+	// across a dataplane's death is what it is for. Under kernelMu.
+	taps map[string]io.Closer
 	// mplsLabelsSet: the namespace's platform_labels was written in
 	// this life (mirror.go reconcileMpls); the write is idempotent, so
 	// a new life writes it again. mplsTableSet: VPP's default MPLS

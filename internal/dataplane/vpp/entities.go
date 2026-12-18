@@ -783,7 +783,7 @@ func (d *Driver) applyCoreInterface(id string, ci *upv1.CoreInterface) error {
 	ownsIf, takeParent := true, false
 	switch kind := ci.GetKind().(type) {
 	case *upv1.CoreInterface_Loopback:
-		swIfIndex, err = api.CreateLoopback(ctx)
+		swIfIndex, err = api.CreateLoopback(ctx, d.deviceMAC(id, kind.Loopback.GetKernelMirror()))
 		if err != nil {
 			return fmt.Errorf("core_interface %s: %w", id, err)
 		}

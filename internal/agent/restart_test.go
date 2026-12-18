@@ -330,6 +330,12 @@ func TestDataplaneRestartAnnouncesActiveGroups(t *testing.T) {
 	if n := dp.KernelResyncs(); n != 1 {
 		t.Fatalf("%d kernel resyncs after a new dataplane life, want 1", n)
 	}
+	// And, every entity being back, the kernel devices nothing was
+	// restored over are swept (ADR 0120 point 11); an adoption below
+	// sweeps nothing.
+	if n := dp.MirrorSweeps(); n != 1 {
+		t.Fatalf("%d sweeps of the kernel's devices after a new dataplane life, want 1", n)
+	}
 	a.OnDataplaneEpoch("shm:1:1")
 	if got := dp.Announced(); len(got) != 2 {
 		t.Fatalf("an adoption announced: %v", got)
