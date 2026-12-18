@@ -890,10 +890,13 @@ func (d *Driver) launchVPP() error {
 	}
 	d.log.Info("vpp launched", "pid", cmd.Process.Pid, "conf", confPath)
 
-	// Reap in the background so a crashed VPP does not zombie; the
-	// liveness machinery notices the dead dataplane on its own and
-	// reports how it ended ("signal: aborted" for an os_panic).
+	// Reap in the background so a crashed VPP does not zombie, and
+	// keep how it ended ("signal: aborted" for an os_panic) for the
+	// attachment's exit watch to report.
 	waited := make(chan struct{})
+	d.mu.Lock()
+	d.reapedPID, d.reaped = cmd.Process.Pid, waited
+	d.mu.Unlock()
 	go func() {
 		exit := "exited normally"
 		if err := cmd.Wait(); err != nil {

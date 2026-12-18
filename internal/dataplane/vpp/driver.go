@@ -206,6 +206,12 @@ type Driver struct {
 	// are cleared with it.
 	died      bool
 	stopAsked bool
+	// reapedPID and reaped are the VPP this driver launched last and
+	// the channel its reaper closes once vppExit holds how it ended:
+	// the exit watch hears of the death first and waits for that, so
+	// the reason is in what the attachment reports.
+	reapedPID int
+	reaped    chan struct{}
 	// kernel is the dataplane namespace's netlink access (mirror.go),
 	// opened on first use under its own lock: the open is syscalls,
 	// and mu is what every inject takes.
@@ -594,6 +600,17 @@ func (d *Driver) Run(ctx context.Context) error {
 			go func() {
 				select {
 				case <-gone:
+					d.mu.Lock()
+					var reaped chan struct{}
+					if d.reapedPID == pid {
+						reaped = d.reaped
+					}
+					d.mu.Unlock()
+					if reaped != nil {
+						// Its reaper returns from wait(2) on the
+						// same exit; an adopted VPP has none.
+						<-reaped
+					}
 					d.mu.Lock()
 					d.died = !d.stopAsked
 					d.mu.Unlock()
