@@ -227,6 +227,20 @@ topology:
       binds:
         - config/pppoe:/etc/ppp/peers:ro
 
+    # The LNS group's AAA (osvbng #585): every call to our LNS is
+    # answered from config/freeradius/authorize, user2's with a static
+    # address and a tagged Framed-Route. tests/13's client and
+    # dictionary.
+    freeradius:
+      kind: linux
+      image: freeradius/freeradius-server:3.2.7
+      mgmt-ipv4: 172.31.100.20
+      cmd: -X
+      binds:
+        - ../13-radius-switchover/config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
+        - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
+        - ../13-radius-switchover/config/freeradius/dictionary:/etc/freeradius/dictionary:ro
+
     # xl2tpd and pppd, tests/46's lac1: the userspace data path. The
     # suite starts xl2tpd; the node sleeps.
     lac:
@@ -248,6 +262,7 @@ topology:
         - ../46-l2tp-lns/config/lac1/l2tp-secrets:/etc/xl2tpd/l2tp-secrets:ro
         - ../46-l2tp-lns/config/lac/options:/etc/ppp/options:ro
         - ../46-l2tp-lns/config/lac/options.plain:/etc/ppp/options.plain:ro
+        - config/lac/options.static:/etc/ppp/options.static:ro
         - ../46-l2tp-lns/config/lac/dhcp6c.conf:/etc/wide-dhcpv6/dhcp6c.conf:ro
         - ../lib/rs-send.py:/lib/rs-send.py:ro
 

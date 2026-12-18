@@ -57,6 +57,10 @@ ${subscribers}      clab-${lab-name}-subscribers
 ${own}              clab-${lab-name}-own
 ${pppoe}            clab-${lab-name}-pppoe
 ${lac}              clab-${lab-name}-lac
+${freeradius}       clab-${lab-name}-freeradius
+# user2's Accept (config/freeradius/authorize, osvbng #585).
+${static-address}   198.51.100.7
+${framed-route}     192.0.2.64/29
 ${bridge}           osvbng-acc-l2s
 ${cover-nodes}      cp cp2 up1 up2 up3 up4
 ${cp-ns}            osvbng-cp
@@ -331,6 +335,38 @@ The LNS Call's Address Follows srg-lns To Each Member
     ...    Configure CP Should Succeed    ${LEADER}    ${CURDIR}/config/cp/subscriber-routes-off.json
     ...    AND    Switch Groups    lns-up3.json    1    3
 
+The LNS Advertises A RADIUS Static Address And Tagged Framed Route From The Member Holding The Call
+    [Documentation]    osvbng #585 as its reporter runs it (ADR 0118):
+    ...    user2's Accept from FreeRADIUS carries Framed-IP-Address
+    ...    198.51.100.7, in no pool, and Framed-Route "192.0.2.64/29
+    ...    0.0.0.0 200 tag 100". With srg-lns's subscriber-routes set and
+    ...    the members redistributing SUBSCRIBER through SESSION-ROUTES
+    ...    (tag 100 sets local preference 50, the reporter's route-map),
+    ...    the call's pppd holds the static address, up3, active, hands
+    ...    both routes to FRR with the tag, and the core learns the /32 at
+    ...    the default local preference and the /29 at 50 from up3 alone.
+    ...    srg-lns moved to up4, both follow, and back. Unset, both leave.
+    Ensure LAC Call
+    Configure CP Should Succeed    ${LEADER}    ${CURDIR}/config/cp/subscriber-routes-on.json
+    LAC Places A Call    ${lac}    static
+    Wait Until Keyword Succeeds    45s    1s
+    ...    pppd Local Address Should Be    ${lac}    ppp1    ${static-address}
+    The Static Call Should Be Advertised From    ${up3}    ${lo-up3}    ${up4}    ${lo-up4}
+    Switch Groups    lns-up4.json    1    4
+    The Static Call Should Be Advertised From    ${up4}    ${lo-up4}    ${up3}    ${lo-up3}
+    Switch Groups    lns-up3.json    1    3
+    The Static Call Should Be Advertised From    ${up3}    ${lo-up3}    ${up4}    ${lo-up4}
+    Configure CP Should Succeed    ${LEADER}    ${CURDIR}/config/cp/subscriber-routes-off.json
+    FOR    ${prefix}    IN    ${static-address}/32    ${framed-route}
+        Wait Until Keyword Succeeds    30s    1s
+        ...    Core Prefix Should Be Absent    ${core}    ${prefix}
+    END
+    [Teardown]    Run Keywords
+    ...    LAC Disconnects    ${lac}    static
+    ...    AND    Wait For pppd Gone    ${lac}    static
+    ...    AND    Configure CP Should Succeed    ${LEADER}    ${CURDIR}/config/cp/subscriber-routes-off.json
+    ...    AND    Switch Groups    lns-up3.json    1    3
+
 # --- Our LAC in front of our LNS ---
 
 Our LNS Adopts What Our LAC Proxies Over Each Underlay Family
@@ -546,6 +582,7 @@ Deploy Switchover Lab
     ${result} =    Wait For Process    ${deploy}    timeout=300s    on_timeout=kill
     Log    ${result.stdout}
     Should Be Equal As Integers    ${result.rc}    0    containerlab deploy failed: ${result.stdout}
+    FreeRADIUS Ready    ${freeradius}
 
 Make The Service Account
     [Documentation]    tests/29's: the chart's ServiceAccount and Role,
@@ -696,6 +733,31 @@ LAC Call Is Up
         L2TP Session Echo In VPP    ${up}    ${sub}[local-session-id]    ${sub}[peer-session-id]
     END
     RETURN    ${ours}    ${sub}
+
+pppd Local Address Should Be
+    [Arguments]    ${lac}    ${interface}    ${expected}
+    ${local}    ${peer} =    pppd IPv4 Addresses    ${lac}    ${interface}
+    Should Be Equal    ${local}    ${expected}    ${interface} holds ${local}, want ${expected}
+
+The Static Call Should Be Advertised From
+    [Documentation]    user2's /32 and tagged /29 are the active member's
+    ...    subscriber routes, the /29's realm and FRR's tag 100, and the
+    ...    core holds both from it alone, the /29 at the policy's local
+    ...    preference 50; the backup holds no subscriber route.
+    [Arguments]    ${active}    ${lo-active}    ${backup}    ${lo-backup}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${static-address}/32    ${lo-active}    100
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${framed-route}    ${lo-active}    50
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Should Hold No Path From    ${core}    ${static-address}/32    ${lo-backup}
+    Core Should Hold No Path From    ${core}    ${framed-route}    ${lo-backup}
+    ${routes} =    Subscriber Kernel Routes    ${active}
+    Should Match Regexp    ${routes}    blackhole 192\\.0\\.2\\.64/29 .*realm 100
+    Should Match Regexp    ${routes}    blackhole 198\\.51\\.100\\.7
+    ${route} =    Docker Exec Should Succeed    ${active}    ip netns exec dataplane vtysh -c "show ip route ${framed-route}"
+    Should Contain    ${route}    tag 100    FRR on ${active} reads no tag: ${route}
+    Subscriber Kernel Routes Should Number    ${backup}    0
 
 Ensure LAC Call
     [Documentation]    The state the LNS cases need, made by the case:

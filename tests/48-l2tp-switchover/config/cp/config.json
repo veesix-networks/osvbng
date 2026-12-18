@@ -640,6 +640,31 @@
    ]
   },
   "aaa": {
+   "radius": {
+    "server-groups": {
+     "server-group": [
+      {
+       "config": {
+        "name": "g1",
+        "nas-identifier": "vbng-lab",
+        "dead-time": 5
+       },
+       "servers": {
+        "server": [
+         {
+          "config": {
+           "address": "172.31.100.20",
+           "secret-key": "testing123",
+           "timeout": 1,
+           "retransmit-attempts": 2
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   },
    "policies": {
     "policy": [
      {
@@ -647,6 +672,19 @@
        "name": "local",
        "authentication-provider": "LOCAL",
        "username-format": "$peer-id$"
+      }
+     },
+     {
+      "config": {
+       "name": "radius-ppp",
+       "authentication-provider": "RADIUS",
+       "username-format": "$peer-id$"
+      },
+      "radius": {
+       "config": {
+        "authentication-group": "g1",
+        "accounting-group": "g1"
+       }
       }
      }
     ]
@@ -696,7 +734,7 @@
     {
      "config": {
       "name": "homes",
-      "aaa-policy": "local",
+      "aaa-policy": "radius-ppp",
       "service-profile": "basic",
       "ipv4-pool": [
        "homes"

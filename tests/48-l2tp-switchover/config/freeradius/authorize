@@ -1,0 +1,17 @@
+# Every call our LNS takes (srg-lns's tunnel groups) is answered here
+# (osvbng #585). xl2tpd's user1 and our LAC's own1 and own2 get the
+# group's pool, as the LOCAL users before them did. user2 is the case
+# #585 asked for: an interconnect address in no pool, advertised as a
+# /32 from whichever LNS holds the call, and a routed block carrying
+# the distance and the tag in the Cisco convention, which the members'
+# SESSION-ROUTES policy turns into local preference 50.
+user1	Cleartext-Password := "test"
+	Framed-Pool := "homes"
+own1	Cleartext-Password := "test"
+	Framed-Pool := "homes"
+own2	Cleartext-Password := "test"
+	Framed-Pool := "homes"
+user2	Cleartext-Password := "test"
+	Framed-IP-Address := 198.51.100.7,
+	Framed-IP-Netmask := 255.255.255.255,
+	Framed-Route := "192.0.2.64/29 0.0.0.0 200 tag 100"
