@@ -491,7 +491,12 @@ const MainTable = unix.RT_TABLE_MAIN
 // lcp_router_proto_fib_source: a protocol at or below RTPROT_STATIC is
 // the static FIB source, anything above it the dynamic one), so what
 // VPP calls dynamic and what the status report calls connected agree.
-func IsDynamic(protocol int) bool { return protocol > unix.RTPROT_STATIC }
+// The subscriber routes the agent writes are not: they are the UP's own
+// sessions, which linux-cp skips (ADR 0118), and a table holding only
+// them has learned nothing from the core.
+func IsDynamic(protocol int) bool {
+	return protocol > unix.RTPROT_STATIC && protocol != SubscriberRouteProtocol
+}
 
 // Tracker derives the connectivity of each kernel table from the route
 // events it is fed: a table is connected while it holds at least one

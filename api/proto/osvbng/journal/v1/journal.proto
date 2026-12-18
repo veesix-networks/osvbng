@@ -530,6 +530,10 @@ message SessionContext {
   // the entity's SubscriberAddressing.framed_routes with the session
   // as next hop; kept so a restored CP rebuilds the same entity.
   repeated string framed_routes = 41;
+  // The route tag of a framed route that carried one (ADR 0118),
+  // keyed by the route as framed_routes holds it, rendered to
+  // SubscriberAddressing.framed_route_tags.
+  map<string, uint32> framed_route_tags = 62;
   // The address bound at Commit, so an Accounting-Request after the
   // entity and the lease are gone carries the address actually
   // assigned (rfc2866 4.1); the IPv6 address and the delegated prefix

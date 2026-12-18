@@ -520,3 +520,16 @@ func TestRenderOmitsAnEmptyFamily(t *testing.T) {
 		t.Fatalf("an empty family block rendered:\n%s", conf)
 	}
 }
+
+// ADR 0118 point 4: the SUBSCRIBER source is the kernel routes the agent
+// writes, so it renders as FRR's kernel source with the operator's
+// policy, in any protocol that redistributes.
+func TestRenderSubscriberSourceIsKernel(t *testing.T) {
+	r := &upv1.Redistribute{Source: upv1.RedistributeSource_REDISTRIBUTE_SOURCE_SUBSCRIBER, Policy: "SESSION-ROUTES"}
+	if got := redistributeLine(r); got != "redistribute kernel route-map SESSION-ROUTES" {
+		t.Fatalf("got %q", got)
+	}
+	if err := checkRedistribute("bgp", upv1.RedistributeSource_REDISTRIBUTE_SOURCE_BGP, []*upv1.Redistribute{r}); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+}

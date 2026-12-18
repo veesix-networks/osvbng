@@ -47,6 +47,10 @@ type namespace interface {
 	EnsureEvpnMirror(kernelnet.EvpnMirror) error
 	DeleteEvpnMirror(vni uint32) error
 	EvpnMirrorVNIs() ([]uint32, error)
+	// The subscriber routes (subroutes.go, ADR 0118).
+	SubscriberRoutes() ([]kernelnet.SubscriberRoute, error)
+	SetSubscriberRoute(kernelnet.SubscriberRoute) error
+	DeleteSubscriberRoute(kernelnet.SubscriberRoute) error
 }
 
 // floodWatcher is the flood entries' feed, *kernelnet.Handle's.

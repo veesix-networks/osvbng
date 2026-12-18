@@ -1,0 +1,8 @@
+{
+  "network-instances": {"network-instance": [{"config": {"name": "customer-a"}, "protocols": {"protocol": [
+    {"config": {"identifier": "BGP", "name": "bgp"}, "bgp": {"address-families": {"address-family": [
+      {"config": {"afi-safi": "IPV4_UNICAST", "redistribute": ["SUBSCRIBER"]}},
+      {"config": {"afi-safi": "IPV6_UNICAST", "redistribute": ["SUBSCRIBER"]}}]}}}]}}]},
+  "access": {"resilience-groups": {"resilience-group": [
+    {"config": {"name": "srg-1", "subscriber-routes": true}}]}}
+}

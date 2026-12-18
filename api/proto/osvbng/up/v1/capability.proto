@@ -216,4 +216,9 @@ message Capabilities {
   // DataplanePort.aggregation. The CP refuses an aggregation on a UP
   // that does not advertise it.
   bool port_aggregation = 33;
+  // Contract v0.29 (ADR 0118): the UP's routing stack takes the
+  // routes of the sessions of a group with Srg.subscriber_routes set,
+  // for the operator's policy to advertise. A UP that does not
+  // advertise it refuses such an Srg by name.
+  bool subscriber_routes = 34;
 }

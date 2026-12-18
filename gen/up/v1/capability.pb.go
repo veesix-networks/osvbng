@@ -558,8 +558,13 @@ type Capabilities struct {
 	// DataplanePort.aggregation. The CP refuses an aggregation on a UP
 	// that does not advertise it.
 	PortAggregation bool `protobuf:"varint,33,opt,name=port_aggregation,json=portAggregation,proto3" json:"port_aggregation,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Contract v0.29 (ADR 0118): the UP's routing stack takes the
+	// routes of the sessions of a group with Srg.subscriber_routes set,
+	// for the operator's policy to advertise. A UP that does not
+	// advertise it refuses such an Srg by name.
+	SubscriberRoutes bool `protobuf:"varint,34,opt,name=subscriber_routes,json=subscriberRoutes,proto3" json:"subscriber_routes,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Capabilities) Reset() {
@@ -823,6 +828,13 @@ func (x *Capabilities) GetPortAggregation() bool {
 	return false
 }
 
+func (x *Capabilities) GetSubscriberRoutes() bool {
+	if x != nil {
+		return x.SubscriberRoutes
+	}
+	return false
+}
+
 var File_osvbng_up_v1_capability_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_capability_proto_rawDesc = "" +
@@ -846,7 +858,7 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"\vtotal_cores\x18\x02 \x01(\rR\n" +
 	"totalCores\x12%\n" +
 	"\x0eisolated_cores\x18\x03 \x03(\rR\risolatedCores\x12.\n" +
-	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xfc\v\n" +
+	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xa9\f\n" +
 	"\fCapabilities\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12\x1c\n" +
@@ -889,7 +901,8 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"ipoe_slaac\x18\x1e \x01(\bR\tipoeSlaac\x12&\n" +
 	"\x0fipoe_rs_trigger\x18\x1f \x01(\bR\ripoeRsTrigger\x12\x19\n" +
 	"\bipoe_bfd\x18  \x01(\bR\aipoeBfd\x12)\n" +
-	"\x10port_aggregation\x18! \x01(\bR\x0fportAggregation\x1aA\n" +
+	"\x10port_aggregation\x18! \x01(\bR\x0fportAggregation\x12+\n" +
+	"\x11subscriber_routes\x18\" \x01(\bR\x10subscriberRoutes\x1aA\n" +
 	"\x13PluginVersionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*\xca\x01\n" +

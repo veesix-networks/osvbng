@@ -300,6 +300,37 @@ The LNS Group Switches Back To up3 With xl2tpd's Call Up
     The LNS Call Held    ${ours}    ${sub}    ${up3}    ${up4}    ${log}
     Ping Should Have Lost At Most    back    ${MOVE_LOSS}
 
+The LNS Call's Address Follows srg-lns To Each Member
+    [Documentation]    ADR 0118 (osvbng #585; OFR-1, OFR-2) for an LNS
+    ...    session: with srg-lns's subscriber-routes set and the members
+    ...    redistributing SUBSCRIBER, the core holds the call's /32 from
+    ...    up3, active, and from no other member; srg-lns moved to up4,
+    ...    the /32 follows, and back to up3. Unset, it leaves the core
+    ...    and the pool is what the core holds, as before.
+    ${ours}    ${sub} =    Ensure LAC Call
+    ${ip}    ${peer} =    pppd IPv4 Addresses    ${lac}    ppp0
+    Configure CP Should Succeed    ${LEADER}    ${CURDIR}/config/cp/subscriber-routes-on.json
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Path From    ${core}    ${ip}/32    ${lo-up3}
+    Core Should Hold No Path From    ${core}    ${ip}/32    ${lo-up4}
+    Switch Groups    lns-up4.json    1    4
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Path From    ${core}    ${ip}/32    ${lo-up4}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Should Hold No Path From    ${core}    ${ip}/32    ${lo-up3}
+    Switch Groups    lns-up3.json    1    3
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Path From    ${core}    ${ip}/32    ${lo-up3}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Should Hold No Path From    ${core}    ${ip}/32    ${lo-up4}
+    Configure CP Should Succeed    ${LEADER}    ${CURDIR}/config/cp/subscriber-routes-off.json
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Prefix Should Be Absent    ${core}    ${ip}/32
+    LAC Call Is Up
+    [Teardown]    Run Keywords
+    ...    Configure CP Should Succeed    ${LEADER}    ${CURDIR}/config/cp/subscriber-routes-off.json
+    ...    AND    Switch Groups    lns-up3.json    1    3
+
 # --- Our LAC in front of our LNS ---
 
 Our LNS Adopts What Our LAC Proxies Over Each Underlay Family

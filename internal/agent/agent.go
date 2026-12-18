@@ -401,6 +401,9 @@ func (a *Agent) OnDataplaneEpoch(identity string) bool {
 		a.dpEpoch = epoch
 		a.mu.Unlock()
 	}
+	if !same {
+		a.withdrawSessionRoutes()
+	}
 	// A group the restore has created is reported while its sessions
 	// are still being put back; until the restore returns the member
 	// says NOT_READY for it (ADR 0066 point 1, SWR-11), and the report
@@ -438,6 +441,37 @@ func (a *Agent) OnDataplaneEpoch(identity string) bool {
 	// dataplane is replaced, which is how the lcp_echo_offload bit the
 	// pppoe frontend gates on reaches the CP (ADR 0032 point 5).
 	return a.capabilitiesChanged() || !same
+}
+
+// withdrawSessionRoutes takes every session's routes off the stack at
+// the start of a new dataplane life, before the restore reprograms VPP
+// (ADR 0118 point 8): the new VPP holds no session yet, and the routes
+// come back with the restore's one commit, each after its session is
+// forwarding again, so BGP coming back with the taps attracts nothing
+// to a session that cannot be forwarded. BGP went down with the old
+// VPP's taps, so the withdrawal costs nothing. It is not held back
+// until the first commit of the agent's life: the agent and VPP
+// restarted together leave the routes of the last life in the kernel,
+// which FRR advertises while the restore runs.
+func (a *Agent) withdrawSessionRoutes() {
+	a.mu.Lock()
+	r := a.routing
+	a.mu.Unlock()
+	if r == nil {
+		return
+	}
+	if records, _, err := a.mirror.List(); err == nil {
+		for _, rec := range records {
+			if contract.IsSessionClass(rec.Type) {
+				r.SetSessionRoutes(rec.ID, "", nil)
+			}
+		}
+	} else {
+		a.log.Error("mirror list", "err", err)
+	}
+	if err := r.WithdrawSubscriberRoutes(); err != nil {
+		a.log.Error("subscriber routes not withdrawn at the new dataplane life", "err", err)
+	}
 }
 
 // announceRestored is the activation announce of every group a new
@@ -1599,7 +1633,10 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 		}
 		a.forget(key)
 	}
-	if routingTouched {
+	// A session in a group with subscriber routes leaves the stack dirty
+	// (ADR 0118); a session in any other group leaves it as it was, so
+	// such a batch commits nothing.
+	if routingTouched || (a.routing != nil && a.routing.Dirty()) {
 		commitErr := a.commitRouting()
 		for _, r := range held {
 			status := &upv1.EntityStatus{EntityId: r.key[1], Result: upv1.ApplyResult_APPLY_RESULT_OK, AppliedGeneration: gen}

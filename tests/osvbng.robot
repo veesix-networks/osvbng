@@ -912,6 +912,31 @@ Kill FRR Daemon
     [Arguments]    ${up}    ${daemon}
     Docker Exec Should Succeed    ${up}    pkill -9 -x ${daemon}
 
+Subscriber Kernel Routes
+    [Documentation]    The kernel routes of the subscriber route protocol
+    ...    (230, kernelnet.SubscriberRouteProtocol) in every table of the
+    ...    member's dataplane namespace, both families (ADR 0118).
+    [Arguments]    ${up}
+    ${rc}    ${out} =    Docker Exec    ${up}    ip -n dataplane -4 route show proto 230 table all; ip -n dataplane -6 route show proto 230 table all
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    RETURN    ${out}
+
+Subscriber Kernel Prefixes
+    [Documentation]    The prefixes of the member's subscriber routes, a
+    ...    host route written with its length, sorted.
+    [Arguments]    ${up}
+    ${out} =    Subscriber Kernel Routes    ${up}
+    # The listing filters on the protocol, so its lines do not name it;
+    # ip prints a host route without its length.
+    ${prefixes} =    Evaluate    sorted(p if '/' in p else p + ('/128' if ':' in p else '/32') for p in (l.split()[1] for l in $out.splitlines() if l.startswith('blackhole ')))
+    RETURN    ${prefixes}
+
+Subscriber Kernel Routes Should Number
+    [Arguments]    ${up}    ${expected}
+    ${prefixes} =    Subscriber Kernel Prefixes    ${up}
+    ${n} =    Get Length    ${prefixes}
+    Should Be Equal As Integers    ${n}    ${expected}    ${up} holds ${n} subscriber routes, want ${expected}: ${prefixes}
+
 IPoE Sessions TX Packets
     [Documentation]    Downstream packets bng_ipoe counted for every
     ...    session on the member (ADR 0036 point 1), summed: what the

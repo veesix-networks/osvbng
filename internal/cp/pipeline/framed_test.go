@@ -171,6 +171,42 @@ func TestFramedRouteUncoveredRefuses(t *testing.T) {
 	}
 }
 
+// FR-13 (ADR 0118): a group with subscriber-routes set hands its
+// sessions' routes to the members' routing stacks, so a framed route
+// no prefix of the group covers is admitted there, in either family;
+// the one-owner rule (FR-12) still holds; a circuit in no group has no
+// setting and is refused as before.
+func TestFramedRouteUncoveredAcceptedWithSubscriberRoutes(t *testing.T) {
+	r, fe := framedRig(t)
+	if _, _, err := r.admitOn(t, fe, "ac-g", "ac-g/02:00:00:00:00:51", AuthResult{FramedRoutes: []string{"192.0.2.64/29"}}); err == nil {
+		t.Fatal("an uncovered route admitted with the setting off")
+	}
+	commit(t, r.ds, `{"access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-1", "subscriber-routes": true}}]}}}`)
+	const a, b = "ac-g/02:00:00:00:00:52", "ac-g/02:00:00:00:00:53"
+	res := AuthResult{FramedRoutes: []string{"192.0.2.64/29", "2001:db8:200::/48"}}
+	res.SetFramedRouteTag("192.0.2.64/29", 100)
+	f, adm, err := r.admitOn(t, fe, "ac-g", a, res)
+	if err != nil {
+		t.Fatalf("uncovered routes in a group with subscriber routes: %v", err)
+	}
+	if adm.FramedRouteTags["192.0.2.64/29"] != 100 {
+		t.Fatalf("tags %v", adm.FramedRouteTags)
+	}
+	if err := f.Commit(adm, Binding{Address: net.IPv4(10, 1, 1, 52), Bound: true}, pppoeFill); err != nil {
+		t.Fatal(err)
+	}
+	// The record keeps the tag, so a restored CP renders the same entity.
+	if sc, ok := f.Context(a); !ok || sc.GetFramedRouteTags()["192.0.2.64/29"] != 100 {
+		t.Fatalf("record tags %v", sc.GetFramedRouteTags())
+	}
+	if _, _, err := r.admitOn(t, fe, "ac-g", b, AuthResult{FramedRoutes: []string{"192.0.2.64/29"}}); err == nil || !strings.Contains(err.Error(), "is held by session") {
+		t.Fatalf("a held route admitted for another subscriber: %v", err)
+	}
+	if _, _, err := r.admitOn(t, fe, "ac-1", "ac-1/02:00:00:00:00:54", AuthResult{FramedRoutes: []string{"192.0.2.128/29"}}); err == nil || !strings.Contains(err.Error(), "in no resilience group") {
+		t.Fatalf("a circuit in no group: %v", err)
+	}
+}
+
 // FR-12: a framed route a live session holds refuses another
 // subscriber's; the same key re-admitted keeps its own.
 func TestFramedRouteHeldByAnotherSessionRefuses(t *testing.T) {

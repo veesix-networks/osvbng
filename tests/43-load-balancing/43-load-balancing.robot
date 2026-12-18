@@ -60,6 +60,7 @@ ${up2}              clab-${lab-name}-up2
 ${up3}              clab-${lab-name}-up3
 ${core}             clab-${lab-name}-core
 ${subscribers}      clab-${lab-name}-subscribers
+${pppoe-subscribers}    clab-${lab-name}-pppoe-subscribers
 ${bridge}           osvbng-acc
 ${cover-nodes}      cp up1 up2 up3
 ${session-count}    6
@@ -300,6 +301,43 @@ A Placed Session Keeps Its Group Across Its Renewals
     Should Be Equal    ${before}    ${after}    a renewal moved a session
     Verify No Session Flaps    ${subscribers}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=2
+
+Each Member Advertises The Address Of Every Session It Is Active For
+    [Documentation]    ADR 0118 (osvbng #585, OFR-1, OFR-2): with both
+    ...    groups' subscriber-routes set and the members redistributing
+    ...    SUBSCRIBER, the core holds every session's /32, each from the
+    ...    member its own group is active on and from no other: the
+    ...    sessions balanced over the two members are each advertised
+    ...    from the one that holds them, PPPoE as IPoE. Four PPPoE
+    ...    sessions join the six IPoE ones and are placed two and two.
+    ...    Unset again, every /32 leaves and the groups' pools are what
+    ...    the core holds, as before; the PPPoE sessions end, so the cases
+    ...    after see the six IPoE sessions they rely on.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/subscriber-routes-on.json
+    Start BNG Blaster In Background    ${pppoe-subscribers}
+    Wait For Sessions Established    ${pppoe-subscribers}    4
+    ${split} =    Subscribers By Group    ${cp}
+    Length Should Be    ${split}[srg-1]    5    srg-1 holds ${split}[srg-1]
+    Length Should Be    ${split}[srg-2]    5    srg-2 holds ${split}[srg-2]
+    FOR    ${row}    IN    @{split}[srg-1]
+        Wait Until Keyword Succeeds    30s    1s
+        ...    Core Path From    ${core}    ${row}[ip]/32    ${lo-up1}
+        Core Should Hold No Path From    ${core}    ${row}[ip]/32    ${lo-up2}
+    END
+    FOR    ${row}    IN    @{split}[srg-2]
+        Wait Until Keyword Succeeds    30s    1s
+        ...    Core Path From    ${core}    ${row}[ip]/32    ${lo-up2}
+        Core Should Hold No Path From    ${core}    ${row}[ip]/32    ${lo-up1}
+    END
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/subscriber-routes-off.json
+    FOR    ${row}    IN    @{split}[srg-1]    @{split}[srg-2]
+        Wait Until Keyword Succeeds    30s    1s
+        ...    Core Prefix Should Be Absent    ${core}    ${row}[ip]/32
+    END
+    Stop BNG Blaster    ${pppoe-subscribers}
+    Wait Until Keyword Succeeds    60s    2s
+    ...    Session Count Over gNMI Should Be    ${cp}    ${session-count}
+    Verify No Session Flaps    ${subscribers}
 
 # --- The active member by policy (vbng #486) ---
 
@@ -746,6 +784,11 @@ The Subscribers Leave And Each Pool Has Its Addresses Back
     Pool Should Hold    ${cp}    ipv4-pool    homes-2    0    90
 
 *** Keywords ***
+Session Count Over gNMI Should Be
+    [Arguments]    ${cp}    ${expected}
+    ${ids} =    Subscriber IDs Over gNMI    ${cp}
+    Length Should Be    ${ids}    ${expected}    the cp holds ${ids}
+
 Subscribers By Group
     [Documentation]    The subscribers tree grouped by the session's
     ...    resilience-group: per group a list of rows (id, ip, member),
@@ -898,6 +941,7 @@ Deploy Load Balancing Lab
 
 Destroy Load Balancing Lab
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${pppoe-subscribers}
     Destroy Topology    ${lab-file}    ${cp}    ${up1}    ${up2}    ${up3}
     Delete Host Bridge    ${bridge}
     Harvest Coverage    43-load-balancing    ${cover-nodes}

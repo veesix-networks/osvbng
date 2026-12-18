@@ -175,7 +175,7 @@ every user plane.
 | `global/config/graceful-restart` | boolean | false | rfc4724 graceful restart. Off by default: with it on, the core keeps a dead member's routes for the restart time, so a dataplane crash holds traffic on a dead path. Off, a bgpd restart is a short withdrawal toward the backup member. |
 | `user-planes/user-plane/config/router-id` | IPv4 address | mandatory | This user plane's router id. |
 | `address-families/address-family/config/afi-safi` | `IPV4_UNICAST`, `IPV6_UNICAST`, `IPV4_VPN`, `IPV6_VPN`, `L2VPN_EVPN` | - | A family the process activates. |
-| `redistribute` | `CONNECTED`, `STATIC`, `BGP`, `OSPF`, `OSPFV3` | - | Sources redistributed into the family. |
+| `redistribute` | `CONNECTED`, `STATIC`, `BGP`, `OSPF`, `OSPFV3`, `SUBSCRIBER` | - | Sources redistributed into the family. `SUBSCRIBER` is the sessions' own routes of a group with `subscriber-routes`, tagged by RADIUS (see [Subscriber routes](../resilience/groups.md#subscriber-routes)). |
 | `redistribute-policy` | policy | - | Filters what is redistributed. |
 | `route-distinguisher` | `AS:nn` or `IP:nn` | - | The RD of routes this family exports to VPN. Needed with an export target. |
 | `import-route-target` | list | - | VPN routes carrying one of these are imported into this family, from the core's VPN peers and from other instances on the same user plane. |

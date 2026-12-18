@@ -223,7 +223,7 @@ ones that say a session was refused:
 | --- | --- |
 | `place-refused` | Admissions refused because no candidate resilience group of the circuit had an active member associated with its ports up (TR-459 R-74). |
 | `pool-of-another-group-refused` | Admissions refused because the AAA reply or the local user named a pool bound to another group than the session's. |
-| `framed-routes-refused` | Admissions refused because a Framed-Route or Framed-IPv6-Route was covered by no advertised prefix of the circuit's group, or held by another session. |
+| `framed-routes-refused` | Admissions refused because a Framed-Route or Framed-IPv6-Route was covered by no advertised prefix of the circuit's group without `subscriber-routes`, or held by another session. |
 | `qos-policer-refused`, `qos-scheduler-refused`, `qos-hierarchy-refused` | Admissions refused because a member of the circuit's group lacks the QoS capability the service profile needs. |
 
 The rest count keepalive timeouts that ended a session

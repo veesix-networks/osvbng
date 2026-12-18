@@ -52,6 +52,7 @@ type accessView struct {
 				Name             string `json:"name"`
 				ActiveMember     string `json:"active-member"`
 				TrackLogicalPort bool   `json:"track-logical-port"`
+				SubscriberRoutes bool   `json:"subscriber-routes"`
 			} `json:"config"`
 			Members struct {
 				Member []struct {

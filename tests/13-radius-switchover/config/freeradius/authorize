@@ -8,7 +8,13 @@ user1	Cleartext-Password := "test"
 	Framed-Route := "10.1.3.0/26 0.0.0.0 1",
 	Session-Timeout := 86400
 # A subscriber whose Framed-Route no pool of the group covers: refused
-# at the admission by name, never installed half way (rule 8a).
+# at the admission by name, never installed half way (rule 8a), while
+# the group's subscriber-routes is unset; with it set, admitted and
+# advertised by the active member with the tag's local preference
+# (ADR 0118; the metrics in the Cisco convention, distance then tag).
+# Its static address is in no pool either, served either way and
+# advertised only with subscriber-routes set.
 user2	Cleartext-Password := "test"
-	Framed-Pool := "radius-pool",
-	Framed-Route := "192.0.2.0/24 0.0.0.0 1"
+	Framed-IP-Address := 198.51.100.7,
+	Framed-IP-Netmask := 255.255.255.255,
+	Framed-Route := "192.0.2.0/24 0.0.0.0 200 tag 100"

@@ -203,23 +203,25 @@ func (pr *Provider) readAccept(p *radius.Packet, s *server, n names, requestAuth
 	}
 	routes, _ := rfc2865.FramedRoute_GetStrings(p)
 	for _, r := range routes {
-		prefix, err := framedRoute(r)
+		prefix, tag, err := framedRoute(r)
 		if err != nil {
 			pr.drop("framed-route not parseable")
 			pr.sample.Warn("framed-route skipped", "text", r, "err", err)
 			continue
 		}
 		res.FramedRoutes = append(res.FramedRoutes, prefix)
+		res.SetFramedRouteTag(prefix, tag)
 	}
 	routes6, _ := rfc3162.FramedIPv6Route_GetStrings(p)
 	for _, r := range routes6 {
-		prefix, err := framedRoute6(r)
+		prefix, tag, err := framedRoute6(r)
 		if err != nil {
 			pr.drop("framed-ipv6-route not parseable")
 			pr.sample.Warn("framed-ipv6-route skipped", "text", r, "err", err)
 			continue
 		}
 		res.FramedRoutes = append(res.FramedRoutes, prefix)
+		res.SetFramedRouteTag(prefix, tag)
 	}
 	vsa := veesixAttributes(p)
 	if profile, ok := vsa[veesixServiceProfile]; ok {
@@ -454,56 +456,102 @@ func veesixAttributes(p *radius.Packet) map[byte][]byte {
 }
 
 // framedRoute parses rfc2865 5.22's text, "prefix[/len] gateway
-// metric...", to the prefix the entity carries: the session is the
-// next hop whether the gateway is 0.0.0.0 (SHOULD mean the user's
-// address) or the user's address itself, and metrics are ignored. An
-// omitted length is the classful default the section names.
-func framedRoute(text string) (string, error) {
+// metric...", to the prefix the entity carries and the route's tag: the
+// session is the next hop whether the gateway is 0.0.0.0 (SHOULD mean
+// the user's address) or the user's address itself, and the metrics are
+// read by framedMetrics. An omitted length is the classful default the
+// section names.
+func framedRoute(text string) (string, uint32, error) {
 	fields := strings.Fields(text)
 	if len(fields) < 2 {
-		return "", fmt.Errorf("want prefix and gateway")
+		return "", 0, fmt.Errorf("want prefix and gateway")
 	}
 	addr, lenText, hasLen := strings.Cut(fields[0], "/")
 	ip := net.ParseIP(addr)
-	if ip4 := ip.To4(); ip4 == nil {
-		return "", fmt.Errorf("prefix %q is not an ipv4 address", addr)
-	} else if net.ParseIP(fields[1]).To4() == nil {
-		return "", fmt.Errorf("gateway %q is not an ipv4 address", fields[1])
-	} else {
-		bits := classfulBits(ip4)
-		if hasLen {
-			n, err := strconv.Atoi(lenText)
-			if err != nil || n < 0 || n > 32 {
-				return "", fmt.Errorf("prefix length %q", lenText)
-			}
-			bits = n
-		}
-		return (&net.IPNet{IP: ip4.Mask(net.CIDRMask(bits, 32)), Mask: net.CIDRMask(bits, 32)}).String(), nil
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return "", 0, fmt.Errorf("prefix %q is not an ipv4 address", addr)
 	}
+	if net.ParseIP(fields[1]).To4() == nil {
+		return "", 0, fmt.Errorf("gateway %q is not an ipv4 address", fields[1])
+	}
+	bits := classfulBits(ip4)
+	if hasLen {
+		n, err := strconv.Atoi(lenText)
+		if err != nil || n < 0 || n > 32 {
+			return "", 0, fmt.Errorf("prefix length %q", lenText)
+		}
+		bits = n
+	}
+	tag, err := framedMetrics(fields[2:])
+	if err != nil {
+		return "", 0, err
+	}
+	return (&net.IPNet{IP: ip4.Mask(net.CIDRMask(bits, 32)), Mask: net.CIDRMask(bits, 32)}).String(), tag, nil
 }
 
 // framedRoute6 parses rfc3162 2.5's text, the same shape for IPv6
 // (FR-5): "prefix/len gateway metric...", the unspecified gateway in
 // any of its forms or the user's own address both rendering the session
-// as the next hop, metrics ignored. The section names no default for an
-// omitted length, so a prefix without one is unparsable rather than
-// given a length the spec does not state (rule 8a).
-func framedRoute6(text string) (string, error) {
+// as the next hop, the metrics read by framedMetrics. The section names
+// no default for an omitted length, so a prefix without one is
+// unparsable rather than given a length the spec does not state (rule
+// 8a).
+func framedRoute6(text string) (string, uint32, error) {
 	fields := strings.Fields(text)
 	if len(fields) < 2 {
-		return "", fmt.Errorf("want prefix and gateway")
+		return "", 0, fmt.Errorf("want prefix and gateway")
 	}
 	if !strings.Contains(fields[0], "/") {
-		return "", fmt.Errorf("prefix %q has no length (rfc3162 2.5 names no default)", fields[0])
+		return "", 0, fmt.Errorf("prefix %q has no length (rfc3162 2.5 names no default)", fields[0])
 	}
 	pfx, err := netip.ParsePrefix(fields[0])
 	if err != nil || !pfx.Addr().Is6() || pfx.Addr().Is4In6() {
-		return "", fmt.Errorf("prefix %q is not an ipv6 prefix", fields[0])
+		return "", 0, fmt.Errorf("prefix %q is not an ipv6 prefix", fields[0])
 	}
 	if gw, err := netip.ParseAddr(fields[1]); err != nil || !gw.Is6() || gw.Is4In6() {
-		return "", fmt.Errorf("gateway %q is not an ipv6 address", fields[1])
+		return "", 0, fmt.Errorf("gateway %q is not an ipv6 address", fields[1])
 	}
-	return pfx.Masked().String(), nil
+	tag, err := framedMetrics(fields[2:])
+	if err != nil {
+		return "", 0, err
+	}
+	return pfx.Masked().String(), tag, nil
+}
+
+// framedMetrics reads the metrics of a Framed-Route or
+// Framed-IPv6-Route. rfc2865 5.22 and rfc3162 2.5 say only "one or more
+// metrics", numbers in the sections' own examples ("1 2 -1 3 400"); the
+// reading adds the Cisco convention equipment this BNG replaces is
+// configured for (research/framed-route.md FR-14, ADR 0118 point 5):
+// "tag N" is the route tag, once. Every number is a metric, the first
+// the administrative distance in that convention; none is used, since
+// the UP forwards the prefix through the session's own route whatever
+// the routing stack holds (FR-15), so any number is accepted as it was
+// before. A token that is neither is refused with the reason, never
+// guessed at (rule 8a); the caller skips the route (FR-3).
+func framedMetrics(fields []string) (uint32, error) {
+	var tag uint32
+	sawTag := false
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if f == "tag" {
+			if sawTag || i+1 == len(fields) {
+				return 0, fmt.Errorf("metrics %q: tag repeated or without a value", strings.Join(fields, " "))
+			}
+			n, err := strconv.ParseUint(fields[i+1], 10, 32)
+			if err != nil {
+				return 0, fmt.Errorf("metrics %q: tag %q is not a number", strings.Join(fields, " "), fields[i+1])
+			}
+			tag, sawTag = uint32(n), true
+			i++
+			continue
+		}
+		if _, err := strconv.ParseInt(f, 10, 64); err != nil {
+			return 0, fmt.Errorf("metrics %q: %q is neither a metric nor a tag", strings.Join(fields, " "), f)
+		}
+	}
+	return tag, nil
 }
 
 // classfulBits is rfc2865 5.22's default length: 8 for a class A

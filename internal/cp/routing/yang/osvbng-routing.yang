@@ -24,7 +24,11 @@ module osvbng-routing {
      cannot run. The subscriber prefixes are not here: a pool bound
      to a resilience group is projected as that group's SrgPrefix
      (osvbng-ipam, osvbng-access).";
-  osvbng:version "0.3.0";
+  osvbng:version "0.4.0";
+  revision 2026-12-18 {
+    description "osvbng #585: the SUBSCRIBER redistribute source, the routes of the sessions of a group with subscriber-routes.";
+    reference "ADR 0118, design/routing.md Subscriber routes";
+  }
   revision 2026-12-07 {
     description "vbng #633: the L2VPN_EVPN family on the default instance and its peers; route-distinguisher moved to osvbng-types.";
     reference "ADR 0091 points 3 and 4 and its amendment of 2026-12-07";
@@ -119,6 +123,14 @@ module osvbng-routing {
       enum BGP { description "BGP routes."; }
       enum OSPF { description "OSPFv2 routes."; }
       enum OSPFV3 { description "OSPFv3 routes."; }
+      enum SUBSCRIBER {
+        description
+          "The routes of the sessions of a resilience group with
+           subscriber-routes set (osvbng-access): their addresses, IPv6
+           prefixes and framed routes, from the member that holds the
+           group active, each framed route with the RADIUS tag a policy's
+           match-tag reads (ADR 0118).";
+      }
     }
     description "A route source redistributed into a protocol.";
   }

@@ -85,6 +85,15 @@ message Srg {
   // local_ip is one). Placed only on a member that advertises
   // Capabilities.srg_local_addresses.
   repeated SrgLocalAddress local_addresses = 11;
+  // Contract v0.29 (ADR 0118): every session of the group hands its
+  // addresses, IPv6 prefixes and framed routes to the routing stack of
+  // the member that holds the group active, for the operator's policy
+  // to advertise; a backup member hands over none, whatever the
+  // prefixes' advertise_when_backup (ADR 0118 point 7 as amended: one
+  // redistribution, one policy, so a backup's copy could not be made
+  // worse). Placed only on a member that advertises
+  // Capabilities.subscriber_routes.
+  bool subscriber_routes = 12;
 }
 
 message SrgLocalAddress {

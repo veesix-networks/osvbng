@@ -19,7 +19,7 @@
           {"config": {"user-plane": "up-lab-1", "router-id": "10.254.0.1"}},
           {"config": {"user-plane": "up-lab-2", "router-id": "10.254.0.2"}}
         ]},
-        "address-families": {"address-family": [{"config": {"afi-safi": "IPV4_UNICAST"}}]},
+        "address-families": {"address-family": [{"config": {"afi-safi": "IPV4_UNICAST", "redistribute": ["SUBSCRIBER"], "redistribute-policy": "session-routes"}}]},
         "peer-groups": {"peer-group": [
           {"config": {"name": "core", "remote-as": 65000, "password": "ibgp-md5", "description": "the core router's loopback"},
            "address-families": {"address-family": [{"config": {"afi-safi": "IPV4_UNICAST"}}]}}
@@ -44,7 +44,10 @@
   "routing-policy": {
     "policy-definitions": {"policy-definition": [
       {"config": {"name": "pref-high"}, "statements": {"statement": [{"config": {"sequence": 10, "set-local-preference": 200}}]}},
-      {"config": {"name": "pref-low"}, "statements": {"statement": [{"config": {"sequence": 10, "set-local-preference": 50}}]}}
+      {"config": {"name": "pref-low"}, "statements": {"statement": [{"config": {"sequence": 10, "set-local-preference": 50}}]}},
+      {"config": {"name": "session-routes"}, "statements": {"statement": [
+        {"config": {"sequence": 10, "match-tag": 100, "set-local-preference": 50}},
+        {"config": {"sequence": 20}}]}}
     ]}
   },
   "subscriber-management": {

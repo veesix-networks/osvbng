@@ -245,12 +245,12 @@ func TestFramedRouteParsing(t *testing.T) {
 		"10.9.8.7/30 10.1.1.5":                    "10.9.8.4/30",
 	}
 	for text, want := range cases {
-		if got, err := framedRoute(text); err != nil || got != want {
+		if got, _, err := framedRoute(text); err != nil || got != want {
 			t.Errorf("%q: %q %v, want %q", text, got, err, want)
 		}
 	}
 	for _, bad := range []string{"", "10.0.0.0", "nope 0.0.0.0", "10.0.0.0 gw", "10.0.0.0/33 0.0.0.0", "10.0.0.0/x 0.0.0.0", "2001:db8::/32 0.0.0.0"} {
-		if _, err := framedRoute(bad); err == nil {
+		if _, _, err := framedRoute(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}
 	}
@@ -279,12 +279,12 @@ func TestFramedIPv6RouteParsing(t *testing.T) {
 		"2001:DB8:3::/48 ::":                        "2001:db8:3::/48",
 	}
 	for text, want := range cases {
-		if got, err := framedRoute6(text); err != nil || got != want {
+		if got, _, err := framedRoute6(text); err != nil || got != want {
 			t.Errorf("%q: %q %v, want %q", text, got, err, want)
 		}
 	}
 	for _, bad := range []string{"", "2001:db8:3::/48", "2001:db8:3:: ::", "nope ::", "2001:db8:3::/129 ::", "2001:db8:3::/48 gw", "2001:db8:3::/48 10.0.0.1", "10.0.0.0/8 ::", "::ffff:10.0.0.0/104 ::"} {
-		if _, err := framedRoute6(bad); err == nil {
+		if _, _, err := framedRoute6(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}
 	}
@@ -295,6 +295,53 @@ func TestFramedIPv6RouteParsing(t *testing.T) {
 		rfc3162.FramedIPv6Route_AddString(p, "2001:db8:3::/48 :: 1")
 	}), nil, n, nil, 0)
 	if err != nil || !reflect.DeepEqual(res.FramedRoutes, []string{"10.0.0.0/8", "2001:db8:3::/48"}) || pr.drops["framed-ipv6-route not parseable"] != 1 {
+		t.Fatalf("%+v %v %v", res, err, pr.drops)
+	}
+}
+
+// FR-14: the metrics are numbers, read as metrics and used for nothing
+// (FR-15), and "tag N" in the Cisco convention is the route tag, once;
+// a token that is neither refuses the route, which the Accept skips
+// and counts (FR-3). The tag rides the result keyed by the route as
+// FramedRoutes holds it; a route without one has no entry.
+func TestFramedRouteMetrics(t *testing.T) {
+	cases := []struct {
+		text, prefix string
+		tag          uint32
+	}{
+		{"192.0.2.64/29 0.0.0.0 200 tag 100", "192.0.2.64/29", 100},
+		{"192.0.2.64/29 0.0.0.0 tag 200", "192.0.2.64/29", 200},
+		{"192.0.2.64/29 0.0.0.0 tag 7 200", "192.0.2.64/29", 7},
+		{"192.168.1.0/24 192.168.1.1 1 2 -1 3 400", "192.168.1.0/24", 0},
+		{"10.0.0.0 0.0.0.0", "10.0.0.0/8", 0},
+	}
+	for _, c := range cases {
+		if got, tag, err := framedRoute(c.text); err != nil || got != c.prefix || tag != c.tag {
+			t.Errorf("%q: %q %d %v, want %q %d", c.text, got, tag, err, c.prefix, c.tag)
+		}
+	}
+	if got, tag, err := framedRoute6("2001:db8:3::/48 :: 200 tag 100"); err != nil || got != "2001:db8:3::/48" || tag != 100 {
+		t.Errorf("ipv6: %q %d %v", got, tag, err)
+	}
+	for _, bad := range []string{
+		"192.0.2.64/29 0.0.0.0 200 tag",
+		"192.0.2.64/29 0.0.0.0 tag x",
+		"192.0.2.64/29 0.0.0.0 tag 1 tag 2",
+		"192.0.2.64/29 0.0.0.0 200 preference 5",
+		"192.0.2.64/29 0.0.0.0 tag -1",
+	} {
+		if _, _, err := framedRoute(bad); err == nil {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+	pr, n := reader()
+	res, err := pr.readAccept(acceptPacket(func(p *radius.Packet) {
+		rfc2865.FramedRoute_AddString(p, "192.0.2.64/29 0.0.0.0 200 tag 100")
+		rfc2865.FramedRoute_AddString(p, "198.51.100.0/24 0.0.0.0")
+		rfc2865.FramedRoute_AddString(p, "203.0.113.0/24 0.0.0.0 200 color 5")
+	}), nil, n, nil, 0)
+	if err != nil || !reflect.DeepEqual(res.FramedRoutes, []string{"192.0.2.64/29", "198.51.100.0/24"}) ||
+		!reflect.DeepEqual(res.FramedRouteTags, map[string]uint32{"192.0.2.64/29": 100}) || pr.drops["framed-route not parseable"] != 1 {
 		t.Fatalf("%+v %v %v", res, err, pr.drops)
 	}
 }

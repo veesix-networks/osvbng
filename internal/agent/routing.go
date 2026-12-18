@@ -84,6 +84,21 @@ type Routing interface {
 	// what it holds: an empty set read too early is not "no remote". A
 	// change calls back as a group's prefix condition does.
 	EvpnRemotes() (map[string][]netip.Addr, bool)
+
+	// SetSubscriberGroup is a group's subscriber-route setting as the
+	// Srg carries it (ADR 0118): with on, the routes of the group's
+	// sessions reach the stack while the group is active here, and
+	// never while it is backup (point 7 as amended).
+	// SetSessionRoutes is one session's routes in its group, nil when
+	// the session leaves. Both are stored and realized at the Commit,
+	// one session at a time so a full sync costs one entry per session.
+	SetSubscriberGroup(group string, on bool)
+	SetSessionRoutes(session, group string, routes []contract.SubscriberRoute)
+	// WithdrawSubscriberRoutes takes every subscriber route off the
+	// stack at once, outside any commit, whatever this agent life
+	// stored: what a new dataplane life calls before it reprograms
+	// (ADR 0118 point 8). The routes come back at the next commit.
+	WithdrawSubscriberRoutes() error
 }
 
 // ErrNoRoutingStack is what a UP with no routing driver answers a
@@ -110,6 +125,11 @@ func (a *Agent) applyEntity(typeName, id string, e *upv1.Entity) error {
 		}
 		return a.routing.ApplyEntity(typeName, id, e)
 	}
+	// A group whose subscriber routes go to the routing stack needs one
+	// (ADR 0118); the Hello did not advertise subscriber_routes.
+	if typeName == "srg" && e.GetSrg().GetSubscriberRoutes() && a.routing == nil {
+		return ErrNoRoutingStack
+	}
 	if err := a.dp.ApplyEntity(typeName, id, e); err != nil {
 		return err
 	}
@@ -120,9 +140,18 @@ func (a *Agent) applyEntity(typeName, id string, e *upv1.Entity) error {
 		a.mu.Unlock()
 		if a.routing != nil {
 			a.routing.SetGroupPrefixes(id, groupRoutes(e.GetSrg()))
+			a.routing.SetSubscriberGroup(id, e.GetSrg().GetSubscriberRoutes())
 		}
 	case "vxlan_terminator":
 		a.evpnTerminator(id, e.GetVxlanTerminator())
+	default:
+		// A session's routes follow the session the dataplane accepted,
+		// so a route reaches the stack only once VPP forwards for it
+		// (ADR 0118 point 6). Every access protocol's session is read
+		// the same way (contract.SubscriberRoutes).
+		if a.routing != nil && contract.IsSessionClass(typeName) {
+			a.routing.SetSessionRoutes(id, contract.SessionGroup(e), contract.SubscriberRoutes(e))
+		}
 	}
 	return nil
 }
@@ -134,6 +163,12 @@ func (a *Agent) deleteEntity(typeName, id string) error {
 		}
 		return a.routing.DeleteEntity(typeName, id)
 	}
+	// A session's routes leave the stack with it, realized at the
+	// batch's commit (ADR 0118): an ended session has no traffic left
+	// for an advertisement to attract.
+	if a.routing != nil && contract.IsSessionClass(typeName) {
+		a.routing.SetSessionRoutes(id, "", nil)
+	}
 	if err := a.dp.DeleteEntity(typeName, id); err != nil {
 		return err
 	}
@@ -144,6 +179,7 @@ func (a *Agent) deleteEntity(typeName, id string) error {
 		a.mu.Unlock()
 		if a.routing != nil {
 			a.routing.DeleteGroup(id)
+			a.routing.SetSubscriberGroup(id, false)
 		}
 	case "vxlan_terminator":
 		a.evpnTerminator(id, nil)
@@ -237,6 +273,9 @@ func (a *Agent) capabilities() *upv1.Capabilities {
 	caps := proto.Clone(a.dp.Capabilities()).(*upv1.Capabilities)
 	if a.routing != nil {
 		caps.RoutingProtocols = a.routing.Protocols()
+		// Contract v0.29 (ADR 0118): every routing stack takes the
+		// routes of a group's sessions.
+		caps.SubscriberRoutes = true
 	}
 	// Contract v0.17: the dataplane holds a tunnel with no remote and
 	// the stack learns the remote over BGP; either alone is no EVPN
@@ -523,6 +562,47 @@ type MockRouting struct {
 	remotes   map[string][]netip.Addr
 	// remotesUnread stages a stack that has not read its remotes yet.
 	remotesUnread bool
+	// subGroups and sessionRoutes are the subscriber routes as handed
+	// over (ADR 0118); withdrawals counts WithdrawSubscriberRoutes.
+	subGroups     map[string]bool
+	sessionRoutes map[string][]contract.SubscriberRoute
+	withdrawals   int
+}
+
+func (m *MockRouting) SetSubscriberGroup(group string, on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.subGroups == nil {
+		m.subGroups = map[string]bool{}
+	}
+	m.subGroups[group] = on
+}
+
+func (m *MockRouting) SetSessionRoutes(session, _ string, routes []contract.SubscriberRoute) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sessionRoutes == nil {
+		m.sessionRoutes = map[string][]contract.SubscriberRoute{}
+	}
+	if routes == nil {
+		delete(m.sessionRoutes, session)
+		return
+	}
+	m.sessionRoutes[session] = routes
+}
+
+func (m *MockRouting) WithdrawSubscriberRoutes() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.withdrawals++
+	return nil
+}
+
+// SessionRoutes is a session's routes as the agent handed them over.
+func (m *MockRouting) SessionRoutes(session string) []contract.SubscriberRoute {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessionRoutes[session]
 }
 
 func NewMockRouting() *MockRouting {

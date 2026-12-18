@@ -314,8 +314,17 @@ type Srg struct {
 	// local_ip is one). Placed only on a member that advertises
 	// Capabilities.srg_local_addresses.
 	LocalAddresses []*SrgLocalAddress `protobuf:"bytes,11,rep,name=local_addresses,json=localAddresses,proto3" json:"local_addresses,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Contract v0.29 (ADR 0118): every session of the group hands its
+	// addresses, IPv6 prefixes and framed routes to the routing stack of
+	// the member that holds the group active, for the operator's policy
+	// to advertise; a backup member hands over none, whatever the
+	// prefixes' advertise_when_backup (ADR 0118 point 7 as amended: one
+	// redistribution, one policy, so a backup's copy could not be made
+	// worse). Placed only on a member that advertises
+	// Capabilities.subscriber_routes.
+	SubscriberRoutes bool `protobuf:"varint,12,opt,name=subscriber_routes,json=subscriberRoutes,proto3" json:"subscriber_routes,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Srg) Reset() {
@@ -423,6 +432,13 @@ func (x *Srg) GetLocalAddresses() []*SrgLocalAddress {
 		return x.LocalAddresses
 	}
 	return nil
+}
+
+func (x *Srg) GetSubscriberRoutes() bool {
+	if x != nil {
+		return x.SubscriberRoutes
+	}
+	return false
 }
 
 type SrgLocalAddress struct {
@@ -728,7 +744,7 @@ var File_osvbng_up_v1_srg_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_srg_proto_rawDesc = "" +
 	"\n" +
-	"\x16osvbng/up/v1/srg.proto\x12\fosvbng.up.v1\"\x9b\x06\n" +
+	"\x16osvbng/up/v1/srg.proto\x12\fosvbng.up.v1\"\xc8\x06\n" +
 	"\x03Srg\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1f\n" +
@@ -742,7 +758,8 @@ const file_osvbng_up_v1_srg_proto_rawDesc = "" +
 	"\bprefixes\x18\t \x03(\v2\x17.osvbng.up.v1.SrgPrefixR\bprefixes\x12-\n" +
 	"\x12overlap_switchover\x18\n" +
 	" \x01(\bR\x11overlapSwitchover\x12F\n" +
-	"\x0flocal_addresses\x18\v \x03(\v2\x1d.osvbng.up.v1.SrgLocalAddressR\x0elocalAddresses\"\x91\x01\n" +
+	"\x0flocal_addresses\x18\v \x03(\v2\x1d.osvbng.up.v1.SrgLocalAddressR\x0elocalAddresses\x12+\n" +
+	"\x11subscriber_routes\x18\f \x01(\bR\x10subscriberRoutes\"\x91\x01\n" +
 	"\x0eRequestedState\x12\x1f\n" +
 	"\x1bREQUESTED_STATE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16REQUESTED_STATE_ACTIVE\x10\x01\x12\x1a\n" +

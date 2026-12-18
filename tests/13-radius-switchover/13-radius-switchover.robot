@@ -48,6 +48,8 @@ ${RADIUS_DETAIL}    /var/log/freeradius/radacct/172.31.100.10/detail-*
 ${radius-pool}      10.1.2.0/24
 ${routed-pool}      10.1.3.0/24
 ${framed-route}     10.1.3.0/26
+${subscriber-route}    192.0.2.0/24
+${static-address}    198.51.100.7
 ${lo-up1}           10.254.0.1
 ${lo-up2}           10.254.0.2
 
@@ -370,7 +372,175 @@ A Framed-Route No Advertised Prefix Covers Is Refused By Name
     No PPPoE Sessions In VPP    ${up2}
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
 
+# --- Subscriber routes (ADR 0118, osvbng #585) ---
+
+With Subscriber Routes The Uncovered Framed Route Is Admitted
+    [Documentation]    FR-13 (ADR 0118 point 1): with srg-1's
+    ...    subscriber-routes set, user2's 192.0.2.0/24, refused above, is
+    ...    admitted and installed on both members next hop the session,
+    ...    under bng-pppoe's FIB source alone: linux-cp skips the
+    ...    subscriber route protocol (osvbng-vpp patch 0010), so the
+    ...    kernel route written for FRR is no second source in VPP.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/subscriber-routes-on.json
+    Start BNG Blaster In Background    ${subscribers}    /config/config-uncovered.json
+    Wait For Sessions Established    ${subscribers}    1
+    Wait Until Keyword Succeeds    30s    1s
+    ...    FIB Entry Should Be The Session's Alone    ${up1}    ${subscriber-route}
+    FIB Entry Should Be The Session's Alone    ${up2}    ${subscriber-route}
+
+The Active Member Hands The Session's Routes To FRR With The Tag
+    [Documentation]    ADR 0118 points 3 and 7 (OFR-1, OFR-6, FR-15):
+    ...    up1, active, holds the session's static address (in no pool)
+    ...    and its framed route
+    ...    as kernel routes under the subscriber route protocol, the
+    ...    framed route's realm the RADIUS tag, which osvbng's FRR reads
+    ...    as the route tag; up2, backup, holds none, though the group
+    ...    advertises its prefixes when backup (point 7 as amended: a
+    ...    backup's copy could not be made worse than the active's).
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Subscriber Kernel Routes Should Number    ${up1}    2
+    ${routes} =    Subscriber Kernel Routes    ${up1}
+    Should Match Regexp    ${routes}    blackhole 192\\.0\\.2\\.0/24 .*realm 100
+    Should Match Regexp    ${routes}    blackhole 198\\.51\\.100\\.7
+    Subscriber Kernel Routes Should Number    ${up2}    0
+    ${rc}    ${route} =    Docker Exec    ${up1}    ip netns exec dataplane vtysh -c "show ip route ${subscriber-route}"
+    Should Contain    ${route}    tag 100    FRR on up1 reads no tag: ${route}
+
+The Core Learns The Framed Route From The Active Member With The Tag's Local Preference
+    [Documentation]    ADR 0118 point 4 (OFR-1, FR-14, FR-15): the
+    ...    operator's redistribute SUBSCRIBER through session-routes
+    ...    (tag 100 sets local preference 50) is up1's advertisement
+    ...    alone; nothing comes from up2. The static address, which no
+    ...    pool of the group covers, carries no tag and is advertised
+    ...    with the default local preference.
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${subscriber-route}    ${lo-up1}    50
+    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up2}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${static-address}/32    ${lo-up1}    100
+    Core Should Hold No Path From    ${core}    ${static-address}/32    ${lo-up2}
+
+The Subscriber Routes Move To The New Active And Back
+    [Documentation]    ADR 0118 point 7 (OFR-2, rule 10): a switchover
+    ...    writes the routes on the new active and removes them from the
+    ...    old, without the session leaving; and back.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up2.json
+    Wait Until Keyword Succeeds    60s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${subscriber-route}    ${lo-up2}    50
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up1}
+    Subscriber Kernel Routes Should Number    ${up1}    0
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    Wait Until Keyword Succeeds    60s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${subscriber-route}    ${lo-up1}    50
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up2}
+    Sessions Established Should Be    ${subscribers}    1
+
+An Agent Restart Withdraws Nothing
+    [Documentation]    ADR 0118 point 8: VPP keeps forwarding and the
+    ...    kernel keeps the routes while the agent is away, so the
+    ...    core's path never leaves; the new agent's first commit takes
+    ...    in what the kernel holds and writes nothing.
+    ${adoptions} =    Count Log Lines    ${up1}    "msg":"dataplane adopted"
+    Kill Agent    ${up1}
+    Core Path Should Stay From    ${core}    ${subscriber-route}    ${lo-up1}    10
+    Wait For New Log Line    ${up1}    "msg":"dataplane adopted"    ${adoptions}    30s
+    Core Path Should Stay From    ${core}    ${subscriber-route}    ${lo-up1}    5
+    Subscriber Kernel Routes Should Number    ${up1}    2
+
+An FRR Restart On The Active Member Moves The Routes With The Group
+    [Documentation]    ADR 0118 points 7 and 8 with ADR 0066: zebra
+    ...    restarted on up1 takes its routing protocols down, so up1's
+    ...    instance is cut off from the core and not ready, and the CP
+    ...    moves srg-1 to up2 at once; the routes follow the group, up2
+    ...    writing them and up1 removing its own, and the core learns
+    ...    them from up2 with the tag's local preference. Then the group
+    ...    goes back to up1 for the cases after.
+    # zebra is what reads the kernel's routes, and its death takes its
+    # clients (bgpd) with it. watchfrr restarts it in the dataplane
+    # namespace, which it entered at start; `frr-restart` run by hand
+    # through docker exec would start it in the container's own.
+    Kill FRR Daemon    ${up1}    zebra
+    Wait Until Keyword Succeeds    60s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${subscriber-route}    ${lo-up2}    50
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Subscriber Kernel Routes Should Number    ${up1}    0
+    Subscriber Kernel Routes Should Number    ${up2}    2
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    Wait Until Keyword Succeeds    90s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${subscriber-route}    ${lo-up1}    50
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up2}
+
+A VPP Restart On The Active Member Moves The Routes With The Group
+    [Documentation]    ADR 0118 points 7 and 8 (rule 10): the active
+    ...    member's VPP killed, the CP promotes the group to up2 (ADR 0046,
+    ...    "promoted on isolation"), which writes the routes only once its
+    ...    session forwards; up1's new dataplane life removed its own
+    ...    before the restore and, backup now, writes none back. The core
+    ...    follows to up2.
+    ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    Kill VPP    ${up1}
+    Kernel Route Should Follow The Session    ${up2}    ${subscriber-route}    60
+    Wait Until Keyword Succeeds    90s    1s
+    ...    Core Path From Should Have Local Preference    ${core}    ${subscriber-route}    ${lo-up2}    50
+    Wait For New Dataplane Epoch    ${up1}    ${epochs}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Subscriber Kernel Routes Should Number    ${up1}    0
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up1}
+
+With Subscriber Routes Off The Routes Leave The Core
+    [Documentation]    ADR 0118 point 1: unsetting the leaf takes every
+    ...    session's routes off the members' routing stacks at once; the
+    ...    session itself stays (FR-8 is the admission's).
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/subscriber-routes-off.json
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Subscriber Kernel Routes Should Number    ${up2}    0
+    Subscriber Kernel Routes Should Number    ${up1}    0
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Core Prefix Should Be Absent    ${core}    ${subscriber-route}
+    Sessions Established Should Be    ${subscribers}    1
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    # The promotion left srg-1 on up2; the suite ends with it where the
+    # configuration names it.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+
 *** Keywords ***
+FIB Entry Should Be The Session's Alone
+    [Documentation]    The prefix's FIB entry has bng-pppoe's source and
+    ...    neither of linux-cp's.
+    [Arguments]    ${up}    ${prefix}
+    ${rc}    ${out} =    Docker Exec    ${up}    vppctl -s /run/vpp/cli.sock show ip fib ${prefix} detail
+    Should Contain    ${out}    bng-pppoe refs    ${up} has no session route for ${prefix}: ${out}
+    Should Not Contain    ${out}    lcp-rt refs    linux-cp copied ${prefix} into ${up}'s FIB: ${out}
+    Should Not Contain    ${out}    lcp-rt-dynamic refs    linux-cp copied ${prefix} into ${up}'s FIB: ${out}
+
+Core Path Should Stay From
+    [Documentation]    The core holds a path for the prefix from the peer
+    ...    at every half-second sample for the duration.
+    [Arguments]    ${core}    ${prefix}    ${peer}    ${seconds}
+    FOR    ${i}    IN RANGE    ${{ int(${seconds}) * 2 }}
+        Core Path From    ${core}    ${prefix}    ${peer}
+        Sleep    0.5s
+    END
+
+Kernel Route Should Follow The Session
+    [Documentation]    Samples a member until the kernel holds the
+    ...    prefix again, failing at any sample where it does while VPP
+    ...    has no session route for it.
+    [Arguments]    ${up}    ${prefix}    ${seconds}
+    FOR    ${i}    IN RANGE    ${{ int(${seconds}) * 2 }}
+        ${out} =    Subscriber Kernel Routes    ${up}
+        ${held} =    Evaluate    "${prefix}" in $out
+        IF    ${held}
+            FIB Entry Should Be The Session's Alone    ${up}    ${prefix}
+            RETURN
+        END
+        Sleep    0.5s
+    END
+    Fail    ${up} never wrote ${prefix} back after the dataplane restart
 Group Refused Exceeds
     [Arguments]    ${previous}
     ${refused} =    Counter Of    ${cp}    /subscriber-management/aaa/radius/server-groups/server-group[name=g1]/state/counters    refused

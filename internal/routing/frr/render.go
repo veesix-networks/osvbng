@@ -452,6 +452,11 @@ var bgpSources = map[upv1.RedistributeSource]string{
 	upv1.RedistributeSource_REDISTRIBUTE_SOURCE_OSPFV3:    "ospf6",
 	upv1.RedistributeSource_REDISTRIBUTE_SOURCE_ISIS:      "isis",
 	upv1.RedistributeSource_REDISTRIBUTE_SOURCE_BGP:       "bgp",
+	// The subscriber routes are the kernel routes the agent writes
+	// (subroutes.go), the only kernel routes of a user plane's tables:
+	// linux-cp writes none, and an address's connected route is
+	// FRR's connected, not kernel (ADR 0118).
+	upv1.RedistributeSource_REDISTRIBUTE_SOURCE_SUBSCRIBER: "kernel",
 }
 
 func redistributeLine(r *upv1.Redistribute) string {

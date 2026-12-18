@@ -435,6 +435,43 @@ And Back To up1
     FRR Reload Delta Should Be Empty    ${up1}
     FRR Reload Delta Should Be Empty    ${up2}
 
+# --- Subscriber routes ---
+
+Each Session's Addresses Are VPN Routes From The Active Member
+    [Documentation]    ADR 0118 (osvbng #585; OFR-1, OFR-4, OFR-5): with
+    ...    srg-1's subscriber-routes set and the VRF's unicast families
+    ...    redistributing SUBSCRIBER, up1, active, writes each session's
+    ...    IPv4 address, IPv6 address and delegated prefix into the VRF's
+    ...    kernel tables, and the PE imports every one as the one VPN
+    ...    path, from up1 under the instance's RD, the IPv6 ones as
+    ...    VPN-IPv6 routes; up2, backup, writes none. Unset again, they
+    ...    leave the PE and the pools stay.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/subscriber-routes-on.json
+    ${n} =    Evaluate    ${session-count} * 3
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Subscriber Kernel Routes Should Number    ${up1}    ${n}
+    Subscriber Kernel Routes Should Number    ${up2}    0
+    ${prefixes} =    Subscriber Kernel Prefixes    ${up1}
+    ${v4} =    Evaluate    [p for p in $prefixes if p.startswith('192.168.123.') and p.endswith('/32')]
+    ${na} =    Evaluate    [p for p in $prefixes if p.startswith('2001:db8:a:2:') and p.endswith('/128')]
+    ${pd} =    Evaluate    [p for p in $prefixes if p.startswith('2001:db8:a') and not p.endswith('/128')]
+    Length Should Be    ${v4}    ${session-count}    up1's IPv4 subscriber routes: ${prefixes}
+    Length Should Be    ${na}    ${session-count}    up1's IA_NA subscriber routes: ${prefixes}
+    Length Should Be    ${pd}    ${session-count}    up1's IA_PD subscriber routes: ${prefixes}
+    FOR    ${prefix}    IN    @{prefixes}
+        Wait Until Keyword Succeeds    30s    1s
+        ...    Core VPN Best Path Should Be From    ${pe}    ${rd}    ${prefix}    ${lo-up1}    100
+        Core VPN Path Count Should Be    ${pe}    ${rd}    ${prefix}    1
+    END
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/subscriber-routes-off.json
+    FOR    ${prefix}    IN    @{prefixes}
+        Wait Until Keyword Succeeds    30s    1s
+        ...    Core VPN Path Count Should Be    ${pe}    ${rd}    ${prefix}    0
+    END
+    Subscriber Kernel Routes Should Number    ${up1}    0
+    Core VPN Path Count Should Be    ${pe}    ${rd}    ${pool}    1
+    Verify No Session Flaps    ${subscribers}
+
 # --- A router-id change ---
 
 A Router Id Change Takes Effect After The Driver Clears The Process

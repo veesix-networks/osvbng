@@ -94,6 +94,9 @@ type Driver struct {
 	kn namespace
 	// evpn is the mirrors made and the remotes learned (evpn.go).
 	evpn evpnRuntime
+	// sub is the subscriber routes handed over and written
+	// (subroutes.go, ADR 0118).
+	sub subscriberRoutes
 	// reported is the status last handed to the agent per VRF id.
 	reported map[string]instanceReport
 	// conv is the last read of each routed VRF's protocols
@@ -131,6 +134,7 @@ func New(log *slog.Logger, cfg Config, onChange func()) *Driver {
 		st: st, appliedPlaced: map[string]placedPrefix{}, appliedRouterIDs: map[string]igpRouterID{}, errs: map[string]string{},
 		tracker: kernelnet.NewTracker(), reported: map[string]instanceReport{},
 		evpn:         newEvpnRuntime(),
+		sub:          newSubscriberRoutes(),
 		convKick:     make(chan struct{}, 1),
 		readGap:      time.Second,
 		daemonsEvery: 5 * time.Second,
@@ -324,6 +328,14 @@ func (d *Driver) Commit() error {
 	} else if mirrorsWaiting {
 		waiting = true
 	}
+	// The subscriber routes are the kernel's, not the configuration's
+	// (subroutes.go): brought to the groups' states before the reload,
+	// whether or not the file changed.
+	if subWaiting, err := d.syncSubscriberRoutes(); err != nil {
+		return err
+	} else if subWaiting {
+		waiting = true
+	}
 	want := render(d.st, placed)
 	for _, s := range want.skipped {
 		d.log.Warn("routing entity not rendered yet", "detail", s)
@@ -334,8 +346,10 @@ func (d *Driver) Commit() error {
 	}
 	if d.applied == "" && d.st.empty() {
 		// Nothing was ever asked of FRR in this agent life: an
-		// unconfigured UP never runs frr-reload.
-		d.dirty = false
+		// unconfigured UP never runs frr-reload. What waits is the
+		// subscriber routes' alone (an empty state holds no VRF and no
+		// terminator), and the next commit retries them.
+		d.dirty = waiting
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -747,6 +761,9 @@ func (d *Driver) Run(ctx context.Context) error {
 // reported at once, and the event asks for a read of the protocols
 // when it may have changed their answer.
 func (d *Driver) onRoute(ev kernelnet.RouteEvent) {
+	if ev.Protocol == kernelnet.SubscriberRouteProtocol && !ev.Add {
+		d.lostSubscriberRoute(ev)
+	}
 	edge := d.tracker.Apply(ev)
 	if edge {
 		d.reportIfChanged()

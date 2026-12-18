@@ -325,8 +325,8 @@ profile the configuration lacks is treated as a reject, by name.
 | Framed-IP-Address (8) | A static address. 255.255.255.254 and 255.255.255.255 mean allocate from the pool. |
 | Framed-IP-Netmask (9) | The static address's mask; ignored without an address. |
 | Framed-Pool (88) | The IPv4 pool. |
-| Framed-Route (22) | A route to the session (`prefix[/len] gateway [metric]`, classful length when omitted). |
-| Framed-IPv6-Route (99) | An IPv6 route to the session; the prefix length is required. |
+| Framed-Route (22) | A route to the session (`prefix[/len] gateway [metrics]`, classful length when omitted). Among the metrics, `tag N` gives the route the tag N; other numbers are ignored, and a route with any other word is skipped and counted under `aaa/radius/drops` (`framed-route not parseable`). |
+| Framed-IPv6-Route (99) | An IPv6 route to the session; the prefix length is required. Metrics as Framed-Route's. |
 | MS-Primary-DNS-Server, MS-Secondary-DNS-Server (Microsoft 311, 28 and 29) | IPv4 DNS servers. |
 | Framed-IPv6-Address (168) | A static IA_NA address. |
 | Framed-IPv6-Prefix (97) | A /128 is a static IA_NA address; a shorter prefix is the session's SLAAC prefix, PPP or IPoE. |

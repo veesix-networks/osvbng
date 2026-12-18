@@ -584,6 +584,11 @@ type AuthResult struct {
 	Class              [][]byte
 	AccountingUsername string
 	FramedRoutes       []string
+	// FramedRouteTags is the route tag of a framed route that carried
+	// one ("tag N", research/framed-route.md FR-14), keyed by the route
+	// as FramedRoutes holds it; the routing stack's policy matches it
+	// in a group with subscriber routes (ADR 0118).
+	FramedRouteTags map[string]uint32
 	// The IPv6 decisions (RAD-72 to RAD-74; the local user's ipv6
 	// leaves): a static IA_NA address, the IPv6 pool, a static delegated
 	// prefix, the PD pool, the IPv6 DNS servers in the order received.
@@ -615,6 +620,18 @@ type AuthResult struct {
 	L2gwHandoffGroup string
 	L2gwSvlan        uint32
 	L2gwCvlan        uint32
+}
+
+// SetFramedRouteTag records a framed route's tag; a route without one
+// (0) is left out, as the contract's map leaves it out.
+func (r *AuthResult) SetFramedRouteTag(route string, tag uint32) {
+	if tag == 0 {
+		return
+	}
+	if r.FramedRouteTags == nil {
+		r.FramedRouteTags = map[string]uint32{}
+	}
+	r.FramedRouteTags[route] = tag
 }
 
 // Authenticator is the Authenticate stage provider: the aaa component,
@@ -1172,6 +1189,9 @@ type profilesView struct {
 	advertised   map[string][]advertisedPrefix
 	poolInstance map[string]string
 	profilePools map[string]profilePools
+	// The groups whose session routes go to the members' routing
+	// stacks (ADR 0118): the cover rule does not apply to them.
+	subscriberRoutes map[string]bool
 	// The group each pool is bound to, by poolKey (ADR 0038 point 4):
 	// what ties a lease, a profile's pool and an Accept's pool to a
 	// session's group (ADR 0065 point 5).
@@ -1285,7 +1305,13 @@ func (p *Pipeline) view() *profilesView {
 	v := &profilesView{generation: gen, orders: orders, seq: p.viewSeq, byCircuit: map[string]string{}, service: map[string]string{}, services: map[string]serviceProfile{},
 		candidates: candidates, groups: groups, holders: map[string]placement{},
 		portOf: map[string]string{}, trees: map[string]map[string]bool{},
-		advertised: map[string][]advertisedPrefix{}, poolInstance: map[string]string{}, poolGroup: map[string]string{}, profilePools: map[string]profilePools{}, natPools: map[string]bool{}}
+		advertised: map[string][]advertisedPrefix{}, poolInstance: map[string]string{}, poolGroup: map[string]string{}, profilePools: map[string]profilePools{}, natPools: map[string]bool{},
+		subscriberRoutes: map[string]bool{}}
+	for _, g := range access.ResilienceGroups.ResilienceGroup {
+		if g.Config.SubscriberRoutes {
+			v.subscriberRoutes[g.Config.Name] = true
+		}
+	}
 	// The nat module's pools and each profile's pool (nat.go; the
 	// module's decode over a tree the loader accepted cannot fail).
 	natPools, _ := nat.Pools(tree)
@@ -1611,7 +1637,7 @@ func (f *FrameContext) Admitted(key string) (*Admission, bool) {
 		return nil, false
 	}
 	adm := &Admission{SubscriberKey: key, ClientMAC: sc.GetMacAddress(), Circuit: sc.GetCircuit(), ResilienceGroup: sc.GetResilienceGroup(),
-		AuthResult:          AuthResult{Username: sc.GetUsername(), Policy: sc.GetAaaPolicy(), ServiceProfile: sc.GetServiceProfile(), Class: sc.GetClass(), AccountingUsername: sc.GetAccountingUsername(), FramedRoutes: sc.GetFramedRoutes()},
+		AuthResult:          AuthResult{Username: sc.GetUsername(), Policy: sc.GetAaaPolicy(), ServiceProfile: sc.GetServiceProfile(), Class: sc.GetClass(), AccountingUsername: sc.GetAccountingUsername(), FramedRoutes: sc.GetFramedRoutes(), FramedRouteTags: sc.GetFramedRouteTags()},
 		AccountingSessionID: sc.GetAccountingSessionId(), OuterVlan: sc.GetOuterVlan(), InnerVlan: sc.GetInnerVlan(),
 		Evidence: Evidence{CircuitID: sc.GetAuthEvidence().GetCircuitId(), RemoteID: sc.GetAuthEvidence().GetRemoteId(), Hostname: sc.GetAuthEvidence().GetHostname(), PeerID: sc.GetAuthEvidence().GetPeerId()}}
 	if a := sc.GetAaaAddressing(); a != nil {
@@ -1790,6 +1816,7 @@ func (f *FrameContext) Commit(adm *Admission, bind Binding, fill func(*journalv1
 			Class:               adm.Class,
 			AccountingUsername:  adm.AccountingUsername,
 			FramedRoutes:        adm.FramedRoutes,
+			FramedRouteTags:     adm.FramedRouteTags,
 			AaaAddressing:       aaaAddressing(adm.AuthResult),
 			AaaTimers:           aaaTimers(adm.AuthResult, now),
 			AaaRates:            aaaRates(adm.AuthResult),
@@ -2001,7 +2028,7 @@ func resolveTimers(sc *journalv1.SessionContext, sp serviceProfile) {
 // instance and the framed routes. The next hop (the client's
 // link-local) is the frontend's, from its evidence.
 func addressing(sc *journalv1.SessionContext, bind Binding) *upv1.SubscriberAddressing {
-	a := &upv1.SubscriberAddressing{VrfId: bind.NetworkInstance, FramedRoutes: sc.GetFramedRoutes()}
+	a := &upv1.SubscriberAddressing{VrfId: bind.NetworkInstance, FramedRoutes: sc.GetFramedRoutes(), FramedRouteTags: sc.GetFramedRouteTags()}
 	if bind.Address != nil && bind.Bound {
 		a.Ipv4Address = bind.Address.String()
 	}
