@@ -63,6 +63,11 @@ type Routing interface {
 	// InstanceStatuses is the connectivity of every network instance
 	// this stack routes for (R-36).
 	InstanceStatuses() []*upv1.NetworkInstanceStatus
+	// DataplaneBack says a new dataplane life has begun. What the
+	// stack knew of its neighbors is from before it: a session that
+	// outlived the dataplane it crossed says nothing of the path until
+	// it is heard from again, and an instance is not connected on it.
+	DataplaneBack()
 
 	// Show answers an on-demand read with the stack's own JSON.
 	Show(ctx context.Context, q *upv1.RoutingShowQuery) (string, error)
@@ -552,6 +557,7 @@ type MockRouting struct {
 	prefixes  map[string][]*upv1.SrgPrefix
 	states    map[string]bool
 	commits   int
+	backs     int
 	commitErr error
 	errors    map[string]string
 	statuses  []*upv1.NetworkInstanceStatus
@@ -753,6 +759,19 @@ func (m *MockRouting) SetGroupError(id, detail string) {
 		return
 	}
 	m.errors[id] = detail
+}
+
+func (m *MockRouting) DataplaneBack() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.backs++
+}
+
+// DataplaneBacks is how many dataplane lives the stack was told of.
+func (m *MockRouting) DataplaneBacks() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.backs
 }
 
 func (m *MockRouting) InstanceStatuses() []*upv1.NetworkInstanceStatus {

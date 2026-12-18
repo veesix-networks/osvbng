@@ -107,6 +107,11 @@ type Driver struct {
 	conv      map[string]string
 	convKnown bool
 	convKick  chan struct{}
+	// dataplaneSince is when the dataplane life that is running began
+	// (DataplaneBack), zero in an agent life that found its dataplane
+	// running: a BGP neighbor counts only once it has been heard from
+	// after it (converge.go bgpConverged).
+	dataplaneSince time.Time
 	// bgpRestartUntil is the end of a local bgpd restart's hold under
 	// graceful restart (converge.go, bgpRestarting): zero when none.
 	bgpRestartUntil time.Time

@@ -48,7 +48,8 @@ func converge(t *testing.T, f *scriptedFRR) {
 // back (TR-459 6.7.5.4: at least one).
 func TestBgpConvergedNeedsTheEndOfRibBothWays(t *testing.T) {
 	full := fixture(t, "bgp-neighbors.json")
-	if !bgpConverged(full) || !bgpConverged(fixture(t, "bgp-neighbors-vrf.json")) {
+	never, now := time.Time{}, time.Now()
+	if !bgpConverged(full, never, now) || !bgpConverged(fixture(t, "bgp-neighbors-vrf.json"), never, now) {
 		t.Fatal("an Established neighbor with both markers is not converged")
 	}
 	for name, out := range map[string]string{
@@ -60,9 +61,61 @@ func TestBgpConvergedNeedsTheEndOfRibBothWays(t *testing.T) {
 		"a value that is not a peer":                `{"warning":"none"}`,
 		"a daemon that is not running":              "bgpd is not running\n",
 	} {
-		if bgpConverged(out) {
+		if bgpConverged(out, never, now) {
 			t.Errorf("%s: converged", name)
 		}
+	}
+}
+
+// A session that outlived the dataplane it crossed is Established with
+// both markers on both ends until a hold timer ends it. After a new
+// dataplane life a neighbor counts only once a message was read from
+// it since: the fixture's Established peer was last read 39 s ago, and
+// bgpd counts that age in whole seconds.
+func TestBgpConvergedNeedsAMessageSinceTheDataplaneCameBack(t *testing.T) {
+	full := fixture(t, "bgp-neighbors.json")
+	now := time.Now()
+	for name, c := range map[string]struct {
+		since time.Duration
+		want  bool
+	}{
+		"the dataplane came back a second ago":            {time.Second, false},
+		"the read may be the second before it came back":  {39*time.Second + 500*time.Millisecond, false},
+		"the read is after it, whatever the second holds": {40 * time.Second, true},
+		"the dataplane came back long before the read":    {time.Hour, true},
+	} {
+		if got := bgpConverged(full, now.Add(-c.since), now); got != c.want {
+			t.Errorf("%s: converged %v, want %v", name, got, c.want)
+		}
+	}
+	// A peer object without the read's age proves nothing.
+	bare := `{"10.0.0.1":{"bgpState":"Established","gracefulRestartInfo":{"endOfRibSend":{"ipv4Unicast":true},"endOfRibRecv":{"ipv4Unicast":true}}}}`
+	if bgpConverged(bare, now.Add(-time.Hour), now) || !bgpConverged(bare, time.Time{}, now) {
+		t.Fatal("a peer with no read age: wrong either with a new life or without one")
+	}
+}
+
+// DataplaneBack forgets what was read: the instance is not connected
+// until its neighbors are read again, and a neighbor last heard from
+// before the new life does not connect it.
+func TestDataplaneBackForgetsWhatWasReadOfTheNeighbors(t *testing.T) {
+	d, f, _ := testDriver(t)
+	d.st = labState(t)
+	converge(t, f)
+	d.readConvergence()
+	if d.waiting() {
+		t.Fatal("the fixture's instances did not converge")
+	}
+	d.DataplaneBack()
+	if !d.waiting() {
+		t.Fatal("a new dataplane life left the last read standing")
+	}
+	d.readConvergence()
+	d.mu.Lock()
+	reason := d.conv[""]
+	d.mu.Unlock()
+	if !strings.Contains(reason, "bgp has no neighbor") {
+		t.Fatalf("a session last read before the new life connected the instance: %q", reason)
 	}
 }
 
