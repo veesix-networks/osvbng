@@ -500,5 +500,11 @@ The lab suite
 proves this with traffic both ways in both families, including the
 labels on the wire, a switchover each way, and a member whose
 dataplane restarted holding its VPN labels again and forwarding for
-the VRF. See
+the VRF.
+[68-l3vpn-pppoe](https://github.com/veesix-networks/osvbng/tree/main/tests/68-l3vpn-pppoe)
+runs PPPoE subscribers in the VRF through RADIUS, a static address and
+tagged framed routes leaving as VPN routes (see
+[Subscriber routes](../resilience/groups.md#subscriber-routes)), and
+keeps every session through a switchover and through the agent, bgpd,
+zebra and VPP killed on the active member. See
 [routing](../config/routing.md#mpls-l3vpn) for every leaf.
