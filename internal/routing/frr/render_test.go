@@ -533,3 +533,38 @@ func TestRenderSubscriberSourceIsKernel(t *testing.T) {
 		t.Fatalf("refused: %v", err)
 	}
 }
+
+// A dual-stack LDP has both families enabled before either holds an
+// interface, so ldpd's first hello carries the Dual-Stack capability
+// TLV (rfc7552 6.1.1): a family written whole after the other let the
+// first hello out single-stack, and the neighbour reset the session 15
+// s later (tests/69). One family is written as ldpd prints it.
+func TestRenderLdpDualStackEnablesBothFamiliesBeforeAnInterface(t *testing.T) {
+	v4, v6 := upv1.AddressFamily_ADDRESS_FAMILY_IPV4_UNICAST, upv1.AddressFamily_ADDRESS_FAMILY_IPV6_UNICAST
+	both := newState()
+	mustApply(t, both, "ldp_instance", "default", &upv1.LdpInstance{Id: "default", RouterId: "10.254.0.1",
+		AddressFamilies: []*upv1.LdpAddressFamily{
+			{Family: v4, TransportAddress: "10.254.0.1", InterfaceIds: []string{"core0"}},
+			{Family: v6, TransportAddress: "2001:db8:fe::1", InterfaceIds: []string{"core0"}}}})
+	placed, _ := both.placePrefixes()
+	conf := render(both, placed).conf
+	first := strings.Index(conf, "  interface ")
+	for _, enabled := range []string{" address-family ipv4\n", " address-family ipv6\n"} {
+		if i := strings.Index(conf, enabled); i < 0 || i > first {
+			t.Fatalf("%q is not before the first interface:\n%s", strings.TrimSpace(enabled), conf)
+		}
+	}
+	if n := strings.Count(conf, "  interface "); n != 2 {
+		t.Fatalf("%d interface lines, want one a family:\n%s", n, conf)
+	}
+
+	one := newState()
+	mustApply(t, one, "ldp_instance", "default", &upv1.LdpInstance{Id: "default", RouterId: "10.254.0.1",
+		AddressFamilies: []*upv1.LdpAddressFamily{
+			{Family: v4, TransportAddress: "10.254.0.1", InterfaceIds: []string{"core0"}}}})
+	placed, _ = one.placePrefixes()
+	conf = render(one, placed).conf
+	if strings.Count(conf, " address-family ipv4\n") != 1 || strings.Contains(conf, "address-family ipv6") {
+		t.Fatalf("a single family is not written once, alone:\n%s", conf)
+	}
+}
