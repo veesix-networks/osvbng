@@ -549,7 +549,7 @@ func TestStartupConfLoadsLinuxCpWithANamespace(t *testing.T) {
 	lc.Netns = "dataplane"
 	conf := renderStartupConf(lc, settingsOf(nil), "/dev/shm/x", "/run/x")
 	for _, want := range []string{"plugin tap_plugin.so { enable }", "plugin linux_cp_plugin.so { enable }", "plugin linux_nl_plugin.so { enable }",
-		"linux-cp {\n  default netns dataplane\n  lcp-sync\n}"} {
+		"linux-cp {\n  default netns dataplane\n  lcp-sync\n  skip-route-protocol 230\n}"} {
 		if !strings.Contains(conf, want) {
 			t.Fatalf("missing %q:\n%s", want, conf)
 		}

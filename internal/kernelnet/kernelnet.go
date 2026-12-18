@@ -29,6 +29,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// SubscriberRouteProtocol is the route protocol (rtm_protocol) of the
+// kernel routes the agent writes for a group whose subscriber routes go
+// to FRR (ADR 0118): FRR reads them as kernel routes, and linux-cp is
+// told to leave them out of VPP's FIB, which already forwards for each
+// prefix through the session's own source. Clear of the numbers the
+// kernel and iproute2 assign (0 to 18, 42, 99) and of FRR's block
+// (186 to 198).
+const SubscriberRouteProtocol = 230
+
 // DeviceName is the kernel device name of a CoreInterface mirror or a
 // VRF device: the contract id itself, so an operator reading `show ip
 // ospf neighbor` or `ip link` sees the name they configured, and so

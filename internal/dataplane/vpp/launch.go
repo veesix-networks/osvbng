@@ -30,6 +30,7 @@ import (
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/memclnt"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
 // launchConfig is the node-local part of the rendered startup.conf,
@@ -638,7 +639,11 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 		// lcp-sync pushes VPP's interface state and addresses to the
 		// taps, so a pair recreated after a VPP restart carries them
 		// again without the agent touching Linux (point 10).
-		fmt.Fprintf(&b, "linux-cp {\n  default netns %s\n  lcp-sync\n}\n", lc.Netns)
+		// skip-route-protocol (osvbng-vpp patch 0010) keeps the
+		// subscriber routes written for FRR out of the FIB, where they
+		// would be a second source on every session's entry (ADR 0118).
+		fmt.Fprintf(&b, "linux-cp {\n  default netns %s\n  lcp-sync\n  skip-route-protocol %d\n}\n",
+			lc.Netns, kernelnet.SubscriberRouteProtocol)
 	}
 	return b.String()
 }

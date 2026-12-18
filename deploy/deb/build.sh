@@ -29,24 +29,27 @@ cd "$(dirname "$0")/../.."
 version=${1:?usage: deploy/deb/build.sh <version> <out-dir>}
 out=${2:?usage: deploy/deb/build.sh <version> <out-dir>}
 arch=amd64
-# FRR as the release was tested (ADR 0038 point 2), the same pin as
-# docker/Dockerfile.up.
-frr_version=$(cat deploy/deb/frr-version)
-
 vpp_deb=$(ls vpp/dist/vpp_*.deb 2>/dev/null | head -1)
 [ -n "$vpp_deb" ] || { echo "no VPP debs in vpp/dist: run make vpp-build first" >&2; exit 1; }
 vpp_version=$(dpkg-deb -f "$vpp_deb" Version)
 
+# FRR as the release was tested (ADR 0038 point 2): osvbng's own build
+# from the frr/ submodule (ADR 0117), the debs docker/Dockerfile.up
+# installs.
+frr_deb=$(ls frr/dist/frr_*.deb 2>/dev/null | head -1)
+[ -n "$frr_deb" ] || { echo "no FRR debs in frr/dist: run make frr-build first" >&2; exit 1; }
+frr_version=$(dpkg-deb -f "$frr_deb" Version)
+
 # osvbng-dataplane is versioned by its content, not by the release: a
-# release that changes neither its files nor the VPP debs under it
-# ships the same osvbng-dataplane, so an update restarts no user plane
-# for it. The version is the later of when its own inputs last changed
-# and the VPP debs' build revision (both yyyymmddhhmm.hash in UTC, so
-# they sort as strings), which needs the history: a shallow checkout
-# is refused.
+# release that changes neither its files nor the VPP and FRR debs under
+# it ships the same osvbng-dataplane, so an update restarts no user
+# plane for it. The version is the latest of when its own inputs last
+# changed and the VPP and FRR debs' build revisions (all
+# yyyymmddhhmm.hash in UTC, so they sort as strings), which needs the
+# history: a shallow checkout is refused.
 own_revision=$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M --format=%cd.%h -- \
   docker/up-entrypoint.sh docker/frr-daemons docker/frr-restart.sh \
-  deploy/deb/osvbng-up.service deploy/deb/up.env deploy/deb/dataplane.preinst deploy/deb/frr-version \
+  deploy/deb/osvbng-up.service deploy/deb/up.env deploy/deb/dataplane.preinst \
   deploy/deb/bind-dpdk-ports.sh)
 # Shallow is a property of this commit's history, not of the clone: a
 # clone that fetched some other branch shallow still has all of ours.
@@ -57,8 +60,11 @@ if [ -z "$own_revision" ] || { [ -s "$shallow" ] && git rev-list HEAD | grep -q 
 fi
 vpp_revision=${vpp_version##*+osvbng}
 [ "$vpp_revision" != "$vpp_version" ] || { echo "VPP debs carry no osvbng revision: $vpp_version" >&2; exit 1; }
+frr_revision=${frr_version##*+osvbng}
+[ "$frr_revision" != "$frr_version" ] || { echo "FRR debs carry no osvbng revision: $frr_version" >&2; exit 1; }
 dataplane_version=$own_revision
-[[ "$vpp_revision" > "$own_revision" ]] && dataplane_version=$vpp_revision
+[[ "$vpp_revision" > "$dataplane_version" ]] && dataplane_version=$vpp_revision
+[[ "$frr_revision" > "$dataplane_version" ]] && dataplane_version=$frr_revision
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

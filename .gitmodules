@@ -4,3 +4,6 @@
 [submodule "vpp"]
 	path = vpp
 	url = https://github.com/veesix-networks/osvbng-vpp.git
+[submodule "frr"]
+	path = frr
+	url = https://github.com/veesix-networks/osvbng-frr.git

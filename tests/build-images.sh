@@ -3,9 +3,10 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Builds the three images the layer-3 labs need. Prerequisite:
-# make vpp-build has filled vpp/dist in the submodule (the UP image
-# installs those debs, ADR 0012's one-artifact-set rule).
+# Builds the three images the layer-3 labs need. Prerequisites: make
+# vpp-build has filled vpp/dist in the submodule (the UP image installs
+# those debs, ADR 0012's one-artifact-set rule), and make frr-build has
+# filled frr/dist (osvbng's FRR, ADR 0117).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,6 +28,11 @@ ls vpp/dist/vpp_*.deb >/dev/null 2>&1 || {
 # none, and one release build writes it.
 [ -s vpp/dist/vpp-core ] || {
   echo "vpp/dist has no vpp-core record: run make vpp-build" >&2
+  exit 1
+}
+# The UP image installs osvbng's own FRR build (ADR 0117).
+ls frr/dist/frr_*.deb frr/dist/frr-pythontools_*.deb >/dev/null 2>&1 || {
+  echo "frr/dist has no FRR debs: run make frr-build first" >&2
   exit 1
 }
 

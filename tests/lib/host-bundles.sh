@@ -5,7 +5,7 @@
 
 # The releases tests/56-host-packages installs and updates between,
 # built from this checkout the way release.yml builds a release's
-# (deploy/deb/build.sh, deploy/deb/fetch-frr.sh, cmd/bundle), and
+# (deploy/deb/build.sh, cmd/bundle), and
 # signed with a key made for the run: the box trusts it as a
 # self-builder's, from /etc/osvbng/release-keys (ADR 0098 point 8).
 #
@@ -38,14 +38,13 @@ OSVBNG_RELEASE_KEY=$(sed -n 's/^private: //p' <<<"$keys")
 export OSVBNG_RELEASE_KEY
 sed -n 's/^public: //p' <<<"$keys" > "$out/test.pub"
 
-./deploy/deb/fetch-frr.sh "$out/frr" >/dev/null
-
 # bundle <name> <version>: debs/<version> into <name>.bundle.
 bundle() {
   go run ./cmd/bundle create -version "$2" -base debian13 -arch amd64 -data-format 2 \
     -out "$out/$1.bundle" \
     "$out/debs/$2"/*.deb vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
-    vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb "$out/frr"/*.deb
+    vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb \
+    frr/dist/frr_*.deb frr/dist/frr-pythontools_*.deb
 }
 
 for version in 0.0.1 0.0.2 0.0.3; do
