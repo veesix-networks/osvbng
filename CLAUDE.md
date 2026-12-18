@@ -195,6 +195,29 @@ the compose rig and the lab suites on your own Linux host.
    recorded in a session handover is not a template for the next
    session.
 
+14. **Find the root cause; never tune past a symptom** (Brandon,
+   2026-12-18, after a session met a resilience group that moved by
+   itself and an L2TP call that dropped on a restart, and answered
+   with a hold timer for the first, a longer client timeout for the
+   second and a settle sleep in the suite, when the cause was an LDP
+   session reset nobody had looked for). A timer, a retry, a wider
+   tolerance or a sleep is never the answer to behaviour that is not
+   understood. When something is slow, flaps, or passes only some of
+   the time, the session finds out why before it changes anything:
+   the event that caused it, shown by timestamped evidence from the
+   component that did it (the kernel's netlink events, FRR's own debug
+   log, VPP's log and traces, the agent's and the CP's logs), followed
+   down to the line of code or the protocol rule responsible. The
+   change that follows removes that cause. A test that is unstable is
+   a defect report about the product until it is proven to be the
+   test's own; making it tolerant (a longer wait, a retry, a loosened
+   assertion) never merges without the cause named in the same
+   change. What is not yet understood is said in those words, never
+   described as expected. Convergence is measured in milliseconds and
+   every second in a recovery is accounted for by name: what comes
+   next (TI-LFA, micro-loop avoidance) has no room for seconds nobody
+   can explain.
+
 ## Feature lifecycle (ADR 0024)
 
 1. A GitHub issue from one of the templates (feature, research, work
