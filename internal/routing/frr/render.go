@@ -1041,22 +1041,59 @@ func renderLdp(b *strings.Builder, s *state) {
 				fmt.Fprintf(b, " neighbor %s session holdtime %d\n", n.GetAddress(), n.GetSessionHoldtimeSeconds())
 			}
 		}
-		for _, af := range l.GetAddressFamilies() {
-			kw := "ipv4"
-			if af.GetFamily() == upv1.AddressFamily_ADDRESS_FAMILY_IPV6_UNICAST {
-				kw = "ipv6"
-			}
-			fmt.Fprintf(b, " !\n address-family %s\n", kw)
+		// With two families, each is enabled before either gets an
+		// interface. FRR applies a configuration a line at a time,
+		// from this file at a daemon's start and from frr-reload's
+		// delta, and ldpd sends a hello the moment a family has an
+		// interface: written a family whole after the other, the first
+		// family's hello leaves while ldpd is still single-stack,
+		// without the Dual-Stack capability TLV a dual-stack LSR MUST
+		// carry in all its hellos (rfc7552 6.1.1), and the next ones
+		// carry it. A neighbour takes the change for a transient,
+		// ignores every hello until the first adjacency's hold time
+		// runs out, and resets the session built on it: 15 s in, every
+		// label gone for 5 s more (FRR's ldpd, hello.c recv_hello;
+		// measured on tests/69, where it moved the group at every
+		// start). frr-reload keys a context by its lines, so the
+		// family named twice is one context there and the delta
+		// against ldpd's own spelling stays empty. One family is
+		// written as before.
+		afs := l.GetAddressFamilies()
+		split := len(afs) > 1
+		for _, af := range afs {
+			fmt.Fprintf(b, " !\n address-family %s\n", ldpFamily(af))
 			if a := af.GetTransportAddress(); a != "" {
 				fmt.Fprintf(b, "  discovery transport-address %s\n", a)
 			}
-			for _, i := range af.GetInterfaceIds() {
-				fmt.Fprintf(b, "  !\n  interface %s\n  exit\n", ifname(i))
+			if !split {
+				for _, i := range af.GetInterfaceIds() {
+					fmt.Fprintf(b, "  !\n  interface %s\n  exit\n", ifname(i))
+				}
 			}
 			b.WriteString("  !\n exit-address-family\n")
 		}
+		if split {
+			for _, af := range afs {
+				if len(af.GetInterfaceIds()) == 0 {
+					continue
+				}
+				fmt.Fprintf(b, " !\n address-family %s\n", ldpFamily(af))
+				for _, i := range af.GetInterfaceIds() {
+					fmt.Fprintf(b, "  !\n  interface %s\n  exit\n", ifname(i))
+				}
+				b.WriteString("  !\n exit-address-family\n")
+			}
+		}
 		b.WriteString(" !\nexit\n!\n")
 	}
+}
+
+// ldpFamily is ldpd's keyword for an address family of the LDP entity.
+func ldpFamily(af *upv1.LdpAddressFamily) string {
+	if af.GetFamily() == upv1.AddressFamily_ADDRESS_FAMILY_IPV6_UNICAST {
+		return "ipv6"
+	}
+	return "ipv4"
 }
 
 // renderStatics writes the StaticRoute entities and the blackhole
