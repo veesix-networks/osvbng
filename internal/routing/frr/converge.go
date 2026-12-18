@@ -45,6 +45,33 @@ import (
 // stream loop, and its answer is what InstanceStatuses reports until
 // the next one. No ZAPI client and no BMP decoder (ADR 0038 point 8).
 
+// A new dataplane life makes what the daemons say of a session older
+// than it worth nothing. BGP rides TCP between loopbacks and outlives
+// the dataplane it crossed: both ends show Established, markers and
+// all, until a hold timer runs out, however long nothing has passed
+// between them. Read in that window the instance looked connected, a
+// group was moved onto the member, and the session was reset under it
+// a second later (tests/03 "Switchover To The Returned Backup Carries
+// Them": the core's 9 s hold expired 1.4 s after the member was back,
+// both bgpd logs saying Hold Timer Expired, and the group bounced).
+// So from DataplaneBack a neighbor is converged only once bgpd has
+// read a message from it since: the peer's next KEEPALIVE at the
+// latest, which is the operator's timer and the only evidence there
+// is that the far end still holds the session. OSPF needs no such
+// rule today: its interfaces go with the dataplane and its neighbors
+// with them.
+
+// DataplaneBack tells the stack a new dataplane life has begun: what
+// was read of the neighbors before it is forgotten and they are read
+// again.
+func (d *Driver) DataplaneBack() {
+	d.mu.Lock()
+	d.dataplaneSince = time.Now()
+	d.conv, d.convKnown = nil, false
+	d.mu.Unlock()
+	d.kick()
+}
+
 // waits is the dynamic protocols one VRF's connectivity waits for.
 type waits struct{ ospf, ospf6, bgp bool }
 
@@ -185,8 +212,11 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 		}
 		return true
 	}
+	d.mu.Lock()
+	since := d.dataplaneSince
+	d.mu.Unlock()
 	bgpOrHeld := func(out string) bool {
-		if bgpConverged(out) {
+		if bgpConverged(out, since, time.Now()) {
 			d.mu.Lock()
 			if !d.bgpRestartUntil.IsZero() {
 				d.bgpRestartUntil = time.Time{}
@@ -310,7 +340,14 @@ func ospf6Full(out string) bool {
 // 10.7.1: an object keyed by peer address, each with bgpState and
 // gracefulRestartInfo.endOfRibSend and endOfRibRecv by family; the
 // two are empty objects until the session is up).
-func bgpConverged(out string) bool {
+//
+// With a dataplane life that began at since, the neighbor must also
+// have been heard from after it. bgpTimerLastRead is the age of the
+// last message read, in milliseconds and counted in whole seconds
+// (bgpd keeps the time of a read to the second), so a read is known
+// to be after since only when its age and that second of resolution
+// both fit in the time since. A zero since asks for nothing.
+func bgpConverged(out string, since, now time.Time) bool {
 	var peers map[string]json.RawMessage
 	if json.Unmarshal([]byte(out), &peers) != nil {
 		return false
@@ -318,6 +355,7 @@ func bgpConverged(out string) bool {
 	for _, raw := range peers {
 		var p struct {
 			BgpState            string `json:"bgpState"`
+			LastRead            *int64 `json:"bgpTimerLastRead"`
 			GracefulRestartInfo struct {
 				EndOfRibSend map[string]bool `json:"endOfRibSend"`
 				EndOfRibRecv map[string]bool `json:"endOfRibRecv"`
@@ -326,6 +364,15 @@ func bgpConverged(out string) bool {
 		// A value that is not a peer object is not a peer.
 		if json.Unmarshal(raw, &p) != nil || p.BgpState != "Established" {
 			continue
+		}
+		if !since.IsZero() {
+			if p.LastRead == nil {
+				continue
+			}
+			age := time.Duration(*p.LastRead)*time.Millisecond + time.Second
+			if age > now.Sub(since) {
+				continue
+			}
 		}
 		for family, sent := range p.GracefulRestartInfo.EndOfRibSend {
 			if sent && p.GracefulRestartInfo.EndOfRibRecv[family] {

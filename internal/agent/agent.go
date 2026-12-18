@@ -403,6 +403,15 @@ func (a *Agent) OnDataplaneEpoch(identity string) bool {
 	}
 	if !same {
 		a.withdrawSessionRoutes()
+		// And what the stack read of its neighbors is of the life
+		// before: a member is not ready on a session nothing has
+		// crossed since (Routing.DataplaneBack).
+		a.mu.Lock()
+		r := a.routing
+		a.mu.Unlock()
+		if r != nil {
+			r.DataplaneBack()
+		}
 	}
 	// A group the restore has created is reported while its sessions
 	// are still being put back; until the restore returns the member

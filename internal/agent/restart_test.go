@@ -280,6 +280,28 @@ func TestUpFaultWindowDropsSessionsOnCp(t *testing.T) {
 	})
 }
 
+// A new dataplane life is said to the routing stack, an adoption is
+// not: what the stack read of its neighbors before a new life proves
+// nothing of the path (tests/03, a group moved onto a member whose BGP
+// session the core had already let expire).
+func TestANewDataplaneLifeIsToldToTheRoutingStack(t *testing.T) {
+	a := New(slog.Default(), "node-1", "up-lab-1", NewMock(), testMirror(t))
+	r := NewMockRouting()
+	a.SetRouting(r)
+	a.OnDataplaneEpoch("shm:1:1")
+	if n := r.DataplaneBacks(); n != 1 {
+		t.Fatalf("the stack was told of %d lives, want 1", n)
+	}
+	a.OnDataplaneEpoch("shm:1:1")
+	if n := r.DataplaneBacks(); n != 1 {
+		t.Fatalf("an adoption was told as a new life: %d", n)
+	}
+	a.OnDataplaneEpoch("shm:2:1")
+	if n := r.DataplaneBacks(); n != 2 {
+		t.Fatalf("the stack was told of %d lives, want 2", n)
+	}
+}
+
 // RSV-14 (ADR 0037): a new dataplane life announces every group it
 // brought back active once the restore has put the sessions back; a
 // backup group announces nothing, and an adoption (the same life) does
