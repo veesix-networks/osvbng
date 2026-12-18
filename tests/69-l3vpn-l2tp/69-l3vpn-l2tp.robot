@@ -86,8 +86,23 @@ Configuration Commits Over gNMI
 Both Members Converge
     Wait For Audit Clean    ${cp}    up-lab-1
     Wait For Audit Clean    ${cp}    up-lab-2
-    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
-    Wait For SRG State    ${cp}    up-lab-2    BACKUP
+
+Both Members Reach The PE's VRF And The Group Is Home On up1
+    [Documentation]    A member is ready for srg-1 once VRF customer-a
+    ...    holds a route learned from the PE (ADR 0066), which needs
+    ...    OSPF, LDP and the VPN session up first. Until then each
+    ...    member reports the instance cut off, and the CP's promotion
+    ...    on isolation can move the group between them before either
+    ...    has ever been ready (seen three times in twenty seconds, the
+    ...    group left on up2). The cases below start from up1, so the
+    ...    group is put there once both members are ready.
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Wait Until Keyword Succeeds    240s    2s
+        ...    VRF Should Hold A Route From The PE    ${up}
+    END
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE    timeout=120s
+    Wait For SRG State    ${cp}    up-lab-2    BACKUP    timeout=60s
 
 The LNS Address Is A VPN Route With The Active Member Preferred
     [Documentation]    ADR 0069 point 2 in a VRF: srg-1's local address
@@ -219,6 +234,11 @@ Destroy L3VPN L2TP Lab
     Delete Host Bridge    ${bridge}
     Harvest Coverage    69-l3vpn-l2tp    ${cover-nodes}
 
+VRF Should Hold A Route From The PE
+    [Arguments]    ${up}
+    ${routes} =    Docker Exec Should Succeed    ${up}    ip -n dataplane route show vrf ${vrf} proto bgp
+    Should Not Be Empty    ${routes}    ${up}'s VRF ${vrf} holds no route from the PE
+
 Call PIDs
     [Documentation]    The pppd of each call; a changed pid is a call
     ...    that dropped and was placed again.
@@ -282,7 +302,7 @@ The Calls Ride It Out And The Group Goes Home
     Log    the group is on ${lo} after the kill
     The Calls Held And Ping
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
-    Wait For SRG State    ${cp}    up-lab-1    ACTIVE    timeout=120s
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE    timeout=240s
     Wait For SRG State    ${cp}    up-lab-2    BACKUP    timeout=60s
     The Session Routes Should Be At The PE From    ${lo-up1}    120s
     Wait Until Keyword Succeeds    60s    1s
