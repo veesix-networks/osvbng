@@ -24,7 +24,7 @@ The box runs on the node's X520 as well, both functions on vfio-pci,
 with the generator on the peer's X710 through its kernel interfaces,
 at the rate one thread of that path carries:
 
-    make lab suite=67-load-steady ROBOT_ARGS="-v workers:4 -v box-env:$PWD/tests/67-load-steady/box-x520.env -v overlay:nic-vfio.yml -v bind:yes -v generator-io:kernel -v generator-pci:0000:37:00.0,0000:37:00.1 -v gbps:0.2 -v gbps-pppoe:0.2 -v seconds:60"
+    make lab suite=67-load-steady ROBOT_ARGS="-v workers:4 -v box-env:$PWD/tests/67-load-steady/box-x520.env -v overlay:nic-vfio.yml -v bind:yes -v generator-io:kernel -v generator-pci:0000:37:00.0,0000:37:00.1 -v gbps:0.2 -v gbps-pppoe:0.2 -v gbps-pppoe6:0.2 -v gbps-l2tp:0.2 -v steering:software -v seconds:60"
 
 *** Settings ***
 Library             OperatingSystem
@@ -70,10 +70,21 @@ ${prepare}          yes
 # Layer 1 gigabits a second each way, subscribers and seconds a case.
 # IPoE's is inside what the generator's own receive threads count
 # without loss for minutes on end (at 20 one port of it discarded 753
-# frames of 1.9 billion); PPPoE's is inside what one worker carries: the card does not
-# hash inside PPPoE, so the whole upstream half arrives on one queue.
+# frames of 1.9 billion), and PPPoE's is the same: no card hashes
+# inside PPPoE, and a session's frames are brought to its owner worker
+# by the card's rule or by the spread at receive (ADR 0119). The
+# tunnels' is what their few outer flows let the workers share.
 ${gbps}             15
-${gbps-pppoe}       5
+${gbps-pppoe}       15
+# IPv6 of PPPoE is two streams a subscriber and direction, and at 15
+# the generator loses count of them both ways with nothing missed on
+# the box's ports; at 10 it does not.
+${gbps-pppoe6}      10
+${gbps-l2tp}        5
+# What brings a PPPoE session's frames to its owner on this box's
+# card: `card` where it takes a rule on a source MAC (the ConnectX-5),
+# `software` where it refuses one (the 82599).
+${steering}         card
 ${sessions}         1000
 ${seconds}          300
 
@@ -100,11 +111,50 @@ IPoE Subscribers Hold The Mix With Nothing Lost
     Protocol Should Hold Steady    ipoe    ${gbps}
 
 PPPoE Subscribers Hold The Mix With Nothing Lost
-    [Documentation]    Every upstream frame of a PPPoE subscriber
-    ...    arrives on one receive queue of the box, whose card does not
-    ...    hash inside PPPoE: one worker carries the upstream half.
+    [Documentation]    At IPoE's rate (osvbng #726, SUS-7): no card
+    ...    hashes inside PPPoE, so the card's rule or the spread at
+    ...    receive is what gives the upstream to more than one worker.
     [Tags]    slow
     Protocol Should Hold Steady    pppoe    ${gbps-pppoe}
+
+PPPoE Sessions Were Brought To Their Owners As This Card Allows
+    [Documentation]    ADR 0119 points 2 and 3, read after the case
+    ...    above: a card that takes a rule on a source MAC was asked
+    ...    for one a session and gave every one; a card that refuses
+    ...    said so once and its port spreads in software. Which it is
+    ...    was found by asking, and the run names what it expects.
+    [Tags]    slow
+    ${out} =    Execute VPP Command    ${up}    show bng_pppoe steering
+    Log    ${out}    console=yes
+    Should Match Regexp    ${out}    , 0 requests waiting, 0 not installed
+    IF    '${steering}' == 'card'
+        ${installs} =    Get Regexp Matches    ${out}    (\\d+) installs    1
+        Should Be True    ${installs}[0] >= ${sessions}    the card was asked for ${installs}[0] rules for ${sessions} sessions
+        Should Not Contain    ${out}    takes no rule
+    ELSE
+        # The one install counted is the asking that was refused.
+        Should Contain    ${out}    takes no rule on a source MAC
+        Should Match Regexp    ${out}    (?m)^[01] installs
+    END
+
+PPPoE Subscribers Hold The Mix Spread In Software
+    [Documentation]    ADR 0119 point 2, the path every card gets,
+    ...    proven on this one whatever it can do itself: with the
+    ...    cards not asked, the access port spreads its sessions at
+    ...    receive and the same rate holds. The spread's own counter
+    ...    says the frames went that way.
+    [Tags]    slow
+    Execute VPP Command    ${up}    clear errors
+    Execute VPP Command    ${up}    bng_pppoe steering software
+    Protocol Should Hold Steady    pppoe    ${gbps-pppoe}
+    ${errors} =    Execute VPP Command    ${up}    show errors
+    ${spread} =    Get Regexp Matches    ${errors}    (\\d+)\\s+bng-pppoe-spread\\s+frames handed to the session    1
+    ${total} =    Evaluate    sum(int(n) for n in $spread)
+    Should Be True    ${total} > 0    no frame was spread at receive
+    # `show errors` cuts a reason short: the two drops for a full queue.
+    Should Not Contain    ${errors}    frames dropped, the owner
+    Should Not Contain    ${errors}    IP dropped, the owner
+    [Teardown]    Execute VPP Command    ${up}    bng_pppoe steering card
 
 IPv6 Of IPoE Subscribers Holds The Mix With Nothing Lost
     [Documentation]    An address and a delegated prefix by DHCPv6 on
@@ -116,7 +166,7 @@ IPv6 Of PPPoE Subscribers Holds The Mix With Nothing Lost
     [Documentation]    An address by SLAAC and a prefix by DHCPv6
     ...    inside PPP, and the mix as IPv6 to both.
     [Tags]    slow
-    Protocol Should Hold Steady    pppoe6    ${gbps-pppoe}
+    Protocol Should Hold Steady    pppoe6    ${gbps-pppoe6}
 
 The Box As LAC Holds The Mix With Nothing Lost
     [Documentation]    PPPoE subscribers tunnelled to four LNSs, which
@@ -125,14 +175,14 @@ The Box As LAC Holds The Mix With Nothing Lost
     ...    one dropped as malformed stops a tunnel at its window of 64
     ...    (osvbng #715).
     [Tags]    slow
-    Protocol Should Hold Steady    l2tp-lac    ${gbps-pppoe}
+    Protocol Should Hold Steady    l2tp-lac    ${gbps-l2tp}
 
 The Box As LNS Holds The Mix With Nothing Lost
     [Documentation]    The calls of four LACs, which the generator
     ...    is, arrive on the core port, and the subscribers' traffic
     ...    leaves by it.
     [Tags]    slow
-    Protocol Should Hold Steady    l2tp-lns    ${gbps-pppoe}
+    Protocol Should Hold Steady    l2tp-lns    ${gbps-l2tp}
 
 PPPoE's Whole Packet Passes Behind Two Tags
     [Documentation]    osvbng #712: 1492 octets of IP inside PPPoE
