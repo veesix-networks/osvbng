@@ -23,24 +23,26 @@ func TestRetryBacksOffDoublesAndResetsAfterAHealthyRun(t *testing.T) {
 	Retry(ctx, log, "sci", base, func(context.Context) error {
 		runs++
 		switch runs {
-		case 1, 2:
-			return errors.New("refused") // backoff doubles: 1ms, then 2ms
-		case 3:
-			time.Sleep(12 * base) // a healthy run: backoff resets to base
+		case 1, 2, 3:
+			// The first is tried again at once; the loop that
+			// follows waits 1ms, then 2ms.
+			return errors.New("refused")
+		case 4:
+			time.Sleep(12 * base) // a healthy run: nothing is owed after it
 			return errors.New("dropped")
 		default:
 			cancel() // ending ctx inside a run returns without a wait
 			return nil
 		}
 	})
-	if runs != 4 {
-		t.Fatalf("runs %d, want 4", runs)
+	if runs != 5 {
+		t.Fatalf("runs %d, want 5", runs)
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("want three retry lines, got\n%s", buf.String())
+	if len(lines) != 4 {
+		t.Fatalf("want four retry lines, got\n%s", buf.String())
 	}
-	for i, want := range []string{"backoff=1ms", "backoff=2ms", "backoff=1ms"} {
+	for i, want := range []string{"backoff=0s", "backoff=1ms", "backoff=2ms", "backoff=0s"} {
 		if !strings.Contains(lines[i], want) || !strings.Contains(lines[i], "stream=sci") {
 			t.Fatalf("line %d: %s, want %s", i, lines[i], want)
 		}
@@ -88,11 +90,15 @@ func TestRetryStopsDuringTheWaitAndNeverStartsOnADeadContext(t *testing.T) {
 	runs := 0
 	Retry(ctx, log, "cpri", time.Hour, func(context.Context) error {
 		runs++
-		go cancel() // arrives while the loop waits out the backoff
+		if runs == 2 {
+			go cancel() // arrives while the loop waits out the backoff
+		}
 		return errors.New("refused")
 	})
-	if runs != 1 {
-		t.Fatalf("runs %d, want 1", runs)
+	// The first end is tried again with no wait (an hour's would hang
+	// the test); the second in a row owes the backoff.
+	if runs != 2 {
+		t.Fatalf("runs %d, want 2", runs)
 	}
 	Retry(ctx, log, "cpri", time.Hour, func(context.Context) error {
 		t.Fatal("ran on a cancelled context")
@@ -108,12 +114,13 @@ func TestRetryCapsTheBackoff(t *testing.T) {
 	runs := 0
 	Retry(ctx, log, "dataplane", base, func(context.Context) error {
 		runs++
-		if runs == 8 {
+		if runs == 9 {
 			cancel()
 		}
 		return errors.New("refused")
 	})
-	// 1, 2, 4, 8, 16, 32 then capped: a sixth doubling would pass 30ms.
+	// None, then 1, 2, 4, 8, 16, 32 and capped: a sixth doubling would
+	// pass 30ms.
 	if n := strings.Count(buf.String(), "backoff=32ms"); n != 2 {
 		t.Fatalf("want the cap held for two waits, got\n%s", buf.String())
 	}

@@ -12,13 +12,21 @@ import (
 	"time"
 )
 
-// Retry runs run until ctx ends, reconnecting with exponential backoff
-// from base, capped at thirty times base, that resets after a run that
-// lasted ten times base: a stream that was up for a while and then
-// ended is a fresh outage, not the continuation of the last one.
-// Without the reset a few dial failures at boot left the next attempt
-// tens of seconds out (seen as a flaky first sync in tests/02-recovery).
-// The UP binary drives each of its streams with this.
+// Retry runs run until ctx ends. A run that ends is started again at
+// once: the end of a stream or of a dataplane is the event that makes
+// the next attempt possible, and nothing is waited for before it
+// (CLAUDE.md rule 15; before this a dead VPP was relaunched a second
+// after the agent knew, context
+// research/dataplane-restart-without-interface-loss.md, DRI-3). The
+// backoff is only for a loop that is already failing: it starts with
+// the second run in a row that did not last, grows from base by
+// doubling, is capped at thirty times base, and is forgotten after a
+// run that lasted ten times base, since a stream that was up for a
+// while and then ended is a fresh outage, not the continuation of the
+// last one. Without that reset a few dial failures at boot left the
+// next attempt tens of seconds out (seen as a flaky first sync in
+// tests/02-recovery). The UP binary drives each of its streams with
+// this.
 //
 // A run that ends with ErrResync is restarted at once at base: the UP
 // itself ended a healthy stream to re-associate (Resyncable), and any
@@ -37,7 +45,9 @@ func Retry(ctx context.Context, log *slog.Logger, name string, base time.Duratio
 // over (tests/55-scale-mlx5, a stats segment too small: eight lives in
 // a minute, each reprogramming 46,000 sessions).
 func RetryHealthy(ctx context.Context, log *slog.Logger, name string, base, healthy time.Duration, run func(context.Context) error) {
-	backoff := base
+	// backoff is the wait owed before the next attempt: none until a
+	// run has failed to last straight after another that ended.
+	var backoff time.Duration
 	for ctx.Err() == nil {
 		started := time.Now()
 		err := run(ctx)
@@ -47,13 +57,17 @@ func RetryHealthy(ctx context.Context, log *slog.Logger, name string, base, heal
 		if errors.Is(err, ErrResync) {
 			// The UP asked for it on a healthy stream: again at once.
 			log.Info("re-associating", "stream", name)
-			backoff = base
+			backoff = 0
 			continue
 		}
 		if time.Since(started) >= healthy {
-			backoff = base
+			backoff = 0
 		}
 		log.Warn("stream ended, retrying", "stream", name, "err", err, "backoff", backoff)
+		if backoff == 0 {
+			backoff = base
+			continue
+		}
 		select {
 		case <-time.After(backoff):
 		case <-ctx.Done():

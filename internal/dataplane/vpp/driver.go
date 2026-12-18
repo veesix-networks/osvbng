@@ -24,9 +24,12 @@ import (
 	"github.com/veesix-networks/osvbng/internal/logging"
 )
 
-// livenessInterval bounds how long a dead-and-restarted VPP can go
-// unnoticed when no punts arrive to fail faster. Control-plane scale:
-// seconds, not packet-path polling.
+// livenessInterval is how often a silent attachment checks that the
+// region it maps is still the live VPP's and that VPP's API answers.
+// It is not how a dead VPP is found: the attachment watches the
+// process and ends on its exit (exitwatch.go, rule 15). The check
+// stays for what has no event: a VPP whose pid the control ping did
+// not give, and a region replaced under a process that lives on.
 const livenessInterval = 3 * time.Second
 
 // defaultPuntQueue is bng_punt's default punt ring, so the UP holds as
@@ -196,6 +199,19 @@ type Driver struct {
 	// reaper saw it ("signal: aborted"), empty until one ends or when
 	// another supervisor runs VPP: the reason a "vpp died" carries.
 	vppExit string
+	// died is set when the attached VPP's process ended by itself, the
+	// event the attachment's exit watch reports (exitwatch.go), and
+	// stopAsked while the operator's restart is stopping it, so an
+	// attachment that ends says which. Both are the attachment's and
+	// are cleared with it.
+	died      bool
+	stopAsked bool
+	// reapedPID and reaped are the VPP this driver launched last and
+	// the channel its reaper closes once vppExit holds how it ended:
+	// the exit watch hears of the death first and waits for that, so
+	// the reason is in what the attachment reports.
+	reapedPID int
+	reaped    chan struct{}
 	// kernel is the dataplane namespace's netlink access (mirror.go),
 	// opened on first use under its own lock: the open is syscalls,
 	// and mu is what every inject takes.
@@ -567,7 +583,43 @@ func (d *Driver) Run(ctx context.Context) error {
 	d.watchAggregates(attachCtx, client)
 	d.mu.Lock()
 	d.endAttach = endAttach
+	pid := d.vppPID
 	d.mu.Unlock()
+
+	// The attached VPP's exit ends the attachment the moment the
+	// kernel knows of it, so the next Run relaunches at once. Before
+	// this the exit was logged by the launcher's reaper 0.2 s after a
+	// kill and acted on only when the liveness check below next found
+	// the API socket refusing, 1.3 to 2.7 s later (rule 15; context
+	// research/dataplane-restart-without-interface-loss.md, DRI-3).
+	if pid > 0 {
+		gone, err := processGone(pid, attachCtx.Done())
+		if err != nil {
+			d.log.Warn("vpp's exit is not watched, the liveness check finds a dead one", "pid", pid, "err", err)
+		} else {
+			go func() {
+				select {
+				case <-gone:
+					d.mu.Lock()
+					var reaped chan struct{}
+					if d.reapedPID == pid {
+						reaped = d.reaped
+					}
+					d.mu.Unlock()
+					if reaped != nil {
+						// Its reaper returns from wait(2) on the
+						// same exit; an adopted VPP has none.
+						<-reaped
+					}
+					d.mu.Lock()
+					d.died = !d.stopAsked
+					d.mu.Unlock()
+					endAttach()
+				case <-attachCtx.Done():
+				}
+			}()
+		}
+	}
 
 	d.log.Info("vpp punt attached", "shm", shmPath,
 		"punt_rings", att.header.NPuntRings, "ring_size", att.header.PuntRingSize,
@@ -580,6 +632,7 @@ func (d *Driver) Run(ctx context.Context) error {
 		d.client = nil
 		d.vppPID = 0
 		d.endAttach = nil
+		d.died, d.stopAsked = false, false
 		d.mu.Unlock()
 		att.Close()
 	}()
@@ -613,7 +666,16 @@ func (d *Driver) Run(ctx context.Context) error {
 				return ctx.Err()
 			}
 			if attachCtx.Err() != nil {
-				return errStoppedForRestart
+				d.mu.Lock()
+				died, exit := d.died, d.vppExit
+				d.mu.Unlock()
+				if !died {
+					return errStoppedForRestart
+				}
+				if exit != "" {
+					return fmt.Errorf("vpp died (%s)", exit)
+				}
+				return errors.New("vpp died")
 			}
 			if errors.Is(err, os.ErrDeadlineExceeded) {
 				if !att.regionAlive(shmPath) {
