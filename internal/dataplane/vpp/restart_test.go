@@ -7,6 +7,7 @@ package vpp
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -98,12 +99,24 @@ func TestRestartDataplaneStopsTheAttachedVPP(t *testing.T) {
 	if learned != pid {
 		t.Fatalf("learned pid %d, the stand-in is %d", learned, pid)
 	}
+	// The operator's restart is ridden out however young the VPP is:
+	// the taps' carrier stays held.
+	k := &fakeKernel{vrfs: map[string]uint32{}}
+	q, _ := k.HoldTap("ci-lo0")
+	d.kernelMu.Lock()
+	d.taps = map[string]io.Closer{"ci-lo0": q}
+	d.kernelMu.Unlock()
 	if err := d.RestartDataplane(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if !waitExit(context.Background(), pid, 0) {
 		t.Fatal("the stand-in is still running")
 	}
+	defer func() {
+		if len(k.holding) != 1 {
+			t.Fatalf("the operator's restart let the taps' carrier go: %v", k.holding)
+		}
+	}()
 	select {
 	case err := <-done:
 		if !errors.Is(err, errStoppedForRestart) {
@@ -197,6 +210,14 @@ func TestAVPPThatDiesEndsTheAttachmentAtOnce(t *testing.T) {
 		defer d.mu.Unlock()
 		return d.att != nil && d.endAttach != nil
 	})
+	// A queue held on a mirror tap: this VPP has not run HealthyLife,
+	// so its death is a failed relaunch and the carrier is let go
+	// (ADR 0120 point 7 and its amendment).
+	k := &fakeKernel{vrfs: map[string]uint32{}}
+	q, _ := k.HoldTap("ci-lo0")
+	d.kernelMu.Lock()
+	d.taps = map[string]io.Closer{"ci-lo0": q}
+	d.kernelMu.Unlock()
 	killed := time.Now()
 	if err := unix.Kill(pid, unix.SIGKILL); err != nil {
 		t.Fatal(err)
@@ -216,5 +237,8 @@ func TestAVPPThatDiesEndsTheAttachmentAtOnce(t *testing.T) {
 	defer d.mu.Unlock()
 	if d.died || d.stopAsked || d.vppPID != 0 {
 		t.Fatal("the ended attachment's exit state was kept")
+	}
+	if len(d.taps) != 0 || len(k.holding) != 0 {
+		t.Fatalf("a vpp that died young kept its taps' carrier: %v", k.holding)
 	}
 }

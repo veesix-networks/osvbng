@@ -259,6 +259,30 @@ func (d *Driver) holdTap(name string) {
 	d.taps[name] = q
 }
 
+// carrierLost lets every held queue go, so each mirror tap loses its
+// carrier while no VPP is attached to it. A restart is ridden out with
+// the carrier held, the routing stack told nothing; a relaunch that
+// failed is the opposite case (ADR 0120 point 7 and its amendment): no
+// dataplane is there to forward what the member's routes attract. With
+// the carrier gone the stack sees its links go down and does what it
+// does for any dead link, every protocol by its own rules: it
+// withdraws, its neighbours reconverge, and a group whose member lost
+// its core is promoted elsewhere by the means it already has (ADR
+// 0046). The devices and their addresses stay; the next VPP that
+// attaches brings the carrier back and its pairs are held again.
+func (d *Driver) carrierLost(why string) {
+	d.kernelMu.Lock()
+	defer d.kernelMu.Unlock()
+	if len(d.taps) == 0 {
+		return
+	}
+	d.log.Warn("mirror taps' carrier released: "+why, "taps", len(d.taps))
+	for name, q := range d.taps {
+		_ = q.Close()
+		delete(d.taps, name)
+	}
+}
+
 // dropDevice lets a device go for good: the queue held on it and the
 // device itself, which linux-cp's pair delete leaves in the kernel.
 func (d *Driver) dropDevice(name string) {
