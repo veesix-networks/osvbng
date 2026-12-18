@@ -1,0 +1,18 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# tests/69's `static` call: tests/48's, with pppd's own echo tolerance at
+# thirty seconds in place of /etc/ppp/options' ten. The call's path
+# runs across the L3VPN, and a restart on the member holding it costs
+# the path the time FRR takes to bring OSPF, LDP, BGP and the VRF's
+# imported routes back over new interfaces: 9 to 13 s measured after a
+# VPP kill, which a ten second tolerance does not ride out.
+lcp-echo-interval 5
+lcp-echo-failure 6
+user user2
+password test
+refuse-pap
+unit 1
+linkname static
+logfile /var/log/pppd-static.log

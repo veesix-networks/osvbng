@@ -137,8 +137,8 @@ topology:
         - config/lac/xl2tpd.conf:/etc/xl2tpd/xl2tpd.conf:ro
         - ../46-l2tp-lns/config/lac1/l2tp-secrets:/etc/xl2tpd/l2tp-secrets:ro
         - ../46-l2tp-lns/config/lac/options:/etc/ppp/options:ro
-        - ../46-l2tp-lns/config/lac/options.plain:/etc/ppp/options.plain:ro
-        - ../48-l2tp-switchover/config/lac/options.static:/etc/ppp/options.static:ro
+        - config/lac/options.plain:/etc/ppp/options.plain:ro
+        - config/lac/options.static:/etc/ppp/options.static:ro
 
     osvbng-acc:
       kind: bridge

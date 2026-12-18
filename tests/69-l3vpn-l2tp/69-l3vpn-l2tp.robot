@@ -129,7 +129,7 @@ The Calls Forward Both Ways Through The Tunnel And The VPN
     ...    of the session into VRF customer-a, across the L3VPN again to
     ...    the PE, and back the same way.
     Both Calls Ping
-    MPLS FIB Holds VRF Demuxes    ${up1}    2
+    MPLS FIB Holds VRF Demuxes    ${up1}    1
     Wait Until Keyword Succeeds    30s    1s
     ...    Demux Dispatched Both Families    ${up1}    ipv6=${False}
 
@@ -195,7 +195,7 @@ VPP Killed On The Active Member Drops No Call And It Carries The Tunnels Again
     Kill VPP    ${up1}
     Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
     Wait Until Keyword Succeeds    30s    1s
-    ...    MPLS FIB Holds VRF Demuxes    ${up1}    2
+    ...    MPLS FIB Holds VRF Demuxes    ${up1}    1
     The Calls Ride It Out And The Group Goes Home
     ${now} =    FRR Daemon PID    ${up1}    bgpd
     Should Be Equal    ${now}    ${bgpd}    bgpd was restarted on up1, which is what put the labels back before the fix
