@@ -272,9 +272,11 @@ func TestKernelMirrorLoopback(t *testing.T) {
 	assertCalls(t, api.calls, []string{
 		"create_loopback -> 101",
 		"tag 101 osvbng:core_interface:ci-lo0",
+		// Up before its pair: linux-cp copies the state onto the
+		// device, which may be one that outlived the last dataplane.
+		"set_flags 101 up=true",
 		"lcp_pair_add 101 ci-lo0",
 		"addr 101 10.255.0.1/32 add=true",
-		"set_flags 101 up=true",
 	})
 	assertCalls(t, k.calls, []string{`master ci-lo0 ""`})
 }
@@ -768,10 +770,10 @@ func TestVlanUplinkPairsItsPortAsTheParent(t *testing.T) {
 	mustApply(t, d, "core_interface", "ci-core-1", mirroredVlan("ci-core-1", "access0", 10, "192.0.2.1/30"))
 	assertCalls(t, filterCalls(api.calls, "create_subif", "lcp_pair", "addr", "set_flags"), []string{
 		"create_subif parent=1 sub=40960 flags=18 10/0 -> 101",
+		"set_flags 101 up=true",
 		"lcp_pair_add 1 access0",
 		"lcp_pair_add 101 ci-core-1",
 		"addr 101 192.0.2.1/30 add=true",
-		"set_flags 101 up=true",
 	})
 	if !d.circuits.parentHeld("access0") {
 		t.Fatal("the port's pair is not held")

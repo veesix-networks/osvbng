@@ -1101,8 +1101,8 @@ func TestLoopbackInVrfProgramsInOrder(t *testing.T) {
 		"tag 101 osvbng:core_interface:ci-lo0",
 		"set_table 101 ip6=false table=1",
 		"set_table 101 ip6=true table=1",
-		"addr 101 10.255.0.1/32 add=true",
 		"set_flags 101 up=true",
+		"addr 101 10.255.0.1/32 add=true",
 	})
 }
 

@@ -360,12 +360,13 @@ func TestCoreInterfaceFailures(t *testing.T) {
 		mustFail(t, d.ApplyEntity("core_interface", "ci-lo0", loopbackCI("", "10.1.1.1/24")), "set_table")
 		d.circuits.putCoreIf(&coreIf{ID: "ci-lo0", SwIfIndex: 101, OwnsIf: true, IsLoopback: true, VrfID: "vrf-1",
 			Addrs: map[string]bool{"10.1.1.1/24": true}, MTU: 9000})
+		// The admin state comes before the addresses now.
+		api.failNext = "set_flags"
+		mustFail(t, d.ApplyEntity("core_interface", "ci-lo0", loopbackCI("vrf-1", "10.1.1.1/24")), "set_flags")
 		api.failNext = "add=true"
 		mustFail(t, d.ApplyEntity("core_interface", "ci-lo0", loopbackCI("vrf-1", "10.1.1.1/24", "10.1.2.1/24")), "addr")
 		api.failNext = "add=false"
 		mustFail(t, d.ApplyEntity("core_interface", "ci-lo0", loopbackCI("vrf-1")), "addr")
-		api.failNext = "set_flags"
-		mustFail(t, d.ApplyEntity("core_interface", "ci-lo0", loopbackCI("vrf-1", "10.1.1.1/24")), "set_flags")
 	})
 	t.Run("teardown refusals", func(t *testing.T) {
 		d, api := newEntityDriver(t)
