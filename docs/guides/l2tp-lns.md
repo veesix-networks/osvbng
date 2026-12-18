@@ -204,6 +204,12 @@ The subscriber profile `homes` gives each session an address from
 `homes6` and a /56 from `homes-pd`. The circuit is unnumbered to
 `lo-subs`, whose addresses are the gateways.
 
+A subscriber with a static address or a routed block from RADIUS
+(Framed-IP-Address, Framed-Route) needs those advertised from the LNS
+that holds the call: set `subscriber-routes` on the group and
+redistribute `SUBSCRIBER`, see
+[Subscriber routes](../resilience/groups.md#subscriber-routes).
+
 ## Check it works
 
 ```
