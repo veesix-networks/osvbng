@@ -12,10 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"go.fd.io/govpp/api"
+	"golang.org/x/sys/unix"
 
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_punt"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/memclnt"
@@ -157,5 +159,62 @@ func TestRestartDataplaneFailures(t *testing.T) {
 	if os.Geteuid() != 0 { // as root the signal to pid 1 would be delivered
 		d.vppPID = 1
 		mustFail(t, d.RestartDataplane(context.Background()), "sigterm 1")
+	}
+}
+
+// A VPP that dies under its attachment ends the attachment when the
+// kernel reports the exit, as a death and not the operator's restart,
+// and long before the liveness check would have looked (rule 15: the
+// relaunch is started by the exit, DRI-3).
+func TestAVPPThatDiesEndsTheAttachmentAtOnce(t *testing.T) {
+	pid := standIn(t, "exec sleep 60")
+	f := newFakePlugin(t, 1, 8, 8, 512)
+	conn := &disconnectable{fakeConn: &fakeConn{reply: func(_, reply api.Message) {
+		switch r := reply.(type) {
+		case *bng_punt.BngPuntCapabilitiesGetReply:
+			r.ShmVersion, r.Ready = shmVersion, true
+		case *memclnt.ControlPingReply:
+			r.VpePID = uint32(pid)
+		}
+	}}}
+	scriptedVPP(t, conn, nil)
+	runDir := t.TempDir()
+	ln, err := net.Listen("unix", filepath.Join(runDir, "api.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cfg := f.config()
+	cfg.LaunchVPP = true
+	cfg.Launch = defaultLaunchConfig()
+	cfg.Launch.RunDir = runDir
+	cfg.APISocket = filepath.Join(runDir, "api.sock")
+	d := New(slog.Default(), cfg, map[uint32]string{1: "access0"})
+	done := make(chan error, 1)
+	go func() { done <- d.Run(context.Background()) }()
+	waitFor(t, "attach", func() bool {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.att != nil && d.endAttach != nil
+	})
+	killed := time.Now()
+	if err := unix.Kill(pid, unix.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || errors.Is(err, errStoppedForRestart) || !strings.Contains(err.Error(), "vpp died") {
+			t.Fatalf("Run = %v, want the death", err)
+		}
+		if took := time.Since(killed); took > 200*time.Millisecond {
+			t.Fatalf("the attachment ended %s after the kill", took)
+		}
+	case <-time.After(livenessInterval):
+		t.Fatal("the attachment waited for the liveness check")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.died || d.stopAsked || d.vppPID != 0 {
+		t.Fatal("the ended attachment's exit state was kept")
 	}
 }

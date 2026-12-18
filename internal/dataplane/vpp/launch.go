@@ -503,6 +503,11 @@ func (d *Driver) RestartDataplane(ctx context.Context) error {
 	}
 	d.mu.Lock()
 	pid, end := d.vppPID, d.endAttach
+	if pid > 0 && end != nil {
+		// The attachment's exit watch sees this VPP end too: it is the
+		// operator's stop, not a death.
+		d.stopAsked = true
+	}
 	d.mu.Unlock()
 	if pid <= 0 || end == nil {
 		return fmt.Errorf("dataplane restart refused: no vpp attached")
@@ -901,22 +906,26 @@ func (d *Driver) launchVPP() error {
 		close(waited)
 	}()
 
+	// The launch is over when VPP has bound its API socket, which the
+	// directory says the moment it happens (exitwatch.go fileAppears;
+	// this was a look every 200 ms). launchTimeout is no part of a
+	// recovery: it is when a VPP that never binds is given up on and
+	// killed, so the next Run can try again.
 	apiSock := filepath.Join(lc.RunDir, "api.sock")
-	deadline := time.Now().Add(launchTimeout)
-	for {
-		if _, err := os.Stat(apiSock); err == nil {
-			break
-		}
-		select {
-		case <-waited:
-			return fmt.Errorf("vpp exited before its api socket appeared")
-		default:
-		}
-		if time.Now().After(deadline) {
-			_ = cmd.Process.Kill()
-			return fmt.Errorf("vpp api socket never appeared at %s", apiSock)
-		}
-		time.Sleep(200 * time.Millisecond)
+	stop := make(chan struct{})
+	defer close(stop)
+	appeared, err := fileAppears(apiSock, stop)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		return fmt.Errorf("launch: %w", err)
 	}
-	return nil
+	select {
+	case <-appeared:
+		return nil
+	case <-waited:
+		return fmt.Errorf("vpp exited before its api socket appeared")
+	case <-time.After(launchTimeout):
+		_ = cmd.Process.Kill()
+		return fmt.Errorf("vpp api socket never appeared at %s", apiSock)
+	}
 }
