@@ -1,0 +1,14 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The `static` section (osvbng #585): user2, whose Accept carries a
+# static address and a tagged Framed-Route, on ppp1 beside `plain`'s
+# ppp0.
+
+user user2
+password test
+refuse-pap
+unit 1
+linkname static
+logfile /var/log/pppd-static.log

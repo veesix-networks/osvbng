@@ -1,7 +1,12 @@
 {
   "network-instances": {"network-instance": [{"config": {"name": "default"}, "protocols": {"protocol": [
     {"config": {"identifier": "BGP", "name": "bgp"}, "bgp": {"address-families": {"address-family": [
-      {"config": {"afi-safi": "IPV4_UNICAST", "redistribute": ["SUBSCRIBER"]}}]}}}]}}]},
+      {"config": {"afi-safi": "IPV4_UNICAST", "redistribute": ["SUBSCRIBER"], "redistribute-policy": "SESSION-ROUTES"}}]}}}]}}]},
+  "routing-policy": {"policy-definitions": {"policy-definition": [
+    {"config": {"name": "SESSION-ROUTES"}, "statements": {"statement": [
+      {"config": {"sequence": 10, "match-tag": 100, "set-local-preference": 50}},
+      {"config": {"sequence": 20, "match-tag": 200, "set-local-preference": 200}},
+      {"config": {"sequence": 30}}]}}]}},
   "access": {"resilience-groups": {"resilience-group": [
     {"config": {"name": "srg-lns", "subscriber-routes": true}}]}}
 }
