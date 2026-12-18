@@ -324,6 +324,61 @@ func (lc launchConfig) checkLaunch(ls launchSettings) error {
 // it from a setting no life could run with (Open).
 var errRingsFill = errors.New("launch settings refused")
 
+// The punt region as bng_punt lays it out with its defaults, which
+// this driver never overrides (osvbng-vpp plugins/bng_punt/docs/API.md,
+// "Shared memory protocol"): a ring of puntRingSlots slots a VPP thread
+// and one more for egress, puntSlotBytes a slot. puntRegionSpare is
+// the ring headers and descriptors and VPP's own two API segments
+// beside the region, which held 1 MB between them on a running box.
+const (
+	puntRingSlots   = 4096
+	puntSlotBytes   = 2048
+	puntRegionSpare = 8 << 20
+)
+
+// puntRegionBytes is what the punt region and its neighbours come to
+// hold of the filesystem under the region, for a VPP of that many
+// workers.
+func puntRegionBytes(workers uint32) uint64 {
+	rings := uint64(workers) + 2 // the main thread's, a worker's each, egress
+	return rings*puntRingSlots*puntSlotBytes + puntRegionSpare
+}
+
+// filesystemBytes is the size of the filesystem holding a directory; a
+// variable so a test can say what it is.
+var filesystemBytes = func(dir string) (uint64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return st.Blocks * uint64(st.Bsize), nil
+}
+
+// errPuntRegion is checkPuntRegion's refusal.
+var errPuntRegion = errors.New("punt region refused")
+
+// checkPuntRegion refuses a launch whose punt region does not fit the
+// filesystem it is made on. The region is a sparse file that VPP's
+// workers write a slot at a time, so one larger than its filesystem
+// is created without complaint and kills VPP with a bus error when a
+// ring reaches the first slot the filesystem has no page for: a
+// container's /dev/shm is 64 MB unless it is given more, and eight
+// workers' rings are 84 MB (found on tests/67-load-steady, on the
+// eighth case of a run). A filesystem that cannot be read is not
+// refused: nothing is known against it.
+func checkPuntRegion(shmPath string, workers uint32) error {
+	dir := filepath.Dir(shmPath)
+	have, err := filesystemBytes(dir)
+	if err != nil {
+		return nil
+	}
+	if need := puntRegionBytes(workers); have < need {
+		return fmt.Errorf("%w: %s holds %d MB and the punt rings of %d workers need %d MB: give the user plane's container that much shared memory (shm_size under Docker, a memory-backed volume at /dev/shm under Kubernetes)",
+			errPuntRegion, dir, have>>20, workers, (need+(1<<20)-1)>>20)
+	}
+	return nil
+}
+
 // checkRings refuses a buffer pool the receive rings alone fill. The
 // rings of the mlx5 ports own a buffer per descriptor from the first
 // moment (rxRingBuffers, MLX-15), and a pool they do not fit in fails
@@ -776,6 +831,9 @@ func (d *Driver) launchVPP() error {
 	// (Open), so a life with no DataplaneLaunch entity is refused
 	// here, by name, before a VPP whose ports would fail inside it.
 	if err := lc.checkRings(ls); err != nil {
+		return err
+	}
+	if err := checkPuntRegion(shmPath, ls.Workers); err != nil {
 		return err
 	}
 	rec, _ := json.Marshal(ls)

@@ -250,6 +250,11 @@ next, the agent on what is left (with none left it shares the first). The UP kee
 `/var/lib/osvbng-up/<logical-up>`, so it survives the pod and dies
 with the node.
 
+`sharedMemory` (512Mi) is a memory-backed volume at `/dev/shm`, where
+VPP's threads and the agent pass control frames, 8.4 MB a thread. What
+is written there counts against `memory`. The agent refuses a launch
+whose region does not fit, naming the size.
+
 A port forwards only once the CP's configuration names it under
 `user-planes/user-plane[name=up-1]/ports/port`, with its `mtu` (1500
 when unset). A bound port the CP does not name stays down, and a port

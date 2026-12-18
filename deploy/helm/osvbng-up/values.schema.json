@@ -9,7 +9,7 @@
     "address": {"type": "string", "pattern": "^[^:\\s]+:[0-9]+$"},
     "duration": {"type": "string", "pattern": "^(0|([0-9]+(\\.[0-9]+)?(ns|us|ms|s|m|h))+)$"}
   },
-  "required": ["logicalUp", "cp", "image", "cpus", "memory", "mainCore", "hugepages", "ports", "devices", "routing", "mirrorDir"],
+  "required": ["logicalUp", "cp", "image", "cpus", "memory", "sharedMemory", "mainCore", "hugepages", "ports", "devices", "routing", "mirrorDir"],
   "if": {
     "required": ["ports"],
     "properties": {"ports": {"contains": {"anyOf": [
@@ -50,6 +50,7 @@
     },
     "cpus": {"type": "integer", "minimum": 1, "description": "whole CPUs, for the static CPU manager's exclusive set"},
     "memory": {"type": "string", "pattern": "^[0-9]+(Ki|Mi|Gi|Ti|k|M|G|T)?$"},
+    "sharedMemory": {"type": "string", "pattern": "^[0-9]+(Ki|Mi|Gi|Ti|k|M|G|T)?$", "description": "the memory-backed volume at /dev/shm, which holds the punt region"},
     "mainCore": {"type": "integer", "minimum": 0},
     "hugepages": {
       "type": "object",

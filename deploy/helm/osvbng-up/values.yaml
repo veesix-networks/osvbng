@@ -43,6 +43,13 @@ hugepages:
   size: ""
   amount: ""
 
+# The shared memory at /dev/shm, a memory-backed volume: VPP's threads
+# and the agent pass control frames through a region there, 8.4 MB a
+# VPP thread and as much again for the agent's way back, and the agent
+# refuses a launch whose region does not fit. The default holds
+# fifty-eight workers'. What is written there counts against `memory`.
+sharedMemory: 512Mi
+
 # The dataplane ports, each named by its role, the port name the CP's
 # configuration uses (rule 5), and bound to the node's hardware here
 # and nowhere else (ADR 0052 point 1): nothing node-local reaches the

@@ -140,6 +140,8 @@ spec:
           volumeMounts:
             - name: mirror
               mountPath: /var/lib/osvbng-up
+            - name: shm
+              mountPath: /dev/shm
             {{- if $hp.size }}
             - name: hugepages
               mountPath: /hugepages
@@ -149,6 +151,12 @@ spec:
           hostPath:
             path: {{ printf "%s/%s" .Values.mirrorDir .Values.logicalUp }}
             type: DirectoryOrCreate
+        # The punt region between VPP and the agent (values.yaml,
+        # sharedMemory): a runtime's own /dev/shm is 64Mi.
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.sharedMemory | quote }}
         {{- if $hp.size }}
         - name: hugepages
           emptyDir:

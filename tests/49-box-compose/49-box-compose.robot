@@ -99,6 +99,19 @@ The UP Comes Up And Attaches To Its Dataplane
     Compose Should Succeed    up -d up
     Wait For UP Attached    ${up}    90s
 
+The UP's Shared Memory Holds Its Punt Region
+    [Documentation]    VPP's threads write the punt region a slot at a
+    ...    time, 8.4 MB a thread and as much again for the agent's way
+    ...    back, and one larger than its filesystem kills VPP with a
+    ...    bus error when a ring reaches a page that is not there:
+    ...    eight workers' in Docker's 64 MB, on tests/67-load-steady.
+    ...    The compose file gives 512 MB and the region is inside it.
+    ${mb} =    Docker Exec Should Succeed    ${up}    df -m --output=size /dev/shm
+    ${size} =    Evaluate    int($mb.split()[-1])
+    Should Be True    ${size} >= 512    /dev/shm is ${size} MB
+    ${region} =    Docker Exec Should Succeed    ${up}    stat -c %s /dev/shm/osvbng-punt
+    Should Be True    ${region} < ${size} * 1024 * 1024    the punt region is ${region} bytes in ${size} MB
+
 The UP Is On The Host's Network With The Compose File's Capabilities And No Privilege
     ${mode} =    Host Should Succeed    docker inspect -f "{{.HostConfig.NetworkMode}} {{.HostConfig.Privileged}}" ${up}
     Should Be Equal    ${mode}    host false
