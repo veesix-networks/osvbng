@@ -79,6 +79,12 @@ restoring, or a network instance of the group's prefixes not yet
 connected). An instance whose routing protocols were removed from the
 configuration and configured again is starting too: what it had
 connected before is not counted, so it is not taken for a lost core.
+A VRF with no routing neighbour of its own, fed by the default
+instance's VPN sessions, waits for the default instance: the routes it
+was given stay in its table through a dataplane's death, and say
+nothing of whether the sessions they came over are back. Its reason
+then reads `fed by the default instance, where` and the default
+instance's own.
 No writer moves a group onto it, and an operator's switchover onto a
 member that is not ready is held and completes by itself once the
 member is ready.

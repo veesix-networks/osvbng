@@ -72,12 +72,32 @@ func (d *Driver) DataplaneBack() {
 	d.kick()
 }
 
-// waits is the dynamic protocols one VRF's connectivity waits for.
-type waits struct{ ospf, ospf6, bgp bool }
+// A VRF fed by the default instance waits for the default instance.
+// A BGP process with no neighbor of its own has its routes from the
+// default instance's VPN sessions (ADR 0057), and the route in its
+// table was taken as all the evidence there is. That held while a
+// dataplane's death took the kernel's routes with it. Since the
+// kernel's interfaces and routes outlive a dataplane (ADR 0120) the
+// imported routes are still in the table when a failed relaunch has
+// dropped every session they came over, and the member reported its
+// group UP 3 ms after the restore while the default instance's OSPF
+// was still coming back (design/dataplane-restart.md, "Found, not
+// fixed"). The routes say what was learned; whether it can still be
+// reached is the question the instance they came through answers. So
+// such a VRF is connected when its table holds a dynamic route and
+// the default instance's protocols have converged, by the default
+// instance's own rules and with its reason. This is one rule for
+// every protocol that feeds a VRF, not one a protocol: nothing here
+// asks which of them is slow.
+
+// waits is the dynamic protocols one VRF's connectivity waits for, and
+// whether it is fed by the default instance's.
+type waits struct{ ospf, ospf6, bgp, fed bool }
 
 // dynamicProtocols is every routed VRF with what it waits for. A VRF
-// with a process and nothing to wait for (a BGP process without a
-// neighbor) is present with no protocol set.
+// with a process and nothing to wait for of its own (a BGP process
+// without a neighbor) is present with no protocol set, and fed when
+// the default instance has BGP neighbors to feed it from.
 func (d *Driver) dynamicProtocols() map[string]waits {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -100,6 +120,15 @@ func (d *Driver) dynamicProtocols() map[string]waits {
 		w := out[x.GetVrfId()]
 		w.bgp = w.bgp || (x.GetBgp().GetAsn() != 0 && peered[x.GetId()])
 		out[x.GetVrfId()] = w
+	}
+	if out[""].bgp {
+		for _, x := range d.st.instances {
+			if x.GetVrfId() != "" && x.GetBgp().GetAsn() != 0 && !peered[x.GetId()] {
+				w := out[x.GetVrfId()]
+				w.fed = true
+				out[x.GetVrfId()] = w
+			}
+		}
 	}
 	return out
 }
@@ -175,6 +204,13 @@ func (d *Driver) readConvergence() {
 			return
 		}
 		got[vrf] = reason
+	}
+	// A fed VRF with nothing of its own to wait for takes the default
+	// instance's reason, named as the default instance's.
+	for vrf, w := range want {
+		if w.fed && got[vrf] == "" && got[""] != "" {
+			got[vrf] = "fed by the default instance, where " + got[""]
+		}
 	}
 	d.mu.Lock()
 	d.conv, d.convKnown = got, true
