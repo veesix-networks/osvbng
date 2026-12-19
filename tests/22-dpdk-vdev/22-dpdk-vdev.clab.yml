@@ -42,7 +42,7 @@ topology:
       cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
       # Two CPUs beside the main thread, so the workers case can give
       # each port a receive queue per worker.
-      cpu-set: 2,12,14
+      cpu-set: ${OSVBNG_LAB_CPUSET:=2,12,14}
       env:
         OSVBNG_CP: cp:9500
         OSVBNG_CPRI: cp:9501

@@ -330,14 +330,17 @@ The Staged Commit Shows Pending Dataplane Restart Until Acknowledged
     ${conf} =    Docker Exec Should Succeed    ${up1}    cat /run/vpp/startup.conf
     Should Contain    ${conf}    cpu { relative main-core 0 workers 1 }
     Should Contain    ${conf}    memory { main-heap-size 1024M default-hugepage-size 2M }
-    # HLM-13: the 01 topology's cpuset is 2,12,14; main takes 2 and the
-    # worker the next CPU of the set, and the agent that launched this
-    # VPP moves to the one CPU left, 14 (ADR 0102).
+    # HLM-13: the 01 topology's cpuset (common.robot, Lab Cpuset: 2,12,14
+    # on a host that has them); main takes its first CPU and the
+    # worker the next, and the agent that launched this VPP moves to
+    # the one CPU left (ADR 0102).
+    ${set} =    Lab Cpuset
+    ${cpu} =    Split String    ${set}    ,
     ${main} =    VPP Thread CPU    ${up1}    vpp_main
-    Should Be Equal    ${main}    2
+    Should Be Equal    ${main}    ${cpu}[0]
     ${worker} =    VPP Thread CPU    ${up1}    vpp_wk_0
-    Should Be Equal    ${worker}    12
-    Wait Until Keyword Succeeds    30s    2s    Agent Threads Should Run On    ${up1}    14    0
+    Should Be Equal    ${worker}    ${cpu}[1]
+    Wait Until Keyword Succeeds    30s    2s    Agent Threads Should Run On    ${up1}    ${cpu}[2]    0
     Wait For Sessions In VPP    ${up1}    ${session-count}
     # The action stops the dataplane alone (ADR 0049 point 4): FRR
     # keeps running and its routes return to the new VPP as after a

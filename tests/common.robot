@@ -25,7 +25,7 @@ ${CLAB_BIN}             sudo containerlab
 # the runner's deploy and the session's never excluded each other. The
 # lock is root's now, in /run, which is not sticky; exit 75 is flock's
 # wait running out, 124 the deploy's.
-${CLAB_DEPLOY}          sudo flock -w 300 -E 75 /run/osvbng-clab-deploy.lock timeout -k 30 900 containerlab deploy
+${CLAB_DEPLOY}          sudo --preserve-env=OSVBNG_LAB_CPUSET flock -w 300 -E 75 /run/osvbng-clab-deploy.lock timeout -k 30 900 containerlab deploy
 ${VPPCTL_SOCK}          /run/vpp/cli.sock
 # The CP journal and configuration, bound from the host by every
 # topology so a suite can wipe or keep parts of it (the CP image is
@@ -42,6 +42,24 @@ Lab Is Kept
     ...    level fixtures leave the lab's processes alone.
     ${keep} =    Get Environment Variable    KEEP_LAB    ${EMPTY}
     RETURN    ${{ $keep != '' }}
+
+Lab Cpuset
+    [Documentation]    The CPUs a topology pins a user plane to where it
+    ...    proves VPP's placement inside a cpuset (ADR 0050 point 8;
+    ...    tests/01's topology and the suites that deploy it): three
+    ...    CPUs without CPU 0, so a main core counted from the set's
+    ...    first CPU is told from one counted from the host's. 2,12,14
+    ...    on a host that has them, which also keeps the set from being
+    ...    a run of neighbours; 1,2,3 on a smaller one, since a set
+    ...    naming a CPU the host lacks is refused by Docker and every
+    ...    case of four suites failed at deploy on a 4-CPU host (osvbng
+    ...    #829). OSVBNG_LAB_CPUSET names another. The topology reads
+    ...    the same variable, with 2,12,14 where it is unset.
+    ${given} =    Get Environment Variable    OSVBNG_LAB_CPUSET    ${EMPTY}
+    IF    '${given}' != ''    RETURN    ${given}
+    ${cpus} =    Evaluate    os.cpu_count()    modules=os
+    ${set} =    Set Variable If    ${cpus} >= 15    2,12,14    1,2,3
+    RETURN    ${set}
 
 Lab Is Standing
     [Documentation]    True when the run is kept and the topology's
@@ -97,9 +115,13 @@ Deploy Topology
     # (seen while other stacks churned on the build host; containerlab
     # wraps the line, so the match is on its start). That one error is
     # retried; any other fails at once.
+    # The cpuset a topology gives a user plane is the host's to have
+    # (Lab Cpuset): containerlab reads it from its environment, which
+    # sudo passes on for this one name (${CLAB_DEPLOY}).
+    ${cpuset} =    Lab Cpuset
     FOR    ${attempt}    IN RANGE    3
         ${rc}    ${output} =    Run And Return Rc And Output
-        ...    ${CLAB_DEPLOY} -t ${topology} --reconfigure
+        ...    OSVBNG_LAB_CPUSET=${cpuset} ${CLAB_DEPLOY} -t ${topology} --reconfigure
         Log    ${output}
         IF    ${rc} == 0 or 'Could not list containers' not in $output    BREAK
         Log    deploy raced a container removal, retrying    console=yes
