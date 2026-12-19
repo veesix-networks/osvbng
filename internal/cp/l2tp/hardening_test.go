@@ -411,6 +411,12 @@ func TestATunnelKeptForARefusalDoesNotCountTowardThePeersTunnelLimit(t *testing.
 		first = good.heard[0]
 		return true
 	})
+	// The tunnel is counted as accepted once its SCCRP is sent, in the
+	// same event of the provider (tunnel.go, the send and then the
+	// count), so hearing the SCCRP does not mean the count is made:
+	// read the counters after that event has ended, which an empty
+	// event queued behind it says.
+	st.provider(func() {})
 	if first.m.typ != msgSCCRP || st.counter("tunnels-refused") != 1 || st.counter("tunnels-accepted") != 2 {
 		t.Fatalf("the correct SCCRQ was answered with a %s; refused %d, accepted %d", first.m.typ, st.counter("tunnels-refused"), st.counter("tunnels-accepted"))
 	}
