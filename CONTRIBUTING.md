@@ -52,9 +52,13 @@ maintainers.
   not only the patch. You decided the approach: the model's first
   answer is a proposal, and the choice between ways of doing it is
   yours and is in the description.
-- **You can explain every line.** A reviewer may ask why any part is
-  the way it is, and "the model wrote it" is not an answer. A change
-  its contributor cannot explain is closed, however good it looks.
+- **You can explain the change.** Nobody is asked to recite the code
+  line by line: reading a language is not the hard part any more. A
+  reviewer may ask what problem a part solves, why this approach and
+  not another, and what you asked the model for. The goal, the
+  decisions and the direction you gave are yours to know; "the model
+  wrote it" is not an answer to why. A change whose contributor
+  cannot say why it is built the way it is waits until they can.
 - **You ran it.** The proof in the pull request is what you ran and
   saw, not what the model said would happen.
 - **Nothing reads as filler.** No generated boilerplate, no summary

@@ -37,10 +37,11 @@ options chosen and why. Architecture decisions are recorded as ADRs in
 
 It is welcome, and it is always said, by outside contributors and
 maintainers alike. Every pull request and issue has an "LLM use"
-answer. You are the author: you understand the problem and every line
-of the change, the decisions in it are yours, the proof is what you
-ran, and you can explain any part to a reviewer. A change its
-contributor cannot explain is closed.
+answer. You are the author: you understand the problem and the goal,
+the decisions are yours, including what you asked the model for, and
+the proof is what you ran. Nobody is asked to recite the code line by
+line; a reviewer may ask why it is built the way it is, and a change
+whose contributor cannot say waits until they can.
 
 ## Building and testing on your own host
 
