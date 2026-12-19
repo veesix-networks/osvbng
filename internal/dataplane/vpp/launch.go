@@ -928,13 +928,46 @@ func (d *Driver) launchVPP() error {
 		_ = cmd.Process.Kill()
 		return fmt.Errorf("launch: %w", err)
 	}
+	giveUp := time.NewTimer(launchTimeout)
+	defer giveUp.Stop()
 	select {
 	case <-appeared:
-		return nil
 	case <-waited:
 		return fmt.Errorf("vpp exited before its api socket appeared")
-	case <-time.After(launchTimeout):
+	case <-giveUp.C:
 		_ = cmd.Process.Kill()
 		return fmt.Errorf("vpp api socket never appeared at %s", apiSock)
+	}
+	// The file is VPP's bind; it accepts from its listen, the next call
+	// VPP makes on the socket (vppinfra/socket.c clib_socket_init), and
+	// a connect between the two is refused. A launch that returned at
+	// the file had its first connect refused there, and the stream's
+	// retry, which has no backoff before a first attempt, launched a
+	// second VPP beside the first: two dataplanes on a host from its
+	// first boot (osvbng #824, tests/56). The kernel has no event for
+	// another process's listen, so the connect is repeated with no
+	// wait between attempts until it is accepted: the gap is one umask
+	// call wide. The launch is over when the socket accepts, and every
+	// other way out of here leaves no VPP running, so the driver never
+	// launches beside one it launched.
+	for {
+		conn, err := net.Dial("unix", apiSock)
+		if err == nil {
+			conn.Close()
+			return nil
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			_ = cmd.Process.Kill()
+			return fmt.Errorf("launch: vpp api socket %s: %w", apiSock, err)
+		}
+		select {
+		case <-waited:
+			return fmt.Errorf("vpp exited before its api socket accepted")
+		case <-giveUp.C:
+			_ = cmd.Process.Kill()
+			return fmt.Errorf("vpp api socket never accepted at %s", apiSock)
+		default:
+			runtime.Gosched()
+		}
 	}
 }
