@@ -108,6 +108,27 @@ osvbng diff
 osvbng commit -m "replace the configuration"
 ```
 
+A leaf that holds several values, such as an interface's addresses,
+is changed one value at a time. `set` adds the value and leaves the
+others; `delete` with the value in brackets after a dot removes that
+one; `delete` of the leaf removes them all:
+
+```
+$ osvbng set '/network-instances/network-instance[name=default]/interfaces/interface[id=ci-lo0]/config/ipv4-address' 10.1.2.1/24
+$ osvbng delete '/network-instances/network-instance[name=default]/interfaces/interface[id=ci-lo0]/config/ipv4-address[.=10.1.2.1/24]'
+```
+
+A key or a value in brackets may hold a `/`. Only `]` and `\` are
+written with a backslash before them.
+
+A commit of a candidate that changes nothing says so and makes no
+generation:
+
+```
+$ osvbng commit -m "nothing new"
+nothing to commit: generation 2 is unchanged
+```
+
 `discard` drops the candidate. The full command set is on
 [The osvbng CLI](cli.md).
 

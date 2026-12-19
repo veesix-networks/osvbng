@@ -100,12 +100,13 @@ A Commit That Changes Nothing Makes No Generation
     [Documentation]    The address the interface already holds, set
     ...    again: the CLI says there is nothing to commit and the
     ...    running generation is the one of before.
-    ${before} =    Run CLI    ${cp}    show    /system/state/generation
-    Run CLI    ${cp}    configure
+    # A candidate says the generation it was opened at.
+    ${before} =    Run CLI    ${cp}    configure
     Run CLI    ${cp}    set    ${default}/interfaces/interface[id=ci-lo-x]/config/ipv4-address    10.77.0.1/32
     ${out} =    Run CLI    ${cp}    commit    -m    nothing new
     Should Contain    ${out}    nothing to commit
-    ${after} =    Run CLI    ${cp}    show    /system/state/generation
+    ${after} =    Run CLI    ${cp}    configure
+    Run CLI    ${cp}    discard
     Should Be Equal    ${after}    ${before}    a commit with no change made a generation
     Nothing Was Refused Or Repaired
 
