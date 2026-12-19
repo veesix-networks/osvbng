@@ -142,12 +142,13 @@ A Session The LNS Ends Leaves The Tunnel And The Other Session
     Shown Leaf Should Be    ${tunnel}    sessions    1
 
 Clear On A Tunnel Closes It And Every Session On It
-    [Documentation]    "clear on a tunnel
-    ...    (/subscriber-management/l2tp/tunnels/tunnel[id=<id>]/clear)
-    ...    closes it and every session on it."
+    [Documentation]    "osvbng request subscriber-management l2tp
+    ...    tunnels tunnel <id> clear closes a tunnel and every session
+    ...    on it."
     ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.10
     ${tunnel-id} =    Get Regexp Matches    ${tunnel}    (?m)^ {4}id: (\\S+)$    1
-    Clear L2TP Tunnel    ${cp}    ${tunnel-id}[0]
+    ${out} =    Run CLI    ${cp}    request    subscriber-management    l2tp    tunnels    tunnel    ${tunnel-id}[0]    clear
+    Should Match Regexp    ${out}    (?m)^sessions-ended: 1$
     Wait Until Keyword Succeeds    15s    1s    Subscribers Shown Should Be    ${cp}    0
     Wait Until Keyword Succeeds    15s    1s    No L2TP Tunnel On LNS    ${subscribers}    10.100.0.10
     Wait Until Keyword Succeeds    15s    1s    Sessions Established Should Be    ${subscribers}    0

@@ -255,9 +255,13 @@ the commit the user plane holds the new setting and reports
 ### Restarting the dataplane
 
 The `restart-dataplane` action restarts a user plane's dataplane so it
-starts with the settings the user plane holds. It runs over NETCONF or
-the management service's Action call; the `osvbng` CLI has no verb for
-it. It is refused for a user plane whose agent does not launch its
+starts with the settings the user plane holds:
+
+```bash
+osvbng request user-planes user-plane up-1 restart-dataplane -m "stats-size"
+```
+
+It is refused for a user plane whose agent does not launch its
 dataplane and, without `acknowledge-disruption`, for a user plane that
 forwards: one active for a resilience group, or holding a circuit
 outside every group. Switch its groups to another member first. With

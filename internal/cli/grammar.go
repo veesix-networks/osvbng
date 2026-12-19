@@ -360,8 +360,14 @@ func (c *command) fromWords(s *config.Schema) error {
 
 // ask prints what may follow the words, a line a word: the word, what
 // it is, and the first sentence of its description.
-func ask(s *config.Schema, show bool, words []string, w io.Writer) error {
-	cs, err := candidates(s, nil, show, words)
+func ask(s *config.Schema, verb string, words []string, w io.Writer) error {
+	var cs []candidate
+	var err error
+	if verb == "request" {
+		cs, err = requestCandidates(s, nil, words)
+	} else {
+		cs, err = candidates(s, nil, verb == "show", words)
+	}
 	if err != nil {
 		return err
 	}
