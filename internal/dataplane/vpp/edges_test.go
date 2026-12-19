@@ -8,7 +8,6 @@ import (
 	"context"
 	"log/slog"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -159,9 +158,7 @@ func TestEnsureVPPAttachesOrLaunches(t *testing.T) {
 	}
 	lis.Close()
 
-	stub := filepath.Join(dir, "vpp")
-	os.WriteFile(stub, []byte("#!/bin/sh\ntouch \"$(dirname \"$2\")/api.sock\"\nsleep 2\n"), 0o755)
-	lc.Binary = stub
+	lc.Binary = standInVPP(t, dir, "listen", 0)
 	d = New(slog.Default(), Config{Launch: lc}, nil)
 	if err := d.ensureVPP(); err != nil {
 		t.Fatalf("launch: %v", err)
