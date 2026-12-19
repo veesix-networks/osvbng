@@ -57,3 +57,52 @@ func TestModulesAreTheRegistrations(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// osvbng-types' ipv6-address and ipv6-prefix are checked for their
+// structure where the value is typed (config value.go, structure), so
+// an address that is only the right characters is refused at the set,
+// alone and as a member of a union, and the forms rfc4291 gives are
+// taken.
+func TestAnIPv6ValueIsCheckedForItsStructure(t *testing.T) {
+	s, err := Schema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "/subscriber-management/l2tp/tunnel-sets/tunnel-set[name=s]/tunnels/tunnel[name=t]/config/server-endpoint"
+	address := "/network-instances/network-instance[name=default]/interfaces/interface[id=lo]/config/ipv6-address"
+	gateway := "/access/resilience-groups/resilience-group[name=g]/config/gateway-ipv6-address"
+	for _, c := range []struct {
+		path, value string
+		ok          bool
+	}{
+		{endpoint, "10.100.0.11", true},
+		{endpoint, "2001:db8::1", true},
+		{endpoint, "999.100.0.11", false},
+		{endpoint, "2001:db8:::1", false},
+		{gateway, "2001:db8:1::1", true},
+		{gateway, "::ffff:192.0.2.1", true},
+		{gateway, "1.2.3.4", false},
+		{gateway, "2001:db8::g", false},
+		{address, "2001:db8:1::1/64", true},
+		{address, "2001:db8:1::1/129", false},
+		{address, "2001:db8:1:::1/64", false},
+	} {
+		p, err := config.ParsePath(c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := s.Resolve(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree := config.NewTree(s)
+		var doc any = c.value
+		if e.IsLeafList() {
+			doc = []any{c.value}
+		}
+		err = tree.MergeJSON(p, doc, false)
+		if (err == nil) != c.ok {
+			t.Errorf("%s = %q: %v, want accepted %v", p[len(p)-1].Name, c.value, err, c.ok)
+		}
+	}
+}

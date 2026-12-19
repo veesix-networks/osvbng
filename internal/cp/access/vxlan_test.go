@@ -402,7 +402,7 @@ func TestTheTerminatorVerifierRefusesByName(t *testing.T) {
 		{"T2 another family", terminatorDoc(`"remote-address": "2001:db8::9"`),
 			"vxlan-terminator vx1: remote-address 2001:db8::9 is not of the family of local-address 198.51.100.1"},
 		{"T2 the local address", terminatorDoc(`"remote-address": "198.51.100.1"`), "vxlan-terminator vx1: remote-address 198.51.100.1 is the local-address"},
-		{"T2 not an address", terminatorDoc(`"remote-address": "1:::2"`), `vxlan-terminator vx1: remote-address "1:::2" is not an address`},
+		{"T2 not an address", terminatorDoc(`"remote-address": "1:::2"`), `remote-address: 1:::2 is none of ipv4-address, ipv6-address`},
 		{"T3 the same VTEP, VNI and port", second(`"vni": 100, "local-address": "198.51.100.1", "remote-address": "203.0.113.20"`),
 			"vxlan-terminator vx2: vxlan-terminator vx1 has the same local-address, vni 100 and udp-port 4789"},
 		{"T4 a port's name", `{"access": {"vxlan-terminators": {"vxlan-terminator": [{"config": {"name": "access3", "vni": 9, "resilience-group": "srg-1", "local-address": "198.51.100.1", "remote-address": "203.0.113.9"}}]}}}`,

@@ -312,12 +312,12 @@ func TestAnUnknownFormatVariableIsRefused(t *testing.T) {
 }
 
 // A tunnel set's server endpoint is an address literal (ADR 0075
-// point 6) of either family. The schema's IPv6 type admits a
-// character set, so the verifier refuses what does not parse.
+// point 6) of either family: the leaf's type refuses what is neither
+// (config value.go, structure).
 func TestATunnelSetsServerEndpointIsAnAddress(t *testing.T) {
 	refusals(t, map[string]refusal{
 		"ipv6":     {func(w *world) { w.sets = `{"config": {"name": "lns-a", "server-endpoint": "2001:db8:1::1"}}` }, ""},
-		"not ipv6": {func(w *world) { w.sets = `{"config": {"name": "lns-a", "server-endpoint": ":::"}}` }, `l2tp tunnel set lns-pair: tunnel lns-a: server-endpoint ":::" is not an address`},
+		"not ipv6": {func(w *world) { w.sets = `{"config": {"name": "lns-a", "server-endpoint": ":::"}}` }, `server-endpoint: ::: is none of ipv4-address, ipv6-address`},
 		"a name":   {func(w *world) { w.sets = `{"config": {"name": "lns-a", "server-endpoint": "lns.example.net"}}` }, "server-endpoint"},
 		"absent":   {func(w *world) { w.sets = `{"config": {"name": "lns-a"}}` }, "server-endpoint"},
 		"wide pref": {func(w *world) {
@@ -372,7 +372,7 @@ func TestATunnelGroupHoldsWhatAdr0075Point12Lists(t *testing.T) {
 		"overlapping peers": {func(w *world) {
 			w.tgPeers = `{"config": {"prefix": "198.51.100.0/24"}}, {"config": {"prefix": "198.51.100.64/26"}}`
 		}, "peers 198.51.100.0/24 and 198.51.100.64/26 overlap, a source address has one peer entry"},
-		"no prefix":      {func(w *world) { w.tgPeers = `{"config": {"prefix": ":::/64"}}` }, `peer ":::/64" is not a prefix`},
+		"no prefix":      {func(w *world) { w.tgPeers = `{"config": {"prefix": ":::/64"}}` }, `prefix: :::/64 is none of ipv4-prefix, ipv6-prefix`},
 		"a port circuit": {func(w *world) { w.acConfig += `, "l2tp-profile": "lns"` }, ""},
 		"unknown l2tp profile": {func(w *world) {
 			w.tgConfig = `, "resilience-groups": ["srg-1"], "subscriber-profile": "homes", "l2tp-profile": "nope"`

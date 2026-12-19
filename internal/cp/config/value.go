@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,6 +92,9 @@ func (s *Schema) canon(e *yang.Entry, t *yang.YangType, in input) (string, int, 
 			if !re.MatchString(lex) {
 				return fail("%q does not match pattern %s", lex, re.String())
 			}
+		}
+		if err := structure(t, lex); err != nil {
+			return fail("%v", err)
 		}
 		return lex, 0, nil
 	case yang.Ybool:
@@ -204,6 +208,7 @@ func (s *Schema) canon(e *yang.Entry, t *yang.YangType, in input) (string, int, 
 		// RFC 7951 6.10: the JSON type narrows the member set; RFC
 		// 7950 9.12: the first member that accepts the value wins.
 		var firstErr error
+		var tried []string
 		for i, m := range t.Type {
 			if in.json && !unionMemberAdmitsJSON(m, in.val) {
 				continue
@@ -215,13 +220,46 @@ func (s *Schema) canon(e *yang.Entry, t *yang.YangType, in input) (string, int, 
 			if firstErr == nil {
 				firstErr = err
 			}
+			tried = append(tried, m.Name)
 		}
 		if firstErr == nil {
 			return fail("no union member accepts %v", in.text())
 		}
+		// One member's own refusal says more than a list of names; with
+		// several, the first member's alone (an IPv4 pattern for a
+		// mistyped IPv6 address) misleads.
+		if len(tried) > 1 {
+			return fail("%v is none of %s", in.text(), strings.Join(tried, ", "))
+		}
 		return "", 0, firstErr
 	}
 	return fail("unsupported type %s", t.Kind) // covskip: checkType refuses the kinds not handled above at load
+}
+
+// structure is the half of osvbng-types' ipv6-address and ipv6-prefix
+// their patterns leave out: the pattern admits the character set and
+// "a Go verifier checks the structure, which a regular expression
+// cannot do readably". That check is the type's, so it is made here,
+// where every frontend's value is typed, and not left to each
+// component to remember at commit: `999.100.0.11` was taken as an
+// L2TP server-endpoint, a union of the two address types, because its
+// characters are an IPv6 address's.
+func structure(t *yang.YangType, lex string) error {
+	name := t.Name
+	if i := strings.LastIndex(name, ":"); i >= 0 {
+		name = name[i+1:]
+	}
+	switch name {
+	case "ipv6-address":
+		if a, err := netip.ParseAddr(lex); err != nil || !a.Is6() || a.Zone() != "" {
+			return fmt.Errorf("%q is not an IPv6 address", lex)
+		}
+	case "ipv6-prefix":
+		if p, err := netip.ParsePrefix(lex); err != nil || !p.Addr().Is6() {
+			return fmt.Errorf("%q is not an IPv6 prefix", lex)
+		}
+	}
+	return nil
 }
 
 // parseYANGInt reads an integer in YANG's lexical form (RFC 7950
