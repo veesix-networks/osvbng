@@ -43,6 +43,9 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
   clear circuit <id> [-m text]      end every session on the circuit and release its bindings
   announce <group> [-m text]        re-announce the group's gateways from its active members
   nat reverse <address> <port>      the subscriber behind an outside address and port (rfc7422)
+  request <words> <action> [<input> <value>]... [-m text]
+                                    run any action of the model on the node the words name;
+                                    request <words> ? lists the actions and their input
   configure                         open a candidate configuration (a copy of running)
   set <words> <value>               set a leaf in the candidate, add one value to a leaf that holds
                                     several, or merge a node's JSON document; with no value after a
@@ -107,11 +110,22 @@ func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io
 		fmt.Fprintf(stdout, usage, usageViews())
 		return 0
 	case cmd.ask:
-		if err := ask(s, cmd.name == "show", cmd.words, stdout); err != nil {
+		if err := ask(s, cmd.name, cmd.words, stdout); err != nil {
 			fmt.Fprintln(stderr, "osvbng:", err)
 			return 1
 		}
 		return 0
+	}
+	// A request's words become its action and input here, for the same
+	// reason: what the schema refuses is refused before the call.
+	var req request
+	if cmd.name == "request" {
+		var err error
+		if req, err = requestTarget(s, nil, cmd.words, cmd.message); err != nil {
+			fmt.Fprintln(stderr, "osvbng:", err)
+			return 1
+		}
+		cmd.words = nil
 	}
 	// The grammar's words become the path and the value the verb has
 	// always taken, before anything is dialled: a word the schema does
@@ -151,6 +165,8 @@ func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io
 		err = commit(ctx, mi, cmd.message, cmd.acknowledge, stdout)
 	case "discard":
 		err = discard(ctx, mi, stdout)
+	case "request":
+		err = runRequest(ctx, mi, s, req, stdout)
 	default:
 		err = invoke(ctx, mi, s, cmd.verb, cmd.args, cmd.message, stdout)
 	}
@@ -210,9 +226,26 @@ func parse(args []string) (command, error) {
 	}
 	if n := len(args); n > 1 && args[n-1] == "?" {
 		switch args[0] {
-		case "show", "set", "delete":
+		case "show", "set", "delete", "request":
 			return command{name: args[0], words: args[1 : n-1], ask: true}, nil
 		}
+	}
+	if args[0] == "request" {
+		// -m and its text may stand anywhere after the action; they
+		// are the audit message, not one of the input's pairs.
+		c := command{name: "request", words: []string{}}
+		for i := 1; i < len(args); i++ {
+			if args[i] == "-m" {
+				if i+1 == len(args) {
+					return command{}, fmt.Errorf("-m needs its text")
+				}
+				c.message = args[i+1]
+				i++
+				continue
+			}
+			c.words = append(c.words, args[i])
+		}
+		return c, nil
 	}
 	switch args[0] {
 	case "show", "watch":

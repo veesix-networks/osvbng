@@ -232,8 +232,8 @@ session goes straight to lns-3.
 
 A PADT from the subscriber sends a CDN to the LNS; a CDN or StopCCN
 from the LNS ends the session with a PADT to the subscriber.
-`clear` on a tunnel (`/subscriber-management/l2tp/tunnels/tunnel[id=<id>]/clear`)
-closes it and every session on it.
+`osvbng request subscriber-management l2tp tunnels tunnel <id> clear`
+closes a tunnel and every session on it.
 
 The lab suite
 [74-guide-l2tp-lac](https://github.com/veesix-networks/osvbng/tree/main/tests/74-guide-l2tp-lac)

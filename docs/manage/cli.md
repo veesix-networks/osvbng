@@ -56,6 +56,7 @@ usage error.
 | `clear circuit <id> [-m text]` | Ends every session on the circuit and releases its bindings |
 | `announce <group> [-m text]` | Re-announces the group's gateways from its active members |
 | `nat reverse <address> <port>` | The subscriber behind a CGNAT outside address and port |
+| `request <words> <action> [<input> <value>]... [-m text]` | Runs any action of the model on the node the words name |
 | `configure` | Opens a candidate configuration, a copy of running |
 | `set <words> <value>` | Sets a leaf to the value, adds one value to a leaf that holds several, or merges a JSON document into a node, in the candidate; with no value after a list entry, makes the entry |
 | `delete <words> [value]` | Removes the node from the candidate, or the one value of a leaf that holds several |
@@ -290,6 +291,30 @@ message.
 
 - `nat reverse <address> <port>` names the subscriber behind a CGNAT
   outside address and port (RFC 7422); see [CGNAT](../config/cgnat.md).
+
+`clear`, `announce` and `nat reverse` are short names for four
+actions. `request` runs any action the model has, on the node its
+words name, with the action's input as a leaf and its value:
+
+```
+$ osvbng request user-planes user-plane up-1 restart-dataplane acknowledge-disruption true -m "two workers"
+dataplane-epoch: 2
+pending-dataplane-restart: false
+$ osvbng request subscriber-management l2tp tunnels tunnel l2tp-123c56975d7dca95 clear
+```
+
+`?` lists what a node can be asked to do, and an action's input:
+
+```
+$ osvbng request user-planes user-plane up-1 ?
+restart-dataplane  action  Restarts the UP's dataplane so it starts with the launch settings the UP holds (ADR 0049).
+$ osvbng request user-planes user-plane up-1 restart-dataplane ?
+acknowledge-disruption  true or false  Restart even though the UP forwards: what it carries stops forwarding until the new dataplane is programmed.
+message                 string  Why, for the audit line; never acted on.
+```
+
+`request ?` alone lists the parts of the model that hold an action.
+`-m` is the action's message, recorded on the CP's audit line.
 
 An action on something absent is refused by the CP:
 

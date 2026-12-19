@@ -14,8 +14,9 @@ The page has the configuration committed before the user plane first
 starts, so that the dataplane launches with its two workers. A lab's
 user plane is running before anything is committed, so the suite takes
 the other road the page points to (User planes, "Restarting the
-dataplane"): the settings are held as pending and the restart-dataplane
-action starts the dataplane with them.
+dataplane"): the settings are held as pending and `osvbng request
+user-planes user-plane up-1 restart-dataplane` starts the dataplane
+with them.
 
 *** Settings ***
 Library             OperatingSystem
@@ -56,8 +57,8 @@ The Dataplane Runs Its Two Workers With No Restart Pending
     ...    pending until the action restarts it.
     ${row} =    Wait Until Keyword Succeeds    30s    1s    User Plane Row
     IF    $row['pending-dataplane-restart'] == 'true'
-        ${out} =    Invoke Action    ${cp}    /user-planes/user-plane[name=up-1]/restart-dataplane    {"acknowledge-disruption": true, "message": "the guide's launch settings"}
-        Should Be Equal    ${out}[pending-dataplane-restart]    ${False}    ${out}
+        ${out} =    Run CLI    ${cp}    request    user-planes    user-plane    up-1    restart-dataplane    acknowledge-disruption    true    -m    the guide's launch settings
+        Should Match Regexp    ${out}    (?m)^pending-dataplane-restart: false$
     END
     ${row} =    User Plane Row
     Should Be Equal    ${row}[associated]    true
