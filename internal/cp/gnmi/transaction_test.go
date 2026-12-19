@@ -93,6 +93,20 @@ func TestTransactionVerbs(t *testing.T) {
 	if _, err := r.mi.Edit(op, &miv1.EditRequest{Path: "system[", Value: "1"}); code(err) != codes.InvalidArgument {
 		t.Fatalf("bad path string: %v", err)
 	}
+	// A refused edit changes nothing (Candidate.Edit): the value of a
+	// leaf in a list entry that does not exist yet is refused, and the
+	// entry the path named is not left behind in the candidate.
+	before, err := r.mi.Diff(op, &miv1.DiffRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.mi.Edit(op, &miv1.EditRequest{Path: "/ports/port[name=p9]/vlan", Value: "99999"}); code(err) != codes.InvalidArgument {
+		t.Fatalf("vlan out of range in a new entry: %v", err)
+	}
+	after, err := r.mi.Diff(op, &miv1.DiffRequest{})
+	if err != nil || len(after.GetChanges()) != len(before.GetChanges()) {
+		t.Fatalf("a refused edit changed the candidate: %v, was %v (%v)", after.GetChanges(), before.GetChanges(), err)
+	}
 	// Validate names the mandatory hostname the candidate lacks.
 	if _, err := r.mi.Validate(op, &miv1.ValidateRequest{}); code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "hostname") {
 		t.Fatalf("validate without the mandatory leaf: %v", err)

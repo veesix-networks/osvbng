@@ -82,7 +82,7 @@ func (s *Server) edit(ctx context.Context, rpc string, f func(tree *config.Tree)
 	if err != nil {
 		return principal, candidateError(err)
 	}
-	return principal, f(c.Tree())
+	return principal, c.Edit(f)
 }
 
 // Edit implements osvbng.mi.v1.ManagementService: a gNMI update's

@@ -88,6 +88,23 @@ type Candidate struct {
 // is validated until Validate or Commit.
 func (c *Candidate) Tree() *Tree { return c.tree }
 
+// Edit applies one edit to the candidate whole or not at all. A tree
+// operation makes the path to its node before it types the value, and
+// a document is merged a member at a time, so one that fails part way
+// has already changed the tree it was given: a `set` of a pool's
+// prefix refused for its pattern left the pool itself in the
+// candidate, an entry nobody asked for that the next commit carried.
+// The edit therefore runs on a copy, which becomes the candidate only
+// when it succeeds; a refused edit leaves the candidate as it was.
+func (c *Candidate) Edit(f func(*Tree) error) error {
+	next := c.tree.Clone()
+	if err := f(next); err != nil {
+		return err
+	}
+	c.tree = next
+	return nil
+}
+
 // CommitRequest carries who commits, through which frontend, with
 // which acknowledgements, and the confirmed-commit parameters.
 type CommitRequest struct {
