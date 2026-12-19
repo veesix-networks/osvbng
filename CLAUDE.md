@@ -258,7 +258,16 @@ compose rig and the lab suites on your own Linux host.
    undecided; only Brandon puts an issue in a release's milestone.
    The project board is its state: Inbox, Ready, In progress,
    Blocked, Done. `Ready` means anyone, a person or a session, may
-   take it. An issue is never a substitute for fixing a defect found
+   take it. **The board also holds the order** (Brandon, 2026-12-19):
+   every item has a rank, shown by the board's Roadmap view grouped
+   by milestone, and the next issue is the top Ready item of the
+   earliest open release milestone (`gh project item-list 6 --owner
+   veesix-networks --format json` returns the items in rank order
+   with their status and milestone). Taking one moves it to In
+   progress and leaves the rest where they are; finishing moves it
+   to Done. Only Brandon reorders inside a release milestone: a
+   session that thinks the order is wrong says so on the issue and
+   takes the top one all the same. An issue is never a substitute for fixing a defect found
    in what is being built.
    **One issue per session** (Brandon, 2026-10-17, after a session
    that did five and compacted). A session takes one Ready issue and
@@ -733,8 +742,8 @@ is ADR 0004 (monorepo).
 is done: `context/design/m2-acceptance.md` is its definition as
 fourteen cases run by one suite on an installed pair, all green since
 2026-12-14, and 1.1.0 is its release. What comes next is whatever
-issues the next release's milestone holds, in the order the board's
-Ready column gives them, and nothing else: scale, packaging, more
+issues the next release's milestone holds, in the rank the board
+gives them (feature lifecycle, point 1), and nothing else: scale, packaging, more
 transports and more protocol methods are candidates in `later` until
 Brandon moves them. docs/project/roadmap.md says the same to an
 operator. The rule M2 was run by still holds (Brandon, 2026-12-12,

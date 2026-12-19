@@ -16,7 +16,9 @@ suite and the coverage ratchet are the nightly's.
 ## Steps
 
 1. Fetch the issue (`gh issue view --comments`); `next` means the
-   top Ready issue of the earliest open milestone. State its title
+   top Ready item of the earliest open release milestone by the
+   board's rank (`gh project item-list 6 --owner veesix-networks
+   --format json`); move it to In progress. State its title
    and the one-sentence problem before anything else, and comment on
    it that the session has started. If no issue exists, open one
    from the feature or work-item template first; one issue per

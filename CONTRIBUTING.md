@@ -14,11 +14,17 @@ are the roadmap.
   and not scheduled: a candidate, not a promise. An issue in no
   milestone has not been decided. The [roadmap](https://docs.osvbng.v6n.io/project/roadmap/)
   is those milestones.
-- **The project board says what is happening.** Inbox (new, not yet
-  looked at), Ready (agreed, anyone may take it), In progress, Blocked,
-  Done.
-- **Start from an issue.** Open one from a template, or take one that
-  is Ready and say so in a comment. A proposal from outside becomes
+- **The project board says what is happening, and in what order.**
+  [The board](https://github.com/orgs/veesix-networks/projects/6) has Inbox (new, not yet looked at), Ready (agreed,
+  anyone may take it), In progress, Blocked and Done. Its Roadmap
+  view lists each release's issues in the order they are meant to be
+  done. The next one is the top Ready issue of the earliest open
+  release; take that one unless a maintainer has agreed another with
+  you on its issue. Taking an issue moves it to In progress and
+  changes nobody else's place. The maintainers set the order; if you
+  think it is wrong, say so on the issue.
+- **Start from an issue.** Open one from a template, or take the top
+  Ready one and say so in a comment. A proposal from outside becomes
   Ready when a maintainer has agreed the problem and given it a
   milestone; until then it is a conversation, and a pull request for
   it may be asked to wait.
