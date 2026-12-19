@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"unsafe"
 
@@ -87,6 +88,51 @@ func (k *Handle) LinkMAC(name string) (net.HardwareAddr, bool, error) {
 		return nil, false, fmt.Errorf("link %s: %w", name, err)
 	}
 	return l.Attrs().HardwareAddr, true, nil
+}
+
+// ConfiguredAddresses lists the addresses someone put on the interface,
+// as prefixes in their canonical form: the permanent ones, less the
+// link-local address the kernel makes for itself. An address the
+// kernel learned from a router advertisement is not permanent and is
+// not listed. A device that outlived the dataplane holds the addresses
+// of the life before, and this is what the mirror compares with what
+// the interface is configured with now (DeleteAddress).
+func (k *Handle) ConfiguredAddresses(ifname string) ([]string, error) {
+	link, err := k.h.LinkByName(ifname)
+	if err != nil {
+		return nil, fmt.Errorf("interface %s: %w", ifname, err)
+	}
+	addrs, err := dump(func() ([]netlink.Addr, error) { return k.h.AddrList(link, netlink.FAMILY_ALL) })
+	if err != nil {
+		return nil, fmt.Errorf("interface %s: addresses: %w", ifname, err)
+	}
+	var out []string
+	for _, a := range addrs {
+		if a.IPNet == nil || a.Flags&unix.IFA_F_PERMANENT == 0 || a.IP.IsLinkLocalUnicast() {
+			continue
+		}
+		if p, err := netip.ParsePrefix(a.IPNet.String()); err == nil {
+			out = append(out, p.String())
+		}
+	}
+	return out, nil
+}
+
+// DeleteAddress takes an address off an interface; one that is not
+// there is done.
+func (k *Handle) DeleteAddress(ifname, cidr string) error {
+	link, err := k.h.LinkByName(ifname)
+	if err != nil {
+		return fmt.Errorf("interface %s: %w", ifname, err)
+	}
+	addr, err := netlink.ParseAddr(cidr)
+	if err != nil {
+		return fmt.Errorf("address %q: %w", cidr, err)
+	}
+	if err := k.h.AddrDel(link, addr); err != nil && !errors.Is(err, unix.EADDRNOTAVAIL) {
+		return fmt.Errorf("interface %s: remove address %s: %w", ifname, cidr, err)
+	}
+	return nil
 }
 
 // MirrorDevices lists the devices in the namespace that are of the

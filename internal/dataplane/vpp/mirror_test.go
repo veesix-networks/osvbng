@@ -84,6 +84,9 @@ type fakeKernel struct {
 	holding, devices, deleted         []string
 	failHold, failDevices, failDelete bool
 	macs                              map[string]net.HardwareAddr
+	left                              map[string][]string // a device's addresses from its earlier life
+	addrsGone                         []string
+	failAddrDel                       bool
 }
 
 func (k *fakeKernel) record(format string, args ...any) error {
@@ -122,6 +125,24 @@ func (k *fakeKernel) Addresses(ifname string) (map[string]bool, error) {
 		out[a] = true
 	}
 	return out, nil
+}
+
+// ConfiguredAddresses is what a device that outlived the dataplane
+// holds from its earlier life; removals are kept apart from calls,
+// which the older cases read whole.
+func (k *fakeKernel) ConfiguredAddresses(ifname string) ([]string, error) {
+	if k.failAddr {
+		return nil, fmt.Errorf("injected failure at addresses %s", ifname)
+	}
+	return slices.Clone(k.left[ifname]), nil
+}
+
+func (k *fakeKernel) DeleteAddress(ifname, cidr string) error {
+	if k.failAddrDel {
+		return fmt.Errorf("injected failure at address delete %s %s", ifname, cidr)
+	}
+	k.addrsGone = append(k.addrsGone, ifname+" "+cidr)
+	return nil
 }
 
 func (k *fakeKernel) AddAddress(ifname, cidr string) error {

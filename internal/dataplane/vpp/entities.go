@@ -949,7 +949,7 @@ func (d *Driver) reconcileCoreIf(ctx context.Context, api apiClient,
 	// entry is made first so a failed pair leaves the interface known
 	// to the caller's rollback.
 	d.circuits.putCoreIf(c)
-	if err := d.reconcileMirror(ctx, api, c, mirrorWanted(ci)); err != nil {
+	if err := d.reconcileMirror(ctx, api, c, mirrorWanted(ci), configuredAddrs(ci)); err != nil {
 		return err
 	}
 	if err := d.reconcileMpls(ctx, api, c, ci.GetMplsEnabled()); err != nil {
@@ -1084,7 +1084,7 @@ func (d *Driver) teardownCoreIf(ctx context.Context, api apiClient, c *coreIf) e
 	if err := d.reconcileMpls(ctx, api, c, false); err != nil {
 		return err
 	}
-	if err := d.reconcileMirror(ctx, api, c, false); err != nil {
+	if err := d.reconcileMirror(ctx, api, c, false, nil); err != nil {
 		return err
 	}
 	if len(c.Addrs) > 0 {

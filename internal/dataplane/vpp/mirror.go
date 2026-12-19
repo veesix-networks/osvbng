@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 
@@ -46,6 +47,8 @@ type kernel interface {
 	// kinds a pair makes, and the removal of one.
 	HoldTap(name string) (io.Closer, error)
 	LinkMAC(name string) (net.HardwareAddr, bool, error)
+	ConfiguredAddresses(ifname string) ([]string, error)
+	DeleteAddress(ifname, cidr string) error
 	MirrorDevices() ([]string, error)
 	DeleteLink(name string) error
 }
@@ -207,6 +210,22 @@ func (d *Driver) ResyncKernelRoutes(ctx context.Context) error {
 // its pair goes, so the driver does: with the pair, and after a
 // restore for every device nothing was restored over.
 
+// configuredAddrs is a core interface's addresses as the kernel prints
+// a prefix, so the two are compared as values and never as spellings:
+// an address written in another form in the configuration is the same
+// address, and must not be taken off its device for it.
+func configuredAddrs(ci *upv1.CoreInterface) map[string]bool {
+	out := map[string]bool{}
+	for _, list := range [][]string{ci.GetIpv4Addresses(), ci.GetIpv6Addresses()} {
+		for _, s := range list {
+			if p, err := netip.ParsePrefix(s); err == nil {
+				out[p.String()] = true
+			}
+		}
+	}
+	return out
+}
+
 // deviceMAC is the address the kernel device of a mirrored interface
 // already has, nil when there is no device yet or no mirror is asked
 // for. VPP numbers a loopback's address by the order it was made in,
@@ -328,13 +347,15 @@ func (d *Driver) SweepMirrorDevices() {
 	}
 }
 
-// reconcileMirror brings an interface's pair and its VRF membership to
-// the intent. The pair is made after the interface carries its table,
-// addresses and admin state, so lcp-sync copies them to the tap at
-// creation; the tap then joins the VRF device of the interface's VRF
-// (none for the default instance), and Linux moves its connected
-// routes into that table.
-func (d *Driver) reconcileMirror(ctx context.Context, api apiClient, c *coreIf, want bool) error {
+// reconcileMirror brings an interface's pair, its VRF membership and
+// its device's addresses to the intent. The pair is made after the
+// interface carries its table and admin state, which linux-cp copies
+// to the device as it pairs; the device then joins the VRF device of
+// the interface's VRF (none for the default instance), and Linux moves
+// its connected routes into that table. configured is the addresses
+// the interface is to hold, in canonical form (configuredAddrs): what
+// a device that outlived the dataplane is brought back to.
+func (d *Driver) reconcileMirror(ctx context.Context, api apiClient, c *coreIf, want bool, configured map[string]bool) error {
 	if !want {
 		if c.Mirror != "" {
 			if err := d.refuseParentRemoval(c); err != nil {
@@ -401,6 +422,28 @@ func (d *Driver) reconcileMirror(ctx context.Context, api apiClient, c *coreIf, 
 		// iBGP session's hold timer and withdrew the group's default
 		// (2026-11-24, vbng #473; kernelnet.AddAddress). An adopted
 		// pair's tap holds every address its earlier life gave it.
+		//
+		// And an address the interface is no longer configured with is
+		// taken off the device. A device used to be made new with every
+		// dataplane life; it outlives the dataplane now (ADR 0120), so
+		// an address removed from the configuration while VPP was away
+		// was still on it, the routing stack still advertised its
+		// connected route, and linux-cp's read of the kernel after the
+		// restore put it back on the VPP interface. Before the
+		// addresses are added below, so none is added to be removed.
+		stale, err := k.ConfiguredAddresses(c.Mirror)
+		if err != nil {
+			return fmt.Errorf("core_interface %s: %w", c.ID, err)
+		}
+		for _, addr := range stale {
+			if configured[addr] {
+				continue
+			}
+			if err := k.DeleteAddress(c.Mirror, addr); err != nil {
+				return fmt.Errorf("core_interface %s: %w", c.ID, err)
+			}
+			d.log.Info("address of an earlier configuration removed from the mirror device", "device", c.Mirror, "address", addr)
+		}
 		have, err := k.Addresses(c.Mirror)
 		if err != nil {
 			return fmt.Errorf("core_interface %s: %w", c.ID, err)

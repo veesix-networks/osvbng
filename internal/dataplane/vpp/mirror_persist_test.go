@@ -7,6 +7,7 @@ package vpp
 import (
 	"net"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -107,6 +108,34 @@ func TestSweepRemovesTheDevicesOfNoInterface(t *testing.T) {
 	// A driver with no namespace sweeps nothing.
 	bare, _ := newEntityDriver(t)
 	bare.SweepMirrorDevices()
+}
+
+// A device that outlived the dataplane is brought back to the
+// addresses its interface is configured with now: one removed from the
+// configuration while VPP was away is taken off it, one still
+// configured stays however the configuration spells it, and the
+// device is read once a life, not on every re-assert.
+func TestASurvivingDeviceLosesTheAddressesNoLongerConfigured(t *testing.T) {
+	d, _, k := mirrorDriver(t)
+	k.left = map[string][]string{"ci-lo0": {"10.255.0.1/32", "10.255.0.9/32", "2001:db8::1/128"}}
+	lo := loopbackCI("", "10.255.0.1/32", "2001:DB8:0::1/128")
+	lo.GetCoreInterface().GetLoopback().KernelMirror = true
+	mustApply(t, d, "core_interface", "ci-lo0", lo)
+	if !slices.Equal(k.addrsGone, []string{"ci-lo0 10.255.0.9/32"}) {
+		t.Fatalf("removed %v, want the one address no longer configured", k.addrsGone)
+	}
+	mustApply(t, d, "core_interface", "ci-lo0", lo)
+	if len(k.addrsGone) != 1 {
+		t.Fatalf("a re-assert removed again: %v", k.addrsGone)
+	}
+
+	// A removal the kernel refuses refuses the interface by name.
+	d2, _, k2 := mirrorDriver(t)
+	k2.left = map[string][]string{"ci-lo0": {"10.255.0.9/32"}}
+	k2.failAddrDel = true
+	if err := d2.ApplyEntity("core_interface", "ci-lo0", lo); err == nil || !strings.Contains(err.Error(), "ci-lo0") {
+		t.Fatalf("a stale address that would not go: %v", err)
+	}
 }
 
 // ADR 0120 point 10: a loopback whose device outlived the last
