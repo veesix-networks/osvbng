@@ -75,22 +75,39 @@ A Loopback Created By One Commit Is In The Kernel And In VPP
     Nothing Was Refused Or Repaired
 
 An Address Added To A Live Interface Reaches Both
+    [Documentation]    ADR 0121 point 6: a leaf-list takes one entry as
+    ...    a bare value and the others stay. It asked for a JSON
+    ...    document naming every address (this suite's first run).
     Commit    a second address
-    ...    set    ${default}/interfaces/interface[id=ci-lo-x]/config    {"ipv4-address":["10.77.0.1/32","10.77.0.2/32"]}
+    ...    set    ${default}/interfaces/interface[id=ci-lo-x]/config/ipv4-address    10.77.0.2/32
     Wait Until Keyword Succeeds    15s    1s
     ...    Interface Should Hold    ${up1}    ci-lo-x    ${EMPTY}    10.77.0.1/32    10.77.0.2/32    2001:db8:77::1/128
     Nothing Was Refused Or Repaired
 
 An Address Removed From A Live Interface Leaves Both
-    [Documentation]    The list is deleted and set again in one
-    ...    candidate: a JSON document merges a leaf-list as a union, so
-    ...    setting the shorter list alone changes nothing (a finding of
-    ...    this suite's first run, the CLI's to answer).
+    [Documentation]    ADR 0121 point 6, rfc7950 9.13.4: one entry of
+    ...    a leaf-list is named by its value and deleted alone. The
+    ...    value holds a "/", which the path parser took for the end of
+    ...    the element, so the whole list had to be deleted and set
+    ...    again (this suite's first run).
     Commit    one address less
-    ...    delete    ${default}/interfaces/interface[id=ci-lo-x]/config/ipv4-address
-    ...    set    ${default}/interfaces/interface[id=ci-lo-x]/config    {"ipv4-address":["10.77.0.1/32"]}
+    ...    delete    ${default}/interfaces/interface[id=ci-lo-x]/config/ipv4-address[.=10.77.0.2/32]
     Wait Until Keyword Succeeds    15s    1s
     ...    Interface Should Hold    ${up1}    ci-lo-x    ${EMPTY}    10.77.0.1/32    2001:db8:77::1/128
+    Nothing Was Refused Or Repaired
+
+A Commit That Changes Nothing Makes No Generation
+    [Documentation]    The address the interface already holds, set
+    ...    again: the CLI says there is nothing to commit and the
+    ...    running generation is the one of before.
+    # A candidate says the generation it was opened at.
+    ${before} =    Run CLI    ${cp}    configure
+    Run CLI    ${cp}    set    ${default}/interfaces/interface[id=ci-lo-x]/config/ipv4-address    10.77.0.1/32
+    ${out} =    Run CLI    ${cp}    commit    -m    nothing new
+    Should Contain    ${out}    nothing to commit
+    ${after} =    Run CLI    ${cp}    configure
+    Run CLI    ${cp}    discard
+    Should Be Equal    ${after}    ${before}    a commit with no change made a generation
     Nothing Was Refused Or Repaired
 
 # --- Its state ---
