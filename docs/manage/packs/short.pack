@@ -1,0 +1,12 @@
+# Short names for the nodes an engineer types most.
+# Install: osvbng pack install short.pack
+name short
+description Short names for the nodes typed most
+alias interface {name} = network-instances network-instance default interfaces interface {name}
+alias vrf {name} = network-instances network-instance {name}
+alias user-plane {name} = user-planes user-plane {name}
+alias circuit {id} = access circuits circuit {id}
+alias group {name} = access resilience-groups resilience-group {name}
+alias pool {name} = subscriber-management ipv4-pools ipv4-pool {name}
+alias subscriber {id} = subscriber-management subscribers subscriber {id}
+alias tunnel {id} = subscriber-management l2tp tunnels tunnel {id}

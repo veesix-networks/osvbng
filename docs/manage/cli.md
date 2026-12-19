@@ -64,6 +64,7 @@ usage error.
 | `diff` | The candidate's changes against running, with their impact |
 | `commit [-m text] [-acknowledge class]...` | Makes the candidate running; a disruptive class must be acknowledged |
 | `discard` | Drops the candidate |
+| `pack install`, `list`, `show`, `remove` | Packs of aliases, shorter words of your own: see [CLI packs](cli-packs.md) |
 | `help` | The usage text |
 
 ## Words and paths
@@ -115,6 +116,10 @@ A view's name is looked up first: `show user-planes` is the view, and
 has a state leaf and a container of one name (a user plane's
 `dataplane`), the word is the container's, and the leaf is read in
 the entry's own show or by its path.
+
+The words are the model's and are long in places. A
+[pack](cli-packs.md) gives them shorter names of your own, such as
+`set interface lo-subs mtu 1400`.
 
 An argument that begins with a slash is a datastore path instead, the
 form `diff` prints and scripts use: `/access/circuits/circuit[id=ac-1]`,

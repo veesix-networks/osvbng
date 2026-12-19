@@ -66,6 +66,9 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
   host prepare|check --cpus <list>  keep the kernel's own work off a user plane's CPUs, on any host
                                     it runs on, and say what a running kernel lacks ("osvbng host"
                                     says more)
+  pack install [-site] <file>       keep a pack of aliases, shorter words of your own for the model's;
+  pack list | show <name> | remove <name>
+                                    the installed packs, one pack's aliases, and removing one
   help                              this text
 
 <words> are the names down the model, a list entry by its key after the
@@ -109,12 +112,51 @@ func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io
 	case cmd.name == "help":
 		fmt.Fprintf(stdout, usage, usageViews())
 		return 0
-	case cmd.ask:
-		if err := ask(s, cmd.name, cmd.words, stdout); err != nil {
+	case cmd.name == "pack":
+		if err := runPack(s, cmd.args, stdout); err != nil {
 			fmt.Fprintln(stderr, "osvbng:", err)
 			return 1
 		}
 		return 0
+	}
+	// A command given as words may begin with an alias of an installed
+	// pack (pack.go), which is replaced by what it stands for before
+	// anything else reads the words. Packs that cannot all be used, a
+	// file that no longer fits the model or two that give one word, stop
+	// every such command with the reason: nothing is chosen for the
+	// operator. Commands that take no words (diff, commit, discard, a
+	// path) are untouched, so an open candidate is never stranded.
+	if cmd.words != nil {
+		packs, err := installed(s)
+		var aliases map[string]alias
+		if err == nil {
+			aliases, err = aliasesOf(packs)
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, "osvbng:", err)
+			return 1
+		}
+		top := len(cmd.words) == 0
+		words, need, err := expandAlias(aliases, cmd.words)
+		switch {
+		case err != nil && cmd.ask && need != nil:
+			fmt.Fprintf(stdout, "<%s>  the %s of alias %s (pack %s), which stands for: %s\n", need.args[len(cmd.words)-1], need.args[len(cmd.words)-1], need.word, need.pack, strings.Join(need.to, " "))
+			return 0
+		case err != nil:
+			fmt.Fprintln(stderr, "osvbng:", err)
+			return 1
+		}
+		cmd.words = words
+		if cmd.ask {
+			if err := ask(s, cmd.name, cmd.words, stdout); err != nil {
+				fmt.Fprintln(stderr, "osvbng:", err)
+				return 1
+			}
+			if top {
+				askAliases(aliases, stdout)
+			}
+			return 0
+		}
 	}
 	// A request's words become its action and input here, for the same
 	// reason: what the schema refuses is refused before the call.
@@ -259,6 +301,8 @@ func parse(args []string) (command, error) {
 			return command{}, fmt.Errorf("%s takes one path", args[0])
 		}
 		return command{name: args[0], arg: args[1]}, nil
+	case "pack":
+		return command{name: "pack", args: args[1:]}, nil
 	case "help", "configure", "diff", "discard":
 		if len(args) != 1 {
 			return command{}, fmt.Errorf("%s takes no argument", args[0])

@@ -213,6 +213,44 @@ Words Name The Same Node As Its Path
     ${edits} =    Count Log Lines    ${cp}    "rpc":"Edit"
     Should Be Equal As Integers    ${edits}    ${before}    an edit reached the CP
 
+An Installed Pack Is Kept And Its Aliases Are Words
+    [Documentation]    ADR 0121's fourth amendment: the pack the docs
+    ...    ship (docs/manage/packs/short.pack) is installed in the CP's
+    ...    container, and every later launch of the CLI, each its own
+    ...    process, finds it: an alias is replaced by the words it
+    ...    stands for, the diff shows the node's own path, ? lists the
+    ...    alias with its pack, a second pack that gives a word the
+    ...    first has is refused naming both, and after the pack is
+    ...    removed the word is the model's to refuse again.
+    ${result} =    Run Process    docker    cp    ${CURDIR}/../../docs/manage/packs/short.pack    ${cp}:/tmp/short.pack
+    Should Be Equal As Integers    ${result.rc}    0    ${result.stderr}
+    Run Process    docker    exec    ${cp}    /usr/bin/osvbng    pack    remove    short
+    ${out} =    Run CLI    ${cp}    pack    install    /tmp/short.pack
+    Should Contain    ${out}    installed pack short: 8 aliases
+    ${out} =    Run CLI    ${cp}    pack    list
+    Should Match Regexp    ${out}    (?m)^short\\s+8\\s
+    CLI Should Answer    ${cp}    @{alice}    configure
+    ${out} =    CLI Should Answer    ${cp}    @{alice}    set    pool    homes    description    said through a pack
+    Should Be Equal    ${out}    set ${description}
+    ${out} =    CLI Should Answer    ${cp}    @{alice}    diff
+    Should Contain    ${out}    ${description} = said through a pack
+    CLI Should Answer    ${cp}    @{alice}    discard
+    ${by-alias} =    CLI Should Answer    ${cp}    @{alice}    show    pool    homes
+    ${by-path} =    CLI Should Answer    ${cp}    @{alice}    show    /subscriber-management/ipv4-pools/ipv4-pool[name=homes]
+    Should Be Equal    ${by-alias}    ${by-path}
+    ${help} =    Run CLI    ${cp}    set    ?
+    Should Match Regexp    ${help}    (?m)^pool <name>\\s+alias \\(pack short\\)
+    # A second pack that gives a word the first has.
+    Create File    ${TEMPDIR}/other.pack    name other\nalias pool {name} = nat pools pool {name}\n
+    ${result} =    Run Process    docker    cp    ${TEMPDIR}/other.pack    ${cp}:/tmp/other.pack
+    Should Be Equal As Integers    ${result.rc}    0    ${result.stderr}
+    ${result} =    CLI Result    ${cp}    pack    install    /tmp/other.pack
+    Should Be Equal As Integers    ${result.rc}    1    ${result.stdout}
+    Should Contain    ${result.stderr}    both define alias pool
+    ${out} =    Run CLI    ${cp}    pack    remove    short
+    Should Contain    ${out}    removed pack short
+    CLI Should Be Refused    ${cp}    the top has no "pool"    @{alice}    show    pool    homes
+
 *** Keywords ***
 Discard Leftover Candidates
     [Documentation]    A failed case leaves its candidate open under its
