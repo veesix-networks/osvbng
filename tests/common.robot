@@ -326,7 +326,14 @@ Bridge Should Hold MAC On
     ...    the port given: where the access network now sends frames
     ...    addressed to it.
     [Arguments]    ${bridge}    ${mac}    ${port}
-    ${rc}    ${out} =    Run And Return Rc And Output    bridge fdb show br ${bridge} | grep -i -F '${mac}' | grep -v permanent
+    # The table is read first and on its own: a `bridge` that did not
+    # run (it lives in /usr/sbin, which a PATH handed to sudo by hand
+    # can lack) is a suite that cannot see, never a MAC on the wrong
+    # port. Read through a pipe, its failure was an empty answer, and
+    # this case was red on a lab node for two days for that reason.
+    ${rc}    ${table} =    Run And Return Rc And Output    bridge fdb show br ${bridge}
+    Should Be Equal As Integers    ${rc}    0    the bridge tool did not read ${bridge} (is /usr/sbin on the PATH?): ${table}
+    ${out} =    Evaluate    (lambda table, mac: '\\n'.join(l for l in table.splitlines() if mac in l.lower() and 'permanent' not in l))($table, $mac.lower())
     Should Match Regexp    ${out}    (?m)^\\S+ dev ${port} master    ${bridge} holds ${mac} elsewhere than ${port}: ${out}
     Should Not Match Regexp    ${out}    (?m)^\\S+ dev (?!${port} )\\S+ master    ${bridge} holds ${mac} on a second port: ${out}
 
