@@ -1,0 +1,179 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# osvbng #828: a trial, never merged. Whether a containerlab suite with
+# VPP runs on a standard GitHub-hosted runner, and what it costs there.
+# It lives on the branch trial/hosted-runners alone and runs on a push
+# to it: main keeps its rule that no job names a hosted runner (ADR
+# 0053's amendment, `make runner-check`), which this trial exists to
+# inform.
+#
+# One job builds VPP, FRR and the lab images once and hands them on as
+# an artifact. One job a suite then loads them and runs the suite as a
+# contributor's host would (`make lab`), with a sampler beside it: the
+# runner's available memory, free hugepages and load every five
+# seconds, so a resource limit shows as a number.
+
+name: trial-hosted
+
+on:
+  push:
+    branches: [trial/hosted-runners]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Submodules
+        run: git submodule update --init
+      - name: The runner
+        run: |
+          nproc; free -m; df -h / /mnt 2>/dev/null; uname -r; docker version --format '{{.Server.Version}}'
+      # The VPP tree and its debs need more than a runner's free disk
+      # with the preinstalled toolchains in place.
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build VPP
+        run: |
+          start=$(date +%s); make vpp-build; echo "vpp-build $(( $(date +%s) - start )) s" | tee -a build-times
+      - name: Build FRR
+        run: |
+          start=$(date +%s); make frr-build; echo "frr-build $(( $(date +%s) - start )) s" | tee -a build-times
+      - name: Build images
+        run: |
+          start=$(date +%s); tests/build-images.sh; echo "build-images $(( $(date +%s) - start )) s" | tee -a build-times
+      - name: Save the images
+        run: |
+          start=$(date +%s)
+          docker save osvbng-dev:latest osvbng-up:local osvbng-pppd:local osvbng-kea:local osvbng-xl2tpd:local veesixnetworks/bngblaster:0.9.30 | zstd -T0 -3 -o images.tar.zst
+          ls -l images.tar.zst; echo "save $(( $(date +%s) - start )) s" | tee -a build-times
+          { echo "### Build"; echo '```'; cat build-times; ls -l images.tar.zst; df -h /; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab-images
+          path: |
+            images.tar.zst
+            build-times
+          retention-days: 3
+          compression-level: 0
+
+  suite:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - 01-ipoe-punt
+          - 02-recovery
+          - 03-srg-switchover
+          - 04-ipoe-local
+          - 05-vrf-isolation
+          - 06-dhcpv4-client
+          - 06-pppoe-radius
+          - 07-pppoe-local
+          - 08-pppoe-max-payload
+          - 09-pppoe-cp-restart
+          - 10-pppoe-switchover
+          - 11-ipoe-radius
+          - 12-routing
+          - 13-radius-switchover
+          - 13-routing-policy
+          - 14-dhcp-relay-proxy
+          - 15-dhcpv6-client
+          - 16-dhcpv6-ldra
+          - 17-ipoe-families
+          - 18-radius-coa
+    steps:
+      - uses: actions/checkout@v4
+      - name: Submodules
+        run: git submodule update --init
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: lab-images
+      - name: Load the images
+        run: |
+          zstd -dc images.tar.zst | docker load
+          rm images.tar.zst
+      # What CONTRIBUTING.md asks of a host: containerlab and 2 MiB
+      # hugepages. The modules are the ones the suites' kernels on the
+      # nodes have loaded; a hosted kernel ships them in a package of
+      # their own.
+      - name: Prepare the host
+        run: |
+          bash -c "$(curl -sL https://get.containerlab.dev)" -- -v 0.73.0
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" || echo "no linux-modules-extra for $(uname -r)"
+          for module in vrf mpls_router mpls_iptunnel l2tp_core l2tp_netlink l2tp_ppp pppoe; do
+            sudo modprobe "$module" || echo "module $module not loaded"
+          done
+          sudo sysctl -w vm.nr_hugepages=2048
+          grep -E 'MemTotal|MemAvailable|HugePages_Total|HugePages_Free' /proc/meminfo
+          nproc
+      - name: Sampler
+        run: |
+          nohup bash -c 'while :; do
+            echo "$(date +%s) $(awk "/MemAvailable/ {print \$2}" /proc/meminfo) $(awk "/HugePages_Free/ {print \$2}" /proc/meminfo) $(cut -d" " -f1 /proc/loadavg)"
+            sleep 5
+          done' > samples.txt 2>/dev/null &
+      - name: Suite
+        id: suite
+        run: |
+          start=$(date +%s)
+          rc=0
+          make lab suite=${{ matrix.suite }} || rc=$?
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+          exit $rc
+      - name: What it cost
+        if: always()
+        run: |
+          total=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+          pages=$(awk '/HugePages_Total/ {print $2}' /proc/meminfo)
+          read -r minmem minhuge maxload < <(awk 'NR==1 {m=$2; h=$3; l=$4} {if ($2<m) m=$2; if ($3<h) h=$3; if ($4>l) l=$4} END {print m, h, l}' samples.txt)
+          line="| ${{ matrix.suite }} | ${{ steps.suite.outcome }} | ${{ steps.suite.outputs.seconds }} | $(nproc) | $(( total / 1024 )) | $(( (total - minmem) / 1024 )) | $pages | $(( pages - minhuge )) | $maxload |"
+          echo "$line" | tee result.md
+          { echo "| suite | outcome | seconds | cpus | memory MB | peak used MB | hugepages | peak hugepages used | peak load |"; echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"; echo "$line"; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.suite }}
+          path: |
+            result.md
+            samples.txt
+            tests/out/
+          retention-days: 14
+
+  table:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+      - name: Table
+        run: |
+          { echo "| suite | outcome | seconds | cpus | memory MB | peak used MB | hugepages | peak hugepages used | peak load |"; echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"; cat result-*/result.md; } | tee table.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: table
+          path: table.md
