@@ -76,9 +76,12 @@ CP start.
 
 A member that is starting reports `NOT_READY` (its dataplane still
 restoring, or a network instance of the group's prefixes not yet
-connected). No writer moves a group onto it, and an operator's
-switchover onto a member that is not ready is held and completes by
-itself once the member is ready.
+connected). An instance whose routing protocols were removed from the
+configuration and configured again is starting too: what it had
+connected before is not counted, so it is not taken for a lost core.
+No writer moves a group onto it, and an operator's switchover onto a
+member that is not ready is held and completes by itself once the
+member is ready.
 
 After a dataplane restart a BGP neighbor counts as connected only once
 a message has been read from it since: a session between loopbacks

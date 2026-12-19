@@ -497,6 +497,23 @@ func TestGroupIsNotReadyUntilItsInstancesConnectAndTheRestoreIsDone(t *testing.T
 		s.GetDetail() != "the default network instance is not connected: ospf has no neighbor in Full" {
 		t.Fatalf("srg-1 after a new dataplane life %v", s)
 	}
+	// So does the instance's routing leaving the configuration: once
+	// its last protocol is deleted the stack reports it no more, and
+	// the same instance configured again has never connected. It is
+	// forgotten at the deletion, with no report in between.
+	r.SetInstanceStatuses([]*upv1.NetworkInstanceStatus{{VrfId: "", Healthy: true}, {VrfId: "internet", Healthy: true}})
+	if s := byID()["srg-1"]; s.GetCondition() != up {
+		t.Fatalf("srg-1 connected again %v", s)
+	}
+	r.SetInstanceStatuses([]*upv1.NetworkInstanceStatus{{VrfId: "internet", Healthy: true}})
+	if err := a.deleteEntity("routing_instance", "default"); err != nil {
+		t.Fatal(err)
+	}
+	r.SetInstanceStatuses([]*upv1.NetworkInstanceStatus{{VrfId: "", Healthy: false, Detail: "bgp has no neighbor Established"}, {VrfId: "internet", Healthy: true}})
+	if s := byID()["srg-1"]; s.GetCondition() != upv1.SrgStatus_CONDITION_NOT_READY ||
+		s.GetDetail() != "the default network instance is not connected: bgp has no neighbor Established" {
+		t.Fatalf("srg-1 with its default instance's routing configured again %v", s)
+	}
 	r.SetInstanceStatuses(nil)
 
 	// The group's own entity pending.
