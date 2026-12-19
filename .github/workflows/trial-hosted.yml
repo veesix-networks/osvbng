@@ -47,12 +47,32 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # VPP's and FRR's debs come from the two submodules alone, so
+      # they are kept under the pair of pinned commits: a change that
+      # moves neither pin, which is every change to the Go tree, builds
+      # neither.
+      - name: The dataplane's pins
+        id: pins
+        run: echo "key=dataplane-$(git rev-parse HEAD:vpp)-$(git rev-parse HEAD:frr)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: dataplane
+        with:
+          path: |
+            vpp/dist
+            frr/dist
+          key: ${{ steps.pins.outputs.key }}
       - name: Build VPP
+        if: steps.dataplane.outputs.cache-hit != 'true'
         run: |
           start=$(date +%s); make vpp-build; echo "vpp-build $(( $(date +%s) - start )) s" | tee -a build-times
       - name: Build FRR
+        if: steps.dataplane.outputs.cache-hit != 'true'
         run: |
           start=$(date +%s); make frr-build; echo "frr-build $(( $(date +%s) - start )) s" | tee -a build-times
+      - name: The debs were kept
+        if: steps.dataplane.outputs.cache-hit == 'true'
+        run: |
+          echo "vpp-build and frr-build skipped, the debs of ${{ steps.pins.outputs.key }} restored" | tee -a build-times
       - name: Build images
         run: |
           start=$(date +%s); tests/build-images.sh; echo "build-images $(( $(date +%s) - start )) s" | tee -a build-times
