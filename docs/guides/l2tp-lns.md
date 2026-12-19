@@ -228,8 +228,12 @@ authentication were `RENEGOTIATED`. A second call on an established
 tunnel is a second session on the same tunnel.
 
 The lab suite
-[46-l2tp-lns](https://github.com/veesix-networks/osvbng/tree/main/tests/46-l2tp-lns)
-proves this with xl2tpd as the LAC and pppd as the subscriber, on
+[75-guide-l2tp-lns](https://github.com/veesix-networks/osvbng/tree/main/tests/75-guide-l2tp-lns)
+follows this page: it commits the configuration above as printed, with
+the commands above, and reads what this section says through the
+commands it names, with xl2tpd as the two LACs and pppd as their
+subscribers. [46-l2tp-lns](https://github.com/veesix-networks/osvbng/tree/main/tests/46-l2tp-lns)
+proves the protocol in depth on a configuration of the same shape, on
 both the userspace and the kernel data path, including a challenge
 both ways, the user plane's LCP echo, the four ways a session ends,
 a refused source and IPv6 inside the session. See

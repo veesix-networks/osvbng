@@ -200,11 +200,17 @@ To end a session from the control plane:
 osvbng clear subscriber <id> -m "test"
 ```
 
-## The lab suite
+## The lab suites
+
+[tests/71-guide-ipoe](https://github.com/veesix-networks/osvbng/tree/main/tests/71-guide-ipoe)
+follows this page: it commits the configuration above as printed, with
+the commands above, brings `DEV-1` and `DEV-2` up on the circuit with
+bngblaster and reads every statement of "Check it works" through the
+commands it names.
 
 [tests/04-ipoe-local](https://github.com/veesix-networks/osvbng/tree/main/tests/04-ipoe-local)
-runs this configuration (with a second circuit on C-VLAN 8) against
-bngblaster. It proves: the enabled user online dual-stack in one
+proves the protocol in depth on a configuration of the same shape
+(with a second circuit on C-VLAN 8): the enabled user online dual-stack in one
 session under Rapid Commit, the pool counts following the lease, the
 disabled user refused for both families, traffic forwarding both ways
 in both families, the session's counters in the state tree and in the

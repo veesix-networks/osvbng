@@ -202,13 +202,19 @@ counts the sessions by protocol, group and user plane.
 
 ## The lab suites
 
+[tests/73-guide-ipoe-pppoe](https://github.com/veesix-networks/osvbng/tree/main/tests/73-guide-ipoe-pppoe)
+follows this page: it commits the configuration above as printed, with
+the commands above, starts the dataplane with its two workers, brings
+one subscriber of each protocol up with bngblaster and reads every
+statement of "Check it works" through the commands it names.
+
 [tests/49-box-compose](https://github.com/veesix-networks/osvbng/tree/main/tests/49-box-compose)
-runs this configuration on a host with a ConnectX-5, the box brought
+runs a configuration of the same shape on a host with a ConnectX-5, the box brought
 up by `deploy/box`'s compose file: the configuration committed before
 the user plane exists, the user plane converged with the dataplane on
 the configured workers, one IPoE and one PPPoE subscriber online dual
 stack through the port with every flow verified, and the sessions held
 across a restart of the control plane's container and of the user
 plane's. [tests/55-scale-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/55-scale-mlx5)
-runs the same two circuits at 50,000 subscribers each; the figures are
+runs two circuits of the same shape at 50,000 subscribers each; the figures are
 on [Measured scale](../hardware/scale.md).
