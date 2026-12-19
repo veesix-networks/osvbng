@@ -494,9 +494,10 @@ Consequences that bind every design:
   it is one and on whose behalf. That is the only marker: commit
   messages carry no attribution trailer, and nothing reads as
   generated filler, since all of it is read in public. The contributor
-  is the author: they understand the problem, the decisions are
-  theirs, and they can explain every line (CONTRIBUTING.md, "If you
-  use an LLM").
+  is the author: they understand the problem and the goal, the
+  decisions and the direction given to the model are theirs, and they
+  can say why the change is built the way it is; nobody is asked to
+  recite it line by line (CONTRIBUTING.md, "If you use an LLM").
 - **No emdashes, no endashes, no arrow symbols, no emoji** anywhere: docs,
   code, commits, UI copy. Plain ASCII, hyphens and commas.
 - **The brand is "veesix ::networks"** (Brandon, 2026-10-16), exactly that
