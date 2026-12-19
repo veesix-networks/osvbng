@@ -161,7 +161,13 @@ func (a *Agent) deleteEntity(typeName, id string) error {
 		if a.routing == nil {
 			return nil
 		}
-		return a.routing.DeleteEntity(typeName, id)
+		err := a.routing.DeleteEntity(typeName, id)
+		// The instance may have lost its last protocol with this
+		// entity: what it had connected is forgotten now, at the
+		// removal, since the next report may already be of the
+		// protocols configured again (noteConnected).
+		a.noteConnected(a.routingInstances())
+		return err
 	}
 	// A session's routes leave the stack with it, realized at the
 	// batch's commit (ADR 0118): an ended session has no traffic left
@@ -307,13 +313,10 @@ func (a *Agent) capabilities() *upv1.Capabilities {
 func (a *Agent) srgStatuses() []*upv1.SrgStatus {
 	held := a.dp.SrgStatuses()
 	var errs map[string]string
-	instances := map[string]*upv1.NetworkInstanceStatus{}
 	if a.routing != nil {
 		errs = a.routing.GroupErrors()
-		for _, s := range a.routing.InstanceStatuses() {
-			instances[s.GetVrfId()] = s
-		}
 	}
+	instances := a.routingInstances()
 	a.noteConnected(instances)
 	out := make([]*upv1.SrgStatus, 0, len(held))
 	for _, st := range held {
@@ -336,14 +339,37 @@ func (a *Agent) srgStatuses() []*upv1.SrgStatus {
 	return out
 }
 
+// routingInstances is each network instance the routing stack reports,
+// by its vrf id; none with no stack.
+func (a *Agent) routingInstances() map[string]*upv1.NetworkInstanceStatus {
+	instances := map[string]*upv1.NetworkInstanceStatus{}
+	if a.routing != nil {
+		for _, s := range a.routing.InstanceStatuses() {
+			instances[s.GetVrfId()] = s
+		}
+	}
+	return instances
+}
+
 // noteConnected remembers each instance the stack reports connected,
 // for the dataplane life that is running: what tells a core that was
 // lost (DOWN) from one that has not come up yet (NOT_READY) in
 // notReady. The restore of a new dataplane life forgets it, so a
-// member whose VPP restarted is starting again, not failed.
+// member whose VPP restarted is starting again, not failed. So does an
+// instance the stack no longer reports: its routing protocols were
+// removed by configuration, and one configured again under the same
+// name has never connected. Without that, a configuration removed and
+// committed again reads as a lost core on whichever member's routing
+// converges second, and the group is promoted off the member it was
+// asked to be active on.
 func (a *Agent) noteConnected(instances map[string]*upv1.NetworkInstanceStatus) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	for v := range a.connected {
+		if _, reported := instances[v]; !reported {
+			delete(a.connected, v)
+		}
+	}
 	for v, s := range instances {
 		if s.GetHealthy() {
 			if a.connected == nil {
