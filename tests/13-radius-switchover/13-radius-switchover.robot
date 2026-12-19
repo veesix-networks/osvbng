@@ -533,21 +533,6 @@ Core Path Should Stay From
         Sleep    0.5s
     END
 
-Kernel Route Should Follow The Session
-    [Documentation]    Samples a member until the kernel holds the
-    ...    prefix again, failing at any sample where it does while VPP
-    ...    has no session route for it.
-    [Arguments]    ${up}    ${prefix}    ${seconds}
-    FOR    ${i}    IN RANGE    ${{ int(${seconds}) * 2 }}
-        ${out} =    Subscriber Kernel Routes    ${up}
-        ${held} =    Evaluate    "${prefix}" in $out
-        IF    ${held}
-            FIB Entry Should Be The Session's Alone    ${up}    ${prefix}
-            RETURN
-        END
-        Sleep    0.5s
-    END
-    Fail    ${up} never wrote ${prefix} back after the dataplane restart
 Group Refused Exceeds
     [Arguments]    ${previous}
     ${refused} =    Counter Of    ${cp}    /subscriber-management/aaa/radius/server-groups/server-group[name=g1]/state/counters    refused
