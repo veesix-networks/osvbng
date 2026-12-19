@@ -548,7 +548,7 @@ A VPP Restart On The Active Member Is No Event To The Routing Stack
     Wait Until Keyword Succeeds    30s    1s
     ...    BGP Session Read Keepalives Since    ${pe}    vtysh    ${lo-up1}    ${bgp-pe}    4
     ${events} =    Docker Exec Should Succeed    ${up1}    kill $(cat /tmp/dri10.pid); cat /tmp/dri10.mon
-    Should Not Match Regexp    ${events}    state DOWN|NO-CARRIER|(?m)^Deleted    the kernel saw an interface event across the restart: ${events}
+    Should Not Match Regexp    ${events}    (?m)state DOWN|NO-CARRIER|^Deleted    the kernel saw an interface event across the restart: ${events}
     ${after} =    LDP Session Uptime    ${up1}    ip netns exec dataplane vtysh    ${lo-p1}
     Should Be True    ${after} > ${ldp-up}    up1's LDP session with the P was reset: up ${after} s, ${ldp-up} s before the kill
     ${after} =    LDP Session Uptime    ${p1}    vtysh    ${lo-up1}
