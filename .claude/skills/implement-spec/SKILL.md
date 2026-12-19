@@ -25,7 +25,7 @@ by pointer is repeated in a brief.
 
 ## Steps
 
-1. Read the handover (`../osvbng-internal/handoff.md` for a maintainer), the issue, the design doc and the
+1. Read the issue and its comments, the design doc and the
    research note; draw the task graph of ledger rows with what blocks
    what. If the design has a rule 9 or rule 10 gap, or a rule 8a
    policy gap, fix it by PR to osvbng-context before any fan-out.

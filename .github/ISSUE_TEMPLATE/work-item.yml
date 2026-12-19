@@ -36,3 +36,12 @@ body:
       description: What was already tried and what blocks it, dependencies, and links to the evidence (ADR, design note, lab log).
     validations:
       required: false
+  - type: dropdown
+    attributes:
+      label: LLM use
+      description: Say whether an LLM helped write this issue. If one did, you are still the author - you understand the problem, you checked every statement here, and you can answer questions about it (CONTRIBUTING.md, If you use an LLM).
+      options:
+        - No LLM was used for this issue
+        - An LLM was used, and I understand and stand behind every statement here
+    validations:
+      required: true

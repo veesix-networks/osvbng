@@ -4,14 +4,62 @@ Issues and pull requests are welcome: bugs with a way to reproduce
 them, interop reports against real CPE or RADIUS servers, and features
 that start from a problem an operator has.
 
-## How work starts
+## How work is tracked
 
-Open an issue from a template first. A protocol or stack feature needs
-a research note before code (rule 11 in [CLAUDE.md](CLAUDE.md), ADR
-0024): the specification read and cited by section, every MUST and
-SHOULD in a ledger, the options chosen and why. Architecture decisions
-are recorded as ADRs in [context/](context/README.md). The rules in
-CLAUDE.md apply to every change, whoever or whatever writes it.
+Every piece of work is an issue before it is a change, and the issues
+are the roadmap.
+
+- **Milestones say what is coming.** An issue in the milestone of a
+  release (`1.2.0`) is confirmed for it. `later` holds what is wanted
+  and not scheduled: a candidate, not a promise. An issue in no
+  milestone has not been decided. The [roadmap](https://docs.osvbng.v6n.io/project/roadmap/)
+  is those milestones.
+- **The project board says what is happening.** Inbox (new, not yet
+  looked at), Ready (agreed, anyone may take it), In progress, Blocked,
+  Done.
+- **Start from an issue.** Open one from a template, or take one that
+  is Ready and say so in a comment. A proposal from outside becomes
+  Ready when a maintainer has agreed the problem and given it a
+  milestone; until then it is a conversation, and a pull request for
+  it may be asked to wait.
+- **Write on the issue as you go.** One comment when you start, one
+  when you are blocked (on what, and what you tried), one when you
+  stop without finishing (where it stands, what is on the branch).
+  The pull request closes the issue. Whoever picks the work up next,
+  a person or a session, reads the issue and nothing else.
+- **What you find on the way is a new issue**, in the Inbox, not a
+  second change in the same pull request. The exception is a defect
+  in what you are building: that is fixed where it is found.
+
+A protocol or stack feature needs a research note before code (rule
+11 in [CLAUDE.md](CLAUDE.md), ADR 0024): the specification read and
+cited by section, every MUST and SHOULD in a ledger, the options
+chosen and why. Architecture decisions are recorded as ADRs in
+[context/](context/README.md). The rules in CLAUDE.md apply to every
+change, whoever or whatever writes it.
+
+## If you use an LLM
+
+Using an LLM to help with a contribution is welcome, and it is always
+said. The rule is the same for an outside contributor and for the
+maintainers.
+
+- **Say so.** Every pull request has an "LLM use" section and every
+  issue form has the same question; the gate refuses a pull request
+  without its answer. A comment posted by an agent says that it is
+  one and on whose behalf.
+- **You are the author.** You understand the problem being solved,
+  not only the patch. You decided the approach: the model's first
+  answer is a proposal, and the choice between ways of doing it is
+  yours and is in the description.
+- **You can explain every line.** A reviewer may ask why any part is
+  the way it is, and "the model wrote it" is not an answer. A change
+  its contributor cannot explain is closed, however good it looks.
+- **You ran it.** The proof in the pull request is what you ran and
+  saw, not what the model said would happen.
+- **Nothing reads as filler.** No generated boilerplate, no summary
+  of the diff in place of a reason, no attribution trailers in commit
+  messages: the section in the pull request is where it is said.
 
 ## The test environment you have
 
@@ -46,7 +94,8 @@ there, under Apache-2.0.
 
 ## Pull requests
 
-- One problem per pull request, the problem stated first.
+- One problem per pull request, the problem stated first, and the
+  issue it closes named.
 - Conventional Commits for the title: `fix(pppoe): ...`, `feat(cgnat):
   ...`; lowercase, imperative, no trailing period. The pull request is
   squash-merged with its title as the commit.
@@ -62,9 +111,11 @@ there, under Apache-2.0.
 
 CLAUDE.md and the skills under `.claude/skills` are the same rules and
 rituals the maintainers' sessions follow, so an agent reads what a
-person would. A maintainer's session also reads a private handover
-that you will not have; start from the issue and the design memory
-instead.
+person would. An agent starts where a person does: from the issue,
+its comments and the design memory. What a session did is written on
+the issue, so nothing it learned is private to the maintainers but
+the addresses of their test hosts. "If you use an LLM" above applies
+to every change an agent helps with.
 
 ## Licence
 
