@@ -1,0 +1,10 @@
+# The two calls of the LAC, each a user. user1 takes the profile's
+# pool. user2 is osvbng #585's subscriber: an interconnect address in
+# no pool and a routed block tagged 100, local preference 50 by
+# SESSION-ROUTES, both VPN routes from the member holding the call.
+user1	Cleartext-Password := "test"
+	Session-Timeout := 86400
+user2	Cleartext-Password := "test"
+	Framed-IP-Address := 198.51.100.7,
+	Framed-IP-Netmask := 255.255.255.255,
+	Framed-Route := "192.0.2.64/29 0.0.0.0 200 tag 100"

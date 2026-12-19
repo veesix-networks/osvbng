@@ -23,10 +23,21 @@ routes as well as of the labels, in both families.
 
 Each restart case kills one thing on the member active for the group
 and asserts what an operator needs: no session flaps, the routes are at
-the PE from whichever member holds the group afterwards, every flow
-runs again, and the group goes home to up1 by the operator's commit.
-Whether a kill moves the group is the product's to decide (ADR 0046,
-ADR 0066) and is logged, not asserted.
+the PE from the member holding the group and every flow runs again.
+
+What each kill does to the group is known and asserted, and it is the
+event the case waits on (ADR 0046, ADR 0066; measured on tests/69's
+lab, the same core, 2026-12-19):
+
+- bgpd: its routes leave the kernel with it, VRF customer-a has no
+  dynamic route, and the CP promotes up2 65 ms after the kill (TR-459
+  4.4.5 trigger 7).
+- zebra: the kernel keeps its routes and up1 forwards on until
+  watchfrr restarts every daemon, 5 s later by its own timer; the CP
+  promotes up2 0.35 s after that.
+- VPP, older than its healthy life: the kernel devices and routes stay
+  (ADR 0120), the routing stack is told nothing and the group does not
+  move.
 
 *** Settings ***
 Library             OperatingSystem
@@ -65,7 +76,6 @@ ${demux-node}       linux-cp-mpls-vrf-demux
 ${lo-up1}           10.254.0.1
 ${lo-up2}           10.254.0.2
 ${lo-pe}            10.254.0.100
-${group-state}      /access/resilience-groups/resilience-group[name=srg-1]/state/active-member
 # config/freeradius/authorize: user2's address in no pool and its block
 # tagged 100, user3's block tagged 200; SESSION-ROUTES' local
 # preferences for them.
@@ -170,35 +180,51 @@ An Agent Kill On The Active Member Withdraws Nothing
 
 bgpd Killed On The Active Member Keeps Every Session And The Routes Return
     [Documentation]    The reporter's row "kill -9 bgpd: routes back,
-    ...    session untouched": watchfrr restarts bgpd, the VPN sessions
-    ...    come back and the routes are at the PE again from the member
-    ...    holding the group, with every flow running.
+    ...    session untouched": bgpd's routes leave the kernel with it,
+    ...    VRF customer-a on up1 has no route from the PE and the CP
+    ...    promotes up2, where the routes are at the PE with every flow
+    ...    running; watchfrr restarts bgpd and the group goes home.
     Kill FRR Daemon    ${up1}    bgpd
-    The Sessions Ride It Out And The Group Goes Home
+    The Group Moves The Sessions Ride It Out And It Goes Home
 
 zebra Killed On The Active Member Keeps Every Session And The Routes Return
     [Documentation]    The reporter's row "kill -9 zebra": watchfrr
-    ...    restarts every daemon after zebra, so the member's routing is
-    ...    gone for seconds; the sessions never notice.
+    ...    restarts every daemon after zebra. The kernel keeps the
+    ...    routes and up1 forwards on until that restart takes them,
+    ...    and the CP promotes up2; the sessions never notice.
     Kill FRR Daemon    ${up1}    zebra
-    The Sessions Ride It Out And The Group Goes Home
+    The Group Moves The Sessions Ride It Out And It Goes Home
 
-VPP Killed On The Active Member Keeps Every Session And It Forwards For The VRF Again
-    [Documentation]    The defect of osvbng #585's report (osvbng-vpp
-    ...    patch 0011): the new VPP is reprogrammed from the agent's
-    ...    mirror, sessions and all, and has linux-cp read the kernel
-    ...    again, so it holds both VPN labels over the VRF's tables.
-    ...    Home on up1 again, every flow runs through it: labelled
+VPP Killed On The Active Member Keeps Every Session And The Group
+    [Documentation]    The defect of osvbng #585's report, and ADR 0120:
+    ...    the kernel devices and routes outlive the VPP that died, so
+    ...    the PE and the CP are told nothing, the group stays on up1
+    ...    and the routes stay at the PE from it. The new VPP is
+    ...    reprogrammed from the agent's mirror, sessions and all, and
+    ...    has linux-cp read the kernel again (osvbng-vpp patch 0011),
+    ...    so it holds both VPN labels over the VRF's tables: labelled
     ...    packets from the PE reach the sessions without bgpd being
-    ...    restarted.
+    ...    restarted, and every flow runs.
+    [Tags]    slow
+    # A VPP that dies sooner is a failed relaunch and its carrier is
+    # let go (vpp.HealthyLife, two minutes): the case waits for the
+    # attachment to be that old, which no shorter wait can stand for.
+    Wait Until Keyword Succeeds    180s    5s    Dataplane Attached Longer Than    ${up1}    125
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    ${promotions} =    Count Log Lines    ${cp}    "msg":"promoted on
     ${bgpd} =    FRR Daemon PID    ${up1}    bgpd
     Kill VPP    ${up1}
     Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
     Wait For PPPoE Sessions In VPP    ${up1}    ${session-count}
     Wait Until Keyword Succeeds    30s    1s
     ...    MPLS FIB Holds VRF Demuxes    ${up1}    2
-    The Sessions Ride It Out And The Group Goes Home
+    Every Flow Runs Again
+    Verify No Session Flaps    ${subscribers}
+    The Session Routes Are At The PE From    ${lo-up1}
+    SRG State Should Be    ${cp}    up-lab-1    ACTIVE
+    ${now} =    Count Log Lines    ${cp}    "msg":"promoted on
+    Should Be Equal As Integers    ${now}    ${promotions}    the CP moved srg-1 on a VPP restart
     ${now} =    FRR Daemon PID    ${up1}    bgpd
     Should Be Equal    ${now}    ${bgpd}    bgpd was restarted on up1, which is what put the labels back before the fix
     Wait Until Keyword Succeeds    30s    1s
@@ -238,18 +264,6 @@ The Session Routes Should Be At The PE From
     Wait Until Keyword Succeeds    ${timeout}    1s
     ...    The Session Routes Are At The PE From    ${member}
 
-Loopback Of The Active Member
-    [Documentation]    The loopback of the member the CP holds srg-1
-    ...    active on, which is the peer the PE learns the routes from.
-    ${active} =    State Leaf Or Empty    ${cp}    ${group-state}
-    Should Be True    $active in ('up-lab-1', 'up-lab-2')    srg-1 is active on "${active}"
-    ${lo} =    Set Variable If    '${active}' == 'up-lab-1'    ${lo-up1}    ${lo-up2}
-    RETURN    ${lo}
-
-The Session Routes Are At The PE From The Active Member
-    ${lo} =    Loopback Of The Active Member
-    The Session Routes Are At The PE From    ${lo}
-
 Every Flow Runs Again
     [Documentation]    Each flow of each session (IPv4, IPv6 and the
     ...    delegated prefix, both ways) receives packets now, which the
@@ -258,21 +272,15 @@ Every Flow Runs Again
     Wait Until Keyword Succeeds    ${timeout}    2s
     ...    Every Session Flow Moves    ${subscribers}    ${session-count}
 
-The Sessions Ride It Out And The Group Goes Home
-    [Documentation]    After a kill on up1: the session routes are at
-    ...    the PE from whichever member holds the group, every flow runs
-    ...    again and no session flapped; then the operator's commit
-    ...    takes the group home to up1 (held until up1 is ready, ADR
-    ...    0066), the routes follow and every flow runs through it.
-    # The kill reaches the PE and the CP within seconds (a BGP session
-    # reset, the member's next status report). Read before that, the
-    # PE still shows the paths of before the kill, and a commit of
-    # active-member made then is overtaken by the CP's own promotion.
-    Sleep    15s
-    Wait Until Keyword Succeeds    120s    1s
-    ...    The Session Routes Are At The PE From The Active Member
-    ${lo} =    Loopback Of The Active Member
-    Log    the group is on ${lo} after the kill
+The Group Moves The Sessions Ride It Out And It Goes Home
+    [Documentation]    After a kill on up1 that takes its routes: the CP
+    ...    promotes up2, which is the event of the kill, the session
+    ...    routes are at the PE from up2, every flow runs again and no
+    ...    session flapped; then the operator's commit takes the group
+    ...    home to up1 (held until up1 is ready, ADR 0066), the routes
+    ...    follow and every flow runs through it.
+    Wait For SRG State    ${cp}    up-lab-2    ACTIVE
+    The Session Routes Should Be At The PE From    ${lo-up2}
     Every Flow Runs Again
     Verify No Session Flaps    ${subscribers}
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
