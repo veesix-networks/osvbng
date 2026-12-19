@@ -67,7 +67,7 @@ topology:
       # FRR on its main core, the buffer pool on 2 MiB pages against a
       # 256 MiB budget on a host whose default huge size is 1 GiB.
       # tests/01 asserts the placement, tests/02 a worker's.
-      cpu-set: 2,12,14
+      cpu-set: ${OSVBNG_LAB_CPUSET:=2,12,14}
       env:
         OSVBNG_CP: cp:9500
         OSVBNG_CPRI: cp:9501
