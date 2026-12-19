@@ -86,13 +86,18 @@ A change to one leaf, on that configuration:
 ```
 $ osvbng configure
 candidate opened at generation 1
-$ osvbng set '/subscriber-management/ipv4-pools/ipv4-pool[name=homes]/config/description' "homes in the north"
+$ osvbng set subscriber-management ipv4-pools ipv4-pool homes description "homes in the north"
 set /subscriber-management/ipv4-pools/ipv4-pool[name=homes]/config/description
 $ osvbng diff
 create /subscriber-management/ipv4-pools/ipv4-pool[name=homes]/config/description = homes in the north
 $ osvbng commit -m "describe the pool"
 committed generation 2
 ```
+
+The words after `set` are the names down the model, a list entry by
+its key after the list's name; `?` as the last word lists what may
+follow (see [The osvbng CLI](cli.md#words-and-paths)). The leaf's
+datastore path, which `diff` prints, works in their place.
 
 `set` on a leaf takes the bare value, typed against the schema built
 into the CLI before anything is sent. `set` on a container, a list
@@ -110,15 +115,17 @@ osvbng commit -m "replace the configuration"
 
 A leaf that holds several values, such as an interface's addresses,
 is changed one value at a time. `set` adds the value and leaves the
-others; `delete` with the value in brackets after a dot removes that
-one; `delete` of the leaf removes them all:
+others; `delete` with the value removes that one; `delete` of the
+leaf removes them all:
 
 ```
-$ osvbng set '/network-instances/network-instance[name=default]/interfaces/interface[id=ci-lo0]/config/ipv4-address' 10.1.2.1/24
-$ osvbng delete '/network-instances/network-instance[name=default]/interfaces/interface[id=ci-lo0]/config/ipv4-address[.=10.1.2.1/24]'
+$ osvbng set network-instances network-instance default interfaces interface ci-lo0 ipv4-address 10.1.2.1/24
+$ osvbng delete network-instances network-instance default interfaces interface ci-lo0 ipv4-address 10.1.2.1/24
 ```
 
-A key or a value in brackets may hold a `/`. Only `]` and `\` are
+In a path the one value is written in brackets after a dot,
+`.../config/ipv4-address[.=10.1.2.1/24]`. A key or a value in brackets
+may hold a `/`. Only `]` and `\` are
 written with a backslash before them.
 
 A commit of a candidate that changes nothing says so and makes no

@@ -34,7 +34,7 @@ const callTimeout = 60 * time.Second
 
 const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-token-file file | -user name] [-cert file -key file] <command>
 
-  show <path>                       the state at the path: a table for a list, else a tree
+  show <words>                      the state the words name: a table for a list, else a tree
   show <view>                       a view: %s
   show osvbng-show:/<show>[user-plane=<name>]
                                     a user plane's show, as its driver answers
@@ -44,9 +44,12 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
   announce <group> [-m text]        re-announce the group's gateways from its active members
   nat reverse <address> <port>      the subscriber behind an outside address and port (rfc7422)
   configure                         open a candidate configuration (a copy of running)
-  set <path> <value>                merge a leaf's value, or a node's JSON document, into the candidate;
-                                    a leaf-list gains the values, nothing is removed (delete first to replace)
-  delete <path>                     remove the node from the candidate
+  set <words> <value>               set a leaf in the candidate, add one value to a leaf that holds
+                                    several, or merge a node's JSON document; with no value after a
+                                    list entry, make the entry
+  delete <words> [value]            remove the node from the candidate, or the one value of a leaf
+                                    that holds several
+  show|set|delete <words> ?         what may come next, and what it is
   diff                              the candidate's changes against running, with their impact
   commit [-m text] [-acknowledge class]...
                                     make the candidate running; a disruptive class must be acknowledged
@@ -61,6 +64,11 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
                                     it runs on, and say what a running kernel lacks ("osvbng host"
                                     says more)
   help                              this text
+
+<words> are the names down the model, a list entry by its key after the
+list's name: set network-instances network-instance default interfaces
+interface lo-subs mtu 1400. A datastore path in their place, which
+begins with a slash, is read as it always was.
 
 With no -ca, an address on loopback is the CP's plaintext dev listener,
 no credentials; anything else is TLS. -token-file sends a bearer token;
@@ -98,6 +106,21 @@ func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io
 	case cmd.name == "help":
 		fmt.Fprintf(stdout, usage, usageViews())
 		return 0
+	case cmd.ask:
+		if err := ask(s, cmd.name == "show", cmd.words, stdout); err != nil {
+			fmt.Fprintln(stderr, "osvbng:", err)
+			return 1
+		}
+		return 0
+	}
+	// The grammar's words become the path and the value the verb has
+	// always taken, before anything is dialled: a word the schema does
+	// not have is refused here, as a path it does not have is.
+	if cmd.words != nil {
+		if err := cmd.fromWords(s); err != nil {
+			fmt.Fprintln(stderr, "osvbng:", err)
+			return 1
+		}
 	}
 	conn, err := c.Dial()
 	if err != nil {
@@ -139,14 +162,38 @@ func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io
 }
 
 type command struct {
-	name        string // show, watch, help, a configuration verb, or action
-	arg         string
-	value       string
+	name  string // show, watch, help, a configuration verb, or action
+	arg   string
+	value string
+	// words is the argument as the grammar's words (grammar.go) where
+	// arg is a datastore path; ask is a last word of `?`, which prints
+	// what may follow the words and sends nothing.
+	words       []string
+	ask         bool
 	args        []string // an action's arguments: the entry's key or the input leaves
 	verb        verb
 	message     string
 	acknowledge []string
 	listViews   bool
+}
+
+// pathForm reports an argument written as a datastore path, the form
+// the CLI has always taken and scripts use (ADR 0121 point 2): it
+// begins with a slash, or names an origin before one (osvbng-show:/).
+// Anything else is the grammar's words.
+func pathForm(arg string) bool {
+	return strings.HasPrefix(arg, "/") || strings.Contains(arg, ":/")
+}
+
+// isView reports a show of a view by its name, one word looked up
+// before the grammar: `show user-planes` is the view, `show
+// user-planes user-plane up-1` the entry.
+func isView(words []string) bool {
+	if len(words) != 1 {
+		return false
+	}
+	_, ok := views[words[0]]
+	return ok
 }
 
 // repeatable collects a flag given more than once.
@@ -161,10 +208,19 @@ func parse(args []string) (command, error) {
 	if len(args) == 0 {
 		return command{}, fmt.Errorf("no command")
 	}
+	if n := len(args); n > 1 && args[n-1] == "?" {
+		switch args[0] {
+		case "show", "set", "delete":
+			return command{name: args[0], words: args[1 : n-1], ask: true}, nil
+		}
+	}
 	switch args[0] {
 	case "show", "watch":
 		if len(args) == 1 && args[0] == "show" {
 			return command{listViews: true}, nil
+		}
+		if args[0] == "show" && !pathForm(args[1]) && !isView(args[1:]) {
+			return command{name: "show", words: args[1:]}, nil
 		}
 		if len(args) != 2 {
 			return command{}, fmt.Errorf("%s takes one path", args[0])
@@ -176,11 +232,17 @@ func parse(args []string) (command, error) {
 		}
 		return command{name: args[0]}, nil
 	case "set":
+		if len(args) > 1 && !pathForm(args[1]) {
+			return command{name: "set", words: args[1:]}, nil
+		}
 		if len(args) != 3 {
 			return command{}, fmt.Errorf("set takes a path and a value")
 		}
 		return command{name: "set", arg: args[1], value: args[2]}, nil
 	case "delete":
+		if len(args) > 1 && !pathForm(args[1]) {
+			return command{name: "delete", words: args[1:]}, nil
+		}
 		if len(args) != 2 {
 			return command{}, fmt.Errorf("delete takes one path")
 		}

@@ -323,7 +323,8 @@ func TestPathsRefusedBeforeTheCall(t *testing.T) {
 	addr := serve(t, f, nil)
 	for _, arg := range []string{
 		"/nothing",
-		"system",
+		"nothing",
+		"system nothing",
 		"/system[name=x]",
 		"/user-planes/user-plane[id=x]",
 		"/user-planes/user-plane/state",
@@ -554,7 +555,7 @@ func TestEdges(t *testing.T) {
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{},
-		{"show", "a", "b"},
+		{"show", "/a", "b"},
 		{"watch"},
 		{"clear"},
 		{"clear", "subscriber"},
