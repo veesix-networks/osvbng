@@ -25,3 +25,25 @@ jobs:
             echo "::error::PR title must read type(area): summary, for example fix(api): reject cross-tenant lookups. Types: feat fix perf revert docs refactor test build ci chore style."
             exit 1
           fi
+      # CONTRIBUTING.md, "If you use an LLM": every pull request says
+      # whether one was used, by keeping one of the template's two
+      # lines. The release pull request is written by release-please
+      # and has no author to ask.
+      - name: The description says whether an LLM was used
+        if: "!startsWith(github.event.pull_request.head.ref, 'release-please--')"
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          none=$(printf '%s\n' "$BODY" | grep -c '^- No LLM was used for this change\.' || true)
+          used=$(printf '%s\n' "$BODY" | grep -c '^- An LLM was used for: ' || true)
+          if [ "$none" = 1 ] && [ "$used" = 0 ]; then exit 0; fi
+          if [ "$none" = 0 ] && [ "$used" = 1 ]; then
+            if printf '%s\n' "$BODY" | grep -q '^- An LLM was used for: <'; then
+              echo "::error::Say what the LLM was used for in place of the template's <...>."
+              exit 1
+            fi
+            exit 0
+          fi
+          echo "::error::The description needs its 'LLM use' section with exactly one of the template's two lines (CONTRIBUTING.md, If you use an LLM)."
+          exit 1
+

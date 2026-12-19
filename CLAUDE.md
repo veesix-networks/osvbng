@@ -25,13 +25,16 @@ name issues and pull requests of the private repositories it was
 written in. vBNG is the name of the supported offering and appears
 nowhere in the tree.
 
-**Who you are working for decides where a session starts.** A session
-of the maintainers at veesix ::networks has `../osvbng-internal` beside
-this checkout: read its `handoff.md`, `todo.md` and `test-hosts.md`
-first, and end the session with the handover there (ADR 0095). Any
-other contributor has no access to the Veesix test environment: start
-from CONTRIBUTING.md and the issue, and prove changes with `make ci`,
-the compose rig and the lab suites on your own Linux host.
+**A session starts from an issue, whoever it works for** (ADR 0122).
+The issue, its comments and the design memory are the handover: read
+them, and write on the issue when the session starts, when it is
+blocked and when it stops. A session of the maintainers at veesix
+::networks also has `../osvbng-internal` beside this checkout, which
+since ADR 0122 holds only what cannot be public: `test-hosts.md` (the
+nodes' addresses) and environment notes in `handoff.md`. Any other
+contributor has no access to the Veesix test environment: start from
+CONTRIBUTING.md and the issue, and prove changes with `make ci`, the
+compose rig and the lab suites on your own Linux host.
 
 ## Foundational rules (Brandon, 2026-08-08; these outrank preference)
 
@@ -245,17 +248,35 @@ the compose rig and the lab suites on your own Linux host.
 
 ## Feature lifecycle (ADR 0024)
 
-1. A GitHub issue from one of the templates (feature, research, work
-   item) leads with the problem. `ready` means an agent may pick it
-   up; Claude works one issue at a time and the PR closes it. An issue
-   is never a substitute for fixing a defect found mid-build.
+1. **Work is an issue before it is a change, and the issues are the
+   roadmap** (Brandon, 2026-12-19, ADR 0122, after a session merged
+   about thirty pull requests none of which had been on a list anyone
+   could have pointed to, and he could no longer say what the next
+   release held). A GitHub issue from one of the templates leads with
+   the problem. Its milestone is its promise: a release's milestone
+   (`1.2.0`) means confirmed for it, `later` a candidate, none
+   undecided; only Brandon puts an issue in a release's milestone.
+   The project board is its state: Inbox, Ready, In progress,
+   Blocked, Done. `Ready` means anyone, a person or a session, may
+   take it. An issue is never a substitute for fixing a defect found
+   in what is being built.
    **One issue per session** (Brandon, 2026-10-17, after a session
-   that did five and compacted): a session starts by reading the
-   handover (a maintainer's `../osvbng-internal/handoff.md`), then the
-   issue; it ends with that PR merged and, for a maintainer, the
-   handover and `todo.md` rewritten in osvbng-internal (state, what
-   waits on whom, the next issue, the gotchas learned). Anything found on the way becomes a new issue or a
-   handoff line, never a second feature in the same session.
+   that did five and compacted). A session takes one Ready issue and
+   writes on it: a comment when it starts (what it will do, on which
+   branch), a comment when it is blocked (on what, and what was
+   tried), and a comment when it stops, finished or not (what is
+   merged, what is on the branch, what the next person needs to
+   know, the gotchas learned). The pull request closes the issue.
+   Those comments are the handover: nothing a session learned about
+   the work stays in a private file, and a session that cannot say
+   where its issue stands in one comment has not finished stopping.
+   **What is found on the way is a new issue in the Inbox, never a
+   second piece of work in the same session**, with two exceptions:
+   a defect in what is being built is fixed where it is found, and
+   what blocks the issue in hand is done first and said on the issue.
+   Everything else waits for Brandon to give it a milestone. A session
+   that finds itself about to start something with no issue stops and
+   opens one.
    **Decisions are asked, never handed over** (Brandon, 2026-10-18,
    after two sessions handed back a "waiting on Brandon" list with
    the next prompt): every choice made in his place and every open
@@ -464,9 +485,18 @@ Consequences that bind every design:
   governs (`see ADR 0003`, `see context/design/<doc>.md`). Never narrate what
   a line does; explain what it cannot say.
 - **context/ references are allowed** in code, comments, commits and
-  PRs: the design memory is published with the project. Nothing may
-  read as machine-generated or carry an attribution marker, since all
-  of it will be read in public.
+  PRs: the design memory is published with the project.
+- **LLM use is said, once, where the template asks** (Brandon,
+  2026-12-19, ADR 0122). Every pull request's "LLM use" section and
+  every issue form's question is answered truthfully, by the
+  maintainers as by anyone: a pull request this session wrote says an
+  LLM was used and for what. A comment an agent posts ends by saying
+  it is one and on whose behalf. That is the only marker: commit
+  messages carry no attribution trailer, and nothing reads as
+  generated filler, since all of it is read in public. The contributor
+  is the author: they understand the problem, the decisions are
+  theirs, and they can explain every line (CONTRIBUTING.md, "If you
+  use an LLM").
 - **No emdashes, no endashes, no arrow symbols, no emoji** anywhere: docs,
   code, commits, UI copy. Plain ASCII, hyphens and commas.
 - **The brand is "veesix ::networks"** (Brandon, 2026-10-16), exactly that
@@ -698,16 +728,18 @@ dual-stack IPoE plus PPPoE online, M2 shippable for a greenfield small ISP,
 M3 standalone CGNAT and wholesale/transports, M4 distribution). Repo layout
 is ADR 0004 (monorepo).
 
-**The work is M2, proven together** (Brandon, 2026-12-12, after weeks
-of sessions moving between features with no proof that the whole
-worked). `context/design/m2-acceptance.md` is M2's definition of done
-as fourteen cases run by one suite on an installed pair; its red rows,
-in order, are the queue, and `../osvbng-internal/todo.md` lists
-nothing ahead of them. A session takes the top red row and ends with
-it green and merged. Scale, packaging, more transports and more
-protocol methods wait until Brandon opens them; a gap found on the way
-is written in the document's "Found on the way", not built.
-Contributors pick from the issues.
+**The queue is the milestones** (Brandon, 2026-12-19, ADR 0122). M2
+is done: `context/design/m2-acceptance.md` is its definition as
+fourteen cases run by one suite on an installed pair, all green since
+2026-12-14, and 1.1.0 is its release. What comes next is whatever
+issues the next release's milestone holds, in the order the board's
+Ready column gives them, and nothing else: scale, packaging, more
+transports and more protocol methods are candidates in `later` until
+Brandon moves them. docs/project/roadmap.md says the same to an
+operator. The rule M2 was run by still holds (Brandon, 2026-12-12,
+after weeks of sessions moving between features with no proof that
+the whole worked): a release is proven together, by the cycle, never
+feature by feature.
 
 osvbng was wound down on 2026-08-16 (ADR 0017) and reopened on 2026-10-16
 (ADR 0018): the management plane is now M1-critical and lands before
@@ -724,8 +756,9 @@ before an ADR or design doc is written; `/research` writes the rule 11
 note from primary sources as a background agent; `/implement <issue>`
 runs one issue from its note to the squash merge; `/implement-spec
 <issue>` fans an issue's ledger rows out to implementer subagents on
-one integration branch; `/handoff` rewrites a maintainer's handoff.md and
-todo.md in osvbng-internal. A skill never relaxes a rule in this file:
+one integration branch; `/handoff` writes the stopping comment on the
+session's issue (and, for a maintainer, what cannot be public into
+osvbng-internal). A skill never relaxes a rule in this file:
 `/research` and `/implement-spec` start agents, so a session runs
 them only when Brandon invokes them or says to (rule 13), and writes
 a research note inline otherwise.

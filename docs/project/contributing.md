@@ -19,13 +19,28 @@ This page is the short version.
 Contributions are accepted under the licence of the repository they
 go to. You keep your copyright.
 
-## How work starts
+## How work is tracked
 
-Open an issue from a template first, leading with the problem. A
-protocol feature needs a research note before code: the standard read
-and cited by section, every MUST and SHOULD in a ledger, the options
-chosen and why. Architecture decisions are recorded as ADRs in
+Every piece of work is an issue before it is a change. An issue in a
+release's milestone is confirmed for that release; `later` holds
+candidates; the [roadmap](roadmap.md) is those milestones. Start from
+an issue, say on it when you start, when you are blocked and when you
+stop, and let the pull request close it. What you find on the way is
+a new issue, not a second change in the same pull request.
+
+A protocol feature needs a research note before code: the standard
+read and cited by section, every MUST and SHOULD in a ledger, the
+options chosen and why. Architecture decisions are recorded as ADRs in
 [context/](https://github.com/veesix-networks/osvbng/tree/main/context).
+
+## If you use an LLM
+
+It is welcome, and it is always said, by outside contributors and
+maintainers alike. Every pull request and issue has an "LLM use"
+answer. You are the author: you understand the problem and every line
+of the change, the decisions in it are yours, the proof is what you
+ran, and you can explain any part to a reviewer. A change its
+contributor cannot explain is closed.
 
 ## Building and testing on your own host
 

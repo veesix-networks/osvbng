@@ -15,11 +15,13 @@ suite and the coverage ratchet are the nightly's.
 
 ## Steps
 
-1. Fetch the issue (`gh issue view`); `next` means the issue
-   the handover (`../osvbng-internal/handoff.md` for a maintainer) names. State its title and the one-sentence
-   problem before anything else. If no issue exists, open one from
-   the feature or work-item template first; one issue per session.
-2. Read, in order: the handover (`../osvbng-internal/handoff.md` for a maintainer), the issue, the research note
+1. Fetch the issue (`gh issue view --comments`); `next` means the
+   top Ready issue of the earliest open milestone. State its title
+   and the one-sentence problem before anything else, and comment on
+   it that the session has started. If no issue exists, open one
+   from the feature or work-item template first; one issue per
+   session (ADR 0122).
+2. Read, in order: the issue and its comments, the research note
    and the ledger rows the issue closes, the ADRs and design doc
    sections it cites, the packages it names, and v0's counterpart
    with its provenance. A protocol feature with no research note

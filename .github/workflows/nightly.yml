@@ -134,7 +134,11 @@ jobs:
           git commit -am "chore: bump the coverage baseline from the nightly of $day"
           git push -f origin "$branch"
           gh pr create --title "chore: bump the coverage baseline from the nightly of $day" \
-            --body "The nightly's full coverage column (every suite's lab profile merged with the unit profile) measured above the baseline; this is \`make cover-update\` from that run (ADR 0063 point 4). The run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --body "The nightly's full coverage column (every suite's lab profile merged with the unit profile) measured above the baseline; this is \`make cover-update\` from that run (ADR 0063 point 4). The run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          ## LLM use
+
+          - No LLM was used for this change." \
             || true
           gh workflow run ci.yml --ref "$branch"
       - name: Logs

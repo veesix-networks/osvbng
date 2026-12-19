@@ -100,6 +100,7 @@ nav:
     - Measured throughput: hardware/throughput.md
     - Testing: project/testing.md
   - Project:
+    - Roadmap: project/roadmap.md
     - Contributing: project/contributing.md
     - Support: project/support.md
     - Changelog: changelog.md
