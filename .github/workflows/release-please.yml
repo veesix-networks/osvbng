@@ -37,32 +37,37 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           PR_JSON: ${{ steps.release.outputs.pr }}
-          PRS_CREATED: ${{ steps.release.outputs.prs_created }}
+          COMMIT_URL: ${{ github.event.head_commit.url }}
           REPO: ${{ github.repository }}
         run: |
-          PR_NUM=$(echo "$PR_JSON" | jq -r '.number')
-          PR_TITLE=$(echo "$PR_JSON" | jq -r '.title')
+          # The post is about the change that merged: the release PR is
+          # the same one from one release to the next, so a post that
+          # led with it read the same for every merge.
+          RELEASE_PR=$(echo "$PR_JSON" | jq -r '.number')
+          # "chore(main): release 1.1.0": the version is the last word.
+          VERSION=$(echo "$PR_JSON" | jq -r '.title' | awk '{print $NF}')
           # The subject only: the rest of a squash commit is its body and
           # the Signed-off-by trailer, which does not belong on Discord.
-          COMMIT_MSG=$(printf '%s\n' "$COMMIT_MSG" | head -n 1)
-
-          if [ "$PRS_CREATED" = "true" ]; then
-            ACTION="created"
+          SUBJECT=$(printf '%s\n' "$COMMIT_MSG" | head -n 1)
+          # A squash merge ends its subject with "(#744)". A commit
+          # without one links to itself.
+          CHANGE_PR=$(printf '%s\n' "$SUBJECT" | sed -n 's/.*(#\([0-9][0-9]*\))$/\1/p')
+          if [ -n "$CHANGE_PR" ]; then
+            CHANGE_URL="https://github.com/$REPO/pull/$CHANGE_PR"
           else
-            ACTION="updated"
+            CHANGE_URL="$COMMIT_URL"
           fi
 
           PAYLOAD=$(jq -n \
-            --arg pr_num "$PR_NUM" \
-            --arg pr_title "$PR_TITLE" \
-            --arg commit_msg "$COMMIT_MSG" \
-            --arg repo "$REPO" \
-            --arg action "$ACTION" \
+            --arg subject "$SUBJECT" \
+            --arg change_url "$CHANGE_URL" \
+            --arg version "$VERSION" \
+            --arg release_url "https://github.com/$REPO/pull/$RELEASE_PR" \
             '{
               embeds: [{
-                title: ("Release PR #" + $pr_num + " " + $action),
-                url: ("https://github.com/" + $repo + "/pull/" + $pr_num),
-                description: ("**" + $commit_msg + "**\n\n" + $pr_title),
+                title: ($subject | if length > 256 then .[0:253] + "..." else . end),
+                url: $change_url,
+                description: ("Queued for [" + $version + "](" + $release_url + ")"),
                 color: 5025616
               }]
             }')
