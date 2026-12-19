@@ -332,6 +332,8 @@ jobs:
           cache: false
       - name: Build VPP
         run: make vpp-build
+      - name: Build FRR
+        run: make frr-build
       - name: Build images
         run: tests/build-images.sh
       # As root, as the acceptance suite is: the rig's scripts read the
