@@ -180,8 +180,11 @@ func TestInstanceConnectedWhenEachProtocolHasConverged(t *testing.T) {
 	if s := st["voice"]; s.GetHealthy() || !strings.Contains(s.GetDetail(), "ospf has no neighbor") || !strings.Contains(s.GetDetail(), "ospfv3 has no neighbor") {
 		t.Fatalf("voice: %v", s)
 	}
-	// A BGP process with no neighbor of its own waits for none.
-	if s := st["tv"]; !s.GetHealthy() {
+	// A BGP process with no neighbor of its own is fed by the default
+	// instance's sessions and waits for the default instance: the
+	// route in its table outlives a dataplane and the sessions it
+	// came over (ADR 0120), so it says nothing of now.
+	if s := st["tv"]; s.GetHealthy() || !strings.Contains(s.GetDetail(), "fed by the default instance, where ospf has no neighbor in Full; bgp has no neighbor Established") {
 		t.Fatalf("tv: %v", s)
 	}
 
@@ -197,8 +200,25 @@ func TestInstanceConnectedWhenEachProtocolHasConverged(t *testing.T) {
 	f.answers["vtysh show ipv6 ospf6 vrf voice neighbor json"] = fixture(t, "ospf6-neighbor.json")
 	d.readConvergence()
 	st = byVrf()
-	if !st[""].GetHealthy() || !st["voice"].GetHealthy() {
+	if !st[""].GetHealthy() || !st["voice"].GetHealthy() || !st["tv"].GetHealthy() {
 		t.Fatalf("converged instances not connected: %v", st)
+	}
+	// A new dataplane life: what was read is forgotten, the routes are
+	// still in every table, and the fed VRF is not connected on them
+	// until the default instance is heard from again.
+	d.DataplaneBack()
+	f.answers["vtysh show bgp neighbors json"] = `{}`
+	d.readConvergence()
+	if s := byVrf()["tv"]; s.GetHealthy() || !strings.Contains(s.GetDetail(), "fed by the default instance") {
+		t.Fatalf("tv after a new dataplane life, its imported routes still in the table: %v", s)
+	}
+	f.answers["vtysh show bgp neighbors json"] = fixture(t, "bgp-neighbors.json")
+	d.mu.Lock()
+	d.dataplaneSince = time.Time{}
+	d.mu.Unlock()
+	d.readConvergence()
+	if !byVrf()["tv"].GetHealthy() {
+		t.Fatalf("tv with the default instance converged again: %v", byVrf()["tv"])
 	}
 
 	// A show that cannot be run is not an answer: the last one stands.
