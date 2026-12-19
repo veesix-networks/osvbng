@@ -48,9 +48,14 @@ Intel X520 and a Mellanox ConnectX-5 (see
   `lab-case`). The pull request names the cases it ran.
 - Before a release, on the commit that will be released: every lab
   suite, from a fresh build of VPP and the images, with the coverage
-  check, and the hardware suites on their hosts. A release is not
-  published unless all of it passed on that commit. Nothing runs on a
-  schedule.
+  check, the hardware suites on their hosts, the acceptance suite on
+  an installed pair, and last a load leg on two hosts joined by 100G
+  links: each access protocol held under traffic for five minutes
+  with no packet lost for a patch release
+  (`tests/67-load-steady`), and the limits and a half-hour soak as
+  well for a minor or a major one (`tests/66-load-mlx5`). A release
+  is not published unless all of it passed on that commit. Nothing
+  runs on a schedule.
 - On a release tag: the dataplane performance build on the hardware
   hosts.
 
@@ -131,6 +136,7 @@ up.
 | 64-l2gw-lag | The layer 2 gateway with its access and handoff ports each two links with LACP: every line through the aggregates, each link alone carrying all of them on both sides, a switchover both ways |
 | 65-k3s-lag | The charts on k3s with each port given two of the node's devices as members: an attachment per member, a bond per role in an unprivileged pod, LACP with the kernel's bond, a subscriber and the routing stack over the aggregates, a link lost |
 | 66-load-mlx5 | What one box forwards: IPoE subscribers brought up by TRex and a mix of packet sizes both ways over two 100G ports, held steady, stepped up, searched for the highest rate without loss, across 30,000 subscribers and while subscribers come and go, each run a result file and a report |
+| 67-load-steady | Each access protocol under load on real ports: a thousand subscribers of IPoE, PPPoE, IPv6 of each, and L2TP with the box as LAC and as LNS, brought up by BNG Blaster over two 100G links and held under a mix of packet sizes both ways for five minutes with no flow losing a packet |
 | 68-l3vpn-pppoe | PPPoE subscribers in a VRF of a BGP/MPLS IP VPN, their routes from RADIUS advertised by the member holding the session, through switchovers and restarts of bgpd, zebra and VPP |
 | 69-l3vpn-l2tp | An L2TP LNS whose tunnel endpoint is in a VRF, dialled by a LAC across a BGP/MPLS IP VPN: two calls by RADIUS, their routes as VPN routes from the member holding the group, held on a ten second echo tolerance through a switchover and kills of the agent, bgpd, zebra and VPP |
 | 70-reconfiguration | A running box changed from the CLI one commit at a time (an address added and removed, an interface disabled, moved between VRFs, deleted and re-created, a VRF removed with an interface in it, commits that break a dependency), the kernel, VPP and the control plane read after each |

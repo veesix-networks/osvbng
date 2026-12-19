@@ -259,9 +259,10 @@ generator's limit.
 
 ## Running it yourself
 
-The suite runs by hand, never on a schedule, on a host with both
-ports of a ConnectX card cabled to a second host that runs the
-generator:
+The suite runs before a minor or a major release, as the last leg of
+what a release must pass, and by hand, never on a schedule, on a host
+with both ports of a ConnectX card cabled to a second host that runs
+the generator:
 
     make lab suite=66-load-mlx5
     make lab suite=66-load-mlx5 ROBOT_ARGS="-v workers:1"
