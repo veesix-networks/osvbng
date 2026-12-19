@@ -76,10 +76,15 @@ jobs:
       - name: Build images
         run: |
           start=$(date +%s); tests/build-images.sh; echo "build-images $(( $(date +%s) - start )) s" | tee -a build-times
+      # Every image a topology names, the peers with ours: the
+      # topologies deploy with image-pull-policy Never, and the first
+      # run of this trial, which handed on only our own, failed
+      # fourteen suites at deploy for the FRR core router's image.
       - name: Save the images
         run: |
           start=$(date +%s)
-          docker save osvbng-dev:latest osvbng-up:local osvbng-pppd:local osvbng-kea:local osvbng-xl2tpd:local veesixnetworks/bngblaster:0.9.30 | zstd -T0 -3 -o images.tar.zst
+          docker save osvbng-dev:latest osvbng-up:local osvbng-pppd:local osvbng-kea:local osvbng-xl2tpd:local veesixnetworks/bngblaster:0.9.30 \
+            quay.io/frrouting/frr:10.7.1 alpine:3.20 redis:7-alpine freeradius/freeradius-server:3.2.7 python:3.12-alpine | zstd -T0 -3 -o images.tar.zst
           ls -l images.tar.zst; echo "save $(( $(date +%s) - start )) s" | tee -a build-times
           { echo "### Build"; echo '```'; cat build-times; ls -l images.tar.zst; df -h /; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
