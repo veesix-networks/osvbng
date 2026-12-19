@@ -232,7 +232,14 @@ The lab suite
 follows this page: it commits the configuration above as printed, with
 the commands above, and reads what this section says through the
 commands it names, with xl2tpd as the two LACs and pppd as their
-subscribers. [46-l2tp-lns](https://github.com/veesix-networks/osvbng/tree/main/tests/46-l2tp-lns)
+subscribers. The same suite then builds this configuration
+a second way, as an engineer at the CLI would: a command at a time
+from `walk.txt` beside it, first in order with a commit a step, then
+three times with a person's detours chosen by a seed (a mistyped
+word, a value of the wrong type, a wrong value noticed and fixed, `?`
+part way down a command, a discard, a step committed ahead of the one
+it needs). Each run must end at exactly the configuration above, and
+the box it built must serve its subscribers. [46-l2tp-lns](https://github.com/veesix-networks/osvbng/tree/main/tests/46-l2tp-lns)
 proves the protocol in depth on a configuration of the same shape, on
 both the userspace and the kernel data path, including a challenge
 both ways, the user plane's LCP echo, the four ways a session ends,

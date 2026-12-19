@@ -1,0 +1,92 @@
+# the user plane up-1
+set user-planes user-plane up-1 ports port access0
+set user-planes user-plane up-1 ports port core0
+
+# the network instance default
+set network-instances network-instance default type DEFAULT_INSTANCE
+
+# the interface lo-subs of instance default
+set network-instances network-instance default interfaces interface lo-subs user-plane up-1
+set network-instances network-instance default interfaces interface lo-subs type LOOPBACK
+set network-instances network-instance default interfaces interface lo-subs ipv4-address 10.1.1.1/24
+set network-instances network-instance default interfaces interface lo-subs ipv6-address 2001:db8:1::1/64
+
+# the interface core0 of instance default
+set network-instances network-instance default interfaces interface core0 user-plane up-1
+set network-instances network-instance default interfaces interface core0 type UPLINK
+set network-instances network-instance default interfaces interface core0 port core0
+set network-instances network-instance default interfaces interface core0 ipv4-address 10.100.0.1/24
+set network-instances network-instance default interfaces interface core0 ipv6-address 2001:db8:ffff::1/64
+
+# the service profiles
+set subscriber-management service-profiles service-profile basic
+
+# the ipv4 pools
+set subscriber-management ipv4-pools ipv4-pool homes prefix 10.1.1.0/24
+set subscriber-management ipv4-pools ipv4-pool homes range-start 10.1.1.10
+set subscriber-management ipv4-pools ipv4-pool homes range-end 10.1.1.99
+set subscriber-management ipv4-pools ipv4-pool homes dns-server 9.9.9.9
+
+# the ipv6 pools
+set subscriber-management ipv6-pools ipv6-pool homes6 prefix 2001:db8:2::/64
+
+# the pd pools
+set subscriber-management pd-pools pd-pool homes-slaac prefix 2001:db8:3::/48
+set subscriber-management pd-pools pd-pool homes-slaac delegated-length 64
+set subscriber-management pd-pools pd-pool homes-pd prefix 2001:db8:300::/40
+set subscriber-management pd-pools pd-pool homes-pd delegated-length 56
+
+# the aaa policies
+set subscriber-management aaa policies policy local authentication-provider LOCAL
+set subscriber-management aaa policies policy local username-format $peer-id$
+
+# the aaa users
+set subscriber-management aaa users user user1 enabled true
+set subscriber-management aaa users user user1 password test
+set subscriber-management aaa users user user3 enabled true
+set subscriber-management aaa users user user3 password test
+
+# the subscriber profiles
+set subscriber-management subscriber-profiles subscriber-profile homes aaa-policy local
+set subscriber-management subscriber-profiles subscriber-profile homes service-profile basic
+set subscriber-management subscriber-profiles subscriber-profile homes ipv4-pool homes
+set subscriber-management subscriber-profiles subscriber-profile homes slaac-pool homes-slaac
+set subscriber-management subscriber-profiles subscriber-profile homes ipv6-pool homes6
+set subscriber-management subscriber-profiles subscriber-profile homes pd-pool homes-pd
+
+# the l2tp tunnel profiles
+set subscriber-management l2tp tunnel-profiles tunnel-profile lns host-name bng-1-lns
+set subscriber-management l2tp tunnel-profiles tunnel-profile lns max-retransmissions-not-established 2
+
+# the l2tp profiles
+set subscriber-management l2tp profiles profile lns-std tunnel-profile lns
+set subscriber-management l2tp profiles profile lns-std echo-interval 30
+set subscriber-management l2tp profiles profile lns-std echo-misses 3
+set subscriber-management l2tp profiles profile lns-std ipv6 enabled true
+set subscriber-management l2tp profiles profile lns-std ipv6 server-duid bng-1
+set subscriber-management l2tp profiles profile lns-std ipv6 preferred-lifetime 3600
+set subscriber-management l2tp profiles profile lns-std ipv6 valid-lifetime 7200
+set subscriber-management l2tp profiles profile lns-std ipv6 renewal-time 1800
+set subscriber-management l2tp profiles profile lns-std ipv6 rebinding-time 2880
+set subscriber-management l2tp profiles profile lns-std ipv6 dns-server 2001:db8::53
+
+# the resilience-group srg-1
+set access resilience-groups resilience-group srg-1 virtual-mac 02:00:5e:00:01:01
+set access resilience-groups resilience-group srg-1 gateway-ipv4-address 10.1.1.1
+set access resilience-groups resilience-group srg-1 gateway-ipv6-address 2001:db8:1::1
+set access resilience-groups resilience-group srg-1 active-member up-1
+set access resilience-groups resilience-group srg-1 local-addresses local-address default 192.0.2.1
+set access resilience-groups resilience-group srg-1 members member up-1 logical-port access0
+
+# the circuit tg-partner
+set access circuits circuit tg-partner unnumbered-interface lo-subs
+set access circuits circuit tg-partner resilience-groups srg-1
+set access circuits circuit tg-partner subscriber-profile homes
+set access circuits circuit tg-partner l2tp-profile lns-std
+set access circuits circuit tg-partner handover parent-type L2TP
+set access circuits circuit tg-partner handover network-instance default
+set access circuits circuit tg-partner handover setup-rate 50
+set access circuits circuit tg-partner handover setup-burst 50
+set access circuits circuit tg-partner handover peers peer 10.100.0.11/32 host-name lac1
+set access circuits circuit tg-partner handover peers peer 10.100.0.12/32 host-name lac2
+set access circuits circuit tg-partner handover peers peer 10.100.0.12/32 secret tunnel-secret

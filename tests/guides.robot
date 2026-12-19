@@ -11,6 +11,7 @@ Documentation       What every guide's suite shares: the configuration is
 Library             OperatingSystem
 Library             String
 Library             Process
+Library             Collections
 Resource            osvbng.robot
 
 *** Keywords ***
@@ -25,13 +26,14 @@ Guide Configuration
 Empty The Box
     [Documentation]    Running with nothing in it, which is where a
     ...    guide starts; on a standing lab this removes what an earlier
-    ...    run committed, pools that have held leases among it, which
-    ...    is a change the commit has to be told is meant.
+    ...    run committed, pools and a user plane's launch settings
+    ...    among it, which are changes the commit has to be told are
+    ...    meant.
     [Arguments]    ${cp}
     Run Process    docker    exec    ${cp}    /usr/bin/osvbng    discard
     Run CLI    ${cp}    configure
     Run CLI    ${cp}    delete    /
-    Run CLI    ${cp}    commit    -m    an empty box    -acknowledge    entity-disruptive
+    Run CLI    ${cp}    commit    -m    an empty box    -acknowledge    entity-disruptive    -acknowledge    dataplane-restart
 
 Commit The Guide
     [Documentation]    The three commands under the guide's
@@ -143,3 +145,38 @@ No Tunnel Shown To
     ${out} =    Run CLI    ${cp}    show    /subscriber-management/l2tp/tunnels
     ${entries} =    Evaluate    [e for e in re.split(r'(?m)^(?=tunnel\\[)', $out) if re.search(r'(?m)^ {4}peer-address: ' + re.escape($peer) + r'$', e) and ' state: ESTABLISHED' in e]    modules=re
     Length Should Be    ${entries}    0    tunnels still established to ${peer}:\n${out}
+
+Running Configuration
+    [Documentation]    The CP's running configuration in a form two
+    ...    reads can be compared in (lib/guide.py running).
+    [Arguments]    ${cp}
+    ${result} =    Run Process    python3    ${CURDIR}/lib/guide.py    running    ${cp}
+    Should Be Equal As Integers    ${result.rc}    0    ${result.stderr}
+    RETURN    ${result.stdout}
+
+An Engineer Ends Where The Guide Does
+    [Documentation]    The guide's configuration typed through the CLI
+    ...    a command at a time from the suite's walk (lib/engineer.py):
+    ...    with no seed, every step in order and committed alone; with
+    ...    one, the same walk with a person's detours chosen by the
+    ...    seed, a mistyped word, a value of the wrong type, a wrong
+    ...    value noticed and fixed, ? part way down a command, a
+    ...    discard, a step committed ahead of the one it needs, and
+    ...    commits that take several steps at once. Every command that
+    ...    must be refused is, with the candidate left as it was, and
+    ...    the running configuration at the end is the one the guide
+    ...    gives when it is committed whole. The transcript is in the
+    ...    log; a failure names its seed, which runs it again.
+    [Arguments]    ${cp}    ${guide}    ${walk}    ${seed}=${EMPTY}
+    Empty The Box    ${cp}
+    Commit The Guide    ${cp}    ${guide}    the guide, whole
+    ${whole} =    Running Configuration    ${cp}
+    Empty The Box    ${cp}
+    @{args} =    Create List    ${CURDIR}/lib/engineer.py    ${cp}    ${walk}
+    IF    $seed != ''    Append To List    ${args}    --seed    ${seed}
+    ${result} =    Run Process    python3    @{args}    stderr=STDOUT
+    Log    ${result.stdout}
+    ${last} =    Evaluate    $result.stdout.strip().splitlines()[-1]
+    Should Be Equal As Integers    ${result.rc}    0    ${last}
+    ${walked} =    Running Configuration    ${cp}
+    Should Be Equal    ${walked}    ${whole}    the engineer's configuration is not the guide's (seed ${seed})

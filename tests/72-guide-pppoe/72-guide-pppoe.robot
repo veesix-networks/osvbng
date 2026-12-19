@@ -31,6 +31,8 @@ ${subscribers}      clab-${lab-name}-subscribers
 ${cover-nodes}      cp up1
 ${counters}         /subscriber-management/pppoe/statistics/state/counters
 
+@{seeds}            1    2    3
+
 *** Test Cases ***
 The User Plane Attaches To Its Dataplane
     Wait For UP Attached    ${up1}
@@ -140,6 +142,26 @@ A Wrong Password Is Refused And Nothing Is Installed
     Shown Counters Should Have Added    ${before}    ${now}    sessions-installed    0
     Stop BNG Blaster    ${subscribers}
 
+An Engineer Typing It A Step At A Time Ends Where The Guide Does
+    [Tags]    engineer
+    An Engineer Ends Where The Guide Does    ${cp}    pppoe    ${CURDIR}/walk.txt
+
+An Engineer Who Mistypes, Asks, Discards And Commits Out Of Turn Ends There Too
+    [Documentation]    Three engineers, a seed each: the suite's seeds.
+    [Tags]    engineer    slow
+    FOR    ${seed}    IN    @{seeds}
+        An Engineer Ends Where The Guide Does    ${cp}    pppoe    ${CURDIR}/walk.txt    ${seed}
+    END
+
+The Box The Engineer Built Serves Its Subscriber
+    [Tags]    engineer
+    Wait Until Keyword Succeeds    90s    2s    The User Plane Applied It    ${cp}    up-1
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    1
+    Wait Until Keyword Succeeds    30s    1s    Subscribers Shown Should Be    ${cp}    1
+    Wait For Traffic Flowing    ${subscribers}    1    flows=6
+    Stop BNG Blaster    ${subscribers}
+    Wait Until Keyword Succeeds    15s    1s    Subscribers Shown Should Be    ${cp}    0
 *** Keywords ***
 Deploy Guide Lab
     Reset Coverage    ${cover-nodes}

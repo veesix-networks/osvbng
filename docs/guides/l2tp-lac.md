@@ -240,7 +240,14 @@ The lab suite
 follows this page: it commits the configuration above as printed, with
 the commands above, and reads what this section says through the
 commands it names, with bngblaster as the subscribers and the three
-LNSs. [45-l2tp-lac](https://github.com/veesix-networks/osvbng/tree/main/tests/45-l2tp-lac)
+LNSs. The same suite then builds this configuration
+a second way, as an engineer at the CLI would: a command at a time
+from `walk.txt` beside it, first in order with a commit a step, then
+three times with a person's detours chosen by a seed (a mistyped
+word, a value of the wrong type, a wrong value noticed and fixed, `?`
+part way down a command, a discard, a step committed ahead of the one
+it needs). Each run must end at exactly the configuration above, and
+the box it built must serve its subscribers. [45-l2tp-lac](https://github.com/veesix-networks/osvbng/tree/main/tests/45-l2tp-lac)
 proves the protocol in depth, message by message, on a configuration
 of the same shape. Suite
 47-l2tp-radius proves the tunnel sets from RADIUS, and

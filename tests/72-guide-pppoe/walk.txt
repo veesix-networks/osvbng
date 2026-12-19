@@ -1,0 +1,83 @@
+# the user plane up-1
+set user-planes user-plane up-1 ports port access0
+set user-planes user-plane up-1 ports port core0
+
+# the network instance default
+set network-instances network-instance default type DEFAULT_INSTANCE
+
+# the interface lo-subs of instance default
+set network-instances network-instance default interfaces interface lo-subs user-plane up-1
+set network-instances network-instance default interfaces interface lo-subs type LOOPBACK
+set network-instances network-instance default interfaces interface lo-subs ipv4-address 10.1.1.1/24
+set network-instances network-instance default interfaces interface lo-subs ipv6-address 2001:db8:1::1/64
+
+# the interface core0 of instance default
+set network-instances network-instance default interfaces interface core0 user-plane up-1
+set network-instances network-instance default interfaces interface core0 type UPLINK
+set network-instances network-instance default interfaces interface core0 port core0
+set network-instances network-instance default interfaces interface core0 ipv4-address 10.100.0.1/24
+set network-instances network-instance default interfaces interface core0 ipv6-address 2001:db8:ffff::1/64
+
+# the service profiles
+set subscriber-management service-profiles service-profile basic
+
+# the ipv4 pools
+set subscriber-management ipv4-pools ipv4-pool homes prefix 10.1.1.0/24
+set subscriber-management ipv4-pools ipv4-pool homes range-start 10.1.1.10
+set subscriber-management ipv4-pools ipv4-pool homes range-end 10.1.1.99
+set subscriber-management ipv4-pools ipv4-pool homes dns-server 9.9.9.9
+set subscriber-management ipv4-pools ipv4-pool homes dns-server 149.112.112.112
+
+# the pd pools
+set subscriber-management pd-pools pd-pool homes-slaac prefix 2001:db8:3::/48
+set subscriber-management pd-pools pd-pool homes-slaac delegated-length 64
+set subscriber-management pd-pools pd-pool homes-pd prefix 2001:db8:300::/40
+set subscriber-management pd-pools pd-pool homes-pd delegated-length 56
+
+# the aaa policies
+set subscriber-management aaa policies policy local authentication-provider LOCAL
+set subscriber-management aaa policies policy local username-format $peer-id$
+
+# the aaa users
+set subscriber-management aaa users user user1 enabled true
+set subscriber-management aaa users user user1 password test
+
+# the subscriber profiles
+set subscriber-management subscriber-profiles subscriber-profile homes aaa-policy local
+set subscriber-management subscriber-profiles subscriber-profile homes service-profile basic
+set subscriber-management subscriber-profiles subscriber-profile homes ipv4-pool homes
+set subscriber-management subscriber-profiles subscriber-profile homes slaac-pool homes-slaac
+set subscriber-management subscriber-profiles subscriber-profile homes pd-pool homes-pd
+
+# the pppoe profiles
+set subscriber-management pppoe profiles profile ppp-std ac-name bng-1
+set subscriber-management pppoe profiles profile ppp-std echo-interval 5
+set subscriber-management pppoe profiles profile ppp-std echo-misses 3
+set subscriber-management pppoe profiles profile ppp-std ipv6 enabled true
+set subscriber-management pppoe profiles profile ppp-std ipv6 server-duid bng-1
+set subscriber-management pppoe profiles profile ppp-std ipv6 preferred-lifetime 60
+set subscriber-management pppoe profiles profile ppp-std ipv6 valid-lifetime 120
+set subscriber-management pppoe profiles profile ppp-std ipv6 renewal-time 15
+set subscriber-management pppoe profiles profile ppp-std ipv6 rebinding-time 45
+set subscriber-management pppoe profiles profile ppp-std ipv6 ra-interval 6
+set subscriber-management pppoe profiles profile ppp-std ipv6 dns-server 2001:db8::53
+set subscriber-management pppoe profiles profile ppp-std ipv6 dns-search example.net
+
+# the circuit olt1
+set access circuits circuit olt1 punt-protocol PPPOE_DISCOVERY
+set access circuits circuit olt1 punt-protocol PPPOE_SESSION
+set access circuits circuit olt1 unnumbered-interface lo-subs
+set access circuits circuit olt1 subscriber-profile homes
+set access circuits circuit olt1 pppoe-profile ppp-std
+set access circuits circuit olt1 handover parent-type PORT
+set access circuits circuit olt1 handover port access0
+set access circuits circuit olt1 handover tags tag 1 vid 100
+set access circuits circuit olt1 handover tags tag 1 tpid DOT1Q
+set access circuits circuit olt1 handover tags tag 2 vid 7
+
+# the resilience-group access0
+set access resilience-groups resilience-group access0 virtual-mac 02:00:5e:00:01:01
+set access resilience-groups resilience-group access0 gateway-ipv4-address 10.1.1.1
+set access resilience-groups resilience-group access0 gateway-ipv6-address 2001:db8:1::1
+set access resilience-groups resilience-group access0 active-member up-1
+set access resilience-groups resilience-group access0 members member up-1 logical-port access0

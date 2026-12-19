@@ -1,0 +1,116 @@
+# the user plane up-1
+set user-planes user-plane up-1 ports port access0
+set user-planes user-plane up-1 ports port core0
+
+# the network instance default
+set network-instances network-instance default type DEFAULT_INSTANCE
+
+# the interface lo-subs of instance default
+set network-instances network-instance default interfaces interface lo-subs user-plane up-1
+set network-instances network-instance default interfaces interface lo-subs type LOOPBACK
+set network-instances network-instance default interfaces interface lo-subs ipv4-address 10.1.1.1/24
+
+# the interface core0 of instance default
+set network-instances network-instance default interfaces interface core0 user-plane up-1
+set network-instances network-instance default interfaces interface core0 type UPLINK
+set network-instances network-instance default interfaces interface core0 port core0
+set network-instances network-instance default interfaces interface core0 ipv4-address 10.100.0.1/24
+
+# the service profiles
+set subscriber-management service-profiles service-profile basic
+
+# the ipv4 pools
+set subscriber-management ipv4-pools ipv4-pool homes prefix 10.1.1.0/24
+set subscriber-management ipv4-pools ipv4-pool homes range-start 10.1.1.10
+set subscriber-management ipv4-pools ipv4-pool homes range-end 10.1.1.99
+
+# the aaa policies
+set subscriber-management aaa policies policy local authentication-provider LOCAL
+set subscriber-management aaa policies policy local username-format $peer-id$
+
+# the aaa users
+set subscriber-management aaa users user user1 enabled true
+set subscriber-management aaa users user user1 password test
+set subscriber-management aaa users user user2 enabled true
+set subscriber-management aaa users user user2 password test
+
+# the subscriber profiles
+set subscriber-management subscriber-profiles subscriber-profile homes aaa-policy local
+set subscriber-management subscriber-profiles subscriber-profile homes service-profile basic
+set subscriber-management subscriber-profiles subscriber-profile homes ipv4-pool homes
+
+# the pppoe profiles
+set subscriber-management pppoe profiles profile ppp-std ac-name bng-1
+set subscriber-management pppoe profiles profile ppp-std echo-interval 5
+set subscriber-management pppoe profiles profile ppp-std echo-misses 3
+
+# the l2tp tunnel profiles
+set subscriber-management l2tp tunnel-profiles tunnel-profile lac host-name bng-1-lac
+set subscriber-management l2tp tunnel-profiles tunnel-profile lac max-retransmissions-not-established 2
+set subscriber-management l2tp tunnel-profiles tunnel-profile lac dead-time 30
+set subscriber-management l2tp tunnel-profiles tunnel-profile lac calling-number-format $mac-address$
+set subscriber-management l2tp tunnel-profiles tunnel-profile lac called-number-format $svlan$.$cvlan$
+set subscriber-management l2tp tunnel-profiles tunnel-profile lac sub-address-format $remote-id$
+set subscriber-management l2tp tunnel-profiles tunnel-profile lac tx-connect-speed 100000000
+set subscriber-management l2tp tunnel-profiles tunnel-profile lac rx-connect-speed 20000000
+
+# the l2tp tunnel sets
+set subscriber-management l2tp tunnel-sets tunnel-set lns-plain tunnels tunnel lns-1 server-endpoint 10.100.0.10
+set subscriber-management l2tp tunnel-sets tunnel-set lns-auth tunnels tunnel lns-2 server-endpoint 10.100.0.11
+set subscriber-management l2tp tunnel-sets tunnel-set lns-auth tunnels tunnel lns-2 secret tunnel-secret
+set subscriber-management l2tp tunnel-sets tunnel-set lns-dead tunnels tunnel silent server-endpoint 10.100.0.99
+set subscriber-management l2tp tunnel-sets tunnel-set lns-dead tunnels tunnel silent preference 1
+set subscriber-management l2tp tunnel-sets tunnel-set lns-dead tunnels tunnel lns-3 server-endpoint 10.100.0.12
+set subscriber-management l2tp tunnel-sets tunnel-set lns-dead tunnels tunnel lns-3 preference 2
+
+# the circuit ac-lac
+set access circuits circuit ac-lac punt-protocol PPPOE_DISCOVERY
+set access circuits circuit ac-lac punt-protocol PPPOE_SESSION
+set access circuits circuit ac-lac unnumbered-interface lo-subs
+set access circuits circuit ac-lac subscriber-profile homes
+set access circuits circuit ac-lac pppoe-profile ppp-std
+set access circuits circuit ac-lac lac tunnel-profile lac
+set access circuits circuit ac-lac lac network-instance default
+set access circuits circuit ac-lac lac tunnel-set lns-plain
+set access circuits circuit ac-lac handover parent-type PORT
+set access circuits circuit ac-lac handover port access0
+set access circuits circuit ac-lac handover tags tag 1 vid 100
+set access circuits circuit ac-lac handover tags tag 1 tpid DOT1Q
+set access circuits circuit ac-lac handover tags tag 2 vid 7
+
+# the circuit ac-auth
+set access circuits circuit ac-auth punt-protocol PPPOE_DISCOVERY
+set access circuits circuit ac-auth punt-protocol PPPOE_SESSION
+set access circuits circuit ac-auth unnumbered-interface lo-subs
+set access circuits circuit ac-auth subscriber-profile homes
+set access circuits circuit ac-auth pppoe-profile ppp-std
+set access circuits circuit ac-auth lac tunnel-profile lac
+set access circuits circuit ac-auth lac network-instance default
+set access circuits circuit ac-auth lac tunnel-set lns-auth
+set access circuits circuit ac-auth handover parent-type PORT
+set access circuits circuit ac-auth handover port access0
+set access circuits circuit ac-auth handover tags tag 1 vid 100
+set access circuits circuit ac-auth handover tags tag 1 tpid DOT1Q
+set access circuits circuit ac-auth handover tags tag 2 vid 8
+
+# the circuit ac-dead
+set access circuits circuit ac-dead punt-protocol PPPOE_DISCOVERY
+set access circuits circuit ac-dead punt-protocol PPPOE_SESSION
+set access circuits circuit ac-dead unnumbered-interface lo-subs
+set access circuits circuit ac-dead subscriber-profile homes
+set access circuits circuit ac-dead pppoe-profile ppp-std
+set access circuits circuit ac-dead lac tunnel-profile lac
+set access circuits circuit ac-dead lac network-instance default
+set access circuits circuit ac-dead lac tunnel-set lns-dead
+set access circuits circuit ac-dead handover parent-type PORT
+set access circuits circuit ac-dead handover port access0
+set access circuits circuit ac-dead handover tags tag 1 vid 100
+set access circuits circuit ac-dead handover tags tag 1 tpid DOT1Q
+set access circuits circuit ac-dead handover tags tag 2 vid 9
+
+# the resilience-group srg-1
+set access resilience-groups resilience-group srg-1 virtual-mac 02:00:5e:00:01:01
+set access resilience-groups resilience-group srg-1 gateway-ipv4-address 10.1.1.1
+set access resilience-groups resilience-group srg-1 active-member up-1
+set access resilience-groups resilience-group srg-1 local-addresses local-address default 192.0.2.1
+set access resilience-groups resilience-group srg-1 members member up-1 logical-port access0
