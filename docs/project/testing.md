@@ -142,6 +142,17 @@ up.
 | 77-guide-routing-policy | The routing policy guide followed as written: what the import policy accepts, tags and denies, what the export and redistribution policies let out |
 | 78-guide-resilient-pair | The resilient pair guide followed as written: the group placed, the pools on the core with each member's preference, a switchover and back as the page types it with no session renegotiating |
 
+The guides' suites (71 and up) each follow one page of
+[Guides](../guides/index.md): the configuration is read out of the
+page and committed with the commands the page gives, and each case is
+a statement the page makes. Five of them also build the configuration
+as an engineer at the CLI would (`tests/lib/engineer.py`, the walk in
+`walk.txt` beside the suite): a command at a time, with a person's
+detours chosen by a seed, ending at exactly the guide's configuration.
+A failure prints its seed, and
+`python3 tests/lib/engineer.py <cp container> <walk> --seed <n>` types
+that run again on a standing lab.
+
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See
 [Contributing](contributing.md) for how to run one.

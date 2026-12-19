@@ -1,0 +1,125 @@
+# the user plane up-1
+set user-planes user-plane up-1 dataplane workers 2
+set user-planes user-plane up-1 dataplane packet-buffers 65536
+set user-planes user-plane up-1 ports port access0
+set user-planes user-plane up-1 ports port core0
+
+# the network instance default
+set network-instances network-instance default type DEFAULT_INSTANCE
+
+# the interface lo-subs of instance default
+set network-instances network-instance default interfaces interface lo-subs user-plane up-1
+set network-instances network-instance default interfaces interface lo-subs type LOOPBACK
+set network-instances network-instance default interfaces interface lo-subs ipv4-address 10.1.1.1/24
+set network-instances network-instance default interfaces interface lo-subs ipv6-address 2001:db8:1::1/64
+
+# the interface core0 of instance default
+set network-instances network-instance default interfaces interface core0 user-plane up-1
+set network-instances network-instance default interfaces interface core0 type UPLINK
+set network-instances network-instance default interfaces interface core0 port core0
+set network-instances network-instance default interfaces interface core0 ipv4-address 10.100.0.1/24
+set network-instances network-instance default interfaces interface core0 ipv6-address 2001:db8:ffff::1/64
+
+# the protocol STATIC of instance default
+set network-instances network-instance default protocols protocol STATIC static static-routes static-route up-1 0.0.0.0/0 next-hop 10.100.0.2
+set network-instances network-instance default protocols protocol STATIC static static-routes static-route up-1 ::/0 next-hop 2001:db8:ffff::2
+
+# the service profiles
+set subscriber-management service-profiles service-profile basic
+
+# the ipv4 pools
+set subscriber-management ipv4-pools ipv4-pool homes prefix 10.1.1.0/24
+set subscriber-management ipv4-pools ipv4-pool homes range-start 10.1.1.10
+set subscriber-management ipv4-pools ipv4-pool homes range-end 10.1.1.99
+set subscriber-management ipv4-pools ipv4-pool homes dns-server 9.9.9.9
+
+# the ipv6 pools
+set subscriber-management ipv6-pools ipv6-pool homes-na prefix 2001:db8:2::/64
+
+# the pd pools
+set subscriber-management pd-pools pd-pool homes-pd prefix 2001:db8:100::/40
+set subscriber-management pd-pools pd-pool homes-pd delegated-length 56
+set subscriber-management pd-pools pd-pool ppp-slaac prefix 2001:db8:3::/48
+set subscriber-management pd-pools pd-pool ppp-slaac delegated-length 64
+set subscriber-management pd-pools pd-pool ppp-pd prefix 2001:db8:300::/40
+set subscriber-management pd-pools pd-pool ppp-pd delegated-length 56
+
+# the aaa policies
+set subscriber-management aaa policies policy by-mac authentication-provider ACCEPT_ALL
+set subscriber-management aaa policies policy by-mac username-format $mac-address$
+set subscriber-management aaa policies policy local authentication-provider LOCAL
+set subscriber-management aaa policies policy local username-format $peer-id$
+
+# the aaa users
+set subscriber-management aaa users user user1 enabled true
+set subscriber-management aaa users user user1 password test
+
+# the subscriber profiles
+set subscriber-management subscriber-profiles subscriber-profile homes-ipoe aaa-policy by-mac
+set subscriber-management subscriber-profiles subscriber-profile homes-ipoe service-profile basic
+set subscriber-management subscriber-profiles subscriber-profile homes-ipoe ipv4-pool homes
+set subscriber-management subscriber-profiles subscriber-profile homes-ipoe ipv6-pool homes-na
+set subscriber-management subscriber-profiles subscriber-profile homes-ipoe pd-pool homes-pd
+set subscriber-management subscriber-profiles subscriber-profile homes-ppp aaa-policy local
+set subscriber-management subscriber-profiles subscriber-profile homes-ppp service-profile basic
+set subscriber-management subscriber-profiles subscriber-profile homes-ppp ipv4-pool homes
+set subscriber-management subscriber-profiles subscriber-profile homes-ppp slaac-pool ppp-slaac
+set subscriber-management subscriber-profiles subscriber-profile homes-ppp pd-pool ppp-pd
+
+# the ipoe profiles
+set subscriber-management ipoe profiles profile dual-stack mode SERVER
+set subscriber-management ipoe profiles profile dual-stack ipv4 enabled true
+set subscriber-management ipoe profiles profile dual-stack ipv4 address-model CONNECTED_SUBNET
+set subscriber-management ipoe profiles profile dual-stack ipv4 lease-time 60
+set subscriber-management ipoe profiles profile dual-stack ipv4 renewal-time 20
+set subscriber-management ipoe profiles profile dual-stack ipv4 rebinding-time 40
+set subscriber-management ipoe profiles profile dual-stack ipv6 enabled true
+set subscriber-management ipoe profiles profile dual-stack ipv6 server-duid bng-1
+set subscriber-management ipoe profiles profile dual-stack ipv6 preferred-lifetime 60
+set subscriber-management ipoe profiles profile dual-stack ipv6 valid-lifetime 60
+set subscriber-management ipoe profiles profile dual-stack ipv6 renewal-time 20
+set subscriber-management ipoe profiles profile dual-stack ipv6 rebinding-time 40
+set subscriber-management ipoe profiles profile dual-stack ipv6 ra-interval 5
+set subscriber-management ipoe profiles profile dual-stack ipv6 dns-server 2001:db8::53
+
+# the pppoe profiles
+set subscriber-management pppoe profiles profile ppp-std ac-name bng-1
+set subscriber-management pppoe profiles profile ppp-std echo-interval 5
+set subscriber-management pppoe profiles profile ppp-std echo-misses 3
+set subscriber-management pppoe profiles profile ppp-std ipv6 enabled true
+set subscriber-management pppoe profiles profile ppp-std ipv6 server-duid bng-1
+set subscriber-management pppoe profiles profile ppp-std ipv6 preferred-lifetime 60
+set subscriber-management pppoe profiles profile ppp-std ipv6 valid-lifetime 120
+set subscriber-management pppoe profiles profile ppp-std ipv6 renewal-time 15
+set subscriber-management pppoe profiles profile ppp-std ipv6 rebinding-time 45
+set subscriber-management pppoe profiles profile ppp-std ipv6 ra-interval 6
+set subscriber-management pppoe profiles profile ppp-std ipv6 dns-server 2001:db8::53
+
+# the circuit ipoe
+set access circuits circuit ipoe punt-protocol DHCPV4
+set access circuits circuit ipoe punt-protocol DHCPV6
+set access circuits circuit ipoe unnumbered-interface lo-subs
+set access circuits circuit ipoe subscriber-profile homes-ipoe
+set access circuits circuit ipoe ipoe-profile dual-stack
+set access circuits circuit ipoe handover parent-type PORT
+set access circuits circuit ipoe handover port access0
+set access circuits circuit ipoe handover tags tag 1 vid 200
+
+# the circuit pppoe
+set access circuits circuit pppoe punt-protocol PPPOE_DISCOVERY
+set access circuits circuit pppoe punt-protocol PPPOE_SESSION
+set access circuits circuit pppoe unnumbered-interface lo-subs
+set access circuits circuit pppoe subscriber-profile homes-ppp
+set access circuits circuit pppoe pppoe-profile ppp-std
+set access circuits circuit pppoe handover parent-type PORT
+set access circuits circuit pppoe handover port access0
+set access circuits circuit pppoe handover tags tag 1 vid 100
+set access circuits circuit pppoe handover tags tag 1 tpid DOT1Q
+set access circuits circuit pppoe handover tags tag 2 vid 7
+
+# the resilience-group access0
+set access resilience-groups resilience-group access0 virtual-mac 02:00:5e:00:01:01
+set access resilience-groups resilience-group access0 gateway-ipv4-address 10.1.1.1
+set access resilience-groups resilience-group access0 gateway-ipv6-address 2001:db8:1::1
+set access resilience-groups resilience-group access0 active-member up-1
+set access resilience-groups resilience-group access0 members member up-1 logical-port access0

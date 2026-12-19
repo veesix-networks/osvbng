@@ -1,0 +1,73 @@
+# the user plane and its ports
+set user-planes user-plane up-1
+set user-planes user-plane up-1 ports port access0
+set user-planes user-plane up-1 ports port core0
+
+# the subscribers' gateway loopback
+set network-instances network-instance default type DEFAULT_INSTANCE
+set network-instances network-instance default interfaces interface lo-subs user-plane up-1
+set network-instances network-instance default interfaces interface lo-subs type LOOPBACK
+set network-instances network-instance default interfaces interface lo-subs ipv4-address 10.1.1.1/24
+set network-instances network-instance default interfaces interface lo-subs ipv6-address 2001:db8:1::1/64
+
+# the uplink
+set network-instances network-instance default interfaces interface core0 user-plane up-1
+set network-instances network-instance default interfaces interface core0 type UPLINK
+set network-instances network-instance default interfaces interface core0 port core0
+set network-instances network-instance default interfaces interface core0 ipv4-address 10.100.0.1/24
+set network-instances network-instance default interfaces interface core0 ipv6-address 2001:db8:ffff::1/64
+
+# the address pools
+set subscriber-management ipv4-pools ipv4-pool homes prefix 10.1.1.0/24
+set subscriber-management ipv4-pools ipv4-pool homes range-start 10.1.1.10
+set subscriber-management ipv4-pools ipv4-pool homes range-end 10.1.1.99
+set subscriber-management ipv4-pools ipv4-pool homes dns-server 9.9.9.9
+set subscriber-management ipv6-pools ipv6-pool homes-na prefix 2001:db8:2::/64
+set subscriber-management pd-pools pd-pool homes-pd prefix 2001:db8:100::/40
+set subscriber-management pd-pools pd-pool homes-pd delegated-length 56
+
+# who is admitted
+set subscriber-management aaa policies policy by-line authentication-provider LOCAL
+set subscriber-management aaa policies policy by-line username-format $remote-id$
+set subscriber-management aaa users user DEV-1 enabled true
+set subscriber-management aaa users user DEV-2 enabled false
+
+# the service and subscriber profiles
+set subscriber-management service-profiles service-profile basic stats-interval 10
+set subscriber-management subscriber-profiles subscriber-profile homes aaa-policy by-line
+set subscriber-management subscriber-profiles subscriber-profile homes service-profile basic
+set subscriber-management subscriber-profiles subscriber-profile homes ipv4-pool homes
+set subscriber-management subscriber-profiles subscriber-profile homes ipv6-pool homes-na
+set subscriber-management subscriber-profiles subscriber-profile homes pd-pool homes-pd
+
+# the ipoe profile
+set subscriber-management ipoe profiles profile dual-stack mode SERVER
+set subscriber-management ipoe profiles profile dual-stack ipv4 enabled true
+set subscriber-management ipoe profiles profile dual-stack ipv4 address-model CONNECTED_SUBNET
+set subscriber-management ipoe profiles profile dual-stack ipv4 lease-time 300
+set subscriber-management ipoe profiles profile dual-stack ipv6 enabled true
+set subscriber-management ipoe profiles profile dual-stack ipv6 server-duid bng-1
+set subscriber-management ipoe profiles profile dual-stack ipv6 preferred-lifetime 60
+set subscriber-management ipoe profiles profile dual-stack ipv6 valid-lifetime 120
+set subscriber-management ipoe profiles profile dual-stack ipv6 ra-interval 10
+set subscriber-management ipoe profiles profile dual-stack ipv6 dns-server 2001:db8::53
+set subscriber-management ipoe profiles profile dual-stack ipv6 dns-search example.net
+
+# the circuit
+set access circuits circuit olt1 punt-protocol DHCPV4
+set access circuits circuit olt1 punt-protocol DHCPV6
+set access circuits circuit olt1 unnumbered-interface lo-subs
+set access circuits circuit olt1 subscriber-profile homes
+set access circuits circuit olt1 ipoe-profile dual-stack
+set access circuits circuit olt1 handover parent-type PORT
+set access circuits circuit olt1 handover port access0
+set access circuits circuit olt1 handover tags tag 1 vid 100
+set access circuits circuit olt1 handover tags tag 1 tpid DOT1Q
+set access circuits circuit olt1 handover tags tag 2 vid 7
+
+# the resilience group
+set access resilience-groups resilience-group access0 virtual-mac 02:00:5e:00:01:01
+set access resilience-groups resilience-group access0 gateway-ipv4-address 10.1.1.1
+set access resilience-groups resilience-group access0 gateway-ipv6-address 2001:db8:1::1
+set access resilience-groups resilience-group access0 members member up-1 logical-port access0
+set access resilience-groups resilience-group access0 active-member up-1

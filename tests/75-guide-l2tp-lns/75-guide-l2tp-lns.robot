@@ -39,6 +39,8 @@ ${cover-nodes}      cp up1
 ${statistics}       /subscriber-management/l2tp/statistics
 ${SEND}             /lib/l2tp-send.py
 
+@{seeds}            1    2    3
+
 *** Test Cases ***
 The User Plane Attaches To Its Dataplane
     Wait For UP Attached    ${up1}
@@ -191,6 +193,27 @@ A LAC That Disconnects Takes Its Tunnel And Its Subscriber
     Wait Until Keyword Succeeds    20s    1s    Subscribers Shown Should Be    ${cp}    0
     Pool Shown Should Hold    ${cp}    homes    0    90
 
+An Engineer Typing It A Step At A Time Ends Where The Guide Does
+    [Tags]    engineer
+    An Engineer Ends Where The Guide Does    ${cp}    l2tp-lns    ${CURDIR}/walk.txt
+
+An Engineer Who Mistypes, Asks, Discards And Commits Out Of Turn Ends There Too
+    [Documentation]    Three engineers, a seed each: the suite's seeds.
+    [Tags]    engineer    slow
+    FOR    ${seed}    IN    @{seeds}
+        An Engineer Ends Where The Guide Does    ${cp}    l2tp-lns    ${CURDIR}/walk.txt    ${seed}
+    END
+
+The Box The Engineer Built Serves A LAC's Subscriber
+    [Tags]    engineer
+    Wait Until Keyword Succeeds    90s    2s    The User Plane Applied It    ${cp}    up-1
+    Quiet LACs
+    Start xl2tpd    ${lac1}
+    LAC Places A Call    ${lac1}    plain
+    Wait Until Keyword Succeeds    45s    1s    Tunnel Should Carry    10.100.0.11    1
+    Pings Through    ${lac1}    10.100.0.2
+    LAC Disconnects    ${lac1}    plain
+    Wait Until Keyword Succeeds    20s    1s    Subscribers Shown Should Be    ${cp}    0
 *** Keywords ***
 Deploy Guide Lab
     [Documentation]    The deploy plus one idempotent step: the host's
