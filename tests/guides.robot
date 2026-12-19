@@ -73,3 +73,57 @@ Shown Counter
     ${found} =    Get Regexp Matches    ${tree}    (?m)^\\s*${counter}: (\\d+)$    1
     ${value} =    Evaluate    int($found[0]) if $found else 0
     RETURN    ${value}
+
+Subscribers Shown Should Be
+    [Documentation]    The rows of `osvbng show subscribers`, which must
+    ...    be as many as given.
+    [Arguments]    ${cp}    ${count}
+    ${rows} =    CLI Table    ${cp}    subscribers
+    Length Should Be    ${rows}    ${count}    ${rows}
+    RETURN    ${rows}
+
+Subscriber Entry
+    [Documentation]    `osvbng show
+    ...    /subscriber-management/subscribers/subscriber[id=<id>]`.
+    [Arguments]    ${cp}    ${id}
+    ${entry} =    Run CLI    ${cp}    show    /subscriber-management/subscribers/subscriber[id=${id}]
+    RETURN    ${entry}
+
+Subscriber Counters Later Than
+    [Documentation]    The entry's counters, once collected after the
+    ...    time given and counting more packets in both directions than
+    ...    the number given; returns the collection time and the lesser
+    ...    of the two packet counts.
+    [Arguments]    ${cp}    ${id}    ${collected}    ${packets}
+    ${entry} =    Subscriber Entry    ${cp}    ${id}
+    ${at} =    Get Regexp Matches    ${entry}    collected-at: (\\S+)    1
+    Should Not Be Empty    ${at}    no counters yet
+    Should Be True    $at[0] > $collected    still the report of ${collected}
+    ${in} =    Shown Counter    ${entry}    in-packets
+    ${out} =    Shown Counter    ${entry}    out-packets
+    Should Be True    ${in} > ${packets} and ${out} > ${packets}    in ${in}, out ${out}, were ${packets}
+    ${least} =    Evaluate    min(${in}, ${out})
+    RETURN    ${at}[0]    ${least}
+
+Pool Shown Should Hold
+    [Documentation]    A pool's row of `osvbng show pools`: its
+    ...    allocated and free.
+    [Arguments]    ${cp}    ${pool}    ${allocated}    ${free}=\\d+
+    ${pools} =    Run CLI    ${cp}    show    pools
+    Should Match Regexp    ${pools}    (?m)^${pool}\\s+\\S+\\s+\\S+\\s+\\S+\\s+${allocated}\\s+${free}$    ${pool} in:\n${pools}
+
+Shown Counters Should Have Added
+    [Documentation]    What each counter of a statistics tree gained
+    ...    since the earlier `show` of it: a number, or `some` for at
+    ...    least one.
+    [Arguments]    ${before}    ${now}    @{wants}
+    FOR    ${counter}    ${want}    IN    @{wants}
+        ${was} =    Shown Counter    ${before}    ${counter}
+        ${is} =    Shown Counter    ${now}    ${counter}
+        ${added} =    Evaluate    ${is} - ${was}
+        IF    $want == 'some'
+            Should Be True    ${added} > 0    ${counter} was ${was}, is ${is}
+        ELSE
+            Should Be Equal As Integers    ${added}    ${want}    ${counter} was ${was}, is ${is}
+        END
+    END
