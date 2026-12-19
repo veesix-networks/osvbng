@@ -48,7 +48,7 @@ usage error.
 
 | Command | What it does |
 | --- | --- |
-| `show <path>` | The state at the path: a table for a list, a tree for anything else |
+| `show <words>` | The state the words name: a table for a list, a tree for anything else |
 | `show <view>` | A named view: `components`, `pools`, `radius`, `replica`, `srg`, `subscribers`, `user-planes` |
 | `show osvbng-show:/<show>[user-plane=<name>]` | A user plane's own show, as its dataplane or routing stack answers it |
 | `watch <path>` | Streams the changes under the path |
@@ -57,16 +57,70 @@ usage error.
 | `announce <group> [-m text]` | Re-announces the group's gateways from its active members |
 | `nat reverse <address> <port>` | The subscriber behind a CGNAT outside address and port |
 | `configure` | Opens a candidate configuration, a copy of running |
-| `set <path> <value>` | Sets a leaf to the value, or merges a JSON document into a node, in the candidate |
-| `delete <path>` | Removes the node from the candidate |
+| `set <words> <value>` | Sets a leaf to the value, adds one value to a leaf that holds several, or merges a JSON document into a node, in the candidate; with no value after a list entry, makes the entry |
+| `delete <words> [value]` | Removes the node from the candidate, or the one value of a leaf that holds several |
+| `show`, `set` or `delete <words> ?` | What may come next, with what it is and its description |
 | `diff` | The candidate's changes against running, with their impact |
 | `commit [-m text] [-acknowledge class]...` | Makes the candidate running; a disruptive class must be acknowledged |
 | `discard` | Drops the candidate |
 | `help` | The usage text |
 
-Paths are YANG data paths with list keys in brackets, as `diff`
-prints them: `/access/circuits/circuit[id=ac-1]`. Quote them in the
-shell. The output below is from CPs running the configurations on
+## Words and paths
+
+A node is named by the words down the model, from the top: a
+container by its name, a list entry by the list's name and then its
+key, a leaf by its name.
+
+```
+$ osvbng set network-instances network-instance default interfaces interface lo-subs mtu 1400
+set /network-instances/network-instance[name=default]/interfaces/interface[id=lo-subs]/config/mtu
+$ osvbng show subscriber-management ipv4-pools ipv4-pool homes free
+90
+```
+
+The model keeps what is set in a `config` container and what is read
+in a `state` container at every node. Neither is typed: `set` and
+`delete` write the node's configuration, `show` reads its state. A
+list with two keys takes both, in the order `?` gives them. A value
+with a space in it is quoted for the shell.
+
+`?` as the last word prints what may follow, and sends nothing:
+
+```
+$ osvbng set network-instances network-instance default interfaces interface lo-subs ?
+enabled       true or false  Admin state; an interface is up unless an operator says otherwise, so the default is the operational need.
+ipv4-address  values: string  IPv4 addresses with prefix length.
+ipv6-address  values: string  IPv6 addresses with prefix length.
+mpls-enabled  true or false  Enable MPLS on the interface.
+mtu           uint16 68..9216  The L3 MTU.
+port          string of length 1..63  The logical port an UPLINK rides; must be a port of the user-plane.
+type          one of LOOPBACK, UPLINK  The interface kind.
+user-plane    string of length 1..63  The UP that holds this interface.
+vlan          uint16 1..4094  The 802.1Q tag of an UPLINK sub-interface.
+$ osvbng set network-instances network-instance default interfaces interface lo-subs type ?
+<value>  one of LOOPBACK, UPLINK  The interface kind.
+```
+
+A word the node does not have is refused before anything is sent,
+with what it does have:
+
+```
+$ osvbng set network-instances network-instance default mtu 1400
+osvbng: network-instances network-instance default has no "mtu": it takes description, interfaces, protocols, type
+```
+
+A view's name is looked up first: `show user-planes` is the view, and
+`show user-planes user-plane up-1` is that entry's tree. Where a node
+has a state leaf and a container of one name (a user plane's
+`dataplane`), the word is the container's, and the leaf is read in
+the entry's own show or by its path.
+
+An argument that begins with a slash is a datastore path instead, the
+form `diff` prints and scripts use: `/access/circuits/circuit[id=ac-1]`,
+list keys in brackets, `config` and `state` spelled. Quote it in the
+shell. Both forms name the same node and may be mixed freely.
+
+The output below is from CPs running the configurations on
 [Configuration](configuration.md) and
 [A resilient pair](../guides/resilient-pair.md), with no user plane
 connected.

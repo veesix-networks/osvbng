@@ -171,6 +171,48 @@ The Generations Record The Principal And The Frontend
     ${bob-refused} =    Count Log Lines    ${cp}    "msg":"commit refused","principal":"bob"
     Should Be Equal As Integers    ${bob-refused}    1
 
+Words Name The Same Node As Its Path
+    [Documentation]    ADR 0121 points 1 to 3 and 6 (YCLI-3, YCLI-4,
+    ...    YCLI-6): a command's words down the model reach the node its
+    ...    datastore path does, with config and state not typed. The
+    ...    diff, which is the CP's, shows the same path whichever way
+    ...    the leaf was named; a leaf that holds several values gains
+    ...    and loses one by its value; a list entry is made by its key
+    ...    alone; show by words reads what show by path reads; a last
+    ...    word of ? says what may follow and opens nothing.
+    CLI Should Answer    ${cp}    @{alice}    configure
+    CLI Should Answer    ${cp}    @{alice}    set    subscriber-management    ipv4-pools    ipv4-pool    homes    description    said in words
+    CLI Should Answer    ${cp}    @{alice}    set    subscriber-management    ipv4-pools    ipv4-pool    homes    dns-server    192.0.2.53
+    CLI Should Answer    ${cp}    @{alice}    set    subscriber-management    aaa    users    user    WORDS-1
+    ${out} =    CLI Should Answer    ${cp}    @{alice}    diff
+    Should Contain    ${out}    ${description} = said in words
+    Should Contain    ${out}    /subscriber-management/ipv4-pools/ipv4-pool[name=homes]/config/dns-server
+    Should Contain    ${out}    create /subscriber-management/aaa/users/user[username=WORDS-1]
+    CLI Should Answer    ${cp}    @{alice}    commit    -m    by words
+    ${by-words} =    CLI Should Answer    ${cp}    @{alice}    show    subscriber-management    ipv4-pools    ipv4-pool    homes
+    ${by-path} =    CLI Should Answer    ${cp}    @{alice}    show    /subscriber-management/ipv4-pools/ipv4-pool[name=homes]
+    Should Be Equal    ${by-words}    ${by-path}
+    Should Contain    ${by-words}    description: said in words
+    Should Contain    ${by-words}    192.0.2.53
+    ${leaf} =    CLI Should Answer    ${cp}    @{alice}    show    subscriber-management    ipv4-pools    ipv4-pool    homes    description
+    Should Be Equal    ${leaf}    said in words
+    # One value of the several leaves, the others stay.
+    CLI Should Answer    ${cp}    @{alice}    configure
+    CLI Should Answer    ${cp}    @{alice}    delete    subscriber-management    ipv4-pools    ipv4-pool    homes    dns-server    192.0.2.53
+    CLI Should Answer    ${cp}    @{alice}    delete    subscriber-management    aaa    users    user    WORDS-1
+    CLI Should Answer    ${cp}    @{alice}    commit    -m    one value and one entry removed by words
+    ${after} =    CLI Should Answer    ${cp}    @{alice}    show    subscriber-management    ipv4-pools    ipv4-pool    homes
+    Should Not Contain    ${after}    192.0.2.53
+    Should Contain    ${after}    description: said in words
+    # ? needs no candidate and sends nothing.
+    ${before} =    Count Log Lines    ${cp}    "rpc":"Edit"
+    ${help} =    CLI Should Answer    ${cp}    @{alice}    set    subscriber-management    ipv4-pools    ipv4-pool    homes    ?
+    Should Match Regexp    ${help}    (?m)^range-start\\s+string
+    Should Not Contain    ${help}    config
+    CLI Should Be Refused    ${cp}    has no "colour"    @{alice}    set    subscriber-management    ipv4-pools    ipv4-pool    homes    colour    red
+    ${edits} =    Count Log Lines    ${cp}    "rpc":"Edit"
+    Should Be Equal As Integers    ${edits}    ${before}    an edit reached the CP
+
 *** Keywords ***
 Discard Leftover Candidates
     [Documentation]    A failed case leaves its candidate open under its
