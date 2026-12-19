@@ -703,8 +703,19 @@ func (a *Agent) restore() (applied, failed int) {
 // which put a session in the dataplane's hands beside its own mapping
 // and an L2TP session beside its tunnel: the first could forward
 // untranslated, the second was refused until the retry.
+//
+// A Vrf comes before everything, and so goes after everything: a core
+// interface, a circuit and a session are bound into its tables, and a
+// Vrf deleted while one still is is refused by the dataplane. It shared
+// the configuration's rank with the interfaces, whose order within a
+// batch is the sender's: a network instance removed with an interface
+// still in it, one commit, deleted the Vrf first, the member kept it
+// ("still bound by a core interface") and stayed apart from the CP for
+// the seven seconds its audit took to find it.
 func applyRank(typeName string, e *upv1.Entity) int {
 	switch {
+	case typeName == "vrf":
+		return rankVrf
 	case typeName == "core_interface" && e.GetCoreInterface().GetUplink().GetVlan() != 0:
 		return 1
 	case typeName == "vxlan_terminator":
@@ -720,6 +731,7 @@ func applyRank(typeName string, e *upv1.Entity) int {
 }
 
 const (
+	rankVrf     = -1
 	rankNamed   = 4
 	rankSession = 5
 )

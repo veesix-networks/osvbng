@@ -68,7 +68,7 @@ func TestApplyOrderPutsATerminatorBetweenItsVrfAndWhatNamesIt(t *testing.T) {
 		typeName, id, _ := contract.EntityKey(e)
 		got = append(got, typeName+"/"+id)
 	}
-	want := []string{"core_interface/ci-1", "vrf/vrf-1", "vxlan_terminator/vx-1", "attachment_circuit/ac-1", "srg/srg-1", "ipoe_session/s-1"}
+	want := []string{"vrf/vrf-1", "core_interface/ci-1", "vxlan_terminator/vx-1", "attachment_circuit/ac-1", "srg/srg-1", "ipoe_session/s-1"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
@@ -188,6 +188,28 @@ func TestRestoreAndSweepFollowTheOrder(t *testing.T) {
 	}
 }
 
+// A network instance removed with a loopback still in it, one commit:
+// the batch names the Vrf's deletion first, and the agent deletes the
+// interface before it, through the path a live batch takes.
+func TestALiveBatchDeletesAnInterfaceBeforeItsVrf(t *testing.T) {
+	dp := &orderedDataplane{Mock: NewMock()}
+	a := New(slog.Default(), "node-1", "up-lab-1", dp, testMirror(t))
+	lo := &upv1.Entity{Kind: &upv1.Entity_CoreInterface{CoreInterface: &upv1.CoreInterface{
+		Id: "ci-lo-x", VrfId: "blue", Kind: &upv1.CoreInterface_Loopback{Loopback: &upv1.CoreLoopback{KernelMirror: true}}}}}
+	script := append(cpScript()[:3],
+		&upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: &upv1.Apply{Generation: gen(2), Upserts: []*upv1.Entity{
+			{Kind: &upv1.Entity_Vrf{Vrf: &upv1.Vrf{Id: "blue"}}}, lo}}}},
+		&upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: &upv1.Apply{Generation: gen(3), Deletions: []*upv1.Deletion{
+			{EntityType: "vrf", EntityId: "blue"}, {EntityType: "core_interface", EntityId: "ci-lo-x"}}}}})
+	if _, err := runScript(t, a, 0, script); err == nil {
+		t.Fatal("serve did not end with the stream")
+	}
+	got := dp.taken()
+	if want := []string{"apply vrf", "apply core_interface", "delete core_interface", "delete vrf"}; !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+}
+
 func uplink(id string, vlan uint32) *upv1.Entity {
 	return &upv1.Entity{Kind: &upv1.Entity_CoreInterface{CoreInterface: &upv1.CoreInterface{
 		Id: id, Kind: &upv1.CoreInterface_Uplink{Uplink: &upv1.CoreUplink{Port: "uplink0", Vlan: vlan, KernelMirror: true}}}}}
@@ -207,7 +229,8 @@ func TestUntaggedUplinkBeforeVlanUplink(t *testing.T) {
 		typeName, id, _ := contract.EntityKey(e)
 		got = append(got, typeName+"/"+id)
 	}
-	if want := []string{"core_interface/ci-untagged", "vrf/vrf-1", "core_interface/ci-core-10", "vxlan_terminator/vx-1"}; !slices.Equal(got, want) {
+	// The Vrf first of all: every interface may be bound into it.
+	if want := []string{"vrf/vrf-1", "core_interface/ci-untagged", "core_interface/ci-core-10", "vxlan_terminator/vx-1"}; !slices.Equal(got, want) {
 		t.Fatalf("order %v, want %v", got, want)
 	}
 
@@ -228,7 +251,12 @@ func TestUntaggedUplinkBeforeVlanUplink(t *testing.T) {
 	}, a.deletionRank) {
 		got = append(got, d.GetEntityId())
 	}
-	if want := []string{"ci-core-10", "ci-untagged", "vrf-1", "ci-gone"}; !slices.Equal(got, want) {
+	// The Vrf last of all, after every interface, the one the mirror
+	// does not hold included: a network instance removed with an
+	// interface still in it deleted the Vrf first when the two shared
+	// a rank, and the dataplane refused it ("still bound by a core
+	// interface") until the CP's audit sent it again.
+	if want := []string{"ci-core-10", "ci-untagged", "ci-gone", "vrf-1"}; !slices.Equal(got, want) {
 		t.Fatalf("deletion order %v, want %v", got, want)
 	}
 
