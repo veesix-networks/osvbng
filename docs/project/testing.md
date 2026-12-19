@@ -133,6 +133,11 @@ up.
 | 66-load-mlx5 | What one box forwards: IPoE subscribers brought up by TRex and a mix of packet sizes both ways over two 100G ports, held steady, stepped up, searched for the highest rate without loss, across 30,000 subscribers and while subscribers come and go, each run a result file and a report |
 | 68-l3vpn-pppoe | PPPoE subscribers in a VRF of a BGP/MPLS IP VPN, their routes from RADIUS advertised by the member holding the session, through switchovers and restarts of bgpd, zebra and VPP |
 | 70-reconfiguration | A running box changed from the CLI one commit at a time (an address added and removed, an interface disabled, moved between VRFs, deleted and re-created, a VRF removed with an interface in it, commits that break a dependency), the kernel, VPP and the control plane read after each |
+| 71-guide-ipoe | The IPoE guide followed as written: the configuration its page prints, committed with the commands it gives, and every claim of its "Check it works" read through the CLI |
+| 72-guide-pppoe | The PPPoE guide followed as written: CHAP and PAP, the pools and counters its page names, the echoes, a wrong password |
+| 73-guide-ipoe-pppoe | The IPoE and PPPoE guide followed as written: one subscriber of each protocol on its own circuit, the two workers, the static default routes |
+| 74-guide-l2tp-lac | The L2TP LAC guide followed as written: a session tunnelled to its LNS, a second call on the tunnel, the tunnel secret, a silent LNS given up on and skipped, a tunnel cleared |
+| 75-guide-l2tp-lns | The L2TP LNS guide followed as written: both LACs' tunnels, the tunnel secret, a subscriber addressed in both families inside the link, a source the tunnel group does not list |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See

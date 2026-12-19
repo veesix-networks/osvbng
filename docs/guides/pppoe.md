@@ -174,10 +174,16 @@ osvbng show /subscriber-management/pppoe/statistics/state/counters
 counters show the PADO and PADS sent, `sessions-installed`,
 `ipv6cp-opened` and the DHCPv6 Reply over PPP.
 
-## The lab suite
+## The lab suites
+
+[tests/72-guide-pppoe](https://github.com/veesix-networks/osvbng/tree/main/tests/72-guide-pppoe)
+follows this page: it commits the configuration above as printed, with
+the commands above, brings `user1` up by CHAP and by PAP with
+bngblaster, reads every statement of "Check it works" through the
+commands it names, and tries a wrong password.
 
 [tests/07-pppoe-local](https://github.com/veesix-networks/osvbng/tree/main/tests/07-pppoe-local)
-runs this configuration against bngblaster. It proves: the user plane
+proves the protocol in depth on a configuration of the same shape: the user plane
 advertising the echo offload; user1 admitted by CHAP and then by PAP,
 dual-stack, with a SLAAC /64 from the slaac-pool and a /56 from the
 pd-pool; the RA inside the session from the group's link-local with M

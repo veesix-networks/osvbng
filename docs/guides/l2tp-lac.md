@@ -236,7 +236,12 @@ from the LNS ends the session with a PADT to the subscriber.
 closes it and every session on it.
 
 The lab suite
-[45-l2tp-lac](https://github.com/veesix-networks/osvbng/tree/main/tests/45-l2tp-lac)
-proves this with bngblaster as the subscribers and the LNS. Suite
+[74-guide-l2tp-lac](https://github.com/veesix-networks/osvbng/tree/main/tests/74-guide-l2tp-lac)
+follows this page: it commits the configuration above as printed, with
+the commands above, and reads what this section says through the
+commands it names, with bngblaster as the subscribers and the three
+LNSs. [45-l2tp-lac](https://github.com/veesix-networks/osvbng/tree/main/tests/45-l2tp-lac)
+proves the protocol in depth, message by message, on a configuration
+of the same shape. Suite
 47-l2tp-radius proves the tunnel sets from RADIUS, and
 48-l2tp-switchover a switchover with tunnels up.
