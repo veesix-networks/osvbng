@@ -49,6 +49,7 @@ nav:
   - Management:
     - Configuration model: manage/configuration.md
     - The osvbng CLI: manage/cli.md
+    - CLI packs: manage/cli-packs.md
     - gNMI: manage/gnmi.md
     - NETCONF: manage/netconf.md
     - Monitoring: manage/monitoring.md
