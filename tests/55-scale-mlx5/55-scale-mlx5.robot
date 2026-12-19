@@ -72,6 +72,7 @@ ${subscribers}      clab-${lab-name}-subscribers
 ${bridge}           osvbng-acc-scl
 ${hw}               ${CURDIR}/../lib/hw-mlx5.sh
 ${sample}           ${CURDIR}/../lib/scale-memory.sh
+${show-cost}        ${CURDIR}/../lib/show-cost.py
 ${logical-up}       up-box-1
 ${waves}            5000 10000 20000 50000
 ${rate}             1000
@@ -615,6 +616,11 @@ Wave
     ${established} =    BNG Blaster Counter    ${subscribers}    sessions-established
     ${delegated} =    BNG Blaster Counter    ${subscribers}    dhcpv6-sessions-established
     ${full} =    Memory Sample
+    # With the wave held: what a full show of the subscribers costs the
+    # control plane at this size (YCLI-12). After the memory sample, so
+    # the shows' garbage is not in it.
+    ${show} =    Show Cost
+    Log    ${protocol} ${count}: a full show of the subscribers: ${show}    console=yes
     ${mappings} =    CGNAT Pool Field    ${up}    1    mappings
     ${heap} =    Execute VPP Command    ${up}    show memory main-heap
     Log    ${protocol} ${count}: VPP main heap at full:\n${heap}    console=yes
@@ -682,7 +688,7 @@ Wave
     ...    held=${held}    established=${established}    dhcpv6_established=${delegated}    released=${released}    nat_mappings=${mappings}    nat_handoffs=${handed}    frames_shed=${shed}
     ...    seconds_to_full=${seconds}    seconds_to_installed=${seconds_to_installed}    setup_rate_cps_avg=${setup_rate}
     ...    seconds_to_released=${seconds_to_released}
-    ...    before=${before}    full=${full}    after=${after}
+    ...    before=${before}    full=${full}    after=${after}    show=${show}
     ...    per_subscriber_bytes=${per}    not_returned_bytes=${kept}
     Log    ${protocol} ${count}: ${result}    console=yes
     RETURN    ${result}
@@ -775,6 +781,19 @@ Memory Sample
     ${out} =    Host Should Succeed    ${sample} ${cp} ${redis} ${up}
     ${mem} =    Evaluate    json.loads($out)    modules=json
     RETURN    ${mem}
+
+Show Cost
+    [Documentation]    Three full shows of the subscribers from the CLI
+    ...    in the CP's container, one after another: the rows printed,
+    ...    the time a show takes and the CPU the CP process itself
+    ...    spent on one (tests/lib/show-cost.py; YCLI-12, context
+    ...    research/yang-rendered-cli.md). A measurement, recorded with
+    ...    the wave: it fails nothing, and a show that could not be
+    ...    made is recorded as that.
+    ${rc}    ${out} =    Run And Return Rc And Output    sudo python3 ${show-cost} ${cp} 3 2>&1
+    ${cost} =    Run Keyword If    ${rc} == 0    Evaluate    json.loads($out.strip().splitlines()[-1])    modules=json
+    ...    ELSE    Create Dictionary    error=${out}
+    RETURN    ${cost}
 
 Record Result
     [Arguments]    ${result}
