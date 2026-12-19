@@ -1,0 +1,345 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+*** Comments ***
+A running box reconfigured the way an operator does it: one small
+commit at a time from the CLI, on the 03 topology with tests/12's
+configuration, and after each one the three places an interface lives
+are read and must agree with what was committed. The other suites load
+a configuration whole or apply a prepared change; none of them changes
+a live interface a leaf at a time, in the orders a person would, and
+since ADR 0120 a user plane's kernel devices outlive its dataplane, so
+a change applied wrongly is no longer wiped by the next restart.
+
+Each case commits once and then asks of the member:
+
+- the kernel device of the interface: there or gone, the addresses
+  someone configured on it, the VRF device it is enslaved to;
+- the VPP interface linux-cp pairs it with: its addresses;
+- the user plane's log and the CP's audit: nothing refused, nothing
+  found apart and sent again.
+
+The last is what found the suite's first defect: a network instance
+removed with an interface still in it deleted its Vrf first, the user
+plane refused it and the CP's audit repaired it seven seconds later
+(osvbng #751).
+
+*** Settings ***
+Library             OperatingSystem
+Library             String
+Library             Process
+Library             Collections
+Resource            ../common.robot
+Resource            ../osvbng.robot
+Resource            ../frr.robot
+
+Suite Setup         Deploy Reconfiguration Lab
+Suite Teardown      Destroy Reconfiguration Lab
+
+*** Variables ***
+${lab-name}         osvbng-srg-switchover
+${lab-file}         ${CURDIR}/../03-srg-switchover/03-srg-switchover.clab.yml
+${cp}               clab-${lab-name}-cp
+${up1}              clab-${lab-name}-up1
+${up2}              clab-${lab-name}-up2
+${core}             clab-${lab-name}-core
+${bridge}           osvbng-acc
+${cover-nodes}      cp up1 up2
+${default}          /network-instances/network-instance[name=default]
+${blue}             /network-instances/network-instance[name=blue]
+${lo-x}             {"id":"ci-lo-x","user-plane":"up-lab-1","type":"LOOPBACK","ipv4-address":["10.77.0.1/32"],"ipv6-address":["2001:db8:77::1/128"]}
+
+*** Test Cases ***
+# --- Bootstrap ---
+
+Both UPs Attach To Their Dataplane
+    Wait For UP Attached    ${up1}
+    Wait For UP Attached    ${up2}
+
+The Configuration Commits
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json
+
+Both Members Converge
+    Wait For Audit Clean    ${cp}    up-lab-1
+    Wait For Audit Clean    ${cp}    up-lab-2
+    Wait For OSPF Full Neighbors On Core    ${core}    2
+    Mark The Logs
+
+# --- An interface's addresses ---
+
+A Loopback Created By One Commit Is In The Kernel And In VPP
+    Commit    a loopback    set    ${default}/interfaces/interface[id=ci-lo-x]/config    ${lo-x}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-lo-x    ${EMPTY}    10.77.0.1/32    2001:db8:77::1/128
+    Nothing Was Refused Or Repaired
+
+An Address Added To A Live Interface Reaches Both
+    Commit    a second address
+    ...    set    ${default}/interfaces/interface[id=ci-lo-x]/config    {"ipv4-address":["10.77.0.1/32","10.77.0.2/32"]}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-lo-x    ${EMPTY}    10.77.0.1/32    10.77.0.2/32    2001:db8:77::1/128
+    Nothing Was Refused Or Repaired
+
+An Address Removed From A Live Interface Leaves Both
+    [Documentation]    The list is deleted and set again in one
+    ...    candidate: a JSON document merges a leaf-list as a union, so
+    ...    setting the shorter list alone changes nothing (a finding of
+    ...    this suite's first run, the CLI's to answer).
+    Commit    one address less
+    ...    delete    ${default}/interfaces/interface[id=ci-lo-x]/config/ipv4-address
+    ...    set    ${default}/interfaces/interface[id=ci-lo-x]/config    {"ipv4-address":["10.77.0.1/32"]}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-lo-x    ${EMPTY}    10.77.0.1/32    2001:db8:77::1/128
+    Nothing Was Refused Or Repaired
+
+# --- Its state ---
+
+An Interface Disabled Is Down In Both And Up Again When Enabled
+    Commit    disabled    set    ${default}/interfaces/interface[id=ci-lo-x]/config/enabled    false
+    Wait Until Keyword Succeeds    15s    1s    Interface Admin Should Be    ${up1}    ci-lo-x    down
+    Commit    enabled    set    ${default}/interfaces/interface[id=ci-lo-x]/config/enabled    true
+    Wait Until Keyword Succeeds    15s    1s    Interface Admin Should Be    ${up1}    ci-lo-x    up
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-lo-x    ${EMPTY}    10.77.0.1/32    2001:db8:77::1/128
+    Nothing Was Refused Or Repaired
+
+An MTU Set On A Live Interface Is The Device's And VPP's
+    Commit    mtu    set    ${default}/interfaces/interface[id=ci-lo-x]/config/mtu    1400
+    Wait Until Keyword Succeeds    15s    1s    Interface MTU Should Be    ${up1}    ci-lo-x    1400
+    Nothing Was Refused Or Repaired
+
+# --- Its network instance ---
+
+A VRF Created By One Commit Is A Device On Every Member
+    Commit    a vrf    set    ${blue}/config    {"name":"blue","type":"L3VRF"}
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up1}    blue    present
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up2}    blue    present
+    Nothing Was Refused Or Repaired
+
+An Addressed Interface Moved Into The VRF Keeps Its Addresses There
+    [Documentation]    The move an operator makes: the interface deleted
+    ...    from one instance and created in the other, one commit. VPP
+    ...    refuses to rebind an addressed interface, so the driver
+    ...    strips, rebinds and re-adds; the device joins the VRF device
+    ...    and holds the same addresses.
+    Commit    into blue
+    ...    delete    ${default}/interfaces/interface[id=ci-lo-x]
+    ...    set    ${blue}/interfaces/interface[id=ci-lo-x]/config    ${lo-x}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-lo-x    blue    10.77.0.1/32    2001:db8:77::1/128
+    Nothing Was Refused Or Repaired
+
+And Moved Back To The Default Instance
+    Commit    back to default
+    ...    delete    ${blue}/interfaces/interface[id=ci-lo-x]
+    ...    set    ${default}/interfaces/interface[id=ci-lo-x]/config    ${lo-x}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-lo-x    ${EMPTY}    10.77.0.1/32    2001:db8:77::1/128
+    Nothing Was Refused Or Repaired
+
+A VRF Removed With An Interface In It Takes Both And Leaves Nothing
+    [Documentation]    osvbng #751: the Vrf is shard-wide and the
+    ...    interface a user plane's, two batches, and the Vrf's deletion
+    ...    went first. The user plane refused it and kept the VRF until
+    ...    the CP's audit sent it again.
+    Commit    into blue again
+    ...    delete    ${default}/interfaces/interface[id=ci-lo-x]
+    ...    set    ${blue}/interfaces/interface[id=ci-lo-x]/config    ${lo-x}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-lo-x    blue    10.77.0.1/32    2001:db8:77::1/128
+    Commit    blue and everything in it    delete    ${blue}
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up1}    ci-lo-x    absent
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up1}    blue    absent
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up2}    blue    absent
+    Nothing Was Refused Or Repaired
+
+# --- Removal and return ---
+
+An Interface Deleted Leaves No Device And Returns With Another Address
+    [Documentation]    ADR 0120 point 11: the device follows its entity.
+    ...    Re-created under the same id with another address, it holds
+    ...    that address and none of the one before.
+    Commit    a loopback again    set    ${default}/interfaces/interface[id=ci-lo-x]/config    ${lo-x}
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up1}    ci-lo-x    present
+    Commit    gone    delete    ${default}/interfaces/interface[id=ci-lo-x]
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up1}    ci-lo-x    absent
+    Commit    back with another address
+    ...    set    ${default}/interfaces/interface[id=ci-lo-x]/config    {"id":"ci-lo-x","user-plane":"up-lab-1","type":"LOOPBACK","ipv4-address":["10.78.0.1/32"]}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-lo-x    ${EMPTY}    10.78.0.1/32
+    Nothing Was Refused Or Repaired
+
+A VLAN Uplink Added To A Live Port And Removed Leaves The Port's Own
+    [Documentation]    The vlan's device is a VLAN on the tap of the
+    ...    port's untagged uplink, which runs OSPF to the core: the
+    ...    vlan comes and goes and the adjacency is the one of before.
+    Commit    a vlan uplink
+    ...    set    ${default}/interfaces/interface[id=ci-core-v]/config    {"id":"ci-core-v","user-plane":"up-lab-1","type":"UPLINK","port":"core0","vlan":77,"ipv4-address":["10.200.77.1/30"]}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up1}    ci-core-v    ${EMPTY}    10.200.77.1/30
+    Commit    the vlan uplink gone    delete    ${default}/interfaces/interface[id=ci-core-v]
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up1}    ci-core-v    absent
+    Device Should Be    ${up1}    ci-core-1    present
+    Wait For OSPF Full Neighbors On Core    ${core}    2
+    Nothing Was Refused Or Repaired
+
+# --- What a commit refuses ---
+
+A Commit That Breaks A Dependency Is Refused Whole
+    [Documentation]    Each names what it would break and changes
+    ...    nothing: an interface in an instance that has no type, the
+    ...    loopback the circuits borrow their address from, the port an
+    ...    uplink rides.
+    Refused    mandatory leaf missing
+    ...    set    /network-instances/network-instance[name=ghost]/interfaces/interface[id=ci-lo-g]/config    {"id":"ci-lo-g","user-plane":"up-lab-1","type":"LOOPBACK"}
+    Refused    is not a LOOPBACK under network-instances
+    ...    delete    ${default}/interfaces/interface[id=ci-lo0]
+    Refused    is not a port of user-plane
+    ...    delete    /user-planes/user-plane[name=up-lab-1]/ports/port[name=core0]
+    Device Should Be    ${up1}    ci-lo0    present
+    Device Should Be    ${up1}    ci-core-1    present
+    Nothing Was Refused Or Repaired
+
+The Members And The CP Agree At The End
+    Commit    the suite's loopback gone    delete    ${default}/interfaces/interface[id=ci-lo-x]
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up1}    ci-lo-x    absent
+    Wait For Audit Clean    ${cp}    up-lab-1
+    Wait For Audit Clean    ${cp}    up-lab-2
+    Wait For OSPF Full Neighbors On Core    ${core}    2
+    FRR Reload Delta Should Be Empty    ${up1}
+    FRR Reload Delta Should Be Empty    ${up2}
+    Nothing Was Refused Or Repaired
+
+*** Keywords ***
+Deploy Reconfiguration Lab
+    Reset Coverage    ${cover-nodes}
+    Create Host Bridge    ${bridge}
+    Deploy Topology    ${lab-file}
+
+Destroy Reconfiguration Lab
+    Run Keyword And Ignore Error    Run CLI    ${cp}    discard
+    Destroy Topology    ${lab-file}    ${cp}    ${up1}    ${up2}
+    Delete Host Bridge    ${bridge}
+    Harvest Coverage    70-reconfiguration    ${cover-nodes}
+
+Commit
+    [Documentation]    One candidate, the edits given as the CLI takes
+    ...    them (set <path> <value>, delete <path>), one commit.
+    [Arguments]    ${message}    @{edits}
+    Run CLI    ${cp}    configure
+    Edit The Candidate    @{edits}
+    Run CLI    ${cp}    commit    -m    ${message}
+
+Refused
+    [Documentation]    The same candidate's commit is refused with the
+    ...    reason and the candidate dropped.
+    [Arguments]    ${reason}    @{edits}
+    Run CLI    ${cp}    configure
+    Edit The Candidate    @{edits}
+    ${result} =    CLI Result    ${cp}    commit    -m    a commit that must not land
+    Run CLI    ${cp}    discard
+    Should Be Equal As Integers    ${result.rc}    1    the commit landed: ${result.stdout}
+    Should Contain    ${result.stderr}${result.stdout}    ${reason}
+
+Edit The Candidate
+    [Arguments]    @{edits}
+    WHILE    len($edits) > 0
+        ${verb} =    Remove From List    ${edits}    0
+        ${path} =    Remove From List    ${edits}    0
+        IF    $verb == 'set'
+            ${value} =    Remove From List    ${edits}    0
+            Run CLI    ${cp}    set    ${path}    ${value}
+        ELSE
+            Run CLI    ${cp}    delete    ${path}
+        END
+    END
+
+Device JSON
+    [Documentation]    One kernel device of the member's dataplane
+    ...    namespace as `ip -j -d addr show` prints it, empty when the
+    ...    device does not exist.
+    [Arguments]    ${up}    ${device}
+    ${rc}    ${out} =    Run And Return Rc And Output
+    ...    docker exec ${up} ip -n dataplane -j -d addr show dev ${device} 2>/dev/null
+    ${links} =    Evaluate    json.loads($out) if $rc == 0 and $out.strip() else []    modules=json
+    RETURN    ${links}
+
+Device Should Be
+    [Arguments]    ${up}    ${device}    ${presence}
+    ${links} =    Device JSON    ${up}    ${device}
+    ${there} =    Evaluate    'present' if $links else 'absent'
+    Should Be Equal    ${there}    ${presence}    ${device} on ${up}
+
+Paired VPP Interface
+    [Documentation]    The VPP interface linux-cp pairs with the device.
+    [Arguments]    ${up}    ${device}
+    ${out} =    Execute VPP Command    ${up}    show lcp
+    ${m} =    Get Regexp Matches    ${out}    (?m)^itf-pair: \\[\\d+\\] (\\S+) \\S+ ${device} \\d+    1
+    Length Should Be    ${m}    1    ${up} has no linux-cp pair for ${device}: ${out}
+    RETURN    ${m}[0]
+
+Interface Should Hold
+    [Documentation]    The device and its VPP interface hold exactly the
+    ...    addresses given, the device enslaved to the VRF device given
+    ...    (empty for none). Of the device, the addresses someone put
+    ...    there: the kernel's own link-local one is not counted.
+    [Arguments]    ${up}    ${device}    ${vrf}    @{addresses}
+    ${links} =    Device JSON    ${up}    ${device}
+    Should Not Be Empty    ${links}    ${up} has no device ${device}
+    ${kernel} =    Evaluate    sorted(a['local'] + '/' + str(a['prefixlen']) for a in $links[0].get('addr_info', []) if a.get('scope') != 'link' and not a.get('dynamic'))
+    ${want} =    Evaluate    sorted($addresses)
+    Should Be Equal    ${kernel}    ${want}    ${device}'s addresses in ${up}'s kernel
+    ${master} =    Evaluate    $links[0].get('master', '')
+    Should Be Equal    ${master}    ${vrf}    ${device}'s VRF device on ${up}
+    ${phy} =    Paired VPP Interface    ${up}    ${device}
+    ${out} =    Execute VPP Command    ${up}    show int addr
+    ${vpp} =    Evaluate    sorted((lambda block: re.findall(r'L3 (\\S+)', block.group(1)) if block else [])(re.search(r'(?ms)^' + re.escape($phy) + r' \\(\\w+\\):\\n(.*?)(?=^\\S|\\Z)', $out)))    modules=re
+    Should Be Equal    ${vpp}    ${want}    ${phy}'s addresses in ${up}'s VPP (the pair of ${device})
+
+Interface Admin Should Be
+    [Arguments]    ${up}    ${device}    ${state}
+    ${links} =    Device JSON    ${up}    ${device}
+    Should Not Be Empty    ${links}    ${up} has no device ${device}
+    ${kernel} =    Evaluate    'up' if 'UP' in $links[0]['flags'] else 'down'
+    Should Be Equal    ${kernel}    ${state}    ${device} in ${up}'s kernel
+    ${phy} =    Paired VPP Interface    ${up}    ${device}
+    ${out} =    Execute VPP Command    ${up}    show int addr
+    # VPP prints an interface that is down as "dn".
+    ${vpp} =    Get Regexp Matches    ${out}    (?m)^${phy} \\((\\w+)\\):    1
+    ${vpp} =    Set Variable If    '${vpp}[0]' == 'dn'    down    ${vpp}[0]
+    Should Be Equal    ${vpp}    ${state}    ${phy} in ${up}'s VPP (the pair of ${device})
+
+Interface MTU Should Be
+    [Arguments]    ${up}    ${device}    ${mtu}
+    ${links} =    Device JSON    ${up}    ${device}
+    Should Not Be Empty    ${links}    ${up} has no device ${device}
+    Should Be Equal As Integers    ${links}[0][mtu]    ${mtu}    ${device} in ${up}'s kernel
+    ${phy} =    Paired VPP Interface    ${up}    ${device}
+    ${out} =    Execute VPP Command    ${up}    show int ${phy}
+    Should Match Regexp    ${out}    (?m)^${phy}\\s+\\d+\\s+\\w+\\s+${mtu}/    ${phy} in ${up}'s VPP
+
+Mark The Logs
+    [Documentation]    Where the members' error lines and the CP's audit
+    ...    mismatches stand now; Nothing Was Refused Or Repaired counts
+    ...    from here.
+    ${e1} =    Count Log Lines    ${up1}    "level":"ERROR"
+    ${e2} =    Count Log Lines    ${up2}    "level":"ERROR"
+    ${m} =    Count Log Lines    ${cp}    "msg":"audit mismatch
+    Set Suite Variable    ${errors-up1}    ${e1}
+    Set Suite Variable    ${errors-up2}    ${e2}
+    Set Suite Variable    ${mismatches}    ${m}
+
+Nothing Was Refused Or Repaired
+    [Documentation]    No member logged an error applying the commits
+    ...    since the mark, and the CP's audit found neither apart from
+    ...    it: a change the user plane refused and the audit repaired
+    ...    later reads as applied to every other check.
+    Wait For Audit Clean    ${cp}    up-lab-1
+    Wait For Audit Clean    ${cp}    up-lab-2
+    ${e1} =    Count Log Lines    ${up1}    "level":"ERROR"
+    ${e2} =    Count Log Lines    ${up2}    "level":"ERROR"
+    ${m} =    Count Log Lines    ${cp}    "msg":"audit mismatch
+    Should Be Equal As Integers    ${e1}    ${errors-up1}    up1 logged an error applying a commit
+    Should Be Equal As Integers    ${e2}    ${errors-up2}    up2 logged an error applying a commit
+    Should Be Equal As Integers    ${m}    ${mismatches}    the CP's audit found a member apart from it

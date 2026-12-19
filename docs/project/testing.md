@@ -131,6 +131,8 @@ up.
 | 64-l2gw-lag | The layer 2 gateway with its access and handoff ports each two links with LACP: every line through the aggregates, each link alone carrying all of them on both sides, a switchover both ways |
 | 65-k3s-lag | The charts on k3s with each port given two of the node's devices as members: an attachment per member, a bond per role in an unprivileged pod, LACP with the kernel's bond, a subscriber and the routing stack over the aggregates, a link lost |
 | 66-load-mlx5 | What one box forwards: IPoE subscribers brought up by TRex and a mix of packet sizes both ways over two 100G ports, held steady, stepped up, searched for the highest rate without loss, across 30,000 subscribers and while subscribers come and go, each run a result file and a report |
+| 68-l3vpn-pppoe | PPPoE subscribers in a VRF of a BGP/MPLS IP VPN, their routes from RADIUS advertised by the member holding the session, through switchovers and restarts of bgpd, zebra and VPP |
+| 70-reconfiguration | A running box changed from the CLI one commit at a time (an address added and removed, an interface disabled, moved between VRFs, deleted and re-created, a VRF removed with an interface in it, commits that break a dependency), the kernel, VPP and the control plane read after each |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See
