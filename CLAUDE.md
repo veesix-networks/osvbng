@@ -25,16 +25,27 @@ name issues and pull requests of the private repositories it was
 written in. vBNG is the name of the supported offering and appears
 nowhere in the tree.
 
-**A session starts from an issue, whoever it works for** (ADR 0122).
-The issue, its comments and the design memory are the handover: read
-them, and write on the issue when the session starts, when it is
-blocked and when it stops. A session of the maintainers at veesix
-::networks also has `../osvbng-internal` beside this checkout, which
-since ADR 0122 holds only what cannot be public: `test-hosts.md` (the
-nodes' addresses) and environment notes in `handoff.md`. Any other
-contributor has no access to the Veesix test environment: start from
-CONTRIBUTING.md and the issue, and prove changes with `make ci`, the
-compose rig and the lab suites on your own Linux host.
+**A session starts at the board and the issue, whoever it works for**
+(ADR 0122). Read, in this order: the project board for which issue is
+next, the issue and its comments, the design memory it cites. Those
+are the handover, and they are public. Write on the issue when the
+session starts, when it is blocked and when it stops.
+
+**`../osvbng-internal` is veesix ::networks' own, and nothing is
+driven from it** (Brandon, 2026-12-19, after the first session run
+from the board read the private notes in full before it looked at the
+board). It is a private repository of the maintainers at veesix
+::networks: the addresses and logins of their test environment
+(`test-hosts.md`), notes on that environment (`rig-notes.md`), and
+research that cannot be published. It holds no queue, no handover, no
+design and no rule; osvbng does not depend on it, and a contributor
+is expected not to have it and needs nothing in it to do work of the
+same standard. A session that finds the directory beside the checkout
+does not open it to find out what to do: it reads `test-hosts.md` and
+`rig-notes.md` only when it is about to run a lab or a build on the
+Veesix nodes, and then only the part it needs. A session that does
+not find it is missing nothing: it proves changes with `make ci`, the
+compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
 
 ## Foundational rules (Brandon, 2026-08-08; these outrank preference)
 
@@ -263,12 +274,19 @@ compose rig and the lab suites on your own Linux host.
    by milestone, and the next issue is the top Ready item of the
    earliest open release milestone (`gh project item-list 6 --owner
    veesix-networks --format json` returns the items in rank order
-   with their status and milestone). Taking one moves it to In
-   progress and leaves the rest where they are; finishing moves it
-   to Done. Only Brandon reorders inside a release milestone: a
-   session that thinks the order is wrong says so on the issue and
-   takes the top one all the same. An issue is never a substitute for fixing a defect found
-   in what is being built.
+   with their status and milestone). The board is public, but `gh`
+   reads a project only with the `read:project` scope: a session
+   refused there asks its user to run `gh auth refresh -h github.com
+   -s read:project`, and without it reads the milestone's open
+   issues (`gh issue list --milestone 1.1.0`) and asks on the issue
+   it means to take whether that one is next. A contributor's session
+   never moves an item on the board; it comments on the issue and a
+   maintainer moves it. Taking one moves it to In progress and leaves
+   the rest where they are; finishing moves it to Done. Only Brandon
+   reorders inside a release milestone: a session that thinks the
+   order is wrong says so on the issue and takes the top one all the
+   same. An issue is never a substitute for fixing a defect found in
+   what is being built.
    **One issue per session** (Brandon, 2026-10-17, after a session
    that did five and compacted). A session takes one Ready issue and
    writes on it: a comment when it starts (what it will do, on which
