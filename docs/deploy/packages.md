@@ -25,6 +25,10 @@ ports:
   VPP the same process throughout.
 - A release whose control plane does not start rolled back by the tool
   itself, VPP untouched.
+- The user plane's kernel devices kept, each with the index it had,
+  across a killed VPP and a restart of the unit; and the packages
+  removed, with the unit stopped, no VPP or FRR process left and the
+  `dataplane` namespace and every device in it gone.
 
 [tests/58-host-image](https://github.com/veesix-networks/osvbng/tree/main/tests/58-host-image)
 builds the VM image with the release workflow's script and starts it:
@@ -397,6 +401,22 @@ format (2: an L2TP tunnel's queued messages are kept one a record).
 An update that stopped half way (the host lost power, the rollback
 itself failed) is shown by `status`, and the next `apply` is refused
 until `rollback` has finished it.
+
+## Remove the user plane
+
+```
+apt-get remove osvbng-dataplane
+```
+
+This removes `osvbng-up` with it, stops and disables the user plane's
+unit, and deletes the `dataplane` network namespace: the kernel
+devices that mirror VPP's interfaces, their addresses and the routes
+through them. Those devices are kept on purpose through a VPP
+restart, an update and a restart of the unit, so that the routing
+stack sees nothing; removing the package is what takes them away. The
+host's own interfaces, the control plane and your files under `/etc`
+are left as they are, and VPP's and FRR's packages stay installed and
+masked.
 
 ## The release key
 

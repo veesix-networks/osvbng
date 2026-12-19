@@ -16,7 +16,10 @@
 #
 # With plain dpkg-deb: the binaries are static, so there is nothing for
 # debhelper to compute. No maintainer script starts, stops or restarts
-# a daemon; the update tool decides that from the package list.
+# a daemon on an install or an update; the update tool decides that
+# from the package list. Removing osvbng-dataplane is the one
+# exception: its prerm stops the user plane and removes its kernel
+# devices (deploy/deb/dataplane.prerm).
 #
 #   deploy/deb/build.sh <version> <out-dir>
 #
@@ -50,7 +53,7 @@ frr_version=$(dpkg-deb -f "$frr_deb" Version)
 own_revision=$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M --format=%cd.%h -- \
   docker/up-entrypoint.sh docker/frr-daemons docker/frr-restart.sh \
   deploy/deb/osvbng-up.service deploy/deb/up.env deploy/deb/dataplane.preinst \
-  deploy/deb/bind-dpdk-ports.sh)
+  deploy/deb/dataplane.prerm deploy/deb/bind-dpdk-ports.sh)
 # Shallow is a property of this commit's history, not of the clone: a
 # clone that fetched some other branch shallow still has all of ours.
 shallow=$(git rev-parse --git-common-dir)/shallow
@@ -136,5 +139,6 @@ install -D -m 0644 docker/frr-daemons "$work/osvbng-dataplane/usr/share/osvbng/f
 install -D -m 0644 deploy/deb/osvbng-up.service "$work/osvbng-dataplane/usr/lib/systemd/system/osvbng-up.service"
 install -D -m 0644 deploy/deb/up.env "$work/osvbng-dataplane/etc/osvbng/up.env"
 install -D -m 0755 deploy/deb/dataplane.preinst "$work/osvbng-dataplane/DEBIAN/preinst"
+install -D -m 0755 deploy/deb/dataplane.prerm "$work/osvbng-dataplane/DEBIAN/prerm"
 conffiles osvbng-dataplane
 pack osvbng-dataplane
