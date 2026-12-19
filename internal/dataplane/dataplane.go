@@ -24,6 +24,11 @@ import (
 	"github.com/veesix-networks/osvbng/internal/settings"
 )
 
+// HealthyLife is how long a dataplane life must last for its end to be
+// a first failure, for the loop that restarts it (vpp.HealthyLife says
+// what a driver does with a life that was shorter).
+const HealthyLife = vpp.HealthyLife
+
 // Driver is a dataplane the agent can drive: reconcile state into it,
 // take punted frames from it, inject frames back, and run whatever
 // connection it needs. Run is part of the interface precisely so no

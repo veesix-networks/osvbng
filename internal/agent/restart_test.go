@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -302,6 +303,52 @@ func TestANewDataplaneLifeIsToldToTheRoutingStack(t *testing.T) {
 	}
 }
 
+// refusingSession is a dataplane that will not take one session.
+type refusingSession struct {
+	*Mock
+	id string
+}
+
+func (r refusingSession) ApplyEntity(typeName, id string, e *upv1.Entity) error {
+	if id == r.id {
+		return errors.New("the new dataplane life does not take " + id)
+	}
+	return r.Mock.ApplyEntity(typeName, id, e)
+}
+
+// ADR 0120 point 6: a new dataplane life leaves the sessions' routes
+// with the routing stack, each handed over again as its session is
+// restored; the session the new life could not take loses its own
+// (ADR 0118 point 6: a route is advertised only for a session that
+// forwards).
+func TestANewDataplaneLifeKeepsTheRoutesOfTheSessionsItRestored(t *testing.T) {
+	m := testMirror(t)
+	session := func(id, addr string) *upv1.Entity {
+		return &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: &upv1.IpoeSession{
+			Id: id, AcId: "ac-1", ClientMac: "aa:bb:cc:dd:ee:01",
+			Addressing: &upv1.SubscriberAddressing{Ipv4Address: addr},
+		}}}
+	}
+	for id, addr := range map[string]string{"sess-kept": "100.64.0.10", "sess-lost": "100.64.0.11"} {
+		if err := m.Put("ipoe_session", id, session(id, addr), 3, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := New(slog.Default(), "node-1", "up-lab-1", refusingSession{NewMock(), "sess-lost"}, m)
+	r := NewMockRouting()
+	a.SetRouting(r)
+	// Both as the life before left them with the stack.
+	had := []contract.SubscriberRoute{{Prefix: netip.MustParsePrefix("100.64.0.11/32")}}
+	r.SetSessionRoutes("sess-lost", "", had)
+	a.OnDataplaneEpoch("shm:2:1")
+	if got := r.SessionRoutes("sess-kept"); len(got) != 1 || got[0].Prefix.String() != "100.64.0.10/32" {
+		t.Fatalf("the restored session's routes: %v", got)
+	}
+	if got := r.SessionRoutes("sess-lost"); len(got) != 0 {
+		t.Fatalf("a session the new life refused kept its routes: %v", got)
+	}
+}
+
 // RSV-14 (ADR 0037): a new dataplane life announces every group it
 // brought back active once the restore has put the sessions back; a
 // backup group announces nothing, and an adoption (the same life) does
@@ -329,6 +376,12 @@ func TestDataplaneRestartAnnouncesActiveGroups(t *testing.T) {
 	// restore (osvbng #585's report: the VPN labels the kernel kept).
 	if n := dp.KernelResyncs(); n != 1 {
 		t.Fatalf("%d kernel resyncs after a new dataplane life, want 1", n)
+	}
+	// And, every entity being back, the kernel devices nothing was
+	// restored over are swept (ADR 0120 point 11); an adoption below
+	// sweeps nothing.
+	if n := dp.MirrorSweeps(); n != 1 {
+		t.Fatalf("%d sweeps of the kernel's devices after a new dataplane life, want 1", n)
 	}
 	a.OnDataplaneEpoch("shm:1:1")
 	if got := dp.Announced(); len(got) != 2 {

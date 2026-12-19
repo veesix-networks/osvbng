@@ -137,6 +137,17 @@ type Dataplane interface {
 	// mirrors nothing returns nil.
 	ResyncKernelRoutes(ctx context.Context) error
 
+	// SweepMirrorDevices removes the kernel devices no interface of
+	// this dataplane life stands behind. A dataplane whose kernel
+	// devices outlive it (ADR 0120) leaves the device of an interface
+	// that was removed while it was away, with its addresses and the
+	// routes the stack still advertises from them. The agent asks
+	// after a restore that put every entity back and before the
+	// kernel's routes are read again; never after a restore that left
+	// an entity pending, whose device must stay. A dataplane with no
+	// such devices does nothing.
+	SweepMirrorDevices()
+
 	// RestartPending reports whether the launch settings this
 	// dataplane holds (a DataplaneLaunch entity, or their absence)
 	// differ from those its running life started with, carried in
@@ -203,6 +214,8 @@ type Mock struct {
 	announced    []string
 	// kernelResyncs counts ResyncKernelRoutes.
 	kernelResyncs int
+	// mirrorSweeps counts SweepMirrorDevices.
+	mirrorSweeps int
 	// The remotes SetVxlanRemote gave, the calls made, and a staged
 	// refusal.
 	remotes    map[string]netip.Addr
@@ -270,6 +283,20 @@ func (m *Mock) ResyncKernelRoutes(context.Context) error {
 	defer m.mu.Unlock()
 	m.kernelResyncs++
 	return nil
+}
+
+// SweepMirrorDevices counts the sweeps; MirrorSweeps reads them.
+func (m *Mock) SweepMirrorDevices() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.mirrorSweeps++
+}
+
+// MirrorSweeps is how many times the kernel's devices were swept.
+func (m *Mock) MirrorSweeps() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.mirrorSweeps
 }
 
 // KernelResyncs is how many times the kernel's routes were asked for

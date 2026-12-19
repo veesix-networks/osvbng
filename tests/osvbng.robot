@@ -937,6 +937,18 @@ Subscriber Kernel Routes Should Number
     ${n} =    Get Length    ${prefixes}
     Should Be Equal As Integers    ${n}    ${expected}    ${up} holds ${n} subscriber routes, want ${expected}: ${prefixes}
 
+Dataplane Attached Longer Than
+    [Documentation]    The member's agent has logged no attachment to a
+    ...    VPP in the last seconds given: the one it holds is that old.
+    ...    A VPP that dies before it has run its healthy life (two
+    ...    minutes, vpp.HealthyLife) is a failed relaunch and its taps'
+    ...    carrier is let go (ADR 0120 point 7); a case that proves a
+    ...    restart is ridden out waits for this first.
+    [Arguments]    ${up}    ${seconds}
+    ${rc}    ${recent} =    Run And Return Rc And Output
+    ...    docker logs --since ${seconds}s ${up} 2>&1 | grep -c "vpp punt attached"
+    Should Be Equal As Integers    ${recent}    0    ${up} attached to its VPP less than ${seconds} s ago
+
 IPoE Sessions TX Packets
     [Documentation]    Downstream packets bng_ipoe counted for every
     ...    session on the member (ADR 0036 point 1), summed: what the

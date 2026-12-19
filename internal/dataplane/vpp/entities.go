@@ -783,7 +783,7 @@ func (d *Driver) applyCoreInterface(id string, ci *upv1.CoreInterface) error {
 	ownsIf, takeParent := true, false
 	switch kind := ci.GetKind().(type) {
 	case *upv1.CoreInterface_Loopback:
-		swIfIndex, err = api.CreateLoopback(ctx)
+		swIfIndex, err = api.CreateLoopback(ctx, d.deviceMAC(id, kind.Loopback.GetKernelMirror()))
 		if err != nil {
 			return fmt.Errorf("core_interface %s: %w", id, err)
 		}
@@ -924,12 +924,30 @@ func (d *Driver) reconcileCoreIf(ctx context.Context, api apiClient,
 		c.VrfID = ci.GetVrfId()
 	}
 
-	// The mirror before the addresses and the admin state: linux-cp's
-	// lcp-sync copies an address or a state to the tap when it changes
-	// on a paired interface, and nothing copies what was there before
-	// the pair (found by the routing check on tests/03: taps with no
-	// IPv4). The registry entry is made first so a failed pair leaves
-	// the interface known to the caller's rollback.
+	// The admin state of an interface this driver made, before its
+	// mirror: linux-cp copies the interface's state to the kernel
+	// device when it makes the pair (lcp_itf_pair_create), and a
+	// device that outlived the last dataplane (ADR 0120) is up and
+	// carrying the routing stack's sessions. A pair made on an
+	// interface still down wrote that down onto it: the kernel dropped
+	// its IPv6 addresses and the routes through it, ospfd lost its
+	// neighbour and a BGP session ran out its hold time with VPP long
+	// back (context design/dataplane-restart.md, the proof by hand).
+	// A new device is brought up by the same copy.
+	c.Enabled = ci.GetEnabled()
+	if (c.OwnsIf || c.IsLoopback) && c.AdminUp != c.Enabled {
+		if err := api.SetInterfaceUp(ctx, c.SwIfIndex, c.Enabled); err != nil {
+			return fail(err)
+		}
+		c.AdminUp = c.Enabled
+	}
+
+	// The mirror before the addresses: linux-cp's lcp-sync copies an
+	// address to the tap when it changes on a paired interface, and
+	// nothing copies what was there before the pair (found by the
+	// routing check on tests/03: taps with no IPv4). The registry
+	// entry is made first so a failed pair leaves the interface known
+	// to the caller's rollback.
 	d.circuits.putCoreIf(c)
 	if err := d.reconcileMirror(ctx, api, c, mirrorWanted(ci)); err != nil {
 		return err
@@ -977,18 +995,12 @@ func (d *Driver) reconcileCoreIf(ctx context.Context, api apiClient,
 		c.MTU = mtu
 	}
 
-	c.Enabled = ci.GetEnabled()
 	if !c.OwnsIf && !c.IsLoopback {
 		// An untagged uplink is the port's own interface: its admin
 		// state is the port's, which waits for the port to be named.
 		if err := d.syncPortAdmin(ctx, api, c.Port); err != nil {
 			return fail(err)
 		}
-	} else if c.AdminUp != c.Enabled {
-		if err := api.SetInterfaceUp(ctx, c.SwIfIndex, c.Enabled); err != nil {
-			return fail(err)
-		}
-		c.AdminUp = c.Enabled
 	}
 
 	// The redirect rule of ADR 0039 point 3 (TR-459 R-55): bng_punt's

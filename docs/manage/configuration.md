@@ -192,6 +192,29 @@ A UP whose launch settings are committed before it first starts needs
 no restart: it launches with them. That is why the deploy guides
 commit the configuration before the UP's first start.
 
+### What a dataplane restart costs
+
+A restart, yours or after a crash, stops forwarding on that user plane
+for as long as its dataplane is away, well under a second on the lab.
+The routing stack does not see it. The kernel interfaces FRR runs on
+stay in place with their addresses and routes, and their links stay
+up, so no OSPF adjacency, LDP session or BGP session is reset: their
+packets go unanswered for that moment and they carry on. The sessions
+are put back from the user plane's own record and the kernel's routes
+are read again.
+
+Two limits:
+
+- A protocol timer of yours that is shorter than the restart fires as
+  you configured it. BFD at a few hundred milliseconds will declare
+  its neighbour down.
+- A dataplane that cannot be started, or that dies again within two
+  minutes of starting, is treated as failed, not restarting. The user
+  plane lets the links of its kernel interfaces go down, FRR withdraws
+  as for any dead link, and a resilience group moves to another member
+  by `promote-on-isolation`. The user plane keeps trying to start its
+  dataplane and its links return with it.
+
 ## Two people at once
 
 Each principal has its own candidate, opened at the generation running

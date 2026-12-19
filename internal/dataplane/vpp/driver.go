@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -31,6 +32,17 @@ import (
 // stays for what has no event: a VPP whose pid the control ping did
 // not give, and a region replaced under a process that lives on.
 const livenessInterval = 3 * time.Second
+
+// HealthyLife is how long a VPP must have run for its death to be a
+// first failure. The UP's retry loop backs off from the second run in
+// a row that lasted less (agent.RetryHealthy, set from this), and a
+// VPP that dies sooner is a failed relaunch: the driver stops holding
+// its taps' carrier, so the routing stack sees the links go and the
+// member stops attracting what it cannot forward (carrierLost; ADR
+// 0120 point 7 and its amendment). It is the one constant of the
+// product that takes part in when a group moves, there by Brandon's
+// word (rule 15): a guard against a loop that is already failing.
+const HealthyLife = 2 * time.Minute
 
 // defaultPuntQueue is bng_punt's default punt ring, so the UP holds as
 // many frames as the plugin can hand it while the CPRi stream waits on
@@ -217,6 +229,12 @@ type Driver struct {
 	// and mu is what every inject takes.
 	kernelMu sync.Mutex
 	kernel   kernel
+	// taps is one queue held on each mirror tap, by device name
+	// (mirror.go holdTap; ADR 0120 point 2): the tap keeps its carrier
+	// while no VPP is attached to it. It is the agent life's, not an
+	// attachment's, and is never emptied with the registry: holding
+	// across a dataplane's death is what it is for. Under kernelMu.
+	taps map[string]io.Closer
 	// mplsLabelsSet: the namespace's platform_labels was written in
 	// this life (mirror.go reconcileMpls); the write is idempotent, so
 	// a new life writes it again. mplsTableSet: VPP's default MPLS
@@ -354,9 +372,13 @@ func (d *Driver) Run(ctx context.Context) error {
 	// Run and the agent. The conf is rendered, never shipped.
 	if d.cfg.LaunchVPP {
 		if err := d.ensureVPP(); err != nil {
+			// A relaunch that failed: no dataplane is coming to the
+			// devices, so they stop saying one is there.
+			d.carrierLost("the dataplane could not be launched")
 			return err
 		}
 	}
+	lifeBegan := time.Now()
 
 	// One API connection per attachment lifetime: the capability query
 	// resolves the region, then entity programming reuses the same
@@ -613,7 +635,13 @@ func (d *Driver) Run(ctx context.Context) error {
 					}
 					d.mu.Lock()
 					d.died = !d.stopAsked
+					died := d.died
 					d.mu.Unlock()
+					if died && time.Since(lifeBegan) < HealthyLife {
+						// Dead again before it had lasted: a failed
+						// relaunch, not a restart to ride out.
+						d.carrierLost("the dataplane died before it had run " + HealthyLife.String())
+					}
 					endAttach()
 				case <-attachCtx.Done():
 				}

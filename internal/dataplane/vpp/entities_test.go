@@ -254,10 +254,14 @@ func (f *fakeAPI) SetInterfaceTable(_ context.Context, swIfIndex uint32,
 	return f.record("set_table %d ip6=%v table=%d", swIfIndex, isIP6, tableID)
 }
 
-func (f *fakeAPI) CreateLoopback(_ context.Context) (uint32, error) {
+func (f *fakeAPI) CreateLoopback(_ context.Context, mac net.HardwareAddr) (uint32, error) {
 	f.nextIdx++
 	idx := 100 + f.nextIdx
-	if err := f.record("create_loopback -> %d", idx); err != nil {
+	with := ""
+	if mac != nil {
+		with = " mac=" + mac.String()
+	}
+	if err := f.record("create_loopback%s -> %d", with, idx); err != nil {
 		return 0, err
 	}
 	return idx, nil
@@ -1101,8 +1105,8 @@ func TestLoopbackInVrfProgramsInOrder(t *testing.T) {
 		"tag 101 osvbng:core_interface:ci-lo0",
 		"set_table 101 ip6=false table=1",
 		"set_table 101 ip6=true table=1",
-		"addr 101 10.255.0.1/32 add=true",
 		"set_flags 101 up=true",
+		"addr 101 10.255.0.1/32 add=true",
 	})
 }
 

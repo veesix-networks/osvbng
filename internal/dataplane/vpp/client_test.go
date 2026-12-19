@@ -195,7 +195,7 @@ func TestGovppClientWrapsEveryUnaryFailure(t *testing.T) {
 		{"bng_punt_enable_disable", func() error { return c.PuntEnableDisable(ctx, 5, 0, true) }},
 		{"ip_table_add_del", func() error { return c.IPTableAddDel(ctx, 7, false, "vrf", true) }},
 		{"sw_interface_set_table", func() error { return c.SetInterfaceTable(ctx, 5, false, 7) }},
-		{"create_loopback", func() error { _, err := c.CreateLoopback(ctx); return err }},
+		{"create_loopback", func() error { _, err := c.CreateLoopback(ctx, nil); return err }},
 		{"delete_loopback", func() error { return c.DeleteLoopback(ctx, 3) }},
 		{"sw_interface_add_del_address", func() error { return c.AddDelAddress(ctx, 3, "10.1.1.1/24", true) }},
 		{"sw_interface_add_del_address del_all", func() error { return c.DelAllAddresses(ctx, 3) }},
@@ -319,7 +319,7 @@ func TestGovppClientDecodesRepliesAndRouteProtocols(t *testing.T) {
 	if idx, err := c.CreateSubif(ctx, 1, 2, 0, 100, 0); err != nil || idx != 11 {
 		t.Fatalf("CreateSubif = %d, %v", idx, err)
 	}
-	if idx, err := c.CreateLoopback(ctx); err != nil || idx != 12 {
+	if idx, err := c.CreateLoopback(ctx, net.HardwareAddr{0xde, 0xad, 0, 0, 0, 7}); err != nil || idx != 12 {
 		t.Fatalf("CreateLoopback = %d, %v", idx, err)
 	}
 	if idx, err := c.CreateHostInterface(ctx, "eth1", testKernelMAC); err != nil || idx != 13 {
