@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/openconfig/goyang/pkg/yang"
 
@@ -65,6 +66,18 @@ func set(ctx context.Context, cl miv1.ManagementServiceClient, s *config.Schema,
 // the 64-bit and decimal64 quoting, gNMI 2.3.1), or the document the
 // operator gave for anything else, checked to parse before it is sent.
 func jsonValue(s *config.Schema, e *yang.Entry, value string) (string, error) {
+	// A leaf-list takes one entry as a bare value, typed as a leaf's
+	// is and sent as a list of one: the CP adds to the collection
+	// (CFG-19), so `set .../ipv4-address 10.0.0.2/32` adds that
+	// address and leaves the others (ADR 0121 point 6). A document,
+	// which begins with a bracket, is sent as it is.
+	if e != nil && e.IsLeafList() && !strings.HasPrefix(strings.TrimSpace(value), "[") {
+		entry, err := scalarJSON(s, e, value)
+		if err != nil {
+			return "", err
+		}
+		return "[" + entry + "]", nil
+	}
 	if e == nil || !e.IsLeaf() {
 		if !json.Valid([]byte(value)) {
 			name := "the root"
@@ -75,6 +88,11 @@ func jsonValue(s *config.Schema, e *yang.Entry, value string) (string, error) {
 		}
 		return value, nil
 	}
+	return scalarJSON(s, e, value)
+}
+
+// scalarJSON is one value of a leaf or of a leaf-list as JSON.
+func scalarJSON(s *config.Schema, e *yang.Entry, value string) (string, error) {
 	switch kind := leafKind(s, e); kind {
 	case yang.Yint8, yang.Yint16, yang.Yint32, yang.Yint64,
 		yang.Yuint8, yang.Yuint16, yang.Yuint32, yang.Yuint64, yang.Ydecimal64:
@@ -167,10 +185,23 @@ func diff(ctx context.Context, cl miv1.ManagementServiceClient, w io.Writer) err
 
 // commit makes the candidate running (Commit) with the message and
 // the acknowledged impact classes a gNMI Set carries in SetOptions.
+//
+// A candidate with no change in it makes no generation in the CP; the
+// commit still closes it and answers with the generation running. The
+// CP's own diff says which it is, asked before the commit, so the
+// line printed is the truth and the CLI decides nothing.
 func commit(ctx context.Context, cl miv1.ManagementServiceClient, message string, acknowledge []string, w io.Writer) error {
+	diff, err := cl.Diff(ctx, &miv1.DiffRequest{})
+	if err != nil {
+		return err
+	}
 	resp, err := cl.Commit(ctx, &miv1.CommitRequest{Message: message, AcknowledgeImpact: acknowledge})
 	if err != nil {
 		return err
+	}
+	if len(diff.GetChanges()) == 0 {
+		fmt.Fprintf(w, "nothing to commit: generation %d is unchanged\n", resp.GetGeneration())
+		return nil
 	}
 	fmt.Fprintf(w, "committed generation %d\n", resp.GetGeneration())
 	return nil

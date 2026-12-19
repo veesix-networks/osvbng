@@ -679,6 +679,20 @@ func (d *Datastore) commitTree(tree *Tree, req CommitRequest, base uint64, force
 			return nil, ErrBadToken
 		}
 	}
+	// A commit that changes nothing is no generation: the candidate is
+	// the running configuration, and the commit answers with the
+	// generation that is running. It used to make one, a record of the
+	// whole tree and a round of every reconciler for no difference,
+	// and the history filled with entries that said nothing (found
+	// from the CLI, tests/70). A confirmed commit and the commit that
+	// confirms one are steps of rfc6241 8.4.1 whatever they change,
+	// and a system revert is not a session's commit.
+	if len(changes) == 0 && !force && !req.Confirmed && req.Token == "" && d.pending == nil {
+		if cur := d.findGen(d.gen); cur != nil {
+			d.mu.Unlock()
+			return cur, nil
+		}
+	}
 	g := &Generation{
 		Number:      d.gen + 1,
 		Principal:   req.Principal,

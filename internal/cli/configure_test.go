@@ -29,6 +29,24 @@ import (
 	miv1 "github.com/veesix-networks/osvbng/gen/mi/v1"
 )
 
+// ADR 0121 point 6: a leaf-list takes one entry as a bare value, sent
+// as a list of one for the CP to add to the collection; a document is
+// sent as it is. It was refused ("not a leaf") and an operator could
+// add an address to an interface only by a JSON document.
+func TestALeafListTakesOneBareEntry(t *testing.T) {
+	s := builtinSchema(t)
+	e, err := s.Resolve(mustPath(t, "/network-instances/network-instance[name=default]/interfaces/interface[id=ci-lo0]/config/ipv4-address"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if js, err := jsonValue(s, e, "10.0.0.2/32"); err != nil || js != `["10.0.0.2/32"]` {
+		t.Fatalf("a bare entry: %q %v", js, err)
+	}
+	if js, err := jsonValue(s, e, ` ["10.0.0.2/32","10.0.0.3/32"]`); err != nil || js != ` ["10.0.0.2/32","10.0.0.3/32"]` {
+		t.Fatalf("a document: %q %v", js, err)
+	}
+}
+
 // An empty leaf (rfc7951 6.9) is [null]; no built-in module has one
 // yet, so the typing is proven on a synthetic entry.
 func TestEmptyLeafIsNull(t *testing.T) {

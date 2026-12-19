@@ -822,7 +822,13 @@ func (s *Schema) Resolve(p Path) (*yang.Entry, error) {
 		if mod, _, ok := strings.Cut(el.Name, ":"); ok && mod != s.moduleOf(next) {
 			return nil, fmt.Errorf("%w: %s is not in module %s", ErrNoSchemaNode, p[:i+1], mod)
 		}
-		if len(el.Keys) > 0 {
+		if _, entry := el.Keys["."]; entry && next.IsLeafList() {
+			// One entry of a leaf-list (ParsePath, rfc7950 9.13.4):
+			// it names nothing below itself, and no other key.
+			if len(el.Keys) != 1 || i != len(p)-1 {
+				return nil, fmt.Errorf("%w: %s: a leaf-list entry is named by its value alone, and last", ErrNoSchemaNode, p[:i+1])
+			}
+		} else if len(el.Keys) > 0 {
 			if !next.IsList() {
 				return nil, fmt.Errorf("%w: %s: keys given on a non-list node", ErrNoSchemaNode, p[:i+1])
 			}

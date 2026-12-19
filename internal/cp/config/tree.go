@@ -7,6 +7,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -37,7 +38,7 @@ func (p Path) String() string {
 		}
 		sort.Strings(names)
 		for _, k := range names {
-			fmt.Fprintf(&b, "[%s=%s]", k, el.Keys[k])
+			fmt.Fprintf(&b, "[%s=%s]", k, keyEscaper.Replace(el.Keys[k]))
 		}
 	}
 	return b.String()
@@ -64,8 +65,23 @@ func (p Path) HasPrefix(prefix Path) bool {
 	return true
 }
 
-// ParsePath reads the string form: /name[key=value]/name. Key values
-// run to the closing bracket; a value containing ] is not supported.
+// ParsePath reads the string form: /name[key=value]/name, as gNMI
+// writes a path (openconfig/reference rpc/gnmi/gnmi-path-strings.md).
+// A key's value runs to its closing bracket and may hold a "/" or a
+// "[" as it is ("/interfaces/interface[name=Ethernet1/2/3]/state" is
+// the document's own example); "Only ] and \ characters must be
+// escaped", each by a backslash before it. The elements were split on
+// every "/" before the brackets were read, so a value with a "/" in
+// it, a prefix, could not be written at all. A backslash before any
+// other character is kept as written: a value that held one before
+// escaping was read still means what it did.
+//
+// One entry of a leaf-list is named as YANG names it in an
+// instance-identifier, the predicate on "." (rfc7950 section 9.13.4,
+// "/ex:system/ex:services/ex:ssh/ex:cipher[.='blowfish-cbc']"; the
+// ABNF's leaf-list-predicate-expr in section 14), in the bracket form
+// above and so without the quotes: /a/b[.=value].
+//
 // MustParsePath is ParsePath for package-level paths a component owns;
 // a typo fails at init, where a test catches it, not at commit.
 func MustParsePath(s string) Path {
@@ -85,31 +101,70 @@ func ParsePath(s string) (Path, error) {
 		return nil, fmt.Errorf("path %q must start with /", s)
 	}
 	var p Path
-	for _, seg := range strings.Split(s[1:], "/") {
-		if seg == "" {
+	i := 1
+	for i <= len(s) {
+		// The name runs to the next "/" or "[".
+		start := i
+		for i < len(s) && s[i] != '/' && s[i] != '[' {
+			i++
+		}
+		if i == start {
 			return nil, fmt.Errorf("path %q has an empty element", s)
 		}
-		name, rest, _ := strings.Cut(seg, "[")
-		el := Elem{Name: name}
-		for rest != "" {
-			kv, after, ok := strings.Cut(rest, "]")
-			if !ok {
-				return nil, fmt.Errorf("path %q: unterminated key in %q", s, seg)
+		el := Elem{Name: s[start:i]}
+		for i < len(s) && s[i] == '[' {
+			keyStart := i + 1
+			eq := strings.IndexByte(s[keyStart:], '=')
+			if end := strings.IndexByte(s[keyStart:], ']'); end >= 0 && (eq < 0 || end < eq) {
+				return nil, fmt.Errorf("path %q: bad key %q", s, s[keyStart:keyStart+end])
 			}
-			k, v, ok := strings.Cut(kv, "=")
-			if !ok || k == "" {
-				return nil, fmt.Errorf("path %q: bad key %q", s, kv)
+			if eq <= 0 {
+				return nil, fmt.Errorf("path %q: unterminated key in %q", s, s[start:])
+			}
+			k := s[keyStart : keyStart+eq]
+			var v strings.Builder
+			j := keyStart + eq + 1
+			closed := false
+			for j < len(s) {
+				c := s[j]
+				if c == '\\' && j+1 < len(s) && (s[j+1] == ']' || s[j+1] == '\\') {
+					v.WriteByte(s[j+1])
+					j += 2
+					continue
+				}
+				if c == ']' {
+					closed = true
+					break
+				}
+				v.WriteByte(c)
+				j++
+			}
+			if !closed {
+				return nil, fmt.Errorf("path %q: unterminated key in %q", s, s[start:])
 			}
 			if el.Keys == nil {
 				el.Keys = map[string]string{}
 			}
-			el.Keys[k] = v
-			rest = strings.TrimPrefix(after, "[")
+			el.Keys[k] = v.String()
+			i = j + 1
 		}
 		p = append(p, el)
+		if i == len(s) {
+			break
+		}
+		if s[i] != '/' {
+			return nil, fmt.Errorf("path %q: %q after a key", s, s[i:])
+		}
+		i++
+		if i == len(s) {
+			return nil, fmt.Errorf("path %q has an empty element", s)
+		}
 	}
 	return p, nil
 }
+
+// keyEscaper writes a key's value as ParsePath reads it.
+var keyEscaper = strings.NewReplacer(`\`, `\\`, `]`, `\]`)
 
 // Node is one instance in the data tree. Exactly one of children,
 // entries, the leaf value or the leaf-list values is in use, by the
@@ -772,6 +827,21 @@ func (t *Tree) Delete(p Path) error {
 	}
 	n := parent.children[child.Name]
 	if n == nil {
+		return nil
+	}
+	if value, entry := last.Keys["."]; entry && child.IsLeafList() {
+		// One entry: the value in its canonical form, as the list
+		// holds it, so 10.0.0.1/32 written another way is the same
+		// entry. One that is not there is done; the last one takes
+		// the leaf-list with it, as a list's last entry does.
+		lex, _, err := t.s.parseLexical(child, value)
+		if err != nil {
+			return err
+		}
+		n.values = slices.DeleteFunc(n.values, func(v string) bool { return v == lex })
+		if len(n.values) == 0 {
+			delete(parent.children, child.Name)
+		}
 		return nil
 	}
 	if !child.IsList() || len(last.Keys) == 0 {
