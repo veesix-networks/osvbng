@@ -307,6 +307,14 @@ func TestTreeInSourceOrder(t *testing.T) {
 	if _, errw, code := run(t, context.Background(), "-addr", addr, "show", "/user-planes/user-plane[name=up-9]"); code != 1 || !strings.Contains(errw, "NotFound") {
 		t.Errorf("absent entry: exit %d %q", code, errw)
 	}
+	// A container nothing is under is an answer: no dead peer prints
+	// nothing and exits 0, where a leaf with no value is still NotFound.
+	if out, errw, code := run(t, context.Background(), "-addr", addr, "show", "/subscriber-management/l2tp/dead-peers"); code != 0 || out != "" {
+		t.Errorf("empty container: exit %d out %q err %q", code, out, errw)
+	}
+	if _, errw, code := run(t, context.Background(), "-addr", addr, "show", "/subscriber-management/l2tp/statistics/state/counters/tunnels-opened"); code != 1 || !strings.Contains(errw, "NotFound") {
+		t.Errorf("leaf with no value: exit %d %q", code, errw)
+	}
 }
 
 // Paths the schema refuses never reach the CP.
@@ -513,14 +521,19 @@ func TestEdges(t *testing.T) {
 	f.failPath = "/subscriber-management/ipv4-pools/ipv4-pool"
 	for _, args := range [][]string{
 		{"show", "pools"},
-		{"show", "/osvbng-system:system"},
-		{"show", "/system/config"},
 		{"show", "osvbng-show:/srg[x"},
 		{"show", "osvbng-show:/srg[user-plane=up-9]"},
 		{"watch", "nope"},
 	} {
 		if _, _, code := run(t, context.Background(), append([]string{"-addr", addr}, args...)...); code != 1 {
 			t.Errorf("%v: exit %d", args, code)
+		}
+	}
+	// A container the CP holds nothing under prints nothing, by its
+	// plain name or its module's.
+	for _, path := range []string{"/osvbng-system:system", "/system/config"} {
+		if out, errw, code := run(t, context.Background(), "-addr", addr, "show", path); code != 0 || out != "" {
+			t.Errorf("show %s: exit %d out %q err %q", path, code, out, errw)
 		}
 	}
 	f.subErr = status.Error(codes.ResourceExhausted, "too many streams")

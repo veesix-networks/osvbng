@@ -74,19 +74,38 @@ func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, w
 	return tree(ctx, c, s, p, w)
 }
 
-// tree reads p once and prints a leaf's value or a node's subtree.
+// tree reads p once and prints a leaf's value or a node's subtree. A
+// container or list entry's parent with nothing under it is an absent
+// node to the CP (OS-19) and prints nothing here, as a list with no
+// entries prints no rows: `show .../l2tp/dead-peers` with no dead peer
+// is an answer, not a failure. A leaf with no value stays an error.
 func tree(ctx context.Context, c gpb.GNMIClient, s *config.Schema, p config.Path, w io.Writer) error {
+	e, _ := s.Resolve(p) // planList walked every element
 	v, err := get(ctx, c, p, "")
+	if status.Code(err) == codes.NotFound && e != nil && e.IsDir() && !keyed(p) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	e, _ := s.Resolve(p) // planList walked every element
 	if e != nil && !e.IsDir() {
 		fmt.Fprintln(w, text(v))
 		return nil
 	}
 	writeTree(w, s, e, v, "")
 	return nil
+}
+
+// keyed reports whether p names a list entry anywhere along it. Under
+// one, NotFound cannot be told from an entry that does not exist, so
+// it stays the error it is.
+func keyed(p config.Path) bool {
+	for _, e := range p {
+		if len(e.Keys) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // table reads plan.get once and prints its rows; NotFound is a list
