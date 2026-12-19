@@ -37,7 +37,6 @@ ${cp}               clab-${lab-name}-cp
 ${up1}              clab-${lab-name}-up1
 ${subscribers}      clab-${lab-name}-subscribers
 ${cover-nodes}      cp up1
-${tunnels}          /subscriber-management/l2tp/tunnels
 ${statistics}       /subscriber-management/l2tp/statistics
 
 *** Test Cases ***
@@ -76,7 +75,7 @@ A Subscriber Is Authenticated Here And Tunnelled To The LNS
     Should Be Equal    ${rows}[0][username]    user1
     Should Be Equal    ${rows}[0][ipv4-address]    -
     Set Suite Variable    ${id}    ${rows}[0][id]
-    ${tunnel} =    Shown Tunnel To    10.100.0.10
+    ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.10
     Shown Leaf Should Be    ${tunnel}    role    LAC
     Shown Leaf Should Be    ${tunnel}    state    ESTABLISHED
     Shown Leaf Should Be    ${tunnel}    local-address    192.0.2.1
@@ -91,7 +90,7 @@ A Second Subscriber Is A Second Call On The Same Tunnel
     Start Session    ${subscribers}    2
     Wait For Sessions Established    ${subscribers}    2
     Wait Until Keyword Succeeds    30s    1s    Subscribers Shown Should Be    ${cp}    2
-    ${tunnel} =    Shown Tunnel To    10.100.0.10
+    ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.10
     Shown Leaf Should Be    ${tunnel}    sessions    2
     ${now} =    Run CLI    ${cp}    show    ${statistics}
     Shown Counters Should Have Added    ${before}    ${now}    tunnels-opened    1    calls-opened    2
@@ -102,7 +101,7 @@ A Session Shows Its Tunnel, Its Ids And The Numbers Sent
     ...    the subscriber's MAC as the Calling Number, the tags as the
     ...    Called Number, the Agent-Remote-Id as the Sub-Address, and
     ...    the profile's connect speeds.
-    ${tunnel} =    Shown Tunnel To    10.100.0.10
+    ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.10
     ${tunnel-id} =    Get Regexp Matches    ${tunnel}    (?m)^ {4}id: (\\S+)$    1
     ${l2tp} =    Run CLI    ${cp}    show    /subscriber-management/subscribers/subscriber[id=${id}]/state/l2tp
     Shown Leaf Should Be    ${l2tp}    role    LAC
@@ -136,7 +135,7 @@ A Session The LNS Ends Leaves The Tunnel And The Other Session
     Stop Session    ${subscribers}    1
     ${rows} =    Wait Until Keyword Succeeds    15s    1s    Subscribers Shown Should Be    ${cp}    1
     Should Be Equal    ${rows}[0][username]    user2
-    ${tunnel} =    Shown Tunnel To    10.100.0.10
+    ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.10
     Shown Leaf Should Be    ${tunnel}    state    ESTABLISHED
     Shown Leaf Should Be    ${tunnel}    sessions    1
 
@@ -144,7 +143,7 @@ Clear On A Tunnel Closes It And Every Session On It
     [Documentation]    "clear on a tunnel
     ...    (/subscriber-management/l2tp/tunnels/tunnel[id=<id>]/clear)
     ...    closes it and every session on it."
-    ${tunnel} =    Shown Tunnel To    10.100.0.10
+    ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.10
     ${tunnel-id} =    Get Regexp Matches    ${tunnel}    (?m)^ {4}id: (\\S+)$    1
     Clear L2TP Tunnel    ${cp}    ${tunnel-id}[0]
     Wait Until Keyword Succeeds    15s    1s    Subscribers Shown Should Be    ${cp}    0
@@ -160,7 +159,7 @@ A Tunnel With A Secret Is Authenticated
     Wait For Sessions Established    ${subscribers}    1
     ${rows} =    Wait Until Keyword Succeeds    30s    1s    Subscribers Shown Should Be    ${cp}    1
     Should Be Equal    ${rows}[0][circuit]    ac-auth
-    ${tunnel} =    Shown Tunnel To    10.100.0.11
+    ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.11
     Shown Leaf Should Be    ${tunnel}    state    ESTABLISHED
     Shown Leaf Should Be    ${tunnel}    authenticated    true
     Shown Leaf Should Be    ${tunnel}    sessions    1
@@ -182,7 +181,7 @@ A Silent LNS Is Given Up On And The Next Of The Set Takes The Session
     Should Be True    6 < ${took} < 20    the session took ${took} s, where the silent LNS costs 7
     ${rows} =    Subscribers Shown Should Be    ${cp}    1
     Should Be Equal    ${rows}[0][circuit]    ac-dead
-    ${tunnel} =    Shown Tunnel To    10.100.0.12
+    ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.12
     Shown Leaf Should Be    ${tunnel}    state    ESTABLISHED
     ${dead} =    Run CLI    ${cp}    show    /subscriber-management/l2tp/dead-peers
     Should Match Regexp    ${dead}    (?m)^ {4}address: 10\\.100\\.0\\.99\\n {4}reason: RETRANSMISSION_EXHAUSTED\\n {4}seconds-left: ([12]?\\d|30)$    ${dead}
@@ -197,7 +196,7 @@ The Next Session Goes Straight To The Live LNS
     Wait For Sessions Established    ${subscribers}    2    15s
     ${took} =    Evaluate    time.time() - ${started}    modules=time
     Should Be True    ${took} < 5    the second session took ${took} s
-    ${tunnel} =    Shown Tunnel To    10.100.0.12
+    ${tunnel} =    Shown Tunnel To    ${cp}    10.100.0.12
     Shown Leaf Should Be    ${tunnel}    sessions    2
     Stop BNG Blaster    ${subscribers}
 
@@ -225,16 +224,6 @@ Fresh Blaster
 Blaster Should Be Gone
     ${rc}    ${out} =    Docker Exec    ${subscribers}    pidof bngblaster
     Should Not Be Equal As Integers    ${rc}    0    bngblaster is still running
-
-Shown Tunnel To
-    [Documentation]    The entry of `osvbng show
-    ...    /subscriber-management/l2tp/tunnels` whose peer is the
-    ...    address and which is established; one, never two.
-    [Arguments]    ${peer}
-    ${out} =    Run CLI    ${cp}    show    ${tunnels}
-    ${entries} =    Evaluate    [e for e in re.split(r'(?m)^(?=tunnel\\[)', $out) if re.search(r'(?m)^ {4}peer-address: ' + re.escape($peer) + r'$', e) and ' state: ESTABLISHED' in e]    modules=re
-    Length Should Be    ${entries}    1    established tunnels to ${peer} in:\n${out}
-    RETURN    ${entries}[0]
 
 Peer Should Not Be Shown Dead
     [Arguments]    ${address}

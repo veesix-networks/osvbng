@@ -127,3 +127,19 @@ Shown Counters Should Have Added
             Should Be Equal As Integers    ${added}    ${want}    ${counter} was ${was}, is ${is}
         END
     END
+
+Shown Tunnel To
+    [Documentation]    The entry of `osvbng show
+    ...    /subscriber-management/l2tp/tunnels` whose peer is the
+    ...    address and which is established; one, never two.
+    [Arguments]    ${cp}    ${peer}
+    ${out} =    Run CLI    ${cp}    show    /subscriber-management/l2tp/tunnels
+    ${entries} =    Evaluate    [e for e in re.split(r'(?m)^(?=tunnel\\[)', $out) if re.search(r'(?m)^ {4}peer-address: ' + re.escape($peer) + r'$', e) and ' state: ESTABLISHED' in e]    modules=re
+    Length Should Be    ${entries}    1    established tunnels to ${peer} in:\n${out}
+    RETURN    ${entries}[0]
+
+No Tunnel Shown To
+    [Arguments]    ${cp}    ${peer}
+    ${out} =    Run CLI    ${cp}    show    /subscriber-management/l2tp/tunnels
+    ${entries} =    Evaluate    [e for e in re.split(r'(?m)^(?=tunnel\\[)', $out) if re.search(r'(?m)^ {4}peer-address: ' + re.escape($peer) + r'$', e) and ' state: ESTABLISHED' in e]    modules=re
+    Length Should Be    ${entries}    0    tunnels still established to ${peer}:\n${out}
