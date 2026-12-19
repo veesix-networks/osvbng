@@ -138,6 +138,9 @@ up.
 | 73-guide-ipoe-pppoe | The IPoE and PPPoE guide followed as written: one subscriber of each protocol on its own circuit, the two workers, the static default routes |
 | 74-guide-l2tp-lac | The L2TP LAC guide followed as written: a session tunnelled to its LNS, a second call on the tunnel, the tunnel secret, a silent LNS given up on and skipped, a tunnel cleared |
 | 75-guide-l2tp-lns | The L2TP LNS guide followed as written: both LACs' tunnels, the tunnel secret, a subscriber addressed in both families inside the link, a source the tunnel group does not list |
+| 76-guide-vrf-lite | The VRF-lite guide followed as written: a subscriber in the default table and one in a VRF, each pool on the core in its own table only |
+| 77-guide-routing-policy | The routing policy guide followed as written: what the import policy accepts, tags and denies, what the export and redistribution policies let out |
+| 78-guide-resilient-pair | The resilient pair guide followed as written: the group placed, the pools on the core with each member's preference, a switchover and back as the page types it with no session renegotiating |
 
 Every suite runs on any Linux host with Docker, containerlab and
 2 MiB hugepages, except the hardware suites. See
