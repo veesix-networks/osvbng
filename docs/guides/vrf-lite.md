@@ -203,11 +203,16 @@ one on `customer-a` with an address from 192.168.123.0/24, and each
 pool shows one allocated. On the core, 10.1.1.0/24 is in the default
 table only and 192.168.123.0/24 in the VRF only.
 
-## The lab suite
+## The lab suites
+
+[tests/76-guide-vrf-lite](https://github.com/veesix-networks/osvbng/tree/main/tests/76-guide-vrf-lite)
+follows this page: it commits the configuration above as printed, with
+the commands above, against an FRR core with a matching VRF, and reads
+every statement of "Check it works" through the commands it names and
+on the core.
 
 [tests/05-vrf-isolation](https://github.com/veesix-networks/osvbng/tree/main/tests/05-vrf-isolation)
-runs this configuration against an FRR core with a matching VRF. It
-proves: both instances, the VRF's loopback, uplink and circuit
+proves the isolation in depth on a configuration of the same shape: both instances, the VRF's loopback, uplink and circuit
 converging; BGP established in both instances; each pool advertised in
 its own instance only; the core's networks landing in the right table
 on the user plane; one subscriber online in each instance; the VRF

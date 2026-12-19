@@ -276,6 +276,12 @@ upgraded or restarted without touching a subscriber; set
 
 ## Proven by
 
+[tests/78-guide-resilient-pair](https://github.com/veesix-networks/osvbng/tree/main/tests/78-guide-resilient-pair)
+follows this page: it commits the configuration above as printed, with
+the commands above, reads "Check it" through the commands it names
+with an IPoE and a PPPoE subscriber online, and switches over and back
+as "Switch over" types it, with no session renegotiating.
+
 [tests/20-restart-survival](https://github.com/veesix-networks/osvbng/tree/main/tests/20-restart-survival)
 runs this group, with RADIUS, BGP and OSPF to an FRR core, through a CP
 restart, agent and VPP kills on either member, wiped mirrors and the

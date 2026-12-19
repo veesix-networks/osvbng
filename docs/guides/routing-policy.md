@@ -282,7 +282,11 @@ accepted routes carry local preference 150 and both communities;
 through AS 64512 are absent.
 
 The lab suite
+[77-guide-routing-policy](https://github.com/veesix-networks/osvbng/tree/main/tests/77-guide-routing-policy)
+follows this page: it commits the configuration above as printed, with
+the commands above, and reads what this section says through the
+commands it names and on the transit router.
 [13-routing-policy](https://github.com/veesix-networks/osvbng/tree/main/tests/13-routing-policy)
-proves each of these on a live session, and a subscriber's traffic
+proves each of these in depth on a live session, and a subscriber's traffic
 over the exchanged routes. See [routing policy](../config/routing-policy.md)
 for every leaf.
