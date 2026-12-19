@@ -402,10 +402,9 @@ func (a *Agent) OnDataplaneEpoch(identity string) bool {
 		a.mu.Unlock()
 	}
 	if !same {
-		a.withdrawSessionRoutes()
-		// And what the stack read of its neighbors is of the life
-		// before: a member is not ready on a session nothing has
-		// crossed since (Routing.DataplaneBack).
+		// What the stack read of its neighbors is of the life before:
+		// a member is not ready on a session nothing has crossed since
+		// (Routing.DataplaneBack).
 		a.mu.Lock()
 		r := a.routing
 		a.mu.Unlock()
@@ -422,6 +421,9 @@ func (a *Agent) OnDataplaneEpoch(identity string) bool {
 	a.connected = nil
 	a.mu.Unlock()
 	applied, failed := a.restore()
+	if !same {
+		a.dropUnrestoredSessionRoutes()
+	}
 	// One commit for the whole restore, and the gate opens only once
 	// the restore has put every group back: a full sync that arrives
 	// during the restore must not commit a file rendered before the
@@ -458,34 +460,35 @@ func (a *Agent) OnDataplaneEpoch(identity string) bool {
 	return a.capabilitiesChanged() || !same
 }
 
-// withdrawSessionRoutes takes every session's routes off the stack at
-// the start of a new dataplane life, before the restore reprograms VPP
-// (ADR 0118 point 8): the new VPP holds no session yet, and the routes
-// come back with the restore's one commit, each after its session is
-// forwarding again, so BGP coming back with the taps attracts nothing
-// to a session that cannot be forwarded. BGP went down with the old
-// VPP's taps, so the withdrawal costs nothing. It is not held back
-// until the first commit of the agent's life: the agent and VPP
-// restarted together leave the routes of the last life in the kernel,
-// which FRR advertises while the restore runs.
-func (a *Agent) withdrawSessionRoutes() {
+// dropUnrestoredSessionRoutes takes the routes of every session the
+// restore left pending off the stack, before the restore's commit. A
+// new dataplane life used to withdraw every session's routes from the
+// kernel before it reprogrammed and write them back afterwards (ADR
+// 0118 point 8), which cost nothing while the routing stack lost its
+// interfaces to the restart anyway. It does not lose them any more
+// (ADR 0120): the routes stay advertised through the restart with
+// everything else the member advertises (point 6), the restore hands
+// each session's over again unchanged and the kernel is not touched
+// for it, where the withdrawal was a BGP update a route a restart. A
+// session ended while the dataplane was away lost its routes when it
+// was deleted (deleteEntity). What is left is a session the new life
+// could not take: it does not forward, and a route reaches the stack
+// only for one that does (ADR 0118 point 6).
+func (a *Agent) dropUnrestoredSessionRoutes() {
 	a.mu.Lock()
 	r := a.routing
+	var ids []string
+	for key := range a.pending {
+		if contract.IsSessionClass(key[0]) {
+			ids = append(ids, key[1])
+		}
+	}
 	a.mu.Unlock()
 	if r == nil {
 		return
 	}
-	if records, _, err := a.mirror.List(); err == nil {
-		for _, rec := range records {
-			if contract.IsSessionClass(rec.Type) {
-				r.SetSessionRoutes(rec.ID, "", nil)
-			}
-		}
-	} else {
-		a.log.Error("mirror list", "err", err)
-	}
-	if err := r.WithdrawSubscriberRoutes(); err != nil {
-		a.log.Error("subscriber routes not withdrawn at the new dataplane life", "err", err)
+	for _, id := range ids {
+		r.SetSessionRoutes(id, "", nil)
 	}
 }
 

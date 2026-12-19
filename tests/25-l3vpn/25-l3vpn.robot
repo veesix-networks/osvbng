@@ -595,14 +595,6 @@ Destroy L3VPN Lab
     Delete Host Bridge    ${bridge}
     Harvest Coverage    25-l3vpn    ${cover-nodes}
 
-Dataplane Attached Longer Than
-    [Documentation]    The member's agent has logged no attachment to a
-    ...    VPP in the last seconds given: the one it holds is that old.
-    [Arguments]    ${up}    ${seconds}
-    ${rc}    ${recent} =    Run And Return Rc And Output
-    ...    docker logs --since ${seconds}s ${up} 2>&1 | grep -c "vpp punt attached"
-    Should Be Equal As Integers    ${recent}    0    ${up} attached to its VPP less than ${seconds} s ago
-
 BGP Session Counters
     [Documentation]    One BGP neighbour as the daemon reached by the
     ...    vtysh given holds it: it must be Established, and the

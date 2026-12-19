@@ -99,11 +99,6 @@ type Routing interface {
 	// one session at a time so a full sync costs one entry per session.
 	SetSubscriberGroup(group string, on bool)
 	SetSessionRoutes(session, group string, routes []contract.SubscriberRoute)
-	// WithdrawSubscriberRoutes takes every subscriber route off the
-	// stack at once, outside any commit, whatever this agent life
-	// stored: what a new dataplane life calls before it reprograms
-	// (ADR 0118 point 8). The routes come back at the next commit.
-	WithdrawSubscriberRoutes() error
 }
 
 // ErrNoRoutingStack is what a UP with no routing driver answers a
@@ -569,10 +564,9 @@ type MockRouting struct {
 	// remotesUnread stages a stack that has not read its remotes yet.
 	remotesUnread bool
 	// subGroups and sessionRoutes are the subscriber routes as handed
-	// over (ADR 0118); withdrawals counts WithdrawSubscriberRoutes.
+	// over (ADR 0118).
 	subGroups     map[string]bool
 	sessionRoutes map[string][]contract.SubscriberRoute
-	withdrawals   int
 }
 
 func (m *MockRouting) SetSubscriberGroup(group string, on bool) {
@@ -595,13 +589,6 @@ func (m *MockRouting) SetSessionRoutes(session, _ string, routes []contract.Subs
 		return
 	}
 	m.sessionRoutes[session] = routes
-}
-
-func (m *MockRouting) WithdrawSubscriberRoutes() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.withdrawals++
-	return nil
 }
 
 // SessionRoutes is a session's routes as the agent handed them over.

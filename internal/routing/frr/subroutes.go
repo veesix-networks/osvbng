@@ -88,35 +88,6 @@ func (d *Driver) SetSessionRoutes(session, group string, routes []contract.Subsc
 	d.dirty = d.dirty || d.sub.groups[group] || (had && d.sub.groups[old.group])
 }
 
-// WithdrawSubscriberRoutes removes every subscriber route the kernel
-// holds, whatever wrote it, at once (ADR 0118 point 8). With the
-// namespace not open yet the next commit's sweep does it.
-func (d *Driver) WithdrawSubscriberRoutes() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.kn == nil {
-		d.sub.swept = false
-		return nil
-	}
-	held, err := d.kn.SubscriberRoutes()
-	if err != nil {
-		d.sub.swept = false
-		return err
-	}
-	for _, r := range held {
-		if err := d.kn.DeleteSubscriberRoute(r); err != nil {
-			d.sub.swept = false
-			return err
-		}
-	}
-	if len(held) > 0 {
-		d.log.Info("subscriber routes withdrawn", "routes", len(held))
-	}
-	d.sub.made, d.sub.swept = map[subKey]uint32{}, true
-	d.dirty = true
-	return nil
-}
-
 // lostSubscriberRoute is the kernel route watch seeing a subscriber
 // route leave. One this driver removed itself is gone from made
 // already; one it still holds as written was removed by something else

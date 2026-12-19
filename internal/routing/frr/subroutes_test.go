@@ -189,28 +189,28 @@ func TestSubscriberRouteRemovedOutsideIsWrittenBack(t *testing.T) {
 	}
 }
 
-// ADR 0118 point 8: a new dataplane life withdraws every subscriber
-// route at once, outside any commit; the next commit writes back what
-// the agent handed over again.
-func TestSubscriberRoutesWithdrawn(t *testing.T) {
+// ADR 0120 point 6 (it replaces ADR 0118 point 8's withdrawal): a new
+// dataplane life hands the same sessions over again and the kernel is
+// not touched for a route that did not change; the one session that
+// did not come back loses its route at the restore's commit.
+func TestSubscriberRoutesSurviveADataplaneRestart(t *testing.T) {
 	d, _, _ := testDriver(t)
 	k := &kernelRoutes{held: map[subKey]uint32{}}
 	d.kn = k
 	d.SetSubscriberGroup("srg-1", true)
 	d.SetGroupState("srg-1", true)
 	d.SetSessionRoutes("s1", "srg-1", []contract.SubscriberRoute{route("", "198.51.100.7/32", 0)})
+	d.SetSessionRoutes("s2", "srg-1", []contract.SubscriberRoute{route("", "198.51.100.8/32", 0)})
 	if err := d.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	k.took(t, "set 254 198.51.100.7/32 0")
-	d.SetSessionRoutes("s1", "", nil)
-	if err := d.WithdrawSubscriberRoutes(); err != nil {
-		t.Fatal(err)
-	}
-	k.took(t, "delete 254 198.51.100.7/32")
+	k.calls = nil
+	// The restore: s1 is handed over again as it was, s2 failed to
+	// restore and the agent took its routes away.
 	d.SetSessionRoutes("s1", "srg-1", []contract.SubscriberRoute{route("", "198.51.100.7/32", 0)})
+	d.SetSessionRoutes("s2", "", nil)
 	if err := d.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	k.took(t, "set 254 198.51.100.7/32 0")
+	k.took(t, "delete 254 198.51.100.8/32")
 }

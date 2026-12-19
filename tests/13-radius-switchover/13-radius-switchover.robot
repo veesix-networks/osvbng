@@ -473,23 +473,33 @@ An FRR Restart On The Active Member Moves The Routes With The Group
     Wait Until Keyword Succeeds    30s    1s
     ...    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up2}
 
-A VPP Restart On The Active Member Moves The Routes With The Group
-    [Documentation]    ADR 0118 points 7 and 8 (rule 10): the active
-    ...    member's VPP killed, the CP promotes the group to up2 (ADR 0046,
-    ...    "promoted on isolation"), which writes the routes only once its
-    ...    session forwards; up1's new dataplane life removed its own
-    ...    before the restore and, backup now, writes none back. The core
-    ...    follows to up2.
+A VPP Restart On The Active Member Keeps The Group And Its Routes
+    [Documentation]    ADR 0120 points 6 and 7 (rule 10), which replace
+    ...    ADR 0118 point 8's withdrawal: the active member's VPP, older
+    ...    than its healthy life, is killed. The kernel devices and the
+    ...    sessions' kernel routes stay, so the core holds the path from
+    ...    up1 at every sample through the restart and past its BGP
+    ...    hold time; the new dataplane life hands the session's routes
+    ...    over unchanged and the kernel is written nothing; the group
+    ...    stays on up1 and up2 writes none. Before ADR 0120 the taps
+    ...    died with VPP, the member's routing went with them and the CP
+    ...    promoted the group to up2.
+    [Tags]    slow
+    Wait Until Keyword Succeeds    180s    5s    Dataplane Attached Longer Than    ${up1}    125
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    ${synced} =    Count Log Lines    ${up1}    "msg":"subscriber routes synced"
+    ${routes} =    Docker Exec Should Succeed    ${up1}    ip -n dataplane route show table all proto 230
     Kill VPP    ${up1}
-    Kernel Route Should Follow The Session    ${up2}    ${subscriber-route}    60
-    Wait Until Keyword Succeeds    90s    1s
-    ...    Core Path From Should Have Local Preference    ${core}    ${subscriber-route}    ${lo-up2}    50
+    Core Path Should Stay From    ${core}    ${subscriber-route}    ${lo-up1}    12
     Wait For New Dataplane Epoch    ${up1}    ${epochs}
-    Wait Until Keyword Succeeds    30s    1s
-    ...    Subscriber Kernel Routes Should Number    ${up1}    0
-    Wait Until Keyword Succeeds    30s    1s
-    ...    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up1}
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
+    ${after} =    Docker Exec Should Succeed    ${up1}    ip -n dataplane route show table all proto 230
+    Should Be Equal    ${after}    ${routes}    up1's subscriber routes changed across the restart
+    ${now} =    Count Log Lines    ${up1}    "msg":"subscriber routes synced"
+    Should Be Equal As Integers    ${now}    ${synced}    up1 wrote or removed a subscriber route across the restart
+    Subscriber Kernel Routes Should Number    ${up2}    0
+    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up2}
 
 With Subscriber Routes Off The Routes Leave The Core
     [Documentation]    ADR 0118 point 1: unsetting the leaf takes every
@@ -497,15 +507,12 @@ With Subscriber Routes Off The Routes Leave The Core
     ...    session itself stays (FR-8 is the admission's).
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/subscriber-routes-off.json
     Wait Until Keyword Succeeds    30s    1s
-    ...    Subscriber Kernel Routes Should Number    ${up2}    0
-    Subscriber Kernel Routes Should Number    ${up1}    0
+    ...    Subscriber Kernel Routes Should Number    ${up1}    0
+    Subscriber Kernel Routes Should Number    ${up2}    0
     Wait Until Keyword Succeeds    30s    1s
     ...    Core Prefix Should Be Absent    ${core}    ${subscriber-route}
     Sessions Established Should Be    ${subscribers}    1
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
-    # The promotion left srg-1 on up2; the suite ends with it where the
-    # configuration names it.
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
 
 *** Keywords ***
 FIB Entry Should Be The Session's Alone
