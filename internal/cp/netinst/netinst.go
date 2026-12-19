@@ -490,14 +490,35 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 		ups = append(ups, up)
 	}
 	slices.Sort(ups)
+	// The shard-wide set (the "" key, first of the sorted names) holds
+	// the Vrfs and each user plane's own set the interfaces bound into
+	// them, and each set is its own batch on the wire. So what is new
+	// goes shard-wide first, a Vrf before an interface in it, and what
+	// is gone goes shard-wide last, the interface before its Vrf. One
+	// pass did both for each set in turn: a network instance removed
+	// with an interface still in it sent the Vrf's deletion first, the
+	// user plane refused it ("still bound by a core interface") and
+	// held the Vrf until the audit found it, seven seconds on the lab.
 	applied := 0
 	var errs []error
+	gated := map[string]bool{}
 	for _, up := range ups {
 		if r.needsMpls(up, desired[up]) {
 			errs = append(errs, fmt.Errorf("user-plane %s does not advertise mpls; its interfaces are not placed", up))
+			gated[up] = true
 			continue
 		}
-		n, err := r.place(up, desired[up])
+		n, err := r.place(up, desired[up], false)
+		applied += n
+		if err != nil {
+			return applied, err
+		}
+	}
+	for _, up := range slices.Backward(ups) {
+		if gated[up] {
+			continue
+		}
+		n, err := r.place(up, desired[up], true)
 		applied += n
 		if err != nil {
 			return applied, err
@@ -526,7 +547,10 @@ func (r *reconciler) needsMpls(up string, desired []*upv1.Entity) bool {
 	return false
 }
 
-func (r *reconciler) place(up string, desired []*upv1.Entity) (int, error) {
+// place brings one set, a user plane's or the shard-wide one, to the
+// desired entities, in two calls: what is new or changed (removals
+// false), and what is gone (removals true). Reconcile says why.
+func (r *reconciler) place(up string, desired []*upv1.Entity, removals bool) (int, error) {
 	want := map[string]*upv1.Entity{}
 	for _, e := range desired {
 		typeName, id, _ := contract.EntityKey(e)
@@ -556,6 +580,11 @@ func (r *reconciler) place(up string, desired []*upv1.Entity) (int, error) {
 			typeName, id, _ := contract.EntityKey(e)
 			dels = append(dels, &upv1.Deletion{EntityType: typeName, EntityId: id})
 		}
+	}
+	if removals {
+		upserts = nil
+	} else {
+		dels = nil
 	}
 	if len(upserts) == 0 && len(dels) == 0 {
 		return 0, nil

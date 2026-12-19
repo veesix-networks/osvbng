@@ -7,6 +7,7 @@ package netinst
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ type fakePlacer struct {
 	mu     sync.Mutex
 	placed map[string]map[string]*upv1.Entity
 	caps   map[string]*upv1.Capabilities
+	sent   []string
 }
 
 func newFakePlacer() *fakePlacer {
@@ -73,11 +75,22 @@ func (f *fakePlacer) ApplyTo(up string, upserts []*upv1.Entity, dels []*upv1.Del
 	for _, e := range upserts {
 		t, id, _ := contract.EntityKey(e)
 		f.placed[up][t+"/"+id] = e
+		f.sent = append(f.sent, "+"+up+":"+t+"/"+id)
 	}
 	for _, d := range dels {
 		delete(f.placed[up], d.GetEntityType()+"/"+d.GetEntityId())
+		f.sent = append(f.sent, "-"+up+":"+d.GetEntityType()+"/"+d.GetEntityId())
 	}
 	return 1, nil
+}
+
+// order is every change sent so far, in the order of the batches: "+"
+// or "-", the set it went to (empty for the shard-wide one) and the
+// entity.
+func (f *fakePlacer) order() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sent)
 }
 
 func (f *fakePlacer) get(up, key string) *upv1.Entity {
@@ -178,6 +191,41 @@ func TestRenderPlacesVrfsEverywhereAndInterfacesPerUP(t *testing.T) {
 		t.Fatal("vrf unplaced with the interfaces")
 	}
 	waitFor(t, "converged after removal", comp.Converged)
+}
+
+// A Vrf is shard-wide and an interface is a user plane's, two batches
+// on the wire. A network instance created with its interfaces sends
+// the Vrf first; one removed with its interfaces still in it sends
+// their deletions first and the Vrf's last, or the user plane refuses
+// a Vrf an interface is still bound into.
+func TestAnInstanceGoesAfterItsInterfacesAndComesBeforeThem(t *testing.T) {
+	comp, p := start(t)
+	if err := commit(t, comp.Datastore(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "converged", comp.Converged)
+	index := func(sent []string, entry string) int {
+		i := slices.Index(sent, entry)
+		if i < 0 {
+			t.Fatalf("%s not sent: %v", entry, sent)
+		}
+		return i
+	}
+	created := p.order()
+	if vrf := index(created, "+:vrf/internet"); vrf > index(created, "+up1:core_interface/ci-lo0") || vrf > index(created, "+up1:core_interface/ci-core0") {
+		t.Fatalf("an interface was sent before its vrf: %v", created)
+	}
+	_, err := comp.Datastore().Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+		return tree.Delete(config.MustParsePath("/network-instances/network-instance[name=internet]"))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the instance unplaced", func() bool { return p.get("", "vrf/internet") == nil })
+	removed := p.order()[len(created):]
+	if vrf := index(removed, "-:vrf/internet"); vrf < index(removed, "-up1:core_interface/ci-lo0") || vrf < index(removed, "-up1:core_interface/ci-core0") {
+		t.Fatalf("the vrf's deletion was sent before its interfaces': %v", removed)
+	}
 }
 
 // The default instance renders no VRF and binds its interfaces to the

@@ -188,6 +188,28 @@ func TestRestoreAndSweepFollowTheOrder(t *testing.T) {
 	}
 }
 
+// A network instance removed with a loopback still in it, one commit:
+// the batch names the Vrf's deletion first, and the agent deletes the
+// interface before it, through the path a live batch takes.
+func TestALiveBatchDeletesAnInterfaceBeforeItsVrf(t *testing.T) {
+	dp := &orderedDataplane{Mock: NewMock()}
+	a := New(slog.Default(), "node-1", "up-lab-1", dp, testMirror(t))
+	lo := &upv1.Entity{Kind: &upv1.Entity_CoreInterface{CoreInterface: &upv1.CoreInterface{
+		Id: "ci-lo-x", VrfId: "blue", Kind: &upv1.CoreInterface_Loopback{Loopback: &upv1.CoreLoopback{KernelMirror: true}}}}}
+	script := append(cpScript()[:3],
+		&upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: &upv1.Apply{Generation: gen(2), Upserts: []*upv1.Entity{
+			{Kind: &upv1.Entity_Vrf{Vrf: &upv1.Vrf{Id: "blue"}}}, lo}}}},
+		&upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: &upv1.Apply{Generation: gen(3), Deletions: []*upv1.Deletion{
+			{EntityType: "vrf", EntityId: "blue"}, {EntityType: "core_interface", EntityId: "ci-lo-x"}}}}})
+	if _, err := runScript(t, a, 0, script); err == nil {
+		t.Fatal("serve did not end with the stream")
+	}
+	got := dp.taken()
+	if want := []string{"apply vrf", "apply core_interface", "delete core_interface", "delete vrf"}; !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+}
+
 func uplink(id string, vlan uint32) *upv1.Entity {
 	return &upv1.Entity{Kind: &upv1.Entity_CoreInterface{CoreInterface: &upv1.CoreInterface{
 		Id: id, Kind: &upv1.CoreInterface_Uplink{Uplink: &upv1.CoreUplink{Port: "uplink0", Vlan: vlan, KernelMirror: true}}}}}
