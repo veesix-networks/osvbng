@@ -249,7 +249,58 @@ A Release Whose Control Plane Does Not Start Is Rolled Back By The Tool
     Process Should Be    vpp_main    ${vpp}
     Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
 
+A Killed VPP And A Restarted Unit Keep The User Plane's Kernel Devices
+    [Documentation]    ADR 0120 points 1 and 11 on a host: the devices
+    ...    in the dataplane namespace are the kernel's to keep. After a
+    ...    VPP killed under the agent, and after the whole unit
+    ...    restarted (the supervisor, FRR and VPP new), each device is
+    ...    there under its name with the index it had: none was removed
+    ...    and made again.
+    ${devices} =    Dataplane Devices
+    Should Not Be Empty    ${devices}    the user plane has no kernel device to keep
+    ${vpp} =    Process Of    vpp_main
+    In The Guest Should Succeed    kill -9 ${vpp}
+    Wait Until Keyword Succeeds    60s    1s    Process Should Not Be    vpp_main    ${vpp}
+    Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
+    ${now} =    Dataplane Devices
+    Should Be Equal    ${now}    ${devices}    the devices changed across a VPP restart
+    In The Guest Should Succeed    systemctl restart osvbng-up
+    Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
+    ${now} =    Dataplane Devices
+    Should Be Equal    ${now}    ${devices}    the devices changed across a restart of the unit
+
+Removing The Packages Stops The User Plane And Leaves No Device Of Its Own
+    [Documentation]    ADR 0120 point 11, osvbng #780: removing the
+    ...    dataplane package is the user plane stopped for good. Its
+    ...    unit is stopped and disabled, no VPP and no FRR daemon is
+    ...    left, the dataplane namespace is gone and with it every
+    ...    device made there; the host's own interfaces are the ones
+    ...    of before. The control plane is not the package's and runs
+    ...    on.
+    ${devices} =    Dataplane Devices
+    Should Not Be Empty    ${devices}    the user plane has no kernel device to remove
+    ${host} =    In The Guest Should Succeed    ip -o link show | cut -d: -f2 | sort
+    In The Guest Should Succeed    DEBIAN_FRONTEND=noninteractive apt-get remove -y osvbng-dataplane
+    ${rc}    ${out} =    In The Guest    dpkg-query -W -f "\\\${db:Status-Status} " osvbng-up osvbng-dataplane
+    Should Not Contain    ${out}    installed    the packages are still there: ${out}
+    Unit Should Be    osvbng-up    inactive
+    ${rc}    ${out} =    In The Guest    pgrep -x -l "vpp_main|zebra|bgpd|watchfrr|osvbng-up"
+    Should Not Be Equal As Integers    ${rc}    0    the user plane still runs: ${out}
+    ${namespaces} =    In The Guest Should Succeed    ip netns list
+    Should Not Contain    ${namespaces}    dataplane
+    ${now} =    In The Guest Should Succeed    ip -o link show | cut -d: -f2 | sort
+    Should Be Equal    ${now}    ${host}    the host's interfaces changed with the removal
+    Unit Should Be    osvbng-cp    active
+
 *** Keywords ***
+Dataplane Devices
+    [Documentation]    The kernel devices of the user plane's namespace
+    ...    but its loopback, each as its index and its name: the same
+    ...    line later is the same device, never one made again under
+    ...    the name.
+    ${out} =    In The Guest Should Succeed    ip -n dataplane -o link show | cut -d: -f1,2 | grep -v ": lo$" | sort
+    RETURN    ${out}
+
 The Release Running Should Be
     [Documentation]    dpkg holds the release's own three packages at
     ...    the version, and the two programs that run are its files:

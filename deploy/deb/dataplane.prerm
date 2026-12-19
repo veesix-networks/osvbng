@@ -1,0 +1,36 @@
+#!/bin/sh
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Removing this package is the user plane stopped for good on a host
+# (ADR 0120 point 11, ADR 0098's amendment for removal): the unit is
+# stopped and disabled, and the namespace the supervisor made for the
+# kernel side of the dataplane is deleted. The kernel devices that
+# mirror VPP's interfaces are persistent so that they outlive a VPP,
+# an agent and a restart of the unit; nothing but this removes them.
+# Deleting the namespace takes every device made in it (the mirror
+# taps, their VLAN devices, the VRF devices) with their addresses and
+# routes, and hands a physical interface that was moved in back to the
+# host.
+#
+# Only on `remove`. An upgrade runs this script too (`upgrade`,
+# `failed-upgrade`, `deconfigure`) and must touch nothing: what an
+# update restarts is the update tool's to decide (ADR 0098 point 2).
+#
+# A step that fails stops the removal and dpkg says so: a package
+# gone with its user plane still running is worse than one still
+# installed.
+set -e
+[ "$1" = remove ] || exit 0
+
+# docker/up-entrypoint.sh, OSVBNG_NETNS.
+netns=dataplane
+
+if [ -d /run/systemd/system ]; then
+    systemctl disable --now osvbng-up.service
+fi
+if [ -e "/run/netns/$netns" ]; then
+    ip netns delete "$netns"
+fi
+exit 0
