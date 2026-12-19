@@ -26,8 +26,10 @@ release's milestone is confirmed for that release; `later` holds
 candidates; the [roadmap](roadmap.md) is those milestones. The
 [project board](https://github.com/orgs/veesix-networks/projects/6) says where each issue stands and, in its Roadmap
 view, the order a release's issues are meant to be done in: the next
-one is the top Ready issue of the earliest open release. Start from
-an issue, say on it when you start, when you are blocked and when you
+one is the top Ready issue of the earliest open release. Nothing is
+planned anywhere else: the maintainers keep a private repository for
+their test hosts' addresses and for research they cannot publish, and
+you need nothing in it. Start from an issue, say on it when you start, when you are blocked and when you
 stop, and let the pull request close it. What you find on the way is
 a new issue, not a second change in the same pull request.
 

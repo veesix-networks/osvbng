@@ -76,7 +76,15 @@ maintainers.
 The maintainers test on their own hosts: a dev box that runs every lab
 suite before a release and hardware hosts with ConnectX-5 and X520 NICs
 ([context/design/test-hosts.md](context/design/test-hosts.md)). You
-have no access to them, and you do not need it to contribute:
+have no access to them, and you do not need it to contribute.
+
+CLAUDE.md mentions `osvbng-internal`. It is a private repository of
+veesix ::networks holding the addresses and logins of those hosts,
+notes about them, and research that cannot be published. You are
+expected not to have it. Nothing is planned or decided there: the
+queue is the milestones and the board, the handover is the issue, and
+every decision and design is in [context/](context/README.md). You
+can do work of the same standard without it:
 
 - `make ci` runs what the pull request gate runs: lint, protobuf drift,
   build, unit tests, dead code, the design memory checks. Run it
@@ -121,11 +129,19 @@ there, under Apache-2.0.
 
 CLAUDE.md and the skills under `.claude/skills` are the same rules and
 rituals the maintainers' sessions follow, so an agent reads what a
-person would. An agent starts where a person does: from the issue,
-its comments and the design memory. What a session did is written on
-the issue, so nothing it learned is private to the maintainers but
-the addresses of their test hosts. "If you use an LLM" above applies
-to every change an agent helps with.
+person would. An agent starts where a person does: from the board,
+the issue, its comments and the design memory. What a session did is
+written on the issue, so nothing it learned is private to the
+maintainers but the addresses of their test hosts. "If you use an
+LLM" above applies to every change an agent helps with.
+
+To read the board's order from the command line an agent needs `gh`
+to hold the `read:project` scope (`gh auth refresh -h github.com -s
+read:project`), though the board is public. Without it, look at the
+board in a browser and tell the agent the issue, or let it list the
+milestone's issues and ask on the issue whether that one is next.
+The private `osvbng-internal` that CLAUDE.md mentions is not yours to
+find: an agent that goes looking for it has misread the guidance.
 
 ## Licence
 

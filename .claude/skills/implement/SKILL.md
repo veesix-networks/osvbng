@@ -18,7 +18,10 @@ suite and the coverage ratchet are the nightly's.
 1. Fetch the issue (`gh issue view --comments`); `next` means the
    top Ready item of the earliest open release milestone by the
    board's rank (`gh project item-list 6 --owner veesix-networks
-   --format json`); move it to In progress. State its title
+   --format json`, which needs the `read:project` scope; CLAUDE.md
+   says what to do without it); a maintainer's session moves it to
+   In progress. The private osvbng-internal is not read to find the
+   work. State its title
    and the one-sentence problem before anything else, and comment on
    it that the session has started. If no issue exists, open one
    from the feature or work-item template first; one issue per
