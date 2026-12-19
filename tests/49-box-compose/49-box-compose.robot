@@ -276,6 +276,25 @@ A Port Past One Buffer Waits For A Dataplane That Carries Jumbo Frames
     Should Not Contain    ${conf}    no-multi-seg
     Wait Until Keyword Succeeds    30s    1s    Port Kernel MTU Should Be    9008
 
+The User Plane Taken Down Leaves No Device Of Its Own On The Host
+    [Documentation]    ADR 0120 point 11, osvbng #780: the kernel
+    ...    devices that mirror VPP's interfaces are persistent and
+    ...    outlive VPP. Under compose they are in a network namespace
+    ...    that is a mount of the UP's container, so they go with the
+    ...    container: with the UP stopped and removed, as `docker
+    ...    compose down` does for every service, the host has none of
+    ...    those devices and no namespace of that name. After the
+    ...    suite's own last case, since it leaves no user plane.
+    ${devices} =    Docker Exec Should Succeed    ${up}    ip -n dataplane -o link show | cut -d: -f2 | cut -d@ -f1 | tr -d " " | grep -v "^lo$"
+    Should Not Be Empty    ${devices}    the user plane has no kernel device to leave behind
+    Compose Should Succeed    rm -sf up
+    FOR    ${device}    IN    @{devices.split()}
+        ${rc}    ${out} =    Run And Return Rc And Output    ip link show dev ${device}
+        Should Not Be Equal As Integers    ${rc}    0    the host still has the user plane's ${device}: ${out}
+    END
+    ${rc}    ${namespaces} =    Run And Return Rc And Output    ip netns list
+    Should Not Contain    ${namespaces}    dataplane
+
 *** Keywords ***
 Port Kernel MTU Should Be
     [Arguments]    ${want}
