@@ -13,6 +13,10 @@ next year is.
 | In [later](https://github.com/veesix-networks/osvbng/milestone/3) | Wanted and not scheduled: a candidate, not a promise |
 | In no milestone | Not decided yet |
 
+Inside a release the order is the [project board's](https://github.com/orgs/veesix-networks/projects/6) Roadmap
+view: each release's issues from the top down, with where each one
+stands. The top issue that is Ready is the next to be worked.
+
 There are no dates. A release is cut when what its milestone holds is
 done and every suite, each NIC's own and the acceptance suite pass on
 it.
