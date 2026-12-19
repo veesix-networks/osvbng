@@ -143,6 +143,12 @@ replica
   role: SINGLE
 ```
 
+A container that holds nothing yet prints nothing and exits 0, as a
+list with no entries prints its header alone:
+`osvbng show /subscriber-management/l2tp/dead-peers` with no dead peer
+is an empty answer. An entry named by its key that does not exist, and
+a leaf with no value, are `NotFound`.
+
 A path the schema does not have is refused before anything is sent:
 
 ```
