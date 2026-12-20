@@ -236,7 +236,7 @@ A ConnectX Port Left A Short Receive Buffer Is Given The Whole Of It
     Compose Should Succeed    exec -T cp osvbng commit -m flow-control-off
     Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    off
     Wait Until Keyword Succeeds    20s    1s    Port Receive Buffer Should Be Whole
-    Log Line Present    ${up}    "msg":"receive buffer restored to the port's whole buffer"    "port":"access0"
+    Log Line Present    ${up}    "msg":"receive buffer restored    "port":"access0","interface":"${cx5-dev}","was_bytes":20352
 
 An IPoE And A PPPoE Subscriber Come Online Through The Port With Every Flow Verified
     Start BNG Blaster In Background    ${subscribers}
