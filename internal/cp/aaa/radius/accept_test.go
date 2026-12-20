@@ -25,7 +25,8 @@ import (
 )
 
 func reader() (*Provider, names) {
-	return &Provider{log: slog.Default(), sample: logging.NewSampler(slog.Default()), counts: map[string]uint64{}, drops: map[string]uint64{}}, names{pools: map[string]bool{"homes": true}, pools6: map[string]bool{"homes6": true}, pdPools: map[string]bool{"pd": true, "slaac": true}, profiles: map[string]bool{"gold": true, "silver": true}, natPools: map[string]bool{"cgn-1": true}}
+	return &Provider{log: slog.Default(), sample: logging.NewSampler(slog.Default()), counts: map[string]uint64{}, drops: map[string]uint64{}}, names{pools: map[string]bool{"homes": true}, pools6: map[string]bool{"homes6": true}, pdPools: map[string]bool{"pd": true, "slaac": true}, profiles: map[string]bool{"gold": true, "silver": true}, natPools: map[string]bool{"cgn-1": true},
+		instances: map[string]bool{"default": true, "biz": true}, policers: map[string]bool{"pol-up": true, "pol-down": true}, schedulers: map[string]bool{"shaper": true}}
 }
 
 // ADR 0062 point 10: Veesix-Nat-Pool names a configured CGNAT pool for
