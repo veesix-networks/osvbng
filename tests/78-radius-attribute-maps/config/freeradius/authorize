@@ -1,0 +1,22 @@
+# Every IPoE subscriber authenticates with the policy's password
+# template ("secret", rfc2865 4.1) and is answered in Cisco-AVPairs
+# only, as a server configured for a Cisco BNG answers (the shipped
+# cisco map, docs/config/radius/cisco.json; research/specs/vendors/
+# radius-vendor-attributes.md). DEV-1: the pool, the primary DNS server
+# and the operator's own service profile pair. DEV-2: the ISG form of
+# the pool, a mapped DNS server and a native MS-Primary-DNS-Server,
+# which wins (ADR 0123 point 4). DEV-3: a pool the configuration lacks,
+# refused by name (rule 8a).
+DEV-1	Cleartext-Password := "secret"
+	Cisco-AVPair = "addr-pool=radius-pool",
+	Cisco-AVPair += "primary-dns=192.0.2.53",
+	Cisco-AVPair += "subscriber:service-profile=gold",
+	Session-Timeout := 86400
+DEV-2	Cleartext-Password := "secret"
+	Cisco-AVPair = "ip:addr-pool=radius-pool",
+	Cisco-AVPair += "primary-dns=192.0.2.54",
+	MS-Primary-DNS-Server := 198.51.100.1,
+	Session-Timeout := 86400
+DEV-3	Cleartext-Password := "secret"
+	Cisco-AVPair = "addr-pool=nowhere",
+	Session-Timeout := 86400
