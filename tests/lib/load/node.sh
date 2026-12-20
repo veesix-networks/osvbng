@@ -130,15 +130,26 @@ flow-control-off)
   # generator and loses nothing: the run reads as the generator's
   # ceiling. Both ends turn it off, and `pause` is what merge.py holds
   # a run to.
+  #
+  # A ConnectX card cuts a port's receive buffer from 262,016 to
+  # 20,352 bytes when pause is turned off, and the port then discards
+  # under load what the host had room for (ADR 0115's amendment,
+  # osvbng #842). The user plane gives its own ports the whole buffer
+  # back; this does for the ports it runs on, the generator's.
   for pci in 0000:12:00.0 0000:12:00.1; do
     for dev in /sys/bus/pci/devices/$pci/net/*; do
-      [ -e "$dev" ] && ethtool -A "$(basename "$dev")" autoneg off rx off tx off 2>/dev/null || true
+      [ -e "$dev" ] || continue
+      name=$(basename "$dev")
+      ethtool -A "$name" autoneg off rx off tx off 2>/dev/null || true
+      total=$(dcb buffer show dev "$name" 2>/dev/null | sed -n 's/^total-size \([0-9]*\)b.*/\1/p')
+      [ -n "$total" ] && dcb buffer set dev "$name" buffer-size "0:$total" 2>/dev/null || true
     done
   done
   ;;
 pause)
-  # The pause frames each port has sent and received, and whether it
-  # would send or obey one.
+  # The pause frames each port has sent and received, whether it
+  # would send or obey one, and how much of its receive buffer its
+  # frames are held in.
   python3 - <<'PY'
 import glob, json, os, re, subprocess
 out = {}
@@ -150,9 +161,13 @@ for pci in ('0000:12:00.0', '0000:12:00.1'):
         def n(k):
             m = re.search(r'\b%s: (\d+)' % k, stats)
             return int(m.group(1)) if m else None
+        buf = subprocess.run(['dcb', 'buffer', 'show', 'dev', name], capture_output=True, text=True).stdout
+        size, total = re.search(r'buffer-size 0:(\d+)b', buf), re.search(r'total-size (\d+)b', buf)
         out[pci] = {'sent': n('tx_pause_ctrl_phy'), 'received': n('rx_pause_ctrl_phy'),
                     'discarded': n('rx_discards_phy'),
-                    'rx': bool(re.search(r'RX:\s+on', conf)), 'tx': bool(re.search(r'TX:\s+on', conf))}
+                    'rx': bool(re.search(r'RX:\s+on', conf)), 'tx': bool(re.search(r'TX:\s+on', conf)),
+                    'buffer': int(size.group(1)) if size else None,
+                    'buffer_total': int(total.group(1)) if total else None}
 print(json.dumps(out))
 PY
   ;;

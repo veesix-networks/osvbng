@@ -21,7 +21,56 @@ import (
 // up. The tests of flow control put their own in.
 func init() {
 	setPause = func(string, bool) error { return nil }
+	keepReceiveBuffer = func(string) (uint32, error) { return 0, kernelnet.ErrNoPortBuffer }
 	pciNetdev = func(string) string { return "" }
+}
+
+// PFC-6 (ADR 0115's amendment, osvbng #842): every kernel interface
+// whose flow control the port's apply turned off, or found off, is
+// given the whole of its receive buffer, and none whose flow control
+// is on or could not be turned off. A buffer that cannot be set, and
+// an interface without one, do not refuse the port.
+func TestAPortWithFlowControlOffKeepsItsWholeReceiveBuffer(t *testing.T) {
+	d := &Driver{log: slog.Default(), cfg: Config{
+		HostPorts: map[string]string{"eno7": "core0", "veth0": "core1", "eno8": "core2"},
+		Launch: launchConfig{DPDK: []dpdkPort{
+			{Role: "access0-m0", Of: "access0", PCI: "0000:12:00.0"},
+			{Role: "access0-m1", Of: "access0", PCI: "0000:12:00.1"},
+		}},
+	}}
+	pauseRecorder(t, map[string]string{"0000:12:00.0": "ens1f0np0", "0000:12:00.1": "ens1f1np1"}, func(ifname string, on bool) error {
+		switch ifname {
+		case "veth0":
+			return kernelnet.ErrNoPause
+		case "eno8":
+			return errors.New("interface eno8: setting its flow control: operation not permitted")
+		}
+		return nil
+	})
+	saved := keepReceiveBuffer
+	defer func() { keepReceiveBuffer = saved }()
+	var kept []string
+	keepReceiveBuffer = func(ifname string) (uint32, error) {
+		kept = append(kept, ifname)
+		switch ifname {
+		case "ens1f0np0":
+			return 20352, nil
+		case "ens1f1np1":
+			return 0, errors.New("interface ens1f1np1: setting its receive buffer: operation not permitted")
+		}
+		return 0, kernelnet.ErrNoPortBuffer
+	}
+	for _, port := range []string{"access0", "core0", "core1", "core2"} {
+		if err := d.applyFlowControl(port, port, false); err != nil {
+			t.Fatalf("%s: %v", port, err)
+		}
+	}
+	if err := d.applyFlowControl("core0", "core0", true); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"ens1f0np0", "ens1f1np1", "eno7"}; !slices.Equal(kept, want) {
+		t.Fatalf("receive buffer kept on %v, want %v", kept, want)
+	}
 }
 
 // pauseRecorder puts a recorder in for the kernel's side: the netdev

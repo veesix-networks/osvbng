@@ -741,7 +741,14 @@ periodic work lands on a polling worker's CPU and costs frames. The
 rig turns Ethernet flow control off at both ends and refuses a run in
 which a pause frame was sent or the generator's own port discarded a
 frame: with pause on, a box past its limit slows the generator and
-loses nothing, and every limit reads as the generator's. Never
+loses nothing, and every limit reads as the generator's. A ConnectX
+port with pause off must hold its whole receive buffer: the card
+cuts it to a thirteenth when pause is turned off and the port then
+discards what the host had room for (`rx_discards_phy` with rx-miss
+0), which the user plane undoes on its ports, the rig on the
+generator's, and merge.py refuses a run without (ADR 0115's
+amendment, #842; a worker or barrier stall loses in rx-miss instead,
+which is how the two are told apart). Never
 read `show runtime` while a trial runs: it stops the workers. The
 profiles are `tests/66-load-mlx5/specs/*.json`; each run writes
 `result.json` and `report.html` under `tests/out/load/<profile>/`. Its
