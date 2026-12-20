@@ -160,8 +160,9 @@ restore)
     rm -f "$state.timer_migration"
   fi
   if [ -f "$state.mems" ]; then
+    nodes=$(cat /sys/devices/system/node/online)
     for unit in $(units none) user.slice system.slice init.scope; do
-      systemctl set-property --runtime "$unit" AllowedMemoryNodes= 2>/dev/null || true
+      systemctl set-property --runtime "$unit" AllowedMemoryNodes="$nodes" 2>/dev/null || true
     done
     rm -f "$state.mems"
   fi
