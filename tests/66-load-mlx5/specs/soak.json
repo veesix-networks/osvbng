@@ -1,2 +1,0 @@
-{"name": "IMIX held for half an hour, 30 Gb/s each way", "profile": "steady", "subscribers": 1000, "vlans": [200], "mix": "imix",
- "phases": [{"name": "soak", "gbps": 30, "seconds": 1800}]}

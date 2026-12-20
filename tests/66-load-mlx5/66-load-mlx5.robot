@@ -66,6 +66,11 @@ ${siblings}         ${EMPTY}
 ${prepare}          yes
 # The half-hour soak is asked for by name: -v soak:yes.
 ${soak}             no
+# The share of the search's zero-loss rate the soak holds for half an
+# hour. Measured on the lab's nodes on 2026-12-20: at three quarters
+# of it (30 of 41 Gb/s each way) the ports discarded in three soaks of
+# five; at a half, none.
+${soak-share}       0.5
 
 *** Test Cases ***
 The Box Comes Up On Both Ports With Nothing Set For Its Buffers
@@ -139,8 +144,12 @@ The Throughput Search Ends On A Confirmed Trial
 
 Full-Size Frames Stepped Up
     [Documentation]    The other end of the range from the mix: frames
-    ...    of 1518 octets at 30, 40, 45 and 50 Gb/s each way, forty
-    ...    seconds each. The first step loses nothing; the last is past
+    ...    of 1518 octets at 10, 30, 40, 45 and 50 Gb/s each way, forty
+    ...    seconds each. The first step loses nothing: it was 30 Gb/s,
+    ...    which is six tenths of what both ports of the card carry
+    ...    through a PCIe 3.0 slot and already loses a few frames there
+    ...    (osvbng #845); what the later steps lose is the result, as
+    ...    in the mix's ramp. The last is past
     ...    what both ports of one card carry through its slot here, and
     ...    what matters of it is that the box loses what it cannot
     ...    carry and no more: every worker still receives and the
@@ -192,28 +201,33 @@ IMIX Held While Subscribers Come And Go
     END
 
 IMIX Held For Half An Hour
-    [Documentation]    The soak, asked for by name (-v soak:yes): the mix at
-    ...    30 Gb/s each way for thirty minutes. Its bar is nothing lost,
-    ...    and until osvbng #845 is closed it passes with one frame in a
-    ...    hundred million a direction (Brandon, 2026-12-20): with the
-    ...    receive buffer whole and the node's memory kept clear, the
-    ...    lab's ConnectX-5 nodes still discard about 80 frames a port
-    ...    once in thirty to sixty minutes, about one in 300 million,
-    ...    and the cause is not found. No probe may be lost and no
-    ...    receive queue may miss a frame: those would be the user
-    ...    plane's own, and are not allowed for.
+    [Documentation]    The soak, asked for by name (-v soak:yes): the mix
+    ...    for thirty minutes with nothing lost, at ${soak-share} of the
+    ...    rate this box held with no loss in this run's throughput
+    ...    search. The rate is the box's own, never a number written
+    ...    here: 30 Gb/s each way was, and on the lab's nodes it sat at
+    ...    three quarters of what the search finds and inside the range
+    ...    where both ports of the ConnectX press on the one PCIe 3.0
+    ...    link they share (osvbng #845, design/load.md), so the soak
+    ...    measured the server. A host with more room soaks at more,
+    ...    with nothing edited. The search is run first when this run
+    ...    has not held one.
     [Tags]    slow
     Skip If    '${soak}' != 'yes'    asked for with -v soak:yes
-    ${r} =    Load Run    soak
-    ${phase} =    Set Variable    ${r}[phases][0]
-    FOR    ${direction}    IN    upstream    downstream
-        ${allowed} =    Evaluate    $phase[$direction]["tx"] // 100000000
-        Should Be True    ${phase}[${direction}][lost] <= ${allowed}    soak ${direction}: ${phase}[${direction}][lost] frames lost, ${allowed} allowed (osvbng #845)
-        Should Be True    ${phase}[${direction}][box_missed] <= ${allowed}    soak ${direction}: the box's ports discarded ${phase}[${direction}][box_missed] frames, ${allowed} allowed (osvbng #845)
-        Should Be Equal As Integers    ${phase}[${direction}][probe][lost]    0    soak ${direction}: probes lost
+    ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load")    modules=os
+    ${found}    ${text} =    Run Keyword And Ignore Error    Get File    ${out}/search/result.json
+    IF    '${found}' == 'PASS'
+        ${search} =    Evaluate    json.loads($text)    modules=json
+    ELSE
+        ${search} =    Load Run    search
     END
-    ${missed} =    Evaluate    max(c.get("rx_miss", 0) for s in $r["box"]["samples"] for c in s["interfaces"].values())
-    Should Be Equal As Integers    ${missed}    0    soak: a receive queue of the box missed frames
+    ${limit} =    Set Variable    ${search}[search][0][throughput_gbps]
+    Should Be True    ${limit} > 0    the search held no rate without loss, so there is nothing to soak at
+    ${rate} =    Evaluate    round(${soak-share} * ${limit}, 2)
+    ${spec} =    Evaluate    json.dumps({"name": "IMIX held for half an hour, %s Gb/s each way, %s of the %s the search held" % ($rate, ${soak-share}, round(${limit}, 2)), "profile": "steady", "subscribers": 1000, "vlans": [200], "mix": "imix", "phases": [{"name": "soak", "gbps": $rate, "seconds": 1800}]})    modules=json
+    Create File    ${out}/soak.json    ${spec}
+    ${r} =    Load Run    soak    ${out}/soak.json
+    Trial Should Lose Nothing    ${r}[phases][0]
 
 *** Keywords ***
 Config With Workers
@@ -235,9 +249,9 @@ Load Run
     ...    counts agree and the generator kept every rate it was asked
     ...    for, except where a profile's later steps are meant to pass
     ...    what it can offer).
-    [Arguments]    ${profile}
+    [Arguments]    ${profile}    ${spec}=${CURDIR}/specs/${profile}.json
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load", $profile)    modules=os
-    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/run.sh run ${CURDIR}/specs/${profile}.json ${out} ${up} 2>&1
+    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/run.sh run ${spec} ${out} ${up} 2>&1
     Should Be Equal As Integers    ${rc}    0    the ${profile} run failed: ${log}
     ${text} =    Get File    ${out}/result.json
     ${r} =    Evaluate    json.loads($text)    modules=json

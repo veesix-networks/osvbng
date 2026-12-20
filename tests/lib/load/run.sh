@@ -53,6 +53,11 @@ generator-up)
     m0=\$(cat /sys/bus/pci/devices/0000:12:00.0/net/*/address); m1=\$(cat /sys/bus/pci/devices/0000:12:00.1/net/*/address)
     sed -e \"s/@MAC0@/\$m0/\" -e \"s/@MAC1@/\$m1/\" load/trex_cfg.yaml | sudo tee trex_cfg.yaml > /dev/null
     sudo docker rm -f trex >/dev/null 2>&1 || true
+    # The generator's ports discard as the box's do when something
+    # else uses the memory of the node TRex receives on (node.sh
+    # memory-away): a churn run lost 26 frames at the generator's own
+    # port that way. Its CPUs are the trex_cfg.yaml's, 1 to 13.
+    sudo bash load/node.sh memory-away 1-13
     sudo docker run -d --name trex --privileged --network host \
       -v /srv/trex/$TREX_VERSION:/opt/trex -v /srv/trex/trex_cfg.yaml:/etc/trex_cfg.yaml:ro -v /srv/trex/load:/opt/load:ro \
       -v /dev/hugepages:/dev/hugepages -v /sys:/sys -v /lib/modules:/lib/modules:ro -v /dev/infiniband:/dev/infiniband \
@@ -62,7 +67,7 @@ generator-up)
   echo "generator up"
   ;;
 generator-down)
-  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true'
+  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true; [ -f /srv/trex/load/node.sh ] && sudo bash /srv/trex/load/node.sh restore >/dev/null || true'
   echo "generator down"
   ;;
 run)

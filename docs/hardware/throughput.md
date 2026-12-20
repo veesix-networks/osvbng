@@ -51,7 +51,15 @@ measured yet (see [What is not tested](../project/testing.md#what-is-not-tested)
 - Both machines run their 100G card in a PCIe 3.0 slot, which
   carries about 90 Gb/s of frames in each direction between the card
   and the machine. 100 Gb/s in both directions on both ports at once
-  cannot be carried here.
+  cannot be carried here, and the ports begin to discard well before
+  that. Both ports share the card's one link to the machine: with
+  full-size frames at 40 Gb/s each way the box's ports discarded
+  several hundred to a few thousand frames in 100 seconds, and with
+  the same 40 Gb/s arriving on one port only, 30 to 50; at 50 Gb/s it
+  was 30 million against 90. A card that can run PCIe 4.0 says so
+  itself: `lspci -vv` shows its link `Speed 8GT/s (downgraded)` in a
+  3.0 slot. A dual-port 100G card wants a PCIe 4.0 slot, or a card a
+  port, before both ports are run hard at once.
 
 ## How a figure is believed
 
@@ -87,10 +95,10 @@ the suite now refuses a run that shows any of them:
 - The generator's own receive. Frames the generator's port discarded
   read as the box's loss; a run with any is not the box's figure.
 
-And one of the suite's own making: it read the ports' discard
-counters every second, and that query itself cost the box a few
-hundred to twenty thousand frames once or twice in half an hour at
-30 Gb/s. They are read once before and once after each trial now.
+An earlier version of this page put that half-hour loss down to the
+suite reading the ports' discard counters every second. That was
+wrong: 970,000 queries of the card under load cost nothing. It was
+the short buffer and the memory above.
 
 Read the rates in packets first. The mix is seven frames of 64
 octets, four of 594 and one of 1518, 362 octets on average, which is
@@ -280,6 +288,9 @@ the generator:
 
 The profiles are the files under `tests/66-load-mlx5/specs/`: the
 rates, the durations, the subscriber count and the search's limits
-are theirs to change. The churn profile restarts TRex in its software
+are theirs to change. The soak has no rate of its own: it holds the
+mix for half an hour at half of what the same run's search held with
+no loss, so it asks of each host what that host can do, and its bar
+is no frame lost. The churn profile restarts TRex in its software
 mode, the only one in which it passes DHCP to its subscriber
 emulation while it sends.
