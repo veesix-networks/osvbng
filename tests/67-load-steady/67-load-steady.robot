@@ -97,6 +97,9 @@ The Box Comes Up On Both Ports
     IF    '${prepare}' == 'yes'
         Host Should Succeed    ${load}/node.sh isolate ${cpus}
     END
+    # Whatever isolated the CPUs, nothing else's memory shares the
+    # user plane's node while a run lasts (node.sh memory-away).
+    Host Should Succeed    ${load}/node.sh memory-away ${cpus}
     IF    '${bind}' == 'yes'
         ${ports} =    Host Should Succeed    sed -n s/^OSVBNG_DPDK_PORTS=//p ${box-env}
         Host Should Succeed    ${CURDIR}/../lib/hw-lag.sh bind "${ports}"

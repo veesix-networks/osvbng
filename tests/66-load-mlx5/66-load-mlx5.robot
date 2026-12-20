@@ -82,6 +82,9 @@ The Box Comes Up On Both Ports With Nothing Set For Its Buffers
     IF    '${prepare}' == 'yes'
         Host Should Succeed    ${load}/node.sh isolate ${cpus} ${siblings}
     END
+    # Whatever isolated the CPUs, nothing else's memory shares the
+    # user plane's node while a run lasts (node.sh memory-away).
+    Host Should Succeed    ${load}/node.sh memory-away ${cpus}
     Compose Should Succeed    up -d up
     Wait For UP Attached    ${up}    120s
     Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
