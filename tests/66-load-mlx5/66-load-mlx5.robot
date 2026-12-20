@@ -285,6 +285,13 @@ Compose Should Succeed
     RETURN    ${out}
 
 Deploy Box
+    # A standing box (KEEP_LAB, ADR 0063) is left as it stands, so a
+    # case run by itself with lab-case finds the box the last run left.
+    # The suite has no topology for Lab Is Standing: the box's user
+    # plane running is the standing lab.
+    ${keep} =    Lab Is Kept
+    ${rc}    ${running} =    Run And Return Rc And Output    docker inspect -f '{{.State.Running}}' ${up}
+    IF    ${keep} and $running == 'true'    RETURN
     Run And Return Rc And Output    ${compose} down -v
     Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Run And Return Rc And Output    sudo ${load}/node.sh restore
