@@ -141,6 +141,7 @@ up.
 | 75-guide-l2tp-lns | The L2TP LNS guide followed as written: both LACs' tunnels, the tunnel secret, a subscriber addressed in both families inside the link, a source the tunnel group does not list |
 | 76-guide-vrf-lite | The VRF-lite guide followed as written: a subscriber in the default table and one in a VRF, each pool on the core in its own table only |
 | 77-guide-routing-policy | The routing policy guide followed as written: what the import policy accepts, tags and denies, what the export and redistribution policies let out |
+| 79-radius-attribute-maps | The shipped Cisco and Juniper attribute maps imported with the CLI: a RADIUS server answering in Cisco-AVPairs only gives the mapped pool, DNS server and profile on both members, a mapped pool the configuration lacks is refused, the requests and records carry the mapped AVPairs, a CoA through the map, and the values hold across a switchover both ways |
 | 78-guide-resilient-pair | The resilient pair guide followed as written: the group placed, the pools on the core with each member's preference, a switchover and back as the page types it with no session renegotiating |
 
 The guides' suites (71 and up) each follow one page of

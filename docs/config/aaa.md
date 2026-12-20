@@ -81,6 +81,28 @@ module: osvbng-aaa
        |  |           +--rw secret-key                       string
        |  |           +--rw server-group                     leafref
        |  |           +--rw require-message-authenticator?   boolean
+       |  +--rw dictionary
+       |  |  +--rw attribute* [name]
+       |  |     +--rw config
+       |  |        +--rw name?          vt:name
+       |  |        +--rw vendor-id      uint32
+       |  |        +--rw vendor-type    uint8
+       |  |        +--rw format?        enumeration
+       |  +--rw attribute-maps
+       |  |  +--rw attribute-map* [name]
+       |  |     +--rw config
+       |  |     |  +--rw name?          vt:name
+       |  |     |  +--rw description?   string
+       |  |     +--rw rules
+       |  |        +--rw rule* [id]
+       |  |           +--rw config
+       |  |              +--rw id?          uint32
+       |  |              +--rw direction    enumeration
+       |  |              +--rw attribute    leafref
+       |  |              +--rw prefix?      string
+       |  |              +--rw target?      enumeration
+       |  |              +--rw unit?        enumeration
+       |  |              +--rw value?       string
        |  +--rw server-groups
        |     +--rw server-group* [name]
        |        +--rw config
@@ -89,6 +111,7 @@ module: osvbng-aaa
        |        |  +--rw nas-identifier                   string
        |        |  +--rw dead-time?                       uint32
        |        |  +--rw require-message-authenticator?   boolean
+       |        |  +--rw attribute-map?                   leafref
        |        +--rw servers
        |           +--rw server* [address]
        |              +--rw config
@@ -435,6 +458,117 @@ Anything else is refused. The NAK's Error-Cause:
 | 503 Session-Context-Not-Found | No session matches in the client's scope. |
 | 506 Resources-Unavailable | The change could not be made now. |
 
+## Vendor attribute maps
+
+A RADIUS server set up for another vendor's BNG answers in that
+vendor's attributes: Cisco-AVPair strings such as `addr-pool=POOL`,
+or Juniper's subscriber attributes under vendor 4874. Without a map
+osvbng skips those in an Access-Accept and refuses them in a
+CoA-Request. A server group's attribute map translates them instead,
+and adds the vendor's attributes to what the group is sent.
+
+Nothing is defined by default. The repository ships two files to
+import, each holding only that vendor's definitions and a map named
+for it:
+
+| File | Map | What it does |
+| --- | --- | --- |
+| [`docs/config/radius/cisco.json`](https://github.com/veesix-networks/osvbng/blob/main/docs/config/radius/cisco.json) | `cisco` | Reads Cisco-AVPair `addr-pool=` and `ip:addr-pool=` (IPv4 pool), `primary-dns=` and `secondary-dns=`, `stateful-ipv6-address-pool=`, `delegated-ipv6-pool=`; sends `circuit-id-tag=` and `remote-id-tag=` in every Access-Request and Accounting-Request, as an ASR9K BNG does. |
+| [`docs/config/radius/juniper.json`](https://github.com/veesix-networks/osvbng/blob/main/docs/config/radius/juniper.json) | `juniper` | Reads ERX-Primary-Dns (26-4874-4), ERX-Secondary-Dns (26-4874-5) and ERX-IPv6-Delegated-Pool-Name (26-4874-161). |
+
+The names are FreeRADIUS's (`dictionary.cisco`, `dictionary.erx`), so
+they match what the server already uses. Import one and select it on
+the group:
+
+```bash
+osvbng configure
+osvbng set /subscriber-management/aaa/radius "$(cat docs/config/radius/cisco.json)"
+osvbng set '/subscriber-management/aaa/radius/server-groups/server-group[name=g1]/config/attribute-map' cisco
+osvbng commit -m "cisco attribute map"
+```
+
+The import merges: a dictionary entry or a rule of the same name or id
+already in the configuration takes the file's values. Once imported,
+the map is ordinary configuration to change, extend or copy. An
+operator's own rule beside the shipped ones:
+
+```bash
+osvbng set '/subscriber-management/aaa/radius/attribute-maps/attribute-map[name=cisco]/rules/rule[id=300]' \
+  '{"config": {"id": 300, "direction": "REPLY", "attribute": "Cisco-AVPair", "prefix": "subscriber:service-profile=", "target": "SERVICE_PROFILE"}}'
+```
+
+### Dictionary
+
+| Leaf | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `dictionary/attribute/config/name` | name | - | The name rules refer to. |
+| `vendor-id` | 1 to 16777215 | - | The vendor's private enterprise number. 66471, osvbng's own, is refused. |
+| `vendor-type` | 1 to 255 | - | The vendor type of the sub-attribute. |
+| `format` | `TEXT`, `INTEGER` | `TEXT` | `INTEGER` is four octets, most significant first. |
+
+### Rules
+
+A map's rules apply in id order.
+
+| Leaf | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `attribute-maps/attribute-map/rules/rule/config/id` | uint32 | - | The rule's order. |
+| `direction` | `REPLY`, `REQUEST`, `ACCOUNTING` | - | `REPLY` reads an Access-Accept, CoA-Request or Disconnect-Request; `REQUEST` adds to every Access-Request; `ACCOUNTING` to every Accounting-Request of a session. |
+| `attribute` | dictionary name | - | The vendor attribute. |
+| `prefix` | string | - | `REPLY` on a `TEXT` attribute: match only a value starting with this text; the value is what follows. Unset, the whole value. |
+| `target` | see below | - | `REPLY`: what the value sets. |
+| `unit` | `KBPS`, `MBPS` | `KBPS` | A rate target's unit. |
+| `value` | template | - | `REQUEST`, `ACCOUNTING`: the value sent, over `$circuit$`, `$mac-address$`, `$svlan$`, `$cvlan$`, `$circuit-id$`, `$remote-id$`, `$hostname$`, `$peer-id$`. |
+
+A `REPLY` rule's value is rewritten into the attribute osvbng already
+reads for its target, before the Accept or the CoA is read, so it is
+checked and applied exactly as that attribute is: a mapped pool the
+configuration lacks refuses the session by name, and a CoA through
+the map is ACKed or NAKed as the native attribute would be. The CoA
+uses the map of the group its client is scoped to.
+
+| Target | Read as | Value |
+| --- | --- | --- |
+| `SERVICE_PROFILE` | Veesix-Service-Profile | a name |
+| `IPV4_POOL` | Framed-Pool | a name |
+| `IPV6_POOL` | Stateful-IPv6-Address-Pool | a name |
+| `PD_POOL` | Delegated-IPv6-Prefix-Pool | a name |
+| `NAT_POOL` | Veesix-Nat-Pool | a name |
+| `UPSTREAM_RATE`, `DOWNSTREAM_RATE` | Veesix-Upstream-Rate, -Downstream-Rate | a number in `unit` |
+| `BFD` | Veesix-BFD | 0 or 1 |
+| `SESSION_TIMEOUT`, `IDLE_TIMEOUT` | Session-Timeout, Idle-Timeout | seconds |
+| `DNS_PRIMARY`, `DNS_SECONDARY` | MS-Primary-DNS-Server, MS-Secondary-DNS-Server | an IPv4 address |
+
+A `TEXT` value for a number is decimal, for an address a dotted quad;
+an `INTEGER` attribute carries four octets.
+
+- **The native attribute wins.** A target the packet already carries
+  in osvbng's own attribute is not overwritten; between two rules for
+  one target, the lower id wins.
+- **What a rule cannot read is skipped.** A value that is not a
+  number, not an address, empty or too large for its target is
+  counted `unusable` and the session goes on without it; in a CoA it
+  is a NAK with 407.
+- **An attribute no rule matches** is skipped in an Accept as before,
+  and is a 401 in a CoA.
+- **A request or accounting attribute is sent only when it has a
+  value.** A rule whose template names a variable the session lacks is
+  `omitted`, never sent with the variable blank, as is one past 253
+  octets.
+
+Each rule's `state/counters` shows `matched`, `shadowed`, `unusable`
+and `omitted`. A dictionary entry with the wrong vendor or type never
+fails on the wire; its rules simply never match, and the counters are
+how to see it:
+
+```bash
+osvbng show '/subscriber-management/aaa/radius/attribute-maps/attribute-map[name=cisco]/rules'
+```
+
+The VRF (Cisco `vrf-id=`, Juniper Virtual-Router) and QoS policy
+(Cisco `sub-qos-policy-in=`/`-out=`, Juniper Ingress-/Egress-Policy-Name)
+attributes have no target yet: [#834](https://github.com/veesix-networks/osvbng/issues/834).
+
 ## HTTP endpoints
 
 An endpoint is a base URL. The CP POSTs the authenticate document to
@@ -670,8 +804,17 @@ At commit:
   policy (rfc2866 5.6).
 - Both `radius/accounting-group` and `http/accounting-endpoint` on one
   policy.
-- An unknown variable in `username-format`, `radius/password` or
-  `nas-port-id-format`.
+- An unknown variable in `username-format`, `radius/password`,
+  `nas-port-id-format` or an attribute map rule's `value`.
+- A dictionary entry under vendor 66471, on the DSL Forum
+  Agent-Circuit-Id or Agent-Remote-Id (3561, types 1 and 2) or the
+  Microsoft DNS pair (311, types 28 and 29), which osvbng sends or
+  reads itself, or on a vendor and type another entry already has.
+- An attribute map rule with the fields of another direction (a
+  `REPLY` rule needs a `target` and takes no `value`; a `REQUEST` or
+  `ACCOUNTING` rule needs a `value` and takes no `target`, `prefix` or
+  `unit`), a `unit` on a target that is not a rate, a `prefix` on an
+  `INTEGER` attribute, or a name target on an `INTEGER` attribute.
 - An endpoint with `BASIC` and no username or password, `BEARER` and
   no token, or credentials that do not match its method.
 - An endpoint `url` that is not https, or has a query, fragment or

@@ -39,7 +39,7 @@ Suite Teardown      Destroy Maps Lab
 
 *** Variables ***
 ${lab-name}         osvbng-radius-attribute-maps
-${lab-file}         ${CURDIR}/78-radius-attribute-maps.clab.yml
+${lab-file}         ${CURDIR}/79-radius-attribute-maps.clab.yml
 ${cp}               clab-${lab-name}-cp
 ${up1}              clab-${lab-name}-up1
 ${up2}              clab-${lab-name}-up2
@@ -247,7 +247,7 @@ Destroy Maps Lab
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
     Destroy Topology    ${lab-file}    ${cp}    ${up1}    ${up2}
     Delete Host Bridge    ${bridge}
-    Harvest Coverage    78-radius-attribute-maps    ${cover-nodes}
+    Harvest Coverage    79-radius-attribute-maps    ${cover-nodes}
 
 Session Should Be Live
     [Arguments]    ${s}
