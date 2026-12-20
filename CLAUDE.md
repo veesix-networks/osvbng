@@ -817,7 +817,10 @@ runs one issue from its note to the squash merge; `/implement-spec
 one integration branch; `/handoff` writes the stopping comment on the
 session's issue (and, for a maintainer, what cannot be public into
 osvbng-internal); `/tracker-review` prepares the weekly review of
-the tracker and applies what the maintainers decide. A skill never relaxes a rule in this file:
+the tracker and applies what the maintainers decide. `/dataplane-loss`
+is the order to troubleshoot lost frames on a user plane in: which
+counter moved, then the card or the workers, and how to prove a cause
+(written after #810). A skill never relaxes a rule in this file:
 `/research` and `/implement-spec` start agents, so a session runs
 them only when Brandon invokes them or says to (rule 13), and writes
 a research note inline otherwise.
