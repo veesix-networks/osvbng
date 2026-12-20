@@ -39,8 +39,16 @@
           {"config": {"id": "ci-core-1", "network-type": "POINT_TO_POINT", "hello-interval": 1, "dead-interval": 4, "authentication-key": "ospf-md5", "authentication-key-id": 1}},
           {"config": {"id": "ci-core-2", "network-type": "POINT_TO_POINT", "hello-interval": 1, "dead-interval": 4, "authentication-key": "ospf-md5", "authentication-key-id": 1}}
         ]}}]}}}
+     ]}},
+    {"config": {"name": "biz", "type": "L3VRF"},
+     "interfaces": {"interface": [
+      {"config": {"id": "ci-lo-biz", "type": "LOOPBACK", "ipv4-address": ["10.9.0.1/24"]}}
      ]}}
   ]},
+  "qos": {"policers": {"policer": [
+    {"config": {"name": "up-1m", "description": "named by sub-qos-policy-in", "cir": 1000000, "pir": 1000000, "bc": 16000, "be": 16000}},
+    {"config": {"name": "down-2m", "description": "named by sub-qos-policy-out", "cir": 2000000, "pir": 2000000, "bc": 16000, "be": 16000}}
+  ]}},
   "routing-policy": {
     "policy-definitions": {"policy-definition": [
       {"config": {"name": "pref-high"}, "statements": {"statement": [{"config": {"sequence": 10, "set-local-preference": 200}}]}},
@@ -56,7 +64,9 @@
       {"config": {"name": "homes", "prefix": "10.1.1.0/24", "range-start": "10.1.1.10", "range-end": "10.1.1.99", "dns-server": ["9.9.9.9"],
         "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}},
       {"config": {"name": "radius-pool", "prefix": "10.1.2.0/24", "range-start": "10.1.2.10", "range-end": "10.1.2.99", "dns-server": ["9.9.9.9"],
-        "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}}
+        "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"}},
+      {"config": {"name": "biz-pool", "description": "the VRF's pool a Cisco-AVPair vrf-id and addr-pool name", "network-instance": "biz", "prefix": "10.9.0.0/24", "range-start": "10.9.0.10", "range-end": "10.9.0.99", "dns-server": ["9.9.9.9"],
+        "resilience-group": "srg-1"}}
     ]},
     "aaa": {
       "radius": {
@@ -89,7 +99,7 @@
                     "tags": {"tag": [{"config": {"position": 1, "vid": 100, "tpid": "DOT1Q"}}, {"config": {"position": 2, "vid": 7}}]}}}
     ]},
     "resilience-groups": {"resilience-group": [
-      {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1", "10.1.2.1"], "active-member": "up-lab-1", "advertise-when-backup": true},
+      {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1", "10.1.2.1", "10.9.0.1"], "active-member": "up-lab-1", "advertise-when-backup": true},
        "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up-lab-2", "logical-port": ["access0"]}}]}}
     ]}
   }

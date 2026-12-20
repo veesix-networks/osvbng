@@ -8,7 +8,7 @@
        "outer-vlan": 100, "inner-vlan": 7}
     ]
   },
-  "sessions": {"count": 3},
+  "sessions": {"count": 5},
   "dhcp": {"enable": true, "retry": 30, "access-line": true},
   "dhcpv6": {"enable": false},
   "ipoe": {"ipv6": false},
