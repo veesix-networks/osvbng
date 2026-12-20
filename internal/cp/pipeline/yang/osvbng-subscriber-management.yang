@@ -26,7 +26,11 @@ module osvbng-subscriber-management {
      touches nothing here (YM-20). A protocol profile carries delivery
      knobs only; anything that applies to a PPPoE and an IPoE subscriber
      alike belongs on the subscriber profile.";
-  osvbng:version "0.11.0";
+  osvbng:version "0.12.0";
+  revision 2026-12-20 {
+    description "Issue #834 (ADR 0124): the core's counters network-instance-refused and aaa-qos-refused.";
+    reference "ADR 0124, research/radius-attribute-maps.md";
+  }
   revision 2026-12-13 {
     description
       "Issue #649 (ADR 0109): the service profile's bfd container, the
@@ -761,6 +765,22 @@ module osvbng-subscriber-management {
            advertise qos_policer (ADR 0060 point 8, ADR 0032 point 5's
            pattern: a backup without it could not take the session
            over; the log line names the user plane).";
+      }
+      leaf aaa-qos-refused {
+        type uint64;
+        description
+          "Admissions refused because the AAA provider named a policer or
+           scheduler profile the configuration lacks, a downstream
+           policer and scheduler together, or a scheduler with no rate
+           (ADR 0124 point 4; the log line names the reason).";
+      }
+      leaf network-instance-refused {
+        type uint64;
+        description
+          "Admissions refused because the AAA provider named a network
+           instance the configuration lacks, or one the session's pool is
+           not in (ADR 0124 point 2; the log line names the pool and its
+           instance).";
       }
       leaf qos-scheduler-refused {
         type uint64;

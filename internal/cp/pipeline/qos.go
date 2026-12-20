@@ -60,6 +60,69 @@ func aaaRates(r AuthResult) *journalv1.AaaRates {
 	return &journalv1.AaaRates{UpstreamBps: r.UpstreamRateBps, DownstreamBps: r.DownstreamRateBps}
 }
 
+// sessionQos is the service profile with the session's AAA QoS layer
+// over it (ADR 0124 point 4): a named upstream policer replaces the
+// profile's, and a named downstream policer or scheduler replaces the
+// profile's downstream treatment whichever it was, the profile's
+// downstream-rate kept for a scheduler; the rate layer then applies
+// over the result as it does over the profile's (ADR 0060 point 7).
+// Every consumer of a session's QoS reads it through here (the
+// bundle, the gate, the subscriber state), so they agree. A name the
+// configuration no longer holds resolves to no policer, as a removed
+// profile's would.
+func (v *profilesView) sessionQos(q *journalv1.AaaQos, sp serviceProfile) serviceProfile {
+	if n := q.GetUpstreamPolicer(); n != "" {
+		sp.upstream, sp.upstreamName = v.policers[n], n
+	}
+	switch n := q.GetDownstreamPolicer(); {
+	case n != "":
+		sp.downstream, sp.downstreamName, sp.scheduler = v.policers[n], n, ""
+	case q.GetDownstreamScheduler() != "":
+		sp.scheduler, sp.downstream, sp.downstreamName = q.GetDownstreamScheduler(), nil, ""
+	}
+	return sp
+}
+
+// aaaQos is the Accept's QoS policy as the context's AAA layer; nil
+// when the provider named none.
+func aaaQos(r AuthResult) *journalv1.AaaQos {
+	if r.UpstreamPolicer == "" && r.DownstreamPolicer == "" && r.DownstreamScheduler == "" {
+		return nil
+	}
+	return &journalv1.AaaQos{UpstreamPolicer: r.UpstreamPolicer, DownstreamPolicer: r.DownstreamPolicer, DownstreamScheduler: r.DownstreamScheduler}
+}
+
+// refuseAaaQos holds the provider's QoS policy to the configuration
+// (ADR 0124 point 4; rule 8a): a policer or scheduler the
+// configuration lacks is refused by name; a downstream policer and a
+// downstream scheduler together are two answers for one direction;
+// a scheduler needs a rate, the profile's downstream-rate or the
+// provider's, as the profile's own scheduler does (ADR 0060 point 4).
+func (v *profilesView) refuseAaaQos(subscriberProfile string, res *AuthResult) error {
+	for _, n := range []struct{ leaf, name string }{{"upstream policer", res.UpstreamPolicer}, {"downstream policer", res.DownstreamPolicer}} {
+		if n.name != "" && v.policers[n.name] == nil {
+			return fmt.Errorf("%s %s names no configured policer", n.leaf, n.name)
+		}
+	}
+	if res.DownstreamScheduler == "" {
+		return nil
+	}
+	if !v.schedulers[res.DownstreamScheduler] {
+		return fmt.Errorf("downstream scheduler %s names no configured scheduler profile", res.DownstreamScheduler)
+	}
+	if res.DownstreamPolicer != "" {
+		return fmt.Errorf("downstream policer %s and downstream scheduler %s are two answers for one direction", res.DownstreamPolicer, res.DownstreamScheduler)
+	}
+	profile := res.ServiceProfile
+	if profile == "" {
+		profile = v.service[subscriberProfile]
+	}
+	if v.services[profile].downstreamRate == 0 && res.DownstreamRateBps == 0 {
+		return fmt.Errorf("downstream scheduler %s has no rate: service profile %s has no downstream-rate and the provider sent none", res.DownstreamScheduler, profile)
+	}
+	return nil
+}
+
 // scheduler is the entity's downstream scheduler (ADR 0060 point 4):
 // the profile's scheduler by name with its rate, the AAA layer's
 // downstream rate over the rate for this session alone (point 7: the
@@ -111,7 +174,12 @@ func (p *Pipeline) refuseQos(key, acID string, members []string, subscriberProfi
 	if profile == "" {
 		profile = v.service[subscriberProfile]
 	}
-	sp := v.services[profile]
+	if err := v.refuseAaaQos(subscriberProfile, res); err != nil {
+		p.count("aaa-qos-refused")
+		p.sample.Warn("admission refused, aaa qos policy", "key", key, "ac", acID, "err", err)
+		return err
+	}
+	sp := v.sessionQos(aaaQos(*res), v.services[profile])
 	policed := sp.upstream != nil || sp.downstream != nil
 	shaped := sp.scheduler != ""
 	if !policed && !shaped {

@@ -57,7 +57,18 @@ const (
 	// on, over the service profile's bfd enabled leaf for the session,
 	// in an Accept and a CoA.
 	veesixBfd = 8
-	kbps      = 1000
+	// Veesix-Network-Instance (string, ADR 0124 points 2 and 3): the
+	// instance the session is routed in, which its pool must be in; in
+	// a Disconnect or a CoA it identifies, beside the address.
+	veesixNetworkInstance = 9
+	// Veesix-Upstream-Policer, -Downstream-Policer and
+	// -Downstream-Scheduler (strings, ADR 0124 point 4): a configured
+	// policer per direction or a scheduler profile downstream, over the
+	// service profile's, in an Accept and a CoA.
+	veesixUpstreamPolicer     = 10
+	veesixDownstreamPolicer   = 11
+	veesixDownstreamScheduler = 12
+	kbps                      = 1000
 )
 
 // The attribute types the reader handles; anything else in an Accept
@@ -97,6 +108,9 @@ type names struct {
 	pools, pools6, pdPools, profiles map[string]bool
 	// natPools are the nat module's pools (ADR 0062 point 10).
 	natPools map[string]bool
+	// The network instances, and the qos module's policers and
+	// scheduler profiles (ADR 0124).
+	instances, policers, schedulers map[string]bool
 }
 
 // readAccept fills the AuthResult from the Accept, or reports why the
@@ -250,6 +264,33 @@ func (pr *Provider) readAccept(p *radius.Packet, s *server, n names, requestAuth
 			return res, fmt.Errorf("Veesix-Nat-Pool %q names no configured pool", pool)
 		}
 		res.NatPool = string(pool)
+	}
+	// The instance and the QoS policy (ADR 0124 points 2 and 4): a name
+	// the configuration lacks is an Accept treated as a reject (rule
+	// 8a), as a pool's is; a handed-off session gets no L3 service, so
+	// with a tunnel set they are ignored and counted (ADR 0079 point 14,
+	// as for the NAT pool).
+	for _, a := range []struct {
+		sub   byte
+		name  string
+		known map[string]bool
+		dst   *string
+	}{
+		{veesixNetworkInstance, "Veesix-Network-Instance", n.instances, &res.NetworkInstance},
+		{veesixUpstreamPolicer, "Veesix-Upstream-Policer", n.policers, &res.UpstreamPolicer},
+		{veesixDownstreamPolicer, "Veesix-Downstream-Policer", n.policers, &res.DownstreamPolicer},
+		{veesixDownstreamScheduler, "Veesix-Downstream-Scheduler", n.schedulers, &res.DownstreamScheduler},
+	} {
+		body, ok := vsa[a.sub]
+		switch {
+		case !ok:
+		case len(res.Tunnels) > 0:
+			pr.drop(strings.ToLower(a.name) + " ignored with a tunnel set")
+		case !a.known[string(body)]:
+			return res, fmt.Errorf("%s %q names nothing configured", a.name, body)
+		default:
+			*a.dst = string(body)
+		}
 	}
 	if t, err := rfc2865.SessionTimeout_Lookup(p); err == nil {
 		res.SessionTimeout = uint32(t)

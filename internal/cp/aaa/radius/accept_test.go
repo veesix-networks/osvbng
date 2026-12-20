@@ -186,7 +186,7 @@ func TestAcceptReaderTable(t *testing.T) {
 		rfc2865.FilterID_AddString(p, "silver")
 		p.Add(rfc2865.VendorSpecific_Type, other)
 		p.Add(rfc2865.VendorSpecific_Type, broken)
-		p.Add(rfc2865.VendorSpecific_Type, veesixVSA(9, "not-a-profile"))
+		p.Add(rfc2865.VendorSpecific_Type, veesixVSA(99, "not-a-profile"))
 		p.Add(radius.Type(200), radius.Attribute("?"))
 		rfc2865.ProxyState_Add(p, []byte("px"))
 	}), from, n, nil, 0)

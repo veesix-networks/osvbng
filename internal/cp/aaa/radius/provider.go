@@ -143,8 +143,10 @@ type view struct {
 }
 
 var (
-	smPath  = config.MustParsePath("/subscriber-management")
-	natPath = config.MustParsePath("/nat")
+	smPath        = config.MustParsePath("/subscriber-management")
+	natPath       = config.MustParsePath("/nat")
+	instancesPath = config.MustParsePath("/network-instances")
+	qosPath       = config.MustParsePath("/qos")
 )
 
 func (pr *Provider) current() *view {
@@ -242,7 +244,38 @@ func (pr *Provider) current() *view {
 		} `json:"pools"`
 	}
 	_ = tree.Decode(natPath, &natRoot)
-	v := &view{generation: gen, groups: map[string]*group{}, policies: map[string]policyView{}, names: names{pools: map[string]bool{}, pools6: map[string]bool{}, pdPools: map[string]bool{}, profiles: map[string]bool{}, natPools: map[string]bool{}}, interim: map[string]uint32{}}
+	// The network instances and the qos module's policers and scheduler
+	// profiles (ADR 0124), the names an Accept's or a CoA's instance and
+	// QoS policy are checked against.
+	type named struct {
+		Config struct {
+			Name string `json:"name"`
+		} `json:"config"`
+	}
+	var instances struct {
+		NetworkInstance []named `json:"network-instance"`
+	}
+	_ = tree.Decode(instancesPath, &instances)
+	var qosRoot struct {
+		Policers struct {
+			Policer []named `json:"policer"`
+		} `json:"policers"`
+		SchedulerProfiles struct {
+			SchedulerProfile []named `json:"scheduler-profile"`
+		} `json:"scheduler-profiles"`
+	}
+	_ = tree.Decode(qosPath, &qosRoot)
+	v := &view{generation: gen, groups: map[string]*group{}, policies: map[string]policyView{}, names: names{pools: map[string]bool{}, pools6: map[string]bool{}, pdPools: map[string]bool{}, profiles: map[string]bool{}, natPools: map[string]bool{},
+		instances: map[string]bool{}, policers: map[string]bool{}, schedulers: map[string]bool{}}, interim: map[string]uint32{}}
+	for _, ni := range instances.NetworkInstance {
+		v.names.instances[ni.Config.Name] = true
+	}
+	for _, p := range qosRoot.Policers.Policer {
+		v.names.policers[p.Config.Name] = true
+	}
+	for _, s := range qosRoot.SchedulerProfiles.SchedulerProfile {
+		v.names.schedulers[s.Config.Name] = true
+	}
 	for _, p := range natRoot.Pools.Pool {
 		v.names.natPools[p.Config.Name] = true
 	}
