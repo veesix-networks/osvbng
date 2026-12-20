@@ -1,0 +1,23 @@
+{
+  "dictionary": {
+    "attribute": [
+      {"config": {"name": "ERX-Primary-Dns", "vendor-id": 4874, "vendor-type": 4, "format": "INTEGER"}},
+      {"config": {"name": "ERX-Secondary-Dns", "vendor-id": 4874, "vendor-type": 5, "format": "INTEGER"}},
+      {"config": {"name": "ERX-IPv6-Delegated-Pool-Name", "vendor-id": 4874, "vendor-type": 161, "format": "TEXT"}}
+    ]
+  },
+  "attribute-maps": {
+    "attribute-map": [
+      {
+        "config": {"name": "juniper", "description": "Juniper subscriber management VSAs, vendor 4874"},
+        "rules": {
+          "rule": [
+            {"config": {"id": 10, "direction": "REPLY", "attribute": "ERX-Primary-Dns", "target": "DNS_PRIMARY"}},
+            {"config": {"id": 11, "direction": "REPLY", "attribute": "ERX-Secondary-Dns", "target": "DNS_SECONDARY"}},
+            {"config": {"id": 20, "direction": "REPLY", "attribute": "ERX-IPv6-Delegated-Pool-Name", "target": "PD_POOL"}}
+          ]
+        }
+      }
+    ]
+  }
+}

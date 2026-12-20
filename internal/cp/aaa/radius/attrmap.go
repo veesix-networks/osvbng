@@ -6,6 +6,7 @@ package radius
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"math"
 	"net"
@@ -170,7 +171,7 @@ func compileMaps(dict dictionaryConfig, maps attributeMapsConfig) map[string]*at
 	for _, am := range maps.AttributeMap {
 		m := &attrMap{name: am.Config.Name, reply: map[vendorType][]*mapRule{}}
 		rules := slices.Clone(am.Rules.Rule)
-		slices.SortFunc(rules, func(a, b ruleConfig) int { return int(a.Config.ID) - int(b.Config.ID) })
+		slices.SortFunc(rules, func(a, b ruleConfig) int { return cmp.Compare(a.Config.ID, b.Config.ID) })
 		for _, rc := range rules {
 			c := rc.Config
 			e, ok := entries[c.Attribute]
@@ -216,9 +217,13 @@ func (m *attrMap) translate(p *radius.Packet) (*radius.Packet, mapEvents) {
 		return p, ev
 	}
 	out := &radius.Packet{Code: p.Code, Identifier: p.Identifier, Authenticator: p.Authenticator, Secret: p.Secret}
-	set := map[string]bool{}
-	var added []func(*radius.Packet)
-	touched := false
+	// The matches are collected first and decided in rule order, so the
+	// lower rule wins whatever order the server put the attributes in.
+	type candidate struct {
+		r    *mapRule
+		body []byte
+	}
+	var cands []candidate
 	for _, avp := range p.Attributes {
 		if avp.Type != rfc2865.VendorSpecific_Type {
 			out.Attributes = append(out.Attributes, avp)
@@ -243,20 +248,7 @@ func (m *attrMap) translate(p *radius.Packet) (*radius.Packet, mapEvents) {
 				kept = append(kept, t.raw...)
 				continue
 			}
-			touched = true
-			spec := targets[r.target]
-			native, ok := convert(r, spec, body)
-			switch {
-			case !ok:
-				ev.counts = append(ev.counts, r.key+"unusable")
-				ev.unusable = true
-			case set[r.target] || present(p, spec):
-				ev.counts = append(ev.counts, r.key+"shadowed")
-			default:
-				set[r.target] = true
-				ev.counts = append(ev.counts, r.key+"matched")
-				added = append(added, func(q *radius.Packet) { addNative(q, spec, native) })
-			}
+			cands = append(cands, candidate{r, body})
 		}
 		if len(kept) > 0 {
 			vsa, err := radius.NewVendorSpecific(vendor, kept)
@@ -265,11 +257,25 @@ func (m *attrMap) translate(p *radius.Packet) (*radius.Packet, mapEvents) {
 			}
 		}
 	}
-	if !touched {
+	if len(cands) == 0 {
 		return p, ev
 	}
-	for _, add := range added {
-		add(out)
+	slices.SortStableFunc(cands, func(a, b candidate) int { return cmp.Compare(a.r.id, b.r.id) })
+	set := map[string]bool{}
+	for _, c := range cands {
+		spec := targets[c.r.target]
+		native, ok := convert(c.r, spec, c.body)
+		switch {
+		case !ok:
+			ev.counts = append(ev.counts, c.r.key+"unusable")
+			ev.unusable = true
+		case set[c.r.target] || present(p, spec):
+			ev.counts = append(ev.counts, c.r.key+"shadowed")
+		default:
+			set[c.r.target] = true
+			ev.counts = append(ev.counts, c.r.key+"matched")
+			addNative(out, spec, native)
+		}
 	}
 	return out, ev
 }

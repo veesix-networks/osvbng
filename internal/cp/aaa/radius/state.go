@@ -71,9 +71,7 @@ var (
 	radiusRoot   = config.MustParsePath("/subscriber-management/aaa/radius")
 	groupsPath   = config.MustParsePath("/subscriber-management/aaa/radius/server-groups/server-group")
 	policiesList = config.MustParsePath("/subscriber-management/aaa/policies/policy")
-	// rulesList's entries carry the map's name at element 4 and the
-	// rule's id at element 6.
-	rulesList    = config.MustParsePath("/subscriber-management/aaa/radius/attribute-maps/attribute-map/rules/rule")
+	mapsList     = config.MustParsePath("/subscriber-management/aaa/radius/attribute-maps/attribute-map")
 	ruleCounters = []string{"matched", "shadowed", "unusable", "omitted"}
 )
 
@@ -117,13 +115,16 @@ func (sp serversProvider) Provide(_ context.Context, _ config.Path, v *config.Vi
 	// Each attribute map rule's counters (ADR 0123 point 7, RAM-12):
 	// zero until the rule first acts, so a rule that never matches
 	// reads as one.
-	for _, entry := range v.Entries(rulesList) {
-		key := "map/" + entry[4].Keys["name"] + "/" + entry[6].Keys["id"] + "/"
-		obj := map[string]any{}
-		for _, leaf := range ruleCounters {
-			obj[leaf] = counts[key+leaf]
+	for _, me := range v.Entries(mapsList) {
+		name := me[len(me)-1].Keys["name"]
+		for _, entry := range v.Entries(append(append(config.Path(nil), me...), config.Elem{Name: "rules"}, config.Elem{Name: "rule"})) {
+			key := "map/" + name + "/" + entry[len(entry)-1].Keys["id"] + "/"
+			obj := map[string]any{}
+			for _, leaf := range ruleCounters {
+				obj[leaf] = counts[key+leaf]
+			}
+			errs = append(errs, v.Merge(append(append(config.Path(nil), entry...), config.Elem{Name: "state"}), map[string]any{"counters": obj}))
 		}
-		errs = append(errs, v.Merge(append(append(config.Path(nil), entry...), config.Elem{Name: "state"}), map[string]any{"counters": obj}))
 	}
 	radiusPolicies := pr.current().policies
 	for _, entry := range v.Entries(policiesList) {
