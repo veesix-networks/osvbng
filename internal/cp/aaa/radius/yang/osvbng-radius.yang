@@ -24,7 +24,11 @@ module osvbng-radius {
      its section cited; an IPoE admission under a RADIUS policy whose
      password template is unset is refused rather than sent without a
      User-Password (rfc2865 4.1, rule 8a).";
-  osvbng:version "0.6.0";
+  osvbng:version "0.7.0";
+  revision 2026-12-20 {
+    description "Issue #833: the dictionary of vendor attributes, the attribute maps and their rules with per-rule counters, and the server group's attribute-map.";
+    reference "ADR 0123, research/radius-attribute-maps.md";
+  }
   revision 2026-12-06 {
     description "Issue #562: the policy's tunnel-link-records leaf.";
     reference "ADR 0074 point 10";
@@ -120,6 +124,175 @@ module osvbng-radius {
          cannot downgrade the check (rfc2869 5.14; CVE-2024-3596). True
          by default; a server older than
          FreeRADIUS 3.2.5 needs it set false.";
+    }
+    leaf attribute-map {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-radius:radius/osvbng-radius:attribute-maps/osvbng-radius:attribute-map/osvbng-radius:config/osvbng-radius:name"; }
+      osvbng:help "The attribute map translating this group's vendor attributes";
+      description
+        "The attribute map applied to every Access-Accept from this
+         group's servers, every CoA-Request and Disconnect-Request from a
+         client scoped to it, and every Access-Request and
+         Accounting-Request sent to it (ADR 0123). Unset, the group reads
+         and sends osvbng's own attributes only.";
+    }
+  }
+
+  typedef attribute-format {
+    type enumeration {
+      enum TEXT { description "A string of octets: the value as it stands, or a decimal number or a dotted quad where the target is an integer or an address (rfc2865 5)."; }
+      enum INTEGER { description "A 32-bit unsigned value, most significant octet first (rfc2865 5), four octets on the wire."; }
+    }
+    description "How a vendor attribute's value is encoded.";
+  }
+
+  grouping dictionary-attribute-config {
+    description "One vendor attribute, defined once and named by rules.";
+    leaf name {
+      type vt:name;
+      osvbng:help "The attribute's name, as the RADIUS server's dictionary has it";
+      description "The name rules refer to it by; the shipped files use FreeRADIUS's (Cisco-AVPair, ERX-Primary-Dns).";
+    }
+    leaf vendor-id {
+      type uint32 { range "1..16777215"; }
+      mandatory true;
+      osvbng:validate "radius-attribute-maps";
+      osvbng:help "The vendor's private enterprise number";
+      description "The Vendor-Id of the Vendor-Specific attribute: the high octet is 0 and the low three the vendor's SMI Private Enterprise Code (rfc2865 5.26). The Veesix number 66471 is refused: those attributes are read natively.";
+    }
+    leaf vendor-type {
+      type uint8 { range "1..255"; }
+      mandatory true;
+      osvbng:validate "radius-attribute-maps";
+      osvbng:help "The vendor type of the sub-attribute";
+      description "The vendor type of the vendor type, vendor length, value triple (rfc2865 5.26). A type osvbng reads or sends natively (the DSL Forum pair, vendor 3561 types 1 and 2; the Microsoft DNS pair, vendor 311 types 28 and 29) is refused, as is a second entry on one vendor and type.";
+    }
+    leaf format {
+      type attribute-format;
+      default TEXT;
+      osvbng:help "TEXT or INTEGER";
+      description "How the value is encoded.";
+    }
+  }
+
+  grouping attribute-map-config {
+    description "One attribute map.";
+    leaf name {
+      type vt:name;
+      osvbng:help "The map's name, selected by a server group";
+      description "The name a server group's attribute-map selects it by.";
+    }
+    leaf description {
+      type string { length "0..255"; }
+      description "Operator notes; shown, never interpreted.";
+    }
+  }
+
+  grouping rule-config {
+    description "One rule of an attribute map.";
+    leaf id {
+      type uint32;
+      osvbng:help "The rule's id; rules apply in id order";
+      description "The rule's id. Rules are applied lowest first, and for one target the lowest matching rule wins.";
+    }
+    leaf direction {
+      type enumeration {
+        enum REPLY { description "Read from an Access-Accept, a CoA-Request or a Disconnect-Request into the target."; }
+        enum REQUEST { description "Added to every Access-Request from the value template."; }
+        enum ACCOUNTING { description "Added to every Accounting-Request of a session from the value template."; }
+      }
+      mandatory true;
+      osvbng:validate "radius-attribute-maps";
+      osvbng:help "REPLY, REQUEST or ACCOUNTING";
+      description "Where the rule applies.";
+    }
+    leaf attribute {
+      type leafref { path "/osvbng-sm:subscriber-management/osvbng-aaa:aaa/osvbng-radius:radius/osvbng-radius:dictionary/osvbng-radius:attribute/osvbng-radius:config/osvbng-radius:name"; }
+      mandatory true;
+      osvbng:help "The dictionary attribute the rule reads or writes";
+      description "The vendor attribute, by its dictionary name.";
+    }
+    leaf prefix {
+      type string { length "1..247"; }
+      osvbng:validate "radius-attribute-maps";
+      osvbng:help "A REPLY rule matches only a value starting with this text; the rest is the value";
+      description
+        "A REPLY rule on a TEXT attribute matches only a value that starts
+         with this literal text, and the value is what follows it: a
+         Cisco-AVPair \"addr-pool=POOL\" is the prefix addr-pool= and the
+         value POOL. Unset, the whole value is the value. Refused on an
+         INTEGER attribute and on a REQUEST or ACCOUNTING rule.";
+    }
+    leaf target {
+      type enumeration {
+        enum SERVICE_PROFILE { description "The service profile, as Veesix-Service-Profile."; }
+        enum IPV4_POOL { description "The IPv4 pool, as Framed-Pool (rfc2869 5.18)."; }
+        enum IPV6_POOL { description "The IPv6 address pool, as Stateful-IPv6-Address-Pool (rfc6911 3.6)."; }
+        enum PD_POOL { description "The delegated prefix pool, as Delegated-IPv6-Prefix-Pool (rfc6911 3.5)."; }
+        enum NAT_POOL { description "The CGNAT pool, as Veesix-Nat-Pool."; }
+        enum UPSTREAM_RATE { description "The upstream rate, as Veesix-Upstream-Rate, in the rule's unit."; }
+        enum DOWNSTREAM_RATE { description "The downstream rate, as Veesix-Downstream-Rate, in the rule's unit."; }
+        enum BFD { description "BFD on or off, 1 or 0, as Veesix-BFD."; }
+        enum SESSION_TIMEOUT { description "Seconds, as Session-Timeout (rfc2865 5.27)."; }
+        enum IDLE_TIMEOUT { description "Seconds, as Idle-Timeout (rfc2865 5.28)."; }
+        enum DNS_PRIMARY { description "The primary IPv4 DNS server, as MS-Primary-DNS-Server (rfc2548 2.7.6)."; }
+        enum DNS_SECONDARY { description "The secondary IPv4 DNS server, as MS-Secondary-DNS-Server (rfc2548 2.7.7)."; }
+      }
+      osvbng:validate "radius-attribute-maps";
+      osvbng:help "What a REPLY rule's value sets";
+      description
+        "What a REPLY rule's value sets. The value is rewritten into the
+         target's own attribute before the Accept or the CoA is read, so
+         it is checked and applied exactly as that attribute is; a target
+         the packet already carries natively is not overwritten (ADR
+         0123). Required on a REPLY rule, refused on the others; a TEXT
+         target (a profile or a pool) is refused on an INTEGER
+         attribute.";
+    }
+    leaf unit {
+      type enumeration {
+        enum KBPS { description "Kilobits per second."; }
+        enum MBPS { description "Megabits per second."; }
+      }
+      osvbng:validate "radius-attribute-maps";
+      osvbng:help "The unit of a rate target's value; unset, KBPS";
+      description "The unit of an UPSTREAM_RATE or DOWNSTREAM_RATE value, converted once to kbit/s; unset, KBPS. Refused on any other target.";
+    }
+    leaf value {
+      type string { length "1..247"; }
+      osvbng:validate "radius-attribute-maps";
+      osvbng:help "A REQUEST or ACCOUNTING rule's value: $circuit$, $mac-address$, $svlan$, $cvlan$, $circuit-id$, $remote-id$, $hostname$, $peer-id$";
+      description
+        "A REQUEST or ACCOUNTING rule's value, a template over the
+         NAS-Port-Id template's variables: circuit-id-tag=$circuit-id$.
+         The attribute is sent only when every variable it names has a
+         value for the session (rfc2865 5: a zero-length value is never
+         sent), and only when it fits the 253 octets of an attribute;
+         an INTEGER attribute's value must render a decimal number.
+         Required on a REQUEST or ACCOUNTING rule, refused on a REPLY
+         rule.";
+    }
+  }
+
+  grouping rule-counters {
+    description "What one rule did.";
+    container counters {
+      description "Counted since the CP started.";
+      leaf matched {
+        type uint64;
+        description "REPLY: values translated into the target. REQUEST, ACCOUNTING: attributes sent.";
+      }
+      leaf shadowed {
+        type uint64;
+        description "REPLY values not used because the packet carried the target natively or a lower rule had set it.";
+      }
+      leaf unusable {
+        type uint64;
+        description "Values that could not be read or written in the attribute's format for the target: not four octets, not a number, not an address, empty, past 32 bits.";
+      }
+      leaf omitted {
+        type uint64;
+        description "REQUEST and ACCOUNTING attributes not sent: a variable had no value, or the value passed 253 octets.";
+      }
     }
   }
 
@@ -693,6 +866,67 @@ module osvbng-radius {
               description "The applied client and its counters.";
               uses das-client-config;
               uses das-client-state;
+            }
+          }
+        }
+      }
+      container dictionary {
+        description "Vendor attributes the attribute maps name (ADR 0123). Nothing is defined by default; the files under docs/config/radius define the Cisco and Juniper ones.";
+        list attribute {
+          key "name";
+          description "One vendor attribute.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The attribute's name.";
+          }
+          container config {
+            description "Configuration of the attribute.";
+            uses dictionary-attribute-config;
+          }
+          container state {
+            config false;
+            description "The applied attribute.";
+            uses dictionary-attribute-config;
+          }
+        }
+      }
+      container attribute-maps {
+        description "Attribute maps a server group selects (ADR 0123).";
+        list attribute-map {
+          key "name";
+          description "A named set of rules translating vendor attributes.";
+          leaf name {
+            type leafref { path "../config/name"; }
+            description "The map's name.";
+          }
+          container config {
+            description "Configuration of the map.";
+            uses attribute-map-config;
+          }
+          container state {
+            config false;
+            description "The applied map.";
+            uses attribute-map-config;
+          }
+          container rules {
+            description "The map's rules, applied in id order.";
+            list rule {
+              key "id";
+              description "One rule.";
+              leaf id {
+                type leafref { path "../config/id"; }
+                description "The rule's id.";
+              }
+              container config {
+                description "Configuration of the rule.";
+                uses rule-config;
+              }
+              container state {
+                config false;
+                description "The applied rule and what it did.";
+                uses rule-config;
+                uses rule-counters;
+              }
             }
           }
         }

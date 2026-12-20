@@ -43,7 +43,7 @@ func Registration() config.Registration {
 	return config.Registration{
 		Component:   "radius",
 		Modules:     []config.Module{Module},
-		Verifiers:   map[string]config.Verifier{"radius-policy": verifyPolicies},
+		Verifiers:   map[string]config.Verifier{"radius-policy": verifyPolicies, "radius-attribute-maps": verifyAttributeMaps},
 		Classifiers: []config.Classifier{classify},
 	}
 }
@@ -109,6 +109,89 @@ func verifyPolicies(t *config.Tree) error {
 		if err := aaa.CheckFormat(r.NasPortIDFormat, "circuit"); err != nil {
 			return fmt.Errorf("aaa policy %s: radius/nas-port-id-format %w", name, err)
 		}
+	}
+	return nil
+}
+
+var radiusPath = config.MustParsePath("/subscriber-management/aaa/radius")
+
+// nativeVendorTypes are the vendor attributes osvbng reads or sends
+// itself: the DSL Forum pair it sends (rfc4679 3.3.1, 3.3.2) and the
+// Microsoft DNS pair it reads (rfc2548 2.7.6, 2.7.7). A dictionary
+// entry on one would give an attribute two meanings.
+var nativeVendorTypes = map[vendorType]string{
+	{dslForumVendorID, agentCircuitID}:        "the DSL Forum Agent-Circuit-Id",
+	{dslForumVendorID, agentRemoteID}:         "the DSL Forum Agent-Remote-Id",
+	{microsoftVendorID, msPrimaryDNSServer}:   "MS-Primary-DNS-Server",
+	{microsoftVendorID, msSecondaryDNSServer}: "MS-Secondary-DNS-Server",
+}
+
+// verifyAttributeMaps (osvbng:validate "radius-attribute-maps", ADR
+// 0123 point 6, RAM-11): what the schema cannot say about the
+// dictionary and the rules. The leafrefs already refuse a rule naming
+// no attribute and a group naming no map.
+func verifyAttributeMaps(t *config.Tree) error {
+	var cfg struct {
+		Dictionary    dictionaryConfig    `json:"dictionary"`
+		AttributeMaps attributeMapsConfig `json:"attribute-maps"`
+	}
+	if err := t.Decode(radiusPath, &cfg); err != nil { // covskip: the schema decodes into these shapes
+		return err
+	}
+	entries := map[string]string{}
+	seen := map[vendorType]string{}
+	for _, a := range cfg.Dictionary.Attribute {
+		c := a.Config
+		k := vendorType{c.VendorID, c.VendorType}
+		switch {
+		case c.VendorID == veesixVendorID:
+			return fmt.Errorf("radius dictionary attribute %s: vendor-id %d is osvbng's own, whose attributes are read natively", c.Name, c.VendorID)
+		case nativeVendorTypes[k] != "":
+			return fmt.Errorf("radius dictionary attribute %s: vendor %d type %d is %s, which osvbng reads or sends natively", c.Name, c.VendorID, c.VendorType, nativeVendorTypes[k])
+		case seen[k] != "":
+			return fmt.Errorf("radius dictionary attribute %s: vendor %d type %d is already %s", c.Name, c.VendorID, c.VendorType, seen[k])
+		}
+		seen[k] = c.Name
+		entries[c.Name] = c.Format
+	}
+	for _, m := range cfg.AttributeMaps.AttributeMap {
+		for _, r := range m.Rules.Rule {
+			if err := verifyRule(r, entries[r.Config.Attribute]); err != nil {
+				return fmt.Errorf("radius attribute-map %s rule %d: %w", m.Config.Name, r.Config.ID, err)
+			}
+		}
+	}
+	return nil
+}
+
+// verifyRule checks one rule's leaves against its direction and its
+// attribute's format.
+func verifyRule(r ruleConfig, format string) error {
+	c := r.Config
+	if c.Direction != dirReply {
+		switch {
+		case c.Value == "":
+			return fmt.Errorf("a %s rule needs a value", c.Direction)
+		case c.Target != "" || c.Prefix != "" || c.Unit != "":
+			return fmt.Errorf("a %s rule takes a value, not a target, a prefix or a unit", c.Direction)
+		}
+		if err := aaa.CheckFormat(c.Value, "circuit"); err != nil {
+			return fmt.Errorf("value %w", err)
+		}
+		return nil
+	}
+	spec, ok := targets[c.Target]
+	switch {
+	case !ok:
+		return fmt.Errorf("a REPLY rule needs a target")
+	case c.Value != "":
+		return fmt.Errorf("a REPLY rule takes a target, not a value")
+	case c.Unit != "" && !spec.rate:
+		return fmt.Errorf("unit applies to a rate target, not %s", c.Target)
+	case format == formatInteger && c.Prefix != "":
+		return fmt.Errorf("a prefix applies to a TEXT attribute, %s is INTEGER", c.Attribute)
+	case format == formatInteger && spec.kind == kindText:
+		return fmt.Errorf("target %s is a name, which an INTEGER attribute cannot carry", c.Target)
 	}
 	return nil
 }

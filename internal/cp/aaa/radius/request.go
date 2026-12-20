@@ -139,6 +139,12 @@ func (pr *Provider) accessRequest(g *group, s *server, pol policyView, username 
 	rfc2866.AcctSessionID_AddString(p, req.AccountingSessionID)
 	pr.dslForum(p, req.Evidence.CircuitID, req.Evidence.RemoteID)
 	tunnelHints(p, req.Evidence.Tunnel)
+	// The group's request rules (ADR 0123, RAM-7), after the native
+	// attributes and before the Message-Authenticator is computed over
+	// the whole packet (rfc2869 5.14).
+	if g.attrMap != nil {
+		pr.countAll(addRules(p, g.attrMap.request, lookupRequest(req)))
+	}
 	return sign(p)
 }
 

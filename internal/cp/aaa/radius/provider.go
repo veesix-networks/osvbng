@@ -195,7 +195,9 @@ func (pr *Provider) current() *view {
 		AAA struct {
 			Policies policiesConfig `json:"policies"`
 			Radius   struct {
-				DynamicAuthorization dasConfig `json:"dynamic-authorization"`
+				DynamicAuthorization dasConfig           `json:"dynamic-authorization"`
+				Dictionary           dictionaryConfig    `json:"dictionary"`
+				AttributeMaps        attributeMapsConfig `json:"attribute-maps"`
 				ServerGroups         struct {
 					ServerGroup []struct {
 						Config struct {
@@ -203,6 +205,7 @@ func (pr *Provider) current() *view {
 							NasIdentifier               string `json:"nas-identifier"`
 							DeadTime                    uint32 `json:"dead-time"`
 							RequireMessageAuthenticator bool   `json:"require-message-authenticator"`
+							AttributeMap                string `json:"attribute-map"`
 						} `json:"config"`
 						Servers struct {
 							Server []struct {
@@ -249,8 +252,10 @@ func (pr *Provider) current() *view {
 	for _, p := range sm.PdPools.PdPool {
 		v.names.pdPools[p.Config.Name] = true
 	}
+	maps := compileMaps(sm.AAA.Radius.Dictionary, sm.AAA.Radius.AttributeMaps)
 	for _, g := range sm.AAA.Radius.ServerGroups.ServerGroup {
-		grp := &group{name: g.Config.Name, nasIdentifier: g.Config.NasIdentifier, deadTime: time.Duration(g.Config.DeadTime) * pr.unit, requireMA: g.Config.RequireMessageAuthenticator}
+		grp := &group{name: g.Config.Name, nasIdentifier: g.Config.NasIdentifier, deadTime: time.Duration(g.Config.DeadTime) * pr.unit, requireMA: g.Config.RequireMessageAuthenticator,
+			attrMap: maps[g.Config.AttributeMap]}
 		for _, sv := range g.Servers.Server {
 			c := sv.Config
 			key := g.Config.Name + "/" + c.Address
@@ -367,6 +372,13 @@ func (pr *Provider) Authenticate(policy, username string, req pipeline.AuthReque
 		return pipeline.AuthResult{}, fmt.Errorf("radius: access-challenge from %s treated as a reject", s.addr)
 	}
 	s.count("access-accepts")
+	// The group's attribute map rewrites the vendor attributes it
+	// matches into osvbng's own before the reader runs, so a mapped
+	// value meets every check its native attribute does (ADR 0123
+	// point 3, RAM-2); a value it cannot use is counted and the session
+	// carries on without it (rfc2865 5.26, RAM-3).
+	reply, ev := g.attrMap.translate(reply)
+	pr.countAll(ev.counts)
 	res, err := pr.readAccept(reply, s, v.names, requestAuth[:], req.Evidence.Tunnel.Type)
 	if err != nil {
 		pr.countGroup("policy/"+policy, "refused")

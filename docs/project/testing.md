@@ -142,8 +142,9 @@ up.
 | 76-guide-vrf-lite | The VRF-lite guide followed as written: a subscriber in the default table and one in a VRF, each pool on the core in its own table only |
 | 77-guide-routing-policy | The routing policy guide followed as written: what the import policy accepts, tags and denies, what the export and redistribution policies let out |
 | 78-guide-resilient-pair | The resilient pair guide followed as written: the group placed, the pools on the core with each member's preference, a switchover and back as the page types it with no session renegotiating |
+| 79-radius-attribute-maps | The shipped Cisco and Juniper attribute maps imported with the CLI: a RADIUS server answering in Cisco-AVPairs only gives the mapped pool, DNS server and profile on both members, a mapped pool the configuration lacks is refused, the requests and records carry the mapped AVPairs, a CoA through the map, and the values hold across a switchover both ways |
 
-The guides' suites (71 and up) each follow one page of
+The guides' suites (71 to 78) each follow one page of
 [Guides](../guides/index.md): the configuration is read out of the
 page and committed with the commands the page gives, and each case is
 a statement the page makes. Five of them also build the configuration

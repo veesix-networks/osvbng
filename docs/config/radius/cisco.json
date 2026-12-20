@@ -1,0 +1,28 @@
+{
+  "dictionary": {
+    "attribute": [
+      {"config": {"name": "Cisco-AVPair", "vendor-id": 9, "vendor-type": 1, "format": "TEXT"}}
+    ]
+  },
+  "attribute-maps": {
+    "attribute-map": [
+      {
+        "config": {"name": "cisco", "description": "Cisco-AVPair as an ASR9K BNG reads and sends it"},
+        "rules": {
+          "rule": [
+            {"config": {"id": 10, "direction": "REPLY", "attribute": "Cisco-AVPair", "prefix": "addr-pool=", "target": "IPV4_POOL"}},
+            {"config": {"id": 11, "direction": "REPLY", "attribute": "Cisco-AVPair", "prefix": "ip:addr-pool=", "target": "IPV4_POOL"}},
+            {"config": {"id": 20, "direction": "REPLY", "attribute": "Cisco-AVPair", "prefix": "primary-dns=", "target": "DNS_PRIMARY"}},
+            {"config": {"id": 21, "direction": "REPLY", "attribute": "Cisco-AVPair", "prefix": "secondary-dns=", "target": "DNS_SECONDARY"}},
+            {"config": {"id": 30, "direction": "REPLY", "attribute": "Cisco-AVPair", "prefix": "stateful-ipv6-address-pool=", "target": "IPV6_POOL"}},
+            {"config": {"id": 31, "direction": "REPLY", "attribute": "Cisco-AVPair", "prefix": "delegated-ipv6-pool=", "target": "PD_POOL"}},
+            {"config": {"id": 100, "direction": "REQUEST", "attribute": "Cisco-AVPair", "value": "circuit-id-tag=$circuit-id$"}},
+            {"config": {"id": 101, "direction": "REQUEST", "attribute": "Cisco-AVPair", "value": "remote-id-tag=$remote-id$"}},
+            {"config": {"id": 200, "direction": "ACCOUNTING", "attribute": "Cisco-AVPair", "value": "circuit-id-tag=$circuit-id$"}},
+            {"config": {"id": 201, "direction": "ACCOUNTING", "attribute": "Cisco-AVPair", "value": "remote-id-tag=$remote-id$"}}
+          ]
+        }
+      }
+    ]
+  }
+}
