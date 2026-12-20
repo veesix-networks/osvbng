@@ -440,6 +440,7 @@ func (d *DAS) worker(ctx context.Context) {
 // answer runs one request through the core and replies.
 func (d *DAS) answer(j job) {
 	r, cause := readRequest(j.v, j.cl, j.req)
+	d.pr.countAll(r.mapCounts)
 	if cause != 0 {
 		d.finish(j, nak(j.req), cause)
 		return
@@ -641,6 +642,9 @@ type dasRequest struct {
 	class  [][]byte
 	change pipeline.Change
 	drops  []string
+	// mapCounts are the attribute map's rule counters to increment,
+	// whatever the answer (ADR 0123 point 7).
+	mapCounts []string
 }
 
 // readRequest reads a Disconnect-Request's or a CoA-Request's
@@ -663,6 +667,19 @@ func readRequest(v *view, cl dasClientConfig, req *radius.Packet) (dasRequest, r
 	seen := map[string]bool{}
 	unsupported, invalid, identified := false, false, false
 	serviceType, cannotApply, changed := false, false, false
+	// The map of the client's group rewrites what it matches into
+	// osvbng's own attributes before the table below reads them (ADR
+	// 0123 point 5, RAM-6): a mapped attribute is then applied, or
+	// refused 401 or 407, exactly as its native attribute; a matched
+	// value it cannot read is a value that cannot be applied, 407
+	// (rfc5176 3.5). A vendor attribute it does not match stays and is
+	// 401 as before.
+	if g := v.groups[cl.Config.ServerGroup]; g != nil {
+		var ev mapEvents
+		req, ev = g.attrMap.translate(req)
+		r.mapCounts = ev.counts
+		cannotApply = ev.unusable
+	}
 	// once marks one identification value; a second is 404.
 	once := func(name string) bool {
 		if seen[name] {

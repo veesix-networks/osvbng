@@ -99,6 +99,11 @@ func (pr *Provider) accountingRequest(g *group, s *server, portType uint32, sc *
 	pr.dslForum(p, sc.GetAuthEvidence().GetCircuitId(), sc.GetAuthEvidence().GetRemoteId())
 	tunnelAccounting(p, sc.GetTunnel())
 	l2gwAccounting(p, sc.GetL2Gw())
+	// The group's accounting rules (ADR 0123, RAM-7) over the session
+	// context's variables, in every record of the session.
+	if g.attrMap != nil {
+		pr.countAll(addRules(p, g.attrMap.accounting, lookupContext(sc)))
+	}
 	// A Tunnel-Link-Start is the Start's record (rfc2867 3.4) and a
 	// Tunnel-Link-Stop the Stop's, counters and cause included (3.5).
 	if status != rfc2866.AcctStatusType_Value_Start && status != rfc2867.AcctStatusType_Value_TunnelLinkStart {

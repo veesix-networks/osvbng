@@ -75,6 +75,11 @@ type group struct {
 	// NAS-IP-Address values this group sends, which a dynamic
 	// authorization request's NAS-IP-Address is checked against (das.go).
 	sources []net.IP
+	// attrMap is the group's attribute map (ADR 0123), nil without one:
+	// its reply rules translate the group's Accepts and its clients'
+	// CoA and Disconnect requests, its request and accounting rules add
+	// to what the group is sent.
+	attrMap *attrMap
 }
 
 const (
