@@ -66,10 +66,10 @@ ${siblings}         ${EMPTY}
 ${prepare}          yes
 # The half-hour soak is asked for by name: -v soak:yes.
 ${soak}             no
-# The share of the search's zero-loss rate the soak holds for half an
-# hour. Measured on the lab's nodes on 2026-12-20: at three quarters
-# of it (30 of 41 Gb/s each way) the ports discarded in three soaks of
-# five; at a half, none.
+# The share of the search's half percent rate the soak holds for half
+# an hour with nothing lost. Measured on the lab's nodes on 2026-12-20,
+# where that rate is 42 Gb/s each way: at 30 Gb/s the ports discarded
+# in three soaks of five; at 20.5, none in two.
 ${soak-share}       0.5
 
 *** Test Cases ***
@@ -203,15 +203,19 @@ IMIX Held While Subscribers Come And Go
 IMIX Held For Half An Hour
     [Documentation]    The soak, asked for by name (-v soak:yes): the mix
     ...    for thirty minutes with nothing lost, at ${soak-share} of the
-    ...    rate this box held with no loss in this run's throughput
-    ...    search. The rate is the box's own, never a number written
+    ...    rate this box held within half a percent in this run's
+    ...    throughput search. The rate is the box's own, never a number written
     ...    here: 30 Gb/s each way was, and on the lab's nodes it sat at
     ...    three quarters of what the search finds and inside the range
     ...    where both ports of the ConnectX press on the one PCIe 3.0
     ...    link they share (osvbng #845, design/load.md), so the soak
     ...    measured the server. A host with more room soaks at more,
     ...    with nothing edited. The search is run first when this run
-    ...    has not held one.
+    ...    has not held one. Its half percent answer, not its zero loss
+    ...    one: the zero loss trials fail on a single control frame the
+    ...    box rightly consumed (osvbng #832), which put that answer at
+    ...    17.9 Gb/s in one run and 41 in another on the same box, while
+    ...    the half percent one read 42.2 to 42.9 in every run.
     [Tags]    slow
     Skip If    '${soak}' != 'yes'    asked for with -v soak:yes
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load")    modules=os
@@ -221,8 +225,8 @@ IMIX Held For Half An Hour
     ELSE
         ${search} =    Load Run    search
     END
-    ${limit} =    Set Variable    ${search}[search][0][throughput_gbps]
-    Should Be True    ${limit} > 0    the search held no rate without loss, so there is nothing to soak at
+    ${limit} =    Evaluate    [g["throughput_gbps"] for g in $search["search"] if g["loss_goal"] == 0.005][0]
+    Should Be True    ${limit} > 0    the search held no rate within half a percent, so there is nothing to soak at
     ${rate} =    Evaluate    round(${soak-share} * ${limit}, 2)
     ${spec} =    Evaluate    json.dumps({"name": "IMIX held for half an hour, %s Gb/s each way, %s of the %s the search held" % ($rate, ${soak-share}, round(${limit}, 2)), "profile": "steady", "subscribers": 1000, "vlans": [200], "mix": "imix", "phases": [{"name": "soak", "gbps": $rate, "seconds": 1800}]})    modules=json
     Create File    ${out}/soak.json    ${spec}

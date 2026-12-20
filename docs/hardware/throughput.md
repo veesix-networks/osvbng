@@ -289,8 +289,8 @@ the generator:
 The profiles are the files under `tests/66-load-mlx5/specs/`: the
 rates, the durations, the subscriber count and the search's limits
 are theirs to change. The soak has no rate of its own: it holds the
-mix for half an hour at half of what the same run's search held with
-no loss, so it asks of each host what that host can do, and its bar
-is no frame lost. The churn profile restarts TRex in its software
+mix for half an hour at half of what the same run's search held
+within half a percent, so it asks of each host what that host can
+do, and its bar is no frame lost. The churn profile restarts TRex in its software
 mode, the only one in which it passes DHCP to its subscriber
 emulation while it sends.
