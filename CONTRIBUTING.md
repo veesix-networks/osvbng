@@ -15,8 +15,10 @@ are the roadmap.
   milestone has not been decided. The [roadmap](https://docs.osvbng.v6n.io/project/roadmap/)
   is those milestones.
 - **The project board says what is happening, and in what order.**
-  [The board](https://github.com/orgs/veesix-networks/projects/6) has Inbox (new, not yet looked at), Ready (agreed,
-  anyone may take it), In progress, Blocked and Done. Its Roadmap
+  [The board](https://github.com/orgs/veesix-networks/projects/6) has Inbox (looked at, not yet agreed), Ready (agreed,
+  anyone may take it), In progress, Blocked and Done. A new issue
+  joins it when a maintainer gives it a `kind:` label; until then it
+  is in the issue list and nowhere else. Its Roadmap
   view lists each release's issues in the order they are meant to be
   done. The next one is the top Ready issue of the earliest open
   release; take that one unless a maintainer has agreed another with
@@ -33,7 +35,7 @@ are the roadmap.
   stop without finishing (where it stands, what is on the branch).
   The pull request closes the issue. Whoever picks the work up next,
   a person or a session, reads the issue and nothing else.
-- **What you find on the way is a new issue**, in the Inbox, not a
+- **What you find on the way is a new issue**, not a
   second change in the same pull request. The exception is a defect
   in what you are building: that is fixed where it is found.
 
