@@ -17,6 +17,10 @@ Inside a release the order is the [project board's](https://github.com/orgs/vees
 view: each release's issues from the top down, with where each one
 stands. The top issue that is Ready is the next to be worked.
 
+The maintainers review all of it every Monday: new issues are given a
+milestone or closed with the reason, and the order is checked against
+what has merged. Each review is an issue titled `Review, <date>`.
+
 There are no dates. A release is cut when what its milestone holds is
 done and every suite, each NIC's own and the acceptance suite pass on
 it.

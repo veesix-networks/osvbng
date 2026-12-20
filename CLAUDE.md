@@ -313,6 +313,20 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
    Everything else waits for Brandon to give it a milestone. A session
    that finds itself about to start something with no issue stops and
    opens one.
+   **The tracker is reviewed every Monday at 22:00 GMT** (Brandon,
+   2026-12-20, ADR 0122 point 9, after the Inbox went from three to
+   nine in the tracker's first day with nothing to empty it). The
+   review is the maintainers' meeting, veesix ::networks' own for
+   now. `/tracker-review` prepares it as an issue titled `Review,
+   <date>`: a milestone or a closure proposed for every Inbox item,
+   issues In progress or Blocked with no word in seven days, the
+   release in hand against main, and what `later` no longer needs,
+   three months untouched included. It decides nothing and changes
+   nothing until the decisions are made, then applies them. A session
+   that files an issue affecting the release in hand (a defect an
+   operator would meet in it, or something its issues depend on) says
+   so to Brandon in the same turn and in the issue; that one does not
+   wait for Monday.
    **Decisions are asked, never handed over** (Brandon, 2026-10-18,
    after two sessions handed back a "waiting on Brandon" list with
    the next prompt): every choice made in his place and every open
@@ -795,7 +809,8 @@ runs one issue from its note to the squash merge; `/implement-spec
 <issue>` fans an issue's ledger rows out to implementer subagents on
 one integration branch; `/handoff` writes the stopping comment on the
 session's issue (and, for a maintainer, what cannot be public into
-osvbng-internal). A skill never relaxes a rule in this file:
+osvbng-internal); `/tracker-review` prepares the weekly review of
+the tracker and applies what the maintainers decide. A skill never relaxes a rule in this file:
 `/research` and `/implement-spec` start agents, so a session runs
 them only when Brandon invokes them or says to (rule 13), and writes
 a research note inline otherwise.

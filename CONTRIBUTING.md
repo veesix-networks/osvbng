@@ -38,6 +38,16 @@ are the roadmap.
 - **What you find on the way is a new issue**, not a
   second change in the same pull request. The exception is a defect
   in what you are building: that is fixed where it is found.
+- **The tracker is reviewed every week.** On Mondays at 22:00 GMT the
+  maintainers go through it: every new issue gets a milestone or is
+  closed with the reason, the order inside the release in hand is
+  checked, an issue In progress or Blocked with no word in a week is
+  chased, and what `later` no longer needs is closed. The proposal
+  they decide on is an issue titled `Review, <date>`, so you can read
+  what was proposed and what was decided. For now it is a meeting of
+  the maintainers at veesix ::networks; if the project comes to be
+  led by more people, it becomes theirs. A new issue that affects the
+  release in hand does not wait for Monday: say so in it.
 
 A protocol or stack feature needs a research note before code (rule
 11 in [CLAUDE.md](CLAUDE.md), ADR 0024): the specification read and
