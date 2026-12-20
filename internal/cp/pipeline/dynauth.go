@@ -48,6 +48,13 @@ type Match struct {
 	NASPortID  string
 	CircuitID  string
 	RemoteID   string
+	// NetworkInstance names the instance the session is routed in (ADR
+	// 0124 point 3; Cisco's vrf-id beside Framed-IP-Address as a session
+	// key): an address is unique within its instance only. vrf is its
+	// vrf_id convention, rendered by Change and Disconnect from the view
+	// before matching.
+	NetworkInstance string
+	vrf             *string
 	// Policies is the requester's scope (ADR 0045 point 3): only
 	// sessions admitted under one of these AAA policies match. Empty
 	// matches nothing; a session out of scope is invisible.
@@ -104,7 +111,25 @@ func (m Match) matches(sc *journalv1.SessionContext) bool {
 	if m.RemoteID != "" && m.RemoteID != sc.GetAuthEvidence().GetRemoteId() {
 		return false
 	}
+	if m.vrf != nil && *m.vrf != sc.GetNetworkInstance() {
+		return false
+	}
 	return true
+}
+
+// withInstance renders the match's instance in the view's vrf_id
+// convention (ADR 0124 point 3); false for a name no instance has,
+// which matches no session.
+func (m Match) withInstance(v *profilesView) (Match, bool) {
+	if m.NetworkInstance == "" {
+		return m, true
+	}
+	vrf, ok := v.instances[m.NetworkInstance]
+	if !ok {
+		return m, false
+	}
+	m.vrf = &vrf
+	return m, true
 }
 
 func addrIs(s string, want netip.Addr) bool {
@@ -143,6 +168,10 @@ var ErrNoSession = errors.New("no session in scope matches")
 func (p *Pipeline) Disconnect(m Match, class [][]byte) (Disconnected, error) {
 	var keys []string
 	var out Disconnected
+	m, ok := m.withInstance(p.view())
+	if !ok {
+		return out, ErrNoSession
+	}
 	p.mu.Lock()
 	for _, s := range p.sessions {
 		if m.matches(s.sc) {
@@ -245,7 +274,19 @@ type Change struct {
 	// service profile's leaf; nil is unchanged. There is no lift: a CoA
 	// that wants the other answer sends it.
 	Bfd *bool
+	// The QoS policy by name (ADR 0124 point 4): a configured policer
+	// replaces the AAA layer's upstream policer; a downstream policer or
+	// scheduler replaces the AAA layer's downstream treatment, the other
+	// one cleared, so the one named is what the session gets that way.
+	// Empty is unchanged; there is no lift, as for the NAT pool.
+	UpstreamPolicer, DownstreamPolicer, DownstreamScheduler string
 }
+
+// ErrUnknownQos: the change names a policer or scheduler profile the
+// running configuration lacks, both a policer and a scheduler
+// downstream, or a scheduler with no rate to shape to (rfc5176 3.5,
+// Invalid Attribute Value, 407).
+var ErrUnknownQos = errors.New("qos policy cannot be applied")
 
 // Changed is what a Change did: sessions whose context changed, and
 // sessions the change left as they were.
@@ -288,6 +329,22 @@ func (p *Pipeline) Change(m Match, c Change) (Changed, error) {
 	if c.NatPool != "" && !v.natPools[c.NatPool] {
 		return Changed{}, fmt.Errorf("%w: %s", ErrUnknownNatPool, c.NatPool)
 	}
+	for _, n := range []string{c.UpstreamPolicer, c.DownstreamPolicer} {
+		if n != "" && v.policers[n] == nil {
+			return Changed{}, fmt.Errorf("%w: no policer %s", ErrUnknownQos, n)
+		}
+	}
+	if c.DownstreamScheduler != "" && !v.schedulers[c.DownstreamScheduler] {
+		return Changed{}, fmt.Errorf("%w: no scheduler profile %s", ErrUnknownQos, c.DownstreamScheduler)
+	}
+	if c.DownstreamScheduler != "" && c.DownstreamPolicer != "" {
+		return Changed{}, fmt.Errorf("%w: a downstream policer and a downstream scheduler", ErrUnknownQos)
+	}
+	// The instance a request names identifies (ADR 0124 point 3).
+	m, ok := m.withInstance(v)
+	if !ok {
+		return Changed{}, ErrNoSession
+	}
 	// A STOP_PENDING context never matches a CoA: nothing of it remains
 	// to change (research/coa-disconnect.md, Decisions 8 of round 2).
 	// A frontend whose sessions take no policy (an L2GW line, ADR 0091
@@ -296,7 +353,7 @@ func (p *Pipeline) Change(m Match, c Change) (Changed, error) {
 	// Judged in the same hold as the match, so a session matched is the
 	// session judged.
 	var keys []string
-	unchangeable := ""
+	unchangeable, unshapeable := "", ""
 	p.mu.Lock()
 	for _, s := range p.sessions {
 		if !m.matches(s.sc) {
@@ -306,6 +363,18 @@ func (p *Pipeline) Change(m Match, c Change) (Changed, error) {
 		if fe, ok := p.byAccess[s.sc.GetAccessProtocol()].(interface{ Changeable() bool }); ok && !fe.Changeable() {
 			unchangeable = s.sc.GetAccessProtocol()
 		}
+		// A scheduler needs a rate to shape to (ADR 0060 point 4): the
+		// change's, the session's AAA rate, or the profile's
+		// downstream-rate; judged here so a refusal changes nothing.
+		if c.DownstreamScheduler != "" && (c.DownstreamBps == nil || *c.DownstreamBps == 0) && s.sc.GetAaaRates().GetDownstreamBps() == 0 {
+			profile := s.sc.GetServiceProfile()
+			if c.ServiceProfile != "" {
+				profile = c.ServiceProfile
+			}
+			if v.services[profile].downstreamRate == 0 {
+				unshapeable = profile
+			}
+		}
 	}
 	p.mu.Unlock()
 	if len(keys) == 0 {
@@ -313,6 +382,9 @@ func (p *Pipeline) Change(m Match, c Change) (Changed, error) {
 	}
 	if unchangeable != "" {
 		return Changed{}, fmt.Errorf("%w: %s sessions", ErrUnchangeable, unchangeable)
+	}
+	if unshapeable != "" {
+		return Changed{}, fmt.Errorf("%w: scheduler %s has no rate under service profile %s", ErrUnknownQos, c.DownstreamScheduler, unshapeable)
 	}
 	unlock, err := p.lockAll(keys)
 	if err != nil {
@@ -349,7 +421,7 @@ func (p *Pipeline) Change(m Match, c Change) (Changed, error) {
 		next := proto.Clone(cur).(*journalv1.SessionContext)
 		applyChange(next, c, now)
 		resolveTimers(next, v.services[next.GetServiceProfile()])
-		p.discardUnpolicedRates(next, v.services[next.GetServiceProfile()])
+		p.discardUnpolicedRates(next, v.sessionQos(next.GetAaaQos(), v.services[next.GetServiceProfile()]))
 		if p.acct != nil && next.GetAccountingState() != journalv1.AccountingState_ACCOUNTING_STATE_UNSPECIFIED {
 			// The provider's rule over the new AAA interval and profile
 			// (rfc2869 2.1: the profile's local value overrides).
@@ -447,6 +519,20 @@ func applyChange(sc *journalv1.SessionContext, c Change, now time.Time) {
 	if c.Bfd != nil {
 		sc.AaaBfd = aaaBfd(c.Bfd)
 	}
+	if c.UpstreamPolicer != "" || c.DownstreamPolicer != "" || c.DownstreamScheduler != "" {
+		cur := sc.GetAaaQos()
+		q := &journalv1.AaaQos{UpstreamPolicer: cur.GetUpstreamPolicer(), DownstreamPolicer: cur.GetDownstreamPolicer(), DownstreamScheduler: cur.GetDownstreamScheduler()}
+		if c.UpstreamPolicer != "" {
+			q.UpstreamPolicer = c.UpstreamPolicer
+		}
+		if c.DownstreamPolicer != "" {
+			q.DownstreamPolicer, q.DownstreamScheduler = c.DownstreamPolicer, ""
+		}
+		if c.DownstreamScheduler != "" {
+			q.DownstreamScheduler, q.DownstreamPolicer = c.DownstreamScheduler, ""
+		}
+		sc.AaaQos = q
+	}
 	if c.UpstreamBps != nil || c.DownstreamBps != nil {
 		rates := sc.GetAaaRates()
 		if rates == nil {
@@ -494,6 +580,7 @@ func setAuthorization(dst, src *journalv1.SessionContext) {
 	dst.AaaRates = src.GetAaaRates()
 	dst.AaaNatPool = src.GetAaaNatPool()
 	dst.AaaBfd = src.GetAaaBfd()
+	dst.AaaQos = src.GetAaaQos()
 	dst.SessionTimeoutAt = src.GetSessionTimeoutAt()
 	dst.IdleTimeoutSeconds = src.GetIdleTimeoutSeconds()
 	dst.AcctInterimIntervalSeconds = src.GetAcctInterimIntervalSeconds()

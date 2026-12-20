@@ -578,6 +578,16 @@ type AuthResult struct {
 	// leaf, false for off and true for on; nil means the Accept gave
 	// none and the profile's leaf applies.
 	Bfd *bool
+	// NetworkInstance is the provider's word on the instance the session
+	// is routed in (ADR 0124 point 2): a configured instance's name,
+	// which the pool the session draws from must be in; a session's
+	// instance is still its address's. "" means the provider said
+	// nothing.
+	NetworkInstance string
+	// The provider's QoS policy by name (ADR 0124 point 4): a configured
+	// policer per direction or a scheduler profile downstream, over the
+	// service profile's for this session; "" means the profile's.
+	UpstreamPolicer, DownstreamPolicer, DownstreamScheduler string
 	// Class, every instance, echoed in every Accounting-Request (rfc2865
 	// 5.25); the Accept's User-Name for accounting (5.1); Framed-Route
 	// texts (5.22) as the entity's framed routes.
@@ -1199,6 +1209,14 @@ type profilesView struct {
 	// The CGNAT pools of the tree by name (nat.go): the gate's and the
 	// CoA's check that a named pool exists.
 	natPools map[string]bool
+	// Every network instance by name, to its vrf_id convention ("" for
+	// the default instance): what an AAA instance is compared and
+	// matched by (ADR 0124 points 2 and 3).
+	instances map[string]string
+	// The qos module's policers and scheduler profiles by name: what an
+	// AAA QoS layer resolves through (ADR 0124 point 4).
+	policers   map[string]*upv1.Policer
+	schedulers map[string]bool
 }
 
 var (
@@ -1306,7 +1324,10 @@ func (p *Pipeline) view() *profilesView {
 		candidates: candidates, groups: groups, holders: map[string]placement{},
 		portOf: map[string]string{}, trees: map[string]map[string]bool{},
 		advertised: map[string][]advertisedPrefix{}, poolInstance: map[string]string{}, poolGroup: map[string]string{}, profilePools: map[string]profilePools{}, natPools: map[string]bool{},
-		subscriberRoutes: map[string]bool{}}
+		subscriberRoutes: map[string]bool{}, instances: map[string]string{}, schedulers: map[string]bool{}}
+	for _, ni := range instances.NetworkInstance {
+		v.instances[ni.Config.Name] = instanceOf(ni.Config.Name)
+	}
 	for _, g := range access.ResilienceGroups.ResilienceGroup {
 		if g.Config.SubscriberRoutes {
 			v.subscriberRoutes[g.Config.Name] = true
@@ -1360,6 +1381,11 @@ func (p *Pipeline) view() *profilesView {
 	// decode; a view over a tree the loader accepted cannot fail it).
 	policerList, _ := qos.Policers(tree)
 	profilePolicers, _ := qos.ProfileNames(tree)
+	schedulerList, _ := qos.SchedulerProfiles(tree)
+	v.policers = policerList
+	for name := range schedulerList {
+		v.schedulers[name] = true
+	}
 	for _, s := range sm.ServiceProfiles.ServiceProfile {
 		names := profilePolicers[s.Config.Name]
 		v.services[s.Config.Name] = serviceProfile{sessionTimeout: s.Config.SessionTimeout, idleTimeout: s.Config.IdleTimeout, statsInterval: s.Config.StatsInterval, mss: s.TcpMssClamp.Config.policy(),
@@ -1539,6 +1565,15 @@ func (f *FrameContext) Admit(key, clientMAC string, ev Evidence, cred Credential
 	if err := f.p.view().refusePools(group, &res); err != nil {
 		f.p.count("pool-of-another-group-refused")
 		f.p.sample.Warn("admission refused, pool of another group", "key", key, "ac", f.trigger.ACID, "err", err)
+		f.p.endAdmission(key)
+		return nil, fmt.Errorf("authenticate stage: %w", err)
+	}
+	// The provider's network instance against the pools the session
+	// draws from (framed.go; ADR 0124 point 2): never a session routed
+	// in another instance than the one its AAA named.
+	if err := f.p.view().refuseInstance(f.trigger.SubscriberProfile, group, &res); err != nil {
+		f.p.count("network-instance-refused")
+		f.p.sample.Warn("admission refused, network instance", "key", key, "ac", f.trigger.ACID, "err", err)
 		f.p.endAdmission(key)
 		return nil, fmt.Errorf("authenticate stage: %w", err)
 	}
@@ -1822,11 +1857,12 @@ func (f *FrameContext) Commit(adm *Admission, bind Binding, fill func(*journalv1
 			AaaRates:            aaaRates(adm.AuthResult),
 			AaaNatPool:          aaaNatPool(adm.AuthResult),
 			AaaBfd:              aaaBfd(adm.Bfd),
+			AaaQos:              aaaQos(adm.AuthResult),
 		}
 		a := addressing(sc, bind)
-		sc.Ipv4Address, sc.Ipv6Address, sc.DelegatedPrefix, sc.SlaacPrefix = a.Ipv4Address, a.Ipv6Address, a.DelegatedPrefix, a.SlaacPrefix
+		sc.Ipv4Address, sc.Ipv6Address, sc.DelegatedPrefix, sc.SlaacPrefix, sc.NetworkInstance = a.Ipv4Address, a.Ipv6Address, a.DelegatedPrefix, a.SlaacPrefix, a.VrfId
 		resolveTimers(sc, v.services[service])
-		p.discardUnpolicedRates(sc, v.services[service])
+		p.discardUnpolicedRates(sc, v.sessionQos(sc.GetAaaQos(), v.services[service]))
 		// Stage 5's block (nat.go): before the record, so a refusal ends
 		// the admission and the frontend sends no acknowledgement.
 		if err := p.allocateNat(sc, adm.SubscriberKey, acID, bind, v.services[service]); err != nil {
@@ -1960,7 +1996,7 @@ func (p *Pipeline) entity(sc *journalv1.SessionContext, key, circuit string, bin
 		Circuit:    circuit,
 		ClientMAC:  sc.GetMacAddress(),
 		Addressing: addressing(sc, bind),
-		Services:   services(sc, v.services[sc.GetServiceProfile()], fe.LinkMTU(sc)),
+		Services:   services(sc, v.sessionQos(sc.GetAaaQos(), v.services[sc.GetServiceProfile()]), fe.LinkMTU(sc)),
 		// The group as the placement resolves the record's (place.go):
 		// a record from before the session carried its group names the
 		// circuit's one group here, so every member is told the same.
@@ -2055,8 +2091,9 @@ func addressing(sc *journalv1.SessionContext, bind Binding) *upv1.SubscriberAddr
 // lease timer's expiry).
 func (p *Pipeline) refreshAddresses(s *session, bind Binding) bool {
 	a := addressing(s.sc, bind)
-	changed := s.sc.GetIpv4Address() != a.Ipv4Address || s.sc.GetIpv6Address() != a.Ipv6Address || s.sc.GetDelegatedPrefix() != a.DelegatedPrefix || s.sc.GetSlaacPrefix() != a.SlaacPrefix
-	s.sc.Ipv4Address, s.sc.Ipv6Address, s.sc.DelegatedPrefix, s.sc.SlaacPrefix = a.Ipv4Address, a.Ipv6Address, a.DelegatedPrefix, a.SlaacPrefix
+	changed := s.sc.GetIpv4Address() != a.Ipv4Address || s.sc.GetIpv6Address() != a.Ipv6Address || s.sc.GetDelegatedPrefix() != a.DelegatedPrefix || s.sc.GetSlaacPrefix() != a.SlaacPrefix ||
+		s.sc.GetNetworkInstance() != a.VrfId
+	s.sc.Ipv4Address, s.sc.Ipv6Address, s.sc.DelegatedPrefix, s.sc.SlaacPrefix, s.sc.NetworkInstance = a.Ipv4Address, a.Ipv6Address, a.DelegatedPrefix, a.SlaacPrefix, a.VrfId
 	// An installed session's record names a registered frontend
 	// (Commit).
 	if p.byAccess[s.sc.GetAccessProtocol()].Narrowed(s.sc) {

@@ -622,6 +622,27 @@ message SessionContext {
   // 0109 point 4): written at every DHCPv4 acknowledgement, beside the
   // DHCP evidence. Unset for a session that never held an IPv4 lease.
   IpoeBfd ipoe_bfd = 61;
+  // The network instance the session's addresses are routed in, as the
+  // Address stage bound them (the entity's vrf_id convention, empty for
+  // the default instance), refreshed with the addresses. A dynamic
+  // authorization request that names an instance matches by it (ADR
+  // 0124 point 3).
+  string network_instance = 63;
+  // The provider's QoS policy by name (ADR 0124 point 4): the Accept's
+  // or a CoA's policers and downstream scheduler, over the service
+  // profile's for this session alone. Unset: the profile's apply.
+  AaaQos aaa_qos = 64;
+}
+
+// AaaQos is the AAA layer of the session's QoS policy (ADR 0124 point
+// 4): a configured policer per direction, or a scheduler profile
+// downstream, by name. A downstream policer and a downstream
+// scheduler never both: the one named replaces the profile's
+// downstream treatment, whichever it was. Empty is none.
+message AaaQos {
+  string upstream_policer = 1;
+  string downstream_policer = 2;
+  string downstream_scheduler = 3;
 }
 
 // AaaBfd is the AAA layer of the session's BFD enable (ADR 0109 point

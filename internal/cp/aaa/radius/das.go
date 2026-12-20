@@ -481,7 +481,7 @@ func (d *DAS) change(j job, r dasRequest) {
 		// An L2GW line takes no policy (ADR 0091 point 5, L2GW-8):
 		// rfc5176 3.5's 405.
 		d.finish(j, radius.CodeCoANAK, rfc3576.ErrorCause_Value_UnsupportedService)
-	case errors.Is(err, pipeline.ErrUnknownProfile), errors.Is(err, pipeline.ErrUnknownNatPool), errors.Is(err, pipeline.ErrNatPoolExhausted):
+	case errors.Is(err, pipeline.ErrUnknownProfile), errors.Is(err, pipeline.ErrUnknownNatPool), errors.Is(err, pipeline.ErrNatPoolExhausted), errors.Is(err, pipeline.ErrUnknownQos):
 		// A profile or a pool the configuration lacks, and a pool with no
 		// block for the session (ADR 0062 point 10: the session untouched).
 		d.finish(j, radius.CodeCoANAK, errorCauseInvalidAttributeValue)
@@ -845,7 +845,7 @@ func readRequest(v *view, cl dasClientConfig, req *radius.Packet) (dasRequest, r
 				invalid = true
 				continue
 			}
-			if vendor == veesixVendorID && coa {
+			if vendor == veesixVendorID {
 				for len(value) > 0 {
 					if len(value) < 2 || int(value[1]) < 2 || int(value[1]) > len(value) {
 						invalid = true
@@ -853,7 +853,44 @@ func readRequest(v *view, cl dasClientConfig, req *radius.Packet) (dasRequest, r
 					}
 					sub, body := value[0], value[2:value[1]]
 					value = value[value[1]:]
+					if sub == veesixNetworkInstance {
+						// The instance identifies, in a Disconnect and a
+						// CoA alike (ADR 0124 point 3; Cisco's vrf-id
+						// beside the address as the session key): an
+						// address is unique within its instance only.
+						if len(body) == 0 || !utf8.Valid(body) {
+							invalid = true
+						} else if once("veesix-network-instance") {
+							m.NetworkInstance = string(body)
+						}
+						continue
+					}
+					if !coa {
+						// Every other Veesix attribute changes
+						// authorization, which a Disconnect does not
+						// (DA-21).
+						unsupported = true
+						continue
+					}
 					switch sub {
+					case veesixUpstreamPolicer, veesixDownstreamPolicer, veesixDownstreamScheduler:
+						// The QoS policy by name (ADR 0124 point 4, in
+						// the CoA-mutable set): rfc2865 5's string;
+						// empty, invalid UTF-8 or a second value is 407,
+						// and a name the configuration lacks is 407 from
+						// the core.
+						dst, name := &r.change.UpstreamPolicer, "veesix-upstream-policer"
+						switch sub {
+						case veesixDownstreamPolicer:
+							dst, name = &r.change.DownstreamPolicer, "veesix-downstream-policer"
+						case veesixDownstreamScheduler:
+							dst, name = &r.change.DownstreamScheduler, "veesix-downstream-scheduler"
+						}
+						if len(body) == 0 || !utf8.Valid(body) {
+							cannotApply = true
+						} else if onceValue(name) {
+							*dst = string(body)
+						}
 					case veesixServiceProfile:
 						if len(body) == 0 || !utf8.Valid(body) {
 							invalid = true

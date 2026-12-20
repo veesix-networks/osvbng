@@ -246,7 +246,7 @@ func (p *Pipeline) entry(r recordRef, pv *profilesView, caps map[string][]*upv1.
 		forwarding := pv.placementFor(s.sc).forwarding()
 		obj := p.contextLeaves(s.sc, pv, "ESTABLISHED", forwarding)
 		countersBlock(obj, s.sc, &s.acct)
-		qosBlock(obj, pv.services[s.sc.GetServiceProfile()], s.sc.GetAaaRates().GetDownstreamBps(), &s.acct, s.sc.GetAccountingMember())
+		qosBlock(obj, pv.sessionQos(s.sc.GetAaaQos(), pv.services[s.sc.GetServiceProfile()]), s.sc.GetAaaRates().GetDownstreamBps(), &s.acct, s.sc.GetAccountingMember())
 		natBlock(obj, p.natMappingOf(r.id), &s.acct, s.sc.GetAccountingMember())
 		p.bfdBlock(obj, s, pv, forwarding, caps)
 		return obj, true

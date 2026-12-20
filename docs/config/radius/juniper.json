@@ -3,7 +3,10 @@
     "attribute": [
       {"config": {"name": "ERX-Primary-Dns", "vendor-id": 4874, "vendor-type": 4, "format": "INTEGER"}},
       {"config": {"name": "ERX-Secondary-Dns", "vendor-id": 4874, "vendor-type": 5, "format": "INTEGER"}},
-      {"config": {"name": "ERX-IPv6-Delegated-Pool-Name", "vendor-id": 4874, "vendor-type": 161, "format": "TEXT"}}
+      {"config": {"name": "ERX-IPv6-Delegated-Pool-Name", "vendor-id": 4874, "vendor-type": 161, "format": "TEXT"}},
+      {"config": {"name": "ERX-Virtual-Router-Name", "vendor-id": 4874, "vendor-type": 1, "format": "TEXT"}},
+      {"config": {"name": "ERX-Ingress-Policy-Name", "vendor-id": 4874, "vendor-type": 10, "format": "TEXT"}},
+      {"config": {"name": "ERX-Egress-Policy-Name", "vendor-id": 4874, "vendor-type": 11, "format": "TEXT"}}
     ]
   },
   "attribute-maps": {
@@ -14,7 +17,11 @@
           "rule": [
             {"config": {"id": 10, "direction": "REPLY", "attribute": "ERX-Primary-Dns", "target": "DNS_PRIMARY"}},
             {"config": {"id": 11, "direction": "REPLY", "attribute": "ERX-Secondary-Dns", "target": "DNS_SECONDARY"}},
-            {"config": {"id": 20, "direction": "REPLY", "attribute": "ERX-IPv6-Delegated-Pool-Name", "target": "PD_POOL"}}
+            {"config": {"id": 20, "direction": "REPLY", "attribute": "ERX-IPv6-Delegated-Pool-Name", "target": "PD_POOL"}},
+            {"config": {"id": 30, "direction": "REPLY", "attribute": "ERX-Virtual-Router-Name", "prefix": "default:", "target": "NETWORK_INSTANCE"}},
+            {"config": {"id": 31, "direction": "REPLY", "attribute": "ERX-Virtual-Router-Name", "target": "NETWORK_INSTANCE"}},
+            {"config": {"id": 40, "direction": "REPLY", "attribute": "ERX-Ingress-Policy-Name", "target": "UPSTREAM_POLICER"}},
+            {"config": {"id": 41, "direction": "REPLY", "attribute": "ERX-Egress-Policy-Name", "target": "DOWNSTREAM_POLICER"}}
           ]
         }
       }

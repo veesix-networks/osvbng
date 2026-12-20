@@ -20,3 +20,12 @@ DEV-2	Cleartext-Password := "secret"
 DEV-3	Cleartext-Password := "secret"
 	Cisco-AVPair = "addr-pool=nowhere",
 	Session-Timeout := 86400
+DEV-4	Cleartext-Password := "secret"
+	Cisco-AVPair = "vrf-id=biz",
+	Cisco-AVPair += "addr-pool=biz-pool",
+	Cisco-AVPair += "sub-qos-policy-in=up-1m",
+	Cisco-AVPair += "sub-qos-policy-out=down-2m",
+	Session-Timeout := 86400
+DEV-5	Cleartext-Password := "secret"
+	Cisco-AVPair = "vrf-id=biz",
+	Session-Timeout := 86400

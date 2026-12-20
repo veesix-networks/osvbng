@@ -3,25 +3,29 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 *** Comments ***
-RADIUS attribute maps (ADR 0123, osvbng #833; research/
-radius-attribute-maps.md, design/radius-attribute-maps.md) on a
-two-UP group. The shipped Cisco and Juniper files are imported with
-the CLI exactly as docs/config/radius.md tells an operator to, the
+RADIUS attribute maps (ADR 0123 and 0124, osvbng #833 and #834;
+research/radius-attribute-maps.md, design/radius-attribute-maps.md)
+on a two-UP group. The shipped Cisco and Juniper files are imported
+with the CLI exactly as docs/config/aaa.md tells an operator to, the
 operator adds one rule of their own to the cisco map, and the RADIUS
 group selects it. FreeRADIUS then answers in Cisco-AVPairs only.
 
-Three IPoE subscribers on one N:1 circuit: DEV-1 comes online with
+Five IPoE subscribers on one N:1 circuit: DEV-1 comes online with
 the mapped pool, primary DNS server and service profile on both
 members; DEV-2 with the ISG form of the pool and its native
 MS-Primary-DNS-Server over the mapped one (native wins); DEV-3's
 mapped pool is one the configuration lacks and the session is refused
-by name. The Access-Request and the accounting records carry the
-mapped circuit-id-tag and remote-id-tag beside the native DSL Forum
-pair, and each rule's counters say what it did. A CoA in a
-Cisco-AVPair changes the profile through the map on both members, and
-an AVPair no rule matches is NAKed 401. With the group active on up2
-and back on up1 the mapped values hold and a CoA through the map
-lands on both members (rule 10).
+by name; DEV-4's vrf-id and the VRF's pool put it in the biz VRF with
+the policers its sub-qos-policy-in and -out name; DEV-5's vrf-id names
+an instance its profile's pool is not in, and it is refused. The
+Access-Request and the accounting records carry the mapped
+circuit-id-tag and remote-id-tag beside the native DSL Forum pair,
+and each rule's counters say what it did. A CoA in a Cisco-AVPair
+changes the profile and the policer through the map on both members,
+matched by vrf-id beside the address, and an AVPair no rule matches
+is NAKed 401. With the group active on up2 and back on up1 the mapped
+values hold and a CoA through the map lands on both members (rule
+10).
 
 *** Settings ***
 Library             OperatingSystem
@@ -52,6 +56,7 @@ ${RADIUS_DETAIL}    /var/log/freeradius/radacct/172.31.100.10/detail-*
 ${das}              172.31.100.10:3799
 ${coa-secret}       coasecret
 ${pool}             10.1.2
+${biz-pool}         10.9.0
 ${lo-up1}           10.254.0.1
 ${lo-up2}           10.254.0.2
 ${radius}           /subscriber-management/aaa/radius
@@ -107,19 +112,22 @@ Two Cisco Subscribers Come Online With The Mapped Pool On Both Members
     ...    are Framed-Pool to the reader, so both sessions draw from
     ...    radius-pool, the address on the active member and the backup.
     Start BNG Blaster In Background    ${subscribers}
-    Wait For Sessions Established    ${subscribers}    2
+    Wait For Sessions Established    ${subscribers}    3
     Wait For Sessions In VPP    ${up1}    2    prefix=${pool}
     Wait For Sessions In VPP    ${up2}    2    prefix=${pool}
     Wait Until Keyword Succeeds    60s    2s
-    ...    Radius Event Count Should Be    ${freeradius}    Start    2
+    ...    Radius Event Count Should Be    ${freeradius}    Start    3
     ${sessions} =    Session Table    ${cp}
-    Length Should Be    ${sessions}    2
+    Length Should Be    ${sessions}    3
     ${dev1} =    Evaluate    next(s for s in $sessions if s['user'] == 'DEV-1')
     ${dev2} =    Evaluate    next(s for s in $sessions if s['user'] == 'DEV-2')
+    ${dev4} =    Evaluate    next(s for s in $sessions if s['user'] == 'DEV-4')
     Should Start With    ${dev1}[ip]    ${pool}.
     Should Start With    ${dev2}[ip]    ${pool}.
+    Should Start With    ${dev4}[ip]    ${biz-pool}.
     Set Suite Variable    ${DEV1}    ${dev1}
     Set Suite Variable    ${DEV2}    ${dev2}
+    Set Suite Variable    ${DEV4}    ${dev4}
 
 The Mapped Service Profile Reaches Both Members
     [Documentation]    RAM-2: the operator's subscriber:service-profile=
@@ -148,6 +156,28 @@ A Mapped Pool The Configuration Lacks Refuses The Session By Name
     Log Line Present    ${cp}    "msg":"radius accept treated as a reject"    Framed-Pool \\"nowhere\\"
     Sessions In VPP Exactly    ${up1}    2
     Sessions In VPP Exactly    ${up2}    2
+
+The Mapped VRF And Policers Reach Both Members
+    [Documentation]    RAM-15, RAM-17, RAM-20 (ADR 0124 points 2, 4 and
+    ...    5): vrf-id= is Veesix-Network-Instance and the VRF's pool is in
+    ...    it, so DEV-4 is admitted and routed in biz on both members;
+    ...    sub-qos-policy-in= and -out= are the upstream and downstream
+    ...    policers by name, over the basic profile's none, on both.
+    Wait For Sessions In VPP    ${up1}    1    prefix=${biz-pool}    vrf=biz
+    Wait For Sessions In VPP    ${up2}    1    prefix=${biz-pool}    vrf=biz
+    FOR    ${up}    IN    ${up1}    ${up2}
+        IPoE Session Policer Should Be    ${up}    ${DEV4}[ip]    up    2r3c    1000
+        IPoE Session Policer Should Be    ${up}    ${DEV4}[ip]    down    2r3c    2000
+    END
+
+A VRF The Session's Pool Is Not In Refuses The Session By Name
+    [Documentation]    RAM-15 (ADR 0124 point 2, rule 8a): DEV-5's vrf-id
+    ...    names biz and its profile's pool is in the default instance;
+    ...    the instance is a check on the pool, never a selection, so the
+    ...    session is refused with the pool and its instance named.
+    Wait For Log Line    ${cp}    "msg":"admission refused, network instance"    30s    ipv4 pool homes is in the default instance
+    ${n} =    Counter Of    ${cp}    /subscriber-management/statistics/state/counters    network-instance-refused
+    Should Be True    ${n} >= 1
 
 # --- The requests ---
 
@@ -179,6 +209,9 @@ Each Rule Counts What It Matched
     ...    20    shadowed    1
     ...    300    matched    1
     ...    100    matched    3
+    ...    40    matched    2
+    ...    50    matched    1
+    ...    51    matched    1
     ...    31    matched    0
         ${n} =    Counter Of    ${cp}    ${rules}\[id=${id}]/state/counters    ${leaf}
         Should Be True    ${n} >= ${want} if ${want} else ${n} == 0    rule ${id} ${leaf} is ${n}, want ${want}
@@ -205,6 +238,22 @@ An AVPair No Rule Matches Is NAKed 401
     Should Contain    ${out}    Error-Cause = Unsupported-Attribute
     IPoE Session Clamp Should Be    ${up1}    ${DEV1}[ip]    1460    1440
 
+A CoA Matched By vrf-id And The Address Changes The Policer On Both Members
+    [Documentation]    RAM-16, RAM-19 (ADR 0124 points 3 and 4; Cisco's
+    ...    vrf-id beside Framed-IP-Address as the session key): the map
+    ...    turns vrf-id into Veesix-Network-Instance, which identifies, and
+    ...    sub-qos-policy-out into the downstream policer, which changes;
+    ...    a vrf-id naming no instance matches no session and is NAKed 503.
+    ${out} =    Radclient    coa    Framed-IP-Address = ${DEV4}[ip]\nCisco-AVPair = "vrf-id=biz"\nCisco-AVPair += "sub-qos-policy-out=up-1m"
+    Should Contain    ${out}    Received CoA-ACK
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Wait Until Keyword Succeeds    10s    1s    IPoE Session Policer Should Be    ${up}    ${DEV4}[ip]    down    2r3c    1000
+    END
+    ${out} =    Radclient    coa    Framed-IP-Address = ${DEV4}[ip]\nCisco-AVPair = "vrf-id=nowhere"\nCisco-AVPair += "sub-qos-policy-out=down-2m"
+    Should Contain    ${out}    Received CoA-NAK
+    Should Contain    ${out}    Error-Cause = Session-Context-Not-Found
+    IPoE Session Policer Should Be    ${up1}    ${DEV4}[ip]    down    2r3c    1000
+
 # --- Resilience (rule 10) ---
 
 The Mapped Values Hold Across A Switchover To up2
@@ -222,6 +271,12 @@ The Mapped Values Hold Across A Switchover To up2
     Should Contain    ${out}    Received CoA-ACK
     Wait Until Keyword Succeeds    10s    1s    IPoE Session Clamp Should Be    ${up2}    ${DEV1}[ip]    1300    1280
     Wait Until Keyword Succeeds    10s    1s    IPoE Session Clamp Should Be    ${up1}    ${DEV1}[ip]    1300    1280
+    # DEV-4 keeps its VRF and the policers the map and the CoA named.
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Sessions In VPP Should Be    ${up}    1    prefix=${biz-pool}    vrf=biz
+        IPoE Session Policer Should Be    ${up}    ${DEV4}[ip]    up    2r3c    1000
+        IPoE Session Policer Should Be    ${up}    ${DEV4}[ip]    down    2r3c    1000
+    END
 
 The Mapped Values Hold Across A Switchover Back To up1
     [Documentation]    RAM-13: back on up1, the same: both sessions on
@@ -234,6 +289,8 @@ The Mapped Values Hold Across A Switchover Back To up1
     IPoE Session Clamp Should Be    ${up1}    ${DEV1}[ip]    1300    1280
     Session Should Be Live    ${DEV1}
     Session Should Be Live    ${DEV2}
+    Session Should Be Live    ${DEV4}
+    IPoE Session Policer Should Be    ${up1}    ${DEV4}[ip]    down    2r3c    1000
 
 *** Keywords ***
 Deploy Maps Lab

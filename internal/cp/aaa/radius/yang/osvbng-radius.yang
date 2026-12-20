@@ -24,10 +24,10 @@ module osvbng-radius {
      its section cited; an IPoE admission under a RADIUS policy whose
      password template is unset is refused rather than sent without a
      User-Password (rfc2865 4.1, rule 8a).";
-  osvbng:version "0.7.0";
+  osvbng:version "0.8.0";
   revision 2026-12-20 {
-    description "Issue #833: the dictionary of vendor attributes, the attribute maps and their rules with per-rule counters, and the server group's attribute-map.";
-    reference "ADR 0123, research/radius-attribute-maps.md";
+    description "Issue #833: the dictionary of vendor attributes, the attribute maps and their rules with per-rule counters, and the server group's attribute-map. Issue #834: the NETWORK_INSTANCE, UPSTREAM_POLICER, DOWNSTREAM_POLICER and DOWNSTREAM_SCHEDULER targets.";
+    reference "ADR 0123, ADR 0124, research/radius-attribute-maps.md";
   }
   revision 2026-12-06 {
     description "Issue #562: the policy's tunnel-link-records leaf.";
@@ -236,6 +236,10 @@ module osvbng-radius {
         enum IDLE_TIMEOUT { description "Seconds, as Idle-Timeout (rfc2865 5.28)."; }
         enum DNS_PRIMARY { description "The primary IPv4 DNS server, as MS-Primary-DNS-Server (rfc2548 2.7.6)."; }
         enum DNS_SECONDARY { description "The secondary IPv4 DNS server, as MS-Secondary-DNS-Server (rfc2548 2.7.7)."; }
+        enum NETWORK_INSTANCE { description "The network instance the session is routed in, as Veesix-Network-Instance: the session's pool must be in it; in a Disconnect or a CoA it identifies the session (ADR 0124)."; }
+        enum UPSTREAM_POLICER { description "A configured policer over the service profile's upstream one, as Veesix-Upstream-Policer (ADR 0124)."; }
+        enum DOWNSTREAM_POLICER { description "A configured policer replacing the service profile's downstream treatment, as Veesix-Downstream-Policer (ADR 0124)."; }
+        enum DOWNSTREAM_SCHEDULER { description "A configured scheduler profile replacing the service profile's downstream treatment, as Veesix-Downstream-Scheduler (ADR 0124)."; }
       }
       osvbng:validate "radius-attribute-maps";
       osvbng:help "What a REPLY rule's value sets";

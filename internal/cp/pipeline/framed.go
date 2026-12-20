@@ -119,6 +119,57 @@ func (v *profilesView) refusePools(group string, res *AuthResult) error {
 	return nil
 }
 
+// refuseInstance holds the provider's network instance to the pools
+// the session draws from (ADR 0124 point 2; rule 8a): a session's
+// instance is its address's, and a subscriber profile's pools share
+// one instance (the pool-instances verifier), so the instance named
+// is a check, never a selection. It must be configured, and every
+// family that has a pool, the Accept's or the profile's for the
+// session's group, must draw from one in it; a session with no pool
+// at all has no address in any named instance and is refused, as a
+// static address with no pool is routed in the default instance.
+func (v *profilesView) refuseInstance(subscriberProfile, group string, res *AuthResult) error {
+	if res.NetworkInstance == "" {
+		return nil
+	}
+	want, ok := v.instances[res.NetworkInstance]
+	if !ok {
+		return fmt.Errorf("network instance %s names no configured network instance", res.NetworkInstance)
+	}
+	profile := v.profilePools[subscriberProfile]
+	any := false
+	for _, fam := range []struct {
+		family string
+		names  []string
+	}{
+		{"ipv4", []string{res.IPv4Pool, v.profilePool("ipv4-pool", profile.ipv4, group)}},
+		{"ipv6", []string{res.IPv6Pool, res.PDPool, res.SLAACPool, v.profilePool("ipv6-pool", profile.ipv6, group), v.profilePool("pd-pool", profile.pd, group)}},
+	} {
+		for _, name := range fam.names {
+			if name == "" {
+				continue
+			}
+			any = true
+			if got := v.poolInstance[name]; got != want {
+				return fmt.Errorf("network instance %s: the session's %s pool %s is in %s", res.NetworkInstance, fam.family, name, instanceName(got))
+			}
+			break
+		}
+	}
+	if !any {
+		return fmt.Errorf("network instance %s: the session draws from no pool, so it has no address in that instance", res.NetworkInstance)
+	}
+	return nil
+}
+
+// instanceName renders the vrf_id convention for a message.
+func instanceName(vrf string) string {
+	if vrf == "" {
+		return "the default instance"
+	}
+	return "network instance " + vrf
+}
+
 // coverFramedRoutes is the cover rule (FR-8): every framed route of the
 // Accept lies inside an advertised prefix of the session's group in the
 // session's instance for its family. The error names the route, the

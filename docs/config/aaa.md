@@ -313,6 +313,10 @@ ATTRIBUTE       Veesix-L2GW-Handoff-Group       5       string
 ATTRIBUTE       Veesix-L2GW-SVLAN               6       integer
 ATTRIBUTE       Veesix-L2GW-CVLAN               7       integer
 ATTRIBUTE       Veesix-BFD                      8       integer
+ATTRIBUTE       Veesix-Network-Instance         9       string
+ATTRIBUTE       Veesix-Upstream-Policer         10      string
+ATTRIBUTE       Veesix-Downstream-Policer       11      string
+ATTRIBUTE       Veesix-Downstream-Scheduler     12      string
 END-VENDOR      Veesix
 ```
 
@@ -365,6 +369,9 @@ profile the configuration lacks is treated as a reject, by name.
 | Veesix-Nat-Pool (4) | The CGNAT pool, over the service profile's (see [CGNAT](cgnat.md)). |
 | Veesix-L2GW-Handoff-Group, -SVLAN, -CVLAN (5, 6, 7) | Where a wholesale line leaves (see [L2GW](l2gw.md)). A VLAN outside 1 to 4094 is a reject. |
 | Veesix-BFD (8) | 0 turns the session's BFD off, 1 on, over the service profile's `bfd` `enabled` (see [IPoE subscriber liveness](subscriber-bfd.md)). Any other value is counted and ignored. |
+| Veesix-Network-Instance (9) | The network instance the session is routed in. A session's instance is its pool's, so this is a check, not a choice: every family the session has a pool for (the Accept's or the profile's) must draw from one in this instance, or the session is refused naming the pool and its instance. A session with no pool at all is refused. An IPoE circuit's unnumbered interface still needs an address in the pool's subnet, as for any pool. |
+| Veesix-Upstream-Policer, Veesix-Downstream-Policer (10, 11) | A configured policer by name, over the service profile's in that direction. The downstream one replaces the profile's downstream policer or scheduler. Veesix-Upstream-Rate and -Downstream-Rate apply over it as over the profile's. |
+| Veesix-Downstream-Scheduler (12) | A configured scheduler profile by name, replacing the profile's downstream policer or scheduler. It needs a rate: the profile's `downstream-rate` or Veesix-Downstream-Rate. Never beside Veesix-Downstream-Policer. |
 | Session-Timeout (27) | The session's lifetime in seconds. |
 | Idle-Timeout (28) | Seconds without traffic before the session ends. |
 | Acct-Interim-Interval (85) | Interim interval; below 60 is raised to 60. |
@@ -426,9 +433,12 @@ NAS-IP-Address, when sent, must be that group's.
 
 A request identifies its session by any of User-Name, Acct-Session-Id,
 NAS-Port-Id, Framed-IP-Address, Framed-IPv6-Address,
-Framed-IPv6-Prefix, Calling-Station-Id, or the DSL Forum
-Agent-Circuit-Id and Agent-Remote-Id. A Disconnect-Request ends the
-session with Admin-Reset; its Class goes into the Stop.
+Framed-IPv6-Prefix, Calling-Station-Id, the DSL Forum
+Agent-Circuit-Id and Agent-Remote-Id, or Veesix-Network-Instance,
+which narrows an address to the instance it is routed in (an address
+is unique within its instance only). An instance the configuration
+lacks matches no session. A Disconnect-Request ends the session with
+Admin-Reset; its Class goes into the Stop.
 
 A CoA-Request may change:
 
@@ -438,6 +448,11 @@ A CoA-Request may change:
 - Veesix-Nat-Pool;
 - Veesix-BFD, 0 turning the session's BFD off and 1 on; any other
   value refuses the request (407);
+- Veesix-Upstream-Policer, Veesix-Downstream-Policer and
+  Veesix-Downstream-Scheduler, by name; a downstream policer clears a
+  scheduler an earlier change named and the other way round; a name
+  the configuration lacks, both downstream at once, or a scheduler
+  with no rate refuses the request (407);
 - Session-Timeout, as seconds from the request's receipt, 0 lifting
   the limit;
 - Idle-Timeout, 0 lifting the limit;
@@ -473,8 +488,8 @@ for it:
 
 | File | Map | What it does |
 | --- | --- | --- |
-| [`docs/config/radius/cisco.json`](https://github.com/veesix-networks/osvbng/blob/main/docs/config/radius/cisco.json) | `cisco` | Reads Cisco-AVPair `addr-pool=` and `ip:addr-pool=` (IPv4 pool), `primary-dns=` and `secondary-dns=`, `stateful-ipv6-address-pool=`, `delegated-ipv6-pool=`; sends `circuit-id-tag=` and `remote-id-tag=` in every Access-Request and Accounting-Request, as an ASR9K BNG does. |
-| [`docs/config/radius/juniper.json`](https://github.com/veesix-networks/osvbng/blob/main/docs/config/radius/juniper.json) | `juniper` | Reads ERX-Primary-Dns (26-4874-4), ERX-Secondary-Dns (26-4874-5) and ERX-IPv6-Delegated-Pool-Name (26-4874-161). |
+| [`docs/config/radius/cisco.json`](https://github.com/veesix-networks/osvbng/blob/main/docs/config/radius/cisco.json) | `cisco` | Reads Cisco-AVPair `addr-pool=` and `ip:addr-pool=` (IPv4 pool), `primary-dns=` and `secondary-dns=`, `stateful-ipv6-address-pool=`, `delegated-ipv6-pool=`, `vrf-id=` (network instance), `sub-qos-policy-in=` and `sub-qos-policy-out=` (the upstream and downstream policer by name); sends `circuit-id-tag=` and `remote-id-tag=` in every Access-Request and Accounting-Request, as an ASR9K BNG does. |
+| [`docs/config/radius/juniper.json`](https://github.com/veesix-networks/osvbng/blob/main/docs/config/radius/juniper.json) | `juniper` | Reads ERX-Primary-Dns (26-4874-4), ERX-Secondary-Dns (26-4874-5), ERX-IPv6-Delegated-Pool-Name (26-4874-161), ERX-Virtual-Router-Name (26-4874-1, `logical-system:routing-instance`; `default:` is dropped, and a value with another logical system names no instance and is refused) as the network instance, and ERX-Ingress-Policy-Name and ERX-Egress-Policy-Name (26-4874-10, -11) as the upstream and downstream policer. Junos names an interface policy there, which may hold filters as well as policers; osvbng reads the name as a policer, so a server that names filters there needs those two rules removed. |
 
 The names are FreeRADIUS's (`dictionary.cisco`, `dictionary.erx`), so
 they match what the server already uses. Import one and select it on
@@ -536,6 +551,9 @@ uses the map of the group its client is scoped to.
 | `NAT_POOL` | Veesix-Nat-Pool | a name |
 | `UPSTREAM_RATE`, `DOWNSTREAM_RATE` | Veesix-Upstream-Rate, -Downstream-Rate | a number in `unit` |
 | `BFD` | Veesix-BFD | 0 or 1 |
+| `NETWORK_INSTANCE` | Veesix-Network-Instance | a name; in a CoA or a Disconnect it identifies the session |
+| `UPSTREAM_POLICER`, `DOWNSTREAM_POLICER` | Veesix-Upstream-Policer, -Downstream-Policer | a policer's name |
+| `DOWNSTREAM_SCHEDULER` | Veesix-Downstream-Scheduler | a scheduler profile's name |
 | `SESSION_TIMEOUT`, `IDLE_TIMEOUT` | Session-Timeout, Idle-Timeout | seconds |
 | `DNS_PRIMARY`, `DNS_SECONDARY` | MS-Primary-DNS-Server, MS-Secondary-DNS-Server | an IPv4 address |
 
@@ -564,10 +582,6 @@ how to see it:
 ```bash
 osvbng show '/subscriber-management/aaa/radius/attribute-maps/attribute-map[name=cisco]/rules'
 ```
-
-The VRF (Cisco `vrf-id=`, Juniper Virtual-Router) and QoS policy
-(Cisco `sub-qos-policy-in=`/`-out=`, Juniper Ingress-/Egress-Policy-Name)
-attributes have no target yet: [#834](https://github.com/veesix-networks/osvbng/issues/834).
 
 ## HTTP endpoints
 
@@ -833,6 +847,11 @@ At admission, each counted on the policy or the server:
 - An Accept or HTTP reply that names a pool, service profile or NAT
   pool the configuration lacks, or carries a Service-Type or
   Framed-Protocol osvbng does not serve.
+- An Accept that names a network instance, policer or scheduler
+  profile the configuration lacks, an instance the session's pools
+  are not in, a downstream policer and scheduler together, or a
+  scheduler with no rate (counted `network-instance-refused` and
+  `aaa-qos-refused`).
 - Every server of the group dead, or the HTTP endpoint dead.
 
 ## Limitations

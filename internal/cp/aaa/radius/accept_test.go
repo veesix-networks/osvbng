@@ -25,7 +25,8 @@ import (
 )
 
 func reader() (*Provider, names) {
-	return &Provider{log: slog.Default(), sample: logging.NewSampler(slog.Default()), counts: map[string]uint64{}, drops: map[string]uint64{}}, names{pools: map[string]bool{"homes": true}, pools6: map[string]bool{"homes6": true}, pdPools: map[string]bool{"pd": true, "slaac": true}, profiles: map[string]bool{"gold": true, "silver": true}, natPools: map[string]bool{"cgn-1": true}}
+	return &Provider{log: slog.Default(), sample: logging.NewSampler(slog.Default()), counts: map[string]uint64{}, drops: map[string]uint64{}}, names{pools: map[string]bool{"homes": true}, pools6: map[string]bool{"homes6": true}, pdPools: map[string]bool{"pd": true, "slaac": true}, profiles: map[string]bool{"gold": true, "silver": true}, natPools: map[string]bool{"cgn-1": true},
+		instances: map[string]bool{"default": true, "biz": true}, policers: map[string]bool{"pol-up": true, "pol-down": true}, schedulers: map[string]bool{"shaper": true}}
 }
 
 // ADR 0062 point 10: Veesix-Nat-Pool names a configured CGNAT pool for
@@ -186,7 +187,7 @@ func TestAcceptReaderTable(t *testing.T) {
 		rfc2865.FilterID_AddString(p, "silver")
 		p.Add(rfc2865.VendorSpecific_Type, other)
 		p.Add(rfc2865.VendorSpecific_Type, broken)
-		p.Add(rfc2865.VendorSpecific_Type, veesixVSA(9, "not-a-profile"))
+		p.Add(rfc2865.VendorSpecific_Type, veesixVSA(99, "not-a-profile"))
 		p.Add(radius.Type(200), radius.Attribute("?"))
 		rfc2865.ProxyState_Add(p, []byte("px"))
 	}), from, n, nil, 0)

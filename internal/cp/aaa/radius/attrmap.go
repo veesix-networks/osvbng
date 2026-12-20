@@ -90,6 +90,12 @@ var targets = map[string]targetSpec{
 	"IDLE_TIMEOUT":    {kind: kindInteger, std: rfc2865.IdleTimeout_Type},
 	"DNS_PRIMARY":     {kind: kindAddress, vendor: microsoftVendorID, sub: msPrimaryDNSServer},
 	"DNS_SECONDARY":   {kind: kindAddress, vendor: microsoftVendorID, sub: msSecondaryDNSServer},
+	// ADR 0124: the instance (an identification in a Disconnect or a
+	// CoA) and the QoS policy by name.
+	"NETWORK_INSTANCE":     {kind: kindText, vendor: veesixVendorID, sub: veesixNetworkInstance},
+	"UPSTREAM_POLICER":     {kind: kindText, vendor: veesixVendorID, sub: veesixUpstreamPolicer},
+	"DOWNSTREAM_POLICER":   {kind: kindText, vendor: veesixVendorID, sub: veesixDownstreamPolicer},
+	"DOWNSTREAM_SCHEDULER": {kind: kindText, vendor: veesixVendorID, sub: veesixDownstreamScheduler},
 }
 
 // dictEntry is one dictionary attribute.

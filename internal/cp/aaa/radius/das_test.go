@@ -720,7 +720,7 @@ func TestCoAAttributeTable(t *testing.T) {
 		{name: "framed-pool", fill: []func(*radius.Packet){func(p *radius.Packet) { rfc2869.FramedPool_SetString(p, "p") }}, cause: 401},
 		{name: "framed-mtu", fill: []func(*radius.Packet){func(p *radius.Packet) { rfc2865.FramedMTU_Set(p, 1400) }}, cause: 401},
 		{name: "reply-message", fill: []func(*radius.Packet){func(p *radius.Packet) { rfc2865.ReplyMessage_SetString(p, "hi") }}, cause: 401},
-		{name: "another veesix sub-type", fill: []func(*radius.Packet){vsa(veesixVendorID, 9, "x")}, cause: 401},
+		{name: "another veesix sub-type", fill: []func(*radius.Packet){vsa(veesixVendorID, 99, "x")}, cause: 401},
 		// The rates (ADR 0060 point 7): kbps on the wire, bits per
 		// second in the change, 0 lifting (QOS-37, QOS-38).
 		{name: "the rates", fill: []func(*radius.Packet){vsa(veesixVendorID, veesixUpstreamRate, "\x00\x00\x27\x10"), vsa(veesixVendorID, veesixDownstreamRate, "\x00\x00\x00\x00")},
