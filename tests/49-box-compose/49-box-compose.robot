@@ -215,6 +215,29 @@ The UP Turned Flow Control Off On The Port It Took, And A Leaf Turns It On
     Compose Should Succeed    exec -T cp osvbng commit -m flow-control-off
     Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    off
 
+A ConnectX Port Left A Short Receive Buffer Is Given The Whole Of It
+    [Documentation]    PFC-6 (ADR 0115's amendment, osvbng #842): a
+    ...    ConnectX card cuts a port's receive buffer to 20,352 bytes
+    ...    when pause frames are turned off, and the port then discards
+    ...    under load what its queues had room for. The user plane left
+    ...    the port it took with the whole buffer; set short by hand,
+    ...    as the card leaves it, the next apply of the port with flow
+    ...    control off gives the whole back.
+    Port Receive Buffer Should Be Whole
+    Host Should Succeed    sudo dcb buffer set dev ${cx5-dev} buffer-size 0:20352
+    ${out} =    Host Should Succeed    sudo dcb buffer show dev ${cx5-dev}
+    Should Contain    ${out}    buffer-size 0:20352b
+    Compose Should Succeed    exec -T cp osvbng configure
+    Compose Should Succeed    exec -T cp osvbng set /user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/flow-control true
+    Compose Should Succeed    exec -T cp osvbng commit -m flow-control-on
+    Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    on
+    Compose Should Succeed    exec -T cp osvbng configure
+    Compose Should Succeed    exec -T cp osvbng delete /user-planes/user-plane[name=${logical-up}]/ports/port[name=access0]/config/flow-control
+    Compose Should Succeed    exec -T cp osvbng commit -m flow-control-off
+    Wait Until Keyword Succeeds    20s    1s    Port Flow Control Should Be    off
+    Wait Until Keyword Succeeds    20s    1s    Port Receive Buffer Should Be Whole
+    Log Line Present    ${up}    "msg":"receive buffer restored to the port's whole buffer"    "port":"access0"
+
 An IPoE And A PPPoE Subscriber Come Online Through The Port With Every Flow Verified
     Start BNG Blaster In Background    ${subscribers}
     Wait For Sessions Established    ${subscribers}    ${sessions}
@@ -308,6 +331,15 @@ Port Flow Control Should Be
     ${out} =    Host Should Succeed    sudo ethtool -a ${cx5-dev}
     Should Match Regexp    ${out}    RX:\\s+${state}
     Should Match Regexp    ${out}    TX:\\s+${state}
+
+Port Receive Buffer Should Be Whole
+    [Documentation]    What `dcb buffer show` says of the ConnectX
+    ...    port's kernel interface: the buffer its frames are held in
+    ...    is the port's whole receive buffer.
+    ${out} =    Host Should Succeed    sudo dcb buffer show dev ${cx5-dev}
+    ${size} =    Get Regexp Matches    ${out}    buffer-size 0:(\\d+)b    1
+    ${total} =    Get Regexp Matches    ${out}    total-size (\\d+)b    1
+    Should Be Equal As Integers    ${size}[0]    ${total}[0]    the port holds ${size}[0] of ${total}[0] bytes
 
 The CP Shows The Finding
     [Arguments]    ${code}

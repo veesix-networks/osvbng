@@ -108,7 +108,15 @@ def main():
             b = before.get(port, {})
             sent = (a.get('sent') or 0) - (b.get('sent') or 0)
             discarded = (a.get('discarded') or 0) - (b.get('discarded') or 0)
-            pause[side][port] = {'sent': sent, 'enabled': bool(a.get('rx') or a.get('tx')), 'rx_discards': discarded}
+            pause[side][port] = {'sent': sent, 'enabled': bool(a.get('rx') or a.get('tx')), 'rx_discards': discarded,
+                                 'receive_buffer': a.get('buffer'), 'receive_buffer_total': a.get('buffer_total')}
+            # A ConnectX port with pause off is left a thirteenth of
+            # its receive buffer by the card unless it is given back
+            # (ADR 0115's amendment): what it then discards is the
+            # buffer's doing, not the limit of what forwards.
+            if a.get('buffer') is not None and a.get('buffer_total') and a['buffer'] < a['buffer_total']:
+                problems.append('the %s port %s holds %d of its %d bytes of receive buffer'
+                                % (side, port, a['buffer'], a['buffer_total']))
             # The generator's own port dropping what the box sent it
             # reads as the box's loss in the generator's count.
             if side == 'generator' and discarded:

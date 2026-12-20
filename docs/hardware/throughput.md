@@ -57,13 +57,20 @@ measured yet (see [What is not tested](../project/testing.md#what-is-not-tested)
 
 A run counts only where three counts agree on where every frame
 went: the generator's, the box's ports' and the box's forwarding
-graph's. Three things made earlier figures of this page wrong, and
+graph's. Four things made earlier figures of this page wrong, and
 the suite now refuses a run that shows any of them:
 
 - Ethernet flow control. The ports come up sending and obeying pause
   frames, so a box past its limit slowed the generator and lost
   nothing, and the limit read as the generator's. The suite turns it
   off at both ends and fails a run in which a pause frame was sent.
+- The port's receive buffer. A ConnectX card cuts a port's buffer
+  from 262,016 to 20,352 bytes when pause frames are turned off, and
+  a port then discards under load what the host had room for: a few
+  hundred frames once or twice in half an hour at 30 Gb/s each way.
+  The user plane gives its ports the whole buffer back, the suite
+  does the same for the generator's, and a run on a port that holds
+  less is refused.
 - The port's own discards. What a port discards before any queue is
   counted by the kernel (`rx_discards_phy`), not by VPP, and is now
   in the box's count.

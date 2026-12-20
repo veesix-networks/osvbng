@@ -201,6 +201,10 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 // so a test proves the port's apply without a NIC.
 var setPause = kernelnet.SetPause
 
+// keepReceiveBuffer is the kernel's side of a port's receive buffer,
+// a variable for the same reason.
+var keepReceiveBuffer = kernelnet.KeepWholeReceiveBuffer
+
 // applyFlowControl makes the port send and obey pause frames, or
 // neither (ADR 0115). It is set on the port's kernel interfaces: an
 // af_packet port's, and each ConnectX device's of a DPDK port, whose
@@ -242,6 +246,9 @@ func (d *Driver) applyFlowControl(id, name string, on bool) error {
 		err := setPause(ifname, on)
 		switch {
 		case err == nil:
+			if !on {
+				d.keepPortBuffer(name, ifname)
+			}
 		case errors.Is(err, kernelnet.ErrNoPause):
 			if on {
 				return fmt.Errorf("dataplane_port %s: flow control cannot be turned on: interface %s has none", id, ifname)
@@ -253,6 +260,26 @@ func (d *Driver) applyFlowControl(id, name string, on bool) error {
 		}
 	}
 	return nil
+}
+
+// keepPortBuffer gives a port whose flow control is off the whole of
+// its receive buffer (PFC-6): a ConnectX card cuts the buffer to a
+// thirteenth when pause frames are turned off, and the port then
+// discards under load what its queues had room for
+// (kernelnet.KeepWholeReceiveBuffer has the measurement). It runs at
+// every apply of the port and writes only a buffer that is short. A
+// buffer that cannot be set does not refuse the port, as a pause
+// setting that cannot be turned off does not: the log says what the
+// port was left with.
+func (d *Driver) keepPortBuffer(name, ifname string) {
+	was, err := keepReceiveBuffer(ifname)
+	switch {
+	case errors.Is(err, kernelnet.ErrNoPortBuffer):
+	case err != nil:
+		d.log.Warn("receive buffer left short: the port can discard under load", "port", name, "err", err)
+	case was != 0:
+		d.log.Info("receive buffer restored to the port's whole buffer", "port", name, "interface", ifname, "was_bytes", was)
+	}
 }
 
 // deletePort takes the port down: the CP no longer names it. Its MTU
