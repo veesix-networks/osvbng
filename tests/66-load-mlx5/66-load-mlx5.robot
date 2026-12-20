@@ -193,11 +193,27 @@ IMIX Held While Subscribers Come And Go
 
 IMIX Held For Half An Hour
     [Documentation]    The soak, asked for by name (-v soak:yes): the mix at
-    ...    30 Gb/s each way for thirty minutes with nothing lost.
+    ...    30 Gb/s each way for thirty minutes. Its bar is nothing lost,
+    ...    and until osvbng #845 is closed it passes with one frame in a
+    ...    hundred million a direction (Brandon, 2026-12-20): with the
+    ...    receive buffer whole and the node's memory kept clear, the
+    ...    lab's ConnectX-5 nodes still discard about 80 frames a port
+    ...    once in thirty to sixty minutes, about one in 300 million,
+    ...    and the cause is not found. No probe may be lost and no
+    ...    receive queue may miss a frame: those would be the user
+    ...    plane's own, and are not allowed for.
     [Tags]    slow
     Skip If    '${soak}' != 'yes'    asked for with -v soak:yes
     ${r} =    Load Run    soak
-    Trial Should Lose Nothing    ${r}[phases][0]
+    ${phase} =    Set Variable    ${r}[phases][0]
+    FOR    ${direction}    IN    upstream    downstream
+        ${allowed} =    Evaluate    $phase[$direction]["tx"] // 100000000
+        Should Be True    ${phase}[${direction}][lost] <= ${allowed}    soak ${direction}: ${phase}[${direction}][lost] frames lost, ${allowed} allowed (osvbng #845)
+        Should Be True    ${phase}[${direction}][box_missed] <= ${allowed}    soak ${direction}: the box's ports discarded ${phase}[${direction}][box_missed] frames, ${allowed} allowed (osvbng #845)
+        Should Be Equal As Integers    ${phase}[${direction}][probe][lost]    0    soak ${direction}: probes lost
+    END
+    ${missed} =    Evaluate    max(c.get("rx_miss", 0) for s in $r["box"]["samples"] for c in s["interfaces"].values())
+    Should Be Equal As Integers    ${missed}    0    soak: a receive queue of the box missed frames
 
 *** Keywords ***
 Config With Workers

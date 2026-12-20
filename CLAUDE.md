@@ -752,7 +752,11 @@ discards what the host had room for (`rx_discards_phy` with rx-miss
 0), which the user plane undoes on its ports, the rig on the
 generator's, and merge.py refuses a run without (ADR 0115's
 amendment, #842; a worker or barrier stall loses in rx-miss instead,
-which is how the two are told apart). Never
+which is how the two are told apart). The same discard comes
+from anything else using the memory of the user plane's NUMA node
+hard, a CI job or a build on the box node included: the suites hold
+every other unit's memory to the other node for a run (`node.sh
+memory-away`, #810, #844). Never
 read `show runtime` while a trial runs: it stops the workers. The
 profiles are `tests/66-load-mlx5/specs/*.json`; each run writes
 `result.json` and `report.html` under `tests/out/load/<profile>/`. Its

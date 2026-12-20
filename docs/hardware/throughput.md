@@ -57,7 +57,7 @@ measured yet (see [What is not tested](../project/testing.md#what-is-not-tested)
 
 A run counts only where three counts agree on where every frame
 went: the generator's, the box's ports' and the box's forwarding
-graph's. Four things made earlier figures of this page wrong, and
+graph's. Five things made earlier figures of this page wrong, and
 the suite now refuses a run that shows any of them:
 
 - Ethernet flow control. The ports come up sending and obeying pause
@@ -71,6 +71,16 @@ the suite now refuses a run that shows any of them:
   The user plane gives its ports the whole buffer back, the suite
   does the same for the generator's, and a run on a port that holds
   less is refused.
+- Memory on the user plane's NUMA node. The card writes what it
+  receives into the user plane's memory, and when something else
+  takes that node's memory bandwidth it discards at the port just as
+  it does with a short buffer. A build running on the box node cost
+  a few hundred to a few thousand frames, and a deliberate hammer on
+  that node's memory half the traffic; the same on the other node's
+  memory cost nothing. The suite holds every other unit's memory to
+  the other node for a run. The lab nodes have three of their six
+  memory channels a socket populated, which makes them easier to
+  upset than a full host.
 - The port's own discards. What a port discards before any queue is
   counted by the kernel (`rx_discards_phy`), not by VPP, and is now
   in the box's count.
