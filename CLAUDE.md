@@ -268,8 +268,15 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
    (`1.2.0`) means confirmed for it, `later` a candidate, none
    undecided; only Brandon puts an issue in a release's milestone.
    The project board is its state: Inbox, Ready, In progress,
-   Blocked, Done. `Ready` means anyone, a person or a session, may
-   take it. **The board also holds the order** (Brandon, 2026-12-19):
+   Blocked, Done. **The board admits triaged issues only** (Brandon,
+   2026-12-20, ADR 0122 point 3 as amended, #835, after #833 and #834
+   never reached it): its auto-add workflow takes open issues with a
+   `kind:` label, which only someone with triage access can apply,
+   and puts them in Inbox; an issue without one is untriaged and off
+   the board. The templates apply `feature`, `research` and
+   `work-item`, never a `kind:` label, and that is what keeps the
+   gate shut: never move a template onto a `kind:` label. `Ready`
+   means anyone, a person or a session, may take it. **The board also holds the order** (Brandon, 2026-12-19):
    every item has a rank, shown by the board's Roadmap view grouped
    by milestone, and the next issue is the top Ready item of the
    earliest open release milestone (`gh project item-list 6 --owner
@@ -297,8 +304,10 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
    Those comments are the handover: nothing a session learned about
    the work stays in a private file, and a session that cannot say
    where its issue stands in one comment has not finished stopping.
-   **What is found on the way is a new issue in the Inbox, never a
-   second piece of work in the same session**, with two exceptions:
+   **What is found on the way is a new issue in the Inbox (a
+   maintainer's session gives it its `kind:` and `area:` labels, which
+   put it there), never a second piece of work in the same
+   session**, with two exceptions:
    a defect in what is being built is fixed where it is found, and
    what blocks the issue in hand is done first and said on the issue.
    Everything else waits for Brandon to give it a milestone. A session

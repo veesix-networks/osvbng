@@ -44,7 +44,9 @@ session (a follow-up PR when the code changes).
    content. No secrets, no addresses, no absolute local paths: the
    tracker is public.
 3. Anything found on the way that is not this issue's is its own
-   issue with no milestone, for the Inbox; name them in the comment.
+   issue with no milestone; a maintainer's session gives it its
+   `kind:` and `area:` labels, which put it in the Inbox. Name them in
+   the comment.
    A defect in what the session built is not one of these: it was
    fixed before this skill ran.
 4. Set the issue's state: closed by its PR, or `status: blocked` with
