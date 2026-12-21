@@ -61,6 +61,14 @@ type host struct {
 	cpStartLimited bool
 	// adoptedVPP is the VPP the agent last attached to.
 	adoptedVPP int
+	// configRefused is what a release's `osvbng-cp -check-config`
+	// says of a running configuration it cannot load, empty when it
+	// loads; noCheckFlag is a release too old to have the flag.
+	configRefused string
+	noCheckFlag   bool
+	// checkedWhileActive is set when the check ran with the control
+	// plane up, which a pair's journal store would refuse.
+	checkedWhileActive bool
 }
 
 func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, error) {
@@ -202,6 +210,15 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 	case name == "journalctl":
 		return []byte(h.log), nil
 	case strings.HasSuffix(name, "/pre") || strings.HasSuffix(name, "/post"):
+		return nil, nil
+	case name == "sh" && len(args) == 3 && strings.HasSuffix(args[1], "-check-config"):
+		h.checkedWhileActive = h.checkedWhileActive || h.cpActive
+		switch {
+		case h.noCheckFlag:
+			return []byte("flag provided but not defined: -check-config\nUsage of osvbng-cp:"), errors.New("exit status 2")
+		case h.configRefused != "":
+			return []byte(h.configRefused), errors.New("exit status 1")
+		}
 		return nil, nil
 	}
 	h.t.Fatalf("unexpected command: %s", call)
@@ -367,6 +384,47 @@ func TestPlanReportsAndChangesNothing(t *testing.T) {
 	}
 }
 
+// #860: the release about to be installed checks the running
+// configuration first, with the control plane stopped. A refusal
+// starts it again, names the node and changes no package; a release
+// too old for the check is installed as before, and says so.
+func TestAReleaseThatCannotLoadTheConfigurationIsRefusedBeforeAnythingChanges(t *testing.T) {
+	r := newRig(t, v10)
+	r.seed(v10)
+	r.h.cpActive = true
+	r.h.configRefused = "check config: generation 4: no such schema node: /system/config/osvbng-e2e-later:e2e-later"
+	var out strings.Builder
+	r.u.Out = &out
+	err := r.u.Apply(ctx, r.bundle(v11, 1, false), false)
+	if err == nil || !strings.Contains(err.Error(), "osvbng 1.0.1 cannot load the running configuration, nothing was changed") ||
+		!strings.Contains(err.Error(), "e2e-later") {
+		t.Fatalf("err %v", err)
+	}
+	if r.h.installed[pkgCP] != "1.0.0" || !r.h.cpActive || r.h.called("apt-get install -y") || r.h.checkedWhileActive {
+		t.Fatalf("installed %v, control plane active %t, checked while active %t, calls %v", r.h.installed, r.h.cpActive, r.h.checkedWhileActive, r.h.calls)
+	}
+	if j, _ := r.u.ReadJournal(); j != nil && j.To == "1.0.1" {
+		t.Fatalf("a refused update left a journal: %+v", j)
+	}
+
+	r.h.configRefused = ""
+	if err := r.u.Apply(ctx, r.bundle(v11, 1, false), false); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.installed[pkgCP] != "1.0.1" || !strings.Contains(out.String(), "checking the running configuration against osvbng 1.0.1") {
+		t.Fatalf("installed %v, said:\n%s", r.h.installed, out.String())
+	}
+
+	r.h.noCheckFlag = true
+	out.Reset()
+	if err := r.u.Rollback(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.installed[pkgCP] != "1.0.0" || !strings.Contains(out.String(), "osvbng 1.0.0 cannot check the configuration it will load") {
+		t.Fatalf("installed %v, said:\n%s", r.h.installed, out.String())
+	}
+}
+
 func TestAPatchUpdateRespawnsTheAgentAndKeepsVPP(t *testing.T) {
 	r := newRig(t, v10)
 	r.seed(v10)
@@ -514,7 +572,6 @@ func TestEachFailingCommandIsReportedAndRolledBack(t *testing.T) {
 	}{
 		{"apt-get install -y", v11, "apt-get install"},
 		{"systemctl daemon-reload", v11, "daemon-reload"},
-		{"systemctl stop " + unitCP, v11, "stopping " + unitCP},
 		{"systemctl reset-failed " + unitCP, v11, "reset-failed " + unitCP},
 		{"systemctl reset-failed " + unitUP, v12, "reset-failed " + unitUP},
 		{"systemctl start --no-block " + unitCP, v11, "starting " + unitCP},
@@ -720,8 +777,9 @@ func TestRollbackConvertsNewerDataBackOrIsRefused(t *testing.T) {
 	if err := r.u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "was not started again") {
 		t.Fatalf("a control plane that does not start again: %v", err)
 	}
+	// The configuration check stops the control plane first (#860).
 	r.h.fail = map[string]bool{"systemctl stop": true}
-	if err := r.u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "to convert its data") {
+	if err := r.u.Rollback(ctx, false); err == nil || !strings.Contains(err.Error(), "to check its configuration") {
 		t.Fatalf("a control plane that does not stop: %v", err)
 	}
 

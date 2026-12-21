@@ -28,6 +28,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/aaa/httpaaa"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa/radius"
 	"github.com/veesix-networks/osvbng/internal/cp/access"
+	"github.com/veesix-networks/osvbng/internal/cp/builtin"
 	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/component"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
@@ -100,6 +101,7 @@ func main() {
 	logLevel := slog.LevelInfo
 	flag.TextVar(&logLevel, "log-level", slog.LevelInfo, "log level: debug, info, warn or error; per-event detail is debug (design/cp-performance-and-logging.md)")
 	convertDataTo := flag.Int("convert-data-to", 0, "convert the data under -data to this earlier data format and exit, for a rollback of the packages to a release that reads it (ADR 0098 point 7); the control plane must not be running on the data")
+	checkConfig := flag.Bool("check-config", false, "check that the running configuration in the config store loads under this release's schema and exit, for `osvbng update` before it installs this release (#860); the control plane must not be running on the data")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -149,6 +151,32 @@ func main() {
 			fatal("convert data", err)
 		}
 		log.Info("data converted", "format", *convertDataTo)
+		return
+	}
+	// Before the format check: the data may be a later release's,
+	// which this one reads only after the conversion that follows.
+	if *checkConfig {
+		var jl config.JournalLog
+		if *configStore == "journal" {
+			cj, err := journal.Open(*dataDir)
+			if err != nil {
+				fatal("open journal", err)
+			}
+			defer cj.Close()
+			jl = cj
+		}
+		store, err := config.OpenStore(log, *configStore, filepath.Join(*dataDir, "config"), *configInstance, *configRetain, jl)
+		if err != nil {
+			fatal("config store", err)
+		}
+		schema, err := builtin.Schema()
+		if err != nil {
+			fatal("schema", err)
+		}
+		if err := config.CheckStored(schema, store); err != nil {
+			fatal("check config", err)
+		}
+		log.Info("the running configuration loads under this release")
 		return
 	}
 	// Before anything reads the directory: a CP put back on data a

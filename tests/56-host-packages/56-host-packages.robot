@@ -374,16 +374,32 @@ A Later Release Reads The Sessions, The Data And The Configuration The First Wro
     In The Guest Should Succeed    osvbng configure
     In The Guest Should Succeed    osvbng set /system/config/e2e-later on
     In The Guest Should Succeed    osvbng commit -m "a leaf only 0.0.7 has"
-    # Taken out again: 0.0.1 would refuse a configuration that has it.
-    # A commit closes the candidate, so a new one is opened.
+
+A Rollback To A Release That Cannot Load The Configuration Is Refused Before Anything Changes
+    [Documentation]    #860: 0.0.1 has no node for the leaf 0.0.7's
+    ...    configuration sets, and would stop on it at its start. The
+    ...    rollback has 0.0.1's own control plane check the running
+    ...    configuration first, refuses with the node named, and starts
+    ...    0.0.7's control plane again with nothing changed.
+    ${rc}    ${out} =    In The Guest    osvbng update rollback
+    Should Be Equal As Integers    ${rc}    1    ${out}
+    Should Contain    ${out}    cannot load the running configuration, nothing was changed
+    Should Contain    ${out}    e2e-later
+    The Release Running Should Be    0.0.7
+    ${format} =    In The Guest Should Succeed    cat /var/lib/osvbng-cp/FORMAT
+    Should Be Equal    ${format.strip()}    3
+    The Sessions Held
+
+A Rollback From The Later Release Converts Its Data Back First
+    [Documentation]    ADR 0098 point 7: with the leaf deleted and
+    ...    committed, the rollback goes ahead: 0.0.1 reads format 2, so
+    ...    0.0.7 converts the data back before 0.0.1's packages go in,
+    ...    and 0.0.1 starts on it with the sessions held. The leaf is
+    ...    still in a generation of the history, which 0.0.1 leaves out
+    ...    of its own.
     In The Guest Should Succeed    osvbng configure
     In The Guest Should Succeed    osvbng delete /system/config/e2e-later
     In The Guest Should Succeed    osvbng commit -m "the leaf out before going back"
-
-A Rollback From The Later Release Converts Its Data Back First
-    [Documentation]    ADR 0098 point 7: 0.0.1 reads format 2, so the
-    ...    rollback has 0.0.7 convert the data back before 0.0.1's
-    ...    packages go in, and 0.0.1 starts on it with the sessions held.
     ${vpp} =    Process Of    vpp_main
     ${out} =    In The Guest Should Succeed    osvbng update rollback
     Should Contain    ${out}    converting the control plane's data from format 3 back to format 2

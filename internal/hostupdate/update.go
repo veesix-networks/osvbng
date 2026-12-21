@@ -435,6 +435,9 @@ func (u *Updater) Apply(ctx context.Context, path string, restartDataplane bool)
 			return fmt.Errorf("the pre hook failed, nothing was changed: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
+	if err := u.configFits(ctx, c, plan); err != nil {
+		return err
+	}
 	j := &Journal{From: plan.From, To: plan.To, Phase: phaseStarted, Started: u.Now().UTC()}
 	if err := u.writeJournal(j); err != nil {
 		return err
@@ -763,6 +766,9 @@ func (u *Updater) reinstall(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	if err := u.configFits(ctx, c, plan); err != nil {
+		return err
+	}
 	if err := u.dataBack(ctx, c.Manifest); err != nil {
 		return err
 	}
@@ -773,6 +779,65 @@ func (u *Updater) reinstall(ctx context.Context, path string) error {
 		return err
 	}
 	return u.restartAndCheck(ctx, plan.Restart)
+}
+
+// cpEnv is the control plane's settings, the unit's EnvironmentFile:
+// the check below runs the release's osvbng-cp with them, so it opens
+// the configuration store the unit's control plane does.
+const cpEnv = "/etc/osvbng/cp.env"
+
+// configFits never installs a control plane that cannot load the
+// running configuration (#860): one older than a release whose leaf
+// the operator set and committed stops on that node at its start and
+// never comes up, and the health check would find it only after the
+// packages had changed. The release's own osvbng-cp, from the staged
+// bundle, loads the stored running generation under its schema
+// (`-check-config`) with the control plane stopped, since a pair's
+// store is in the journal, which one process opens at a time. A
+// refusal starts the control plane again and changes nothing else. A
+// release older than the check cannot make it and is installed as
+// before; the update says so.
+func (u *Updater) configFits(ctx context.Context, c *bundle.Contents, plan *Plan) error {
+	var deb string
+	for _, ch := range plan.Changes {
+		if ch.Name != pkgCP || ch.From == "" {
+			continue
+		}
+		for _, p := range c.Manifest.Packages {
+			if p.Name == pkgCP {
+				deb = c.Deb(p)
+			}
+		}
+	}
+	if deb == "" {
+		return nil
+	}
+	root := filepath.Join(u.StateDir, "staging", "check-config")
+	if out, err := u.Sys.Run(ctx, queryTimeout, "dpkg-deb", "-x", deb, root); err != nil {
+		return fmt.Errorf("dpkg-deb -x %s: %w: %s", deb, err, strings.TrimSpace(string(out)))
+	}
+	u.say("checking the running configuration against osvbng %s", plan.To)
+	if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "stop", unitCP); err != nil {
+		return fmt.Errorf("stopping %s to check its configuration: %w: %s", unitCP, err, strings.TrimSpace(string(out)))
+	}
+	// The unit's own word splitting of $OSVBNG_CP_ARGS, as systemd
+	// expands it.
+	out, err := u.Sys.Run(ctx, hookTimeout, "sh", "-c", `. `+cpEnv+` && exec "$0" $OSVBNG_CP_ARGS -check-config`,
+		filepath.Join(root, "usr", "bin", "osvbng-cp"))
+	if err == nil {
+		return nil
+	}
+	text := strings.TrimSpace(string(out))
+	if strings.Contains(text, "flag provided but not defined: -check-config") {
+		u.say("osvbng %s cannot check the configuration it will load; installing it without the check", plan.To)
+		return nil
+	}
+	cause := fmt.Errorf("osvbng %s cannot load the running configuration, nothing was changed: %s; delete what it names, commit, and run the update again",
+		plan.To, tail(out))
+	if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "start", unitCP); err != nil {
+		return fmt.Errorf("%w; %s was not started again: %v: %s", cause, unitCP, err, strings.TrimSpace(string(out)))
+	}
+	return cause
 }
 
 // dataBack never puts a CP back on data a later format wrote (ADR
