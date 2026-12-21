@@ -113,10 +113,12 @@ GOFLAGS=-tags=e2elater,requestprobe ./deploy/deb/build.sh 0.0.7 "$out/debs/0.0.7
 ./deploy/deb/deps.sh "$out/deps" "$out/debs/0.0.1"/*.deb "${dataplane[@]}"
 
 # The broken release: its control plane's executable is replaced in
-# the built package, so the unit starts it and it is gone at once.
+# the built package, so the unit starts it and it is gone at once. It
+# passes the update's configuration check (#860), so what refuses it
+# is the health check after the install (UPD-5).
 cp_deb=$out/debs/0.0.3/osvbng-cp_0.0.3_amd64.deb
 dpkg-deb -R "$cp_deb" "$work/cp"
-printf '#!/bin/sh\necho "this release does not start" >&2\nexit 1\n' > "$work/cp/usr/bin/osvbng-cp"
+printf '#!/bin/sh\ncase "$*" in *-check-config*) exit 0 ;; esac\necho "this release does not start" >&2\nexit 1\n' > "$work/cp/usr/bin/osvbng-cp"
 dpkg-deb --root-owner-group -b "$work/cp" "$cp_deb" >/dev/null
 
 e=$out/e2e
