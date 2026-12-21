@@ -13,8 +13,11 @@ box, bngblaster on its access port and a core router on the other.
 The releases are built from this checkout as release.yml builds one
 (tests/lib/host-bundles.sh): 0.0.1, 0.0.2 with the same dataplane
 packages, 0.0.3 whose control plane exits at once, 0.0.4 whose
-dependencies differ and 0.0.5 that needs a newer Debian base, signed
-with a key made for the run that the box trusts as a self-builder's.
+dependencies differ, 0.0.5 that needs a newer Debian base, 0.0.6 whose
+agent renders one more VPP option and 0.0.7 whose control plane reads
+the kept requests, writes data format 3 and has a configuration leaf
+0.0.1 lacks (#860), signed with a key made for the run that the box
+trusts as a self-builder's.
 Each carries the Debian packages its debs need (ADR 0126), and the
 updates to 0.0.4 and back are made with the guest's default route
 taken away.
@@ -302,6 +305,110 @@ A Bundle That Needs A Newer Debian Base Is Refused Before Anything Changes
     The Release Running Should Be    0.0.1
     Package Should Not Be Installed    osvbng-e2e-floor
 
+An Update Whose Agent Renders A New VPP Option Keeps VPP And Owes Its Restart
+    [Documentation]    #860, ADR 0126's amendment point 1: 0.0.6's agent
+    ...    renders one more startup.conf option. The plan restarts the
+    ...    agent and the control plane and not the user plane; after the
+    ...    apply VPP is the process from before, still on the option it
+    ...    started with, and the user plane says it owes a restart.
+    ${vpp} =    Process Of    vpp_main
+    ${plan} =    In The Guest Should Succeed    osvbng update plan /root/conf.bundle
+    Should Contain    ${plan}    restarts the agent: VPP keeps forwarding
+    Should Not Contain    ${plan}    restarts the user plane
+    In The Guest Should Succeed    osvbng update apply /root/conf.bundle
+    The Release Running Should Be    0.0.6
+    Process Should Be    vpp_main    ${vpp}
+    The Sessions Held
+    Wait Until Keyword Succeeds    30s    1s    Restart Should Be Pending    true
+    VPP Log Level Should Be    notice
+
+The Operator's Restart Starts VPP On The New Option With The Subscribers Back
+    [Documentation]    The restart the update owed (ADR 0049): a new VPP
+    ...    reads the option, nothing is owed any more and the sessions
+    ...    are back from the mirror.
+    ${vpp} =    Process Of    vpp_main
+    Restart The Dataplane    the option 0.0.6 renders
+    Process Should Not Be    vpp_main    ${vpp}
+    VPP Log Level Should Be    info
+    Restart Should Be Pending    false
+    The Sessions Held
+
+A Rollback From The New VPP Option Owes The Restart Again
+    [Documentation]    Going back to 0.0.1 keeps the VPP that reads the
+    ...    option 0.0.1 does not render, so the restart is owed again
+    ...    until the operator makes it.
+    ${vpp} =    Process Of    vpp_main
+    In The Guest Should Succeed    osvbng update rollback
+    The Release Running Should Be    0.0.1
+    Process Should Be    vpp_main    ${vpp}
+    Wait Until Keyword Succeeds    30s    1s    Restart Should Be Pending    true
+    VPP Log Level Should Be    info
+    Restart The Dataplane    back to 0.0.1's options
+    VPP Log Level Should Be    notice
+    Restart Should Be Pending    false
+    The Sessions Held
+
+A Later Release Reads The Sessions, The Data And The Configuration The First Wrote
+    [Documentation]    #860, ADR 0126's amendment point 2, ADR 0128:
+    ...    0.0.7's control plane reads fields of every session's kept
+    ...    request that 0.0.1 never read, for the sessions 0.0.1
+    ...    admitted and with no renewal between; it moves the data to
+    ...    format 3; and the configuration 0.0.1 wrote loads under its
+    ...    schema, which a commit to the leaf only it has proves. VPP is
+    ...    the process from before.
+    ${vpp} =    Process Of    vpp_main
+    ${plan} =    In The Guest Should Succeed    osvbng update plan /root/later.bundle
+    Should Contain    ${plan}    restarts the control plane
+    Should Not Contain    ${plan}    restarts the user plane
+    ${since} =    In The Guest Should Succeed    date -u +%Y-%m-%dT%H:%M:%S
+    In The Guest Should Succeed    osvbng update apply /root/later.bundle
+    The Release Running Should Be    0.0.7
+    Process Should Be    vpp_main    ${vpp}
+    The Sessions Held
+    ${probes} =    In The Guest Should Succeed
+    ...    journalctl -u osvbng-cp --since "${since}" --utc -o cat --no-pager | grep -F '"msg":"request probe"'
+    Should Match Regexp    ${probes}    "protocol":"IPOE","dhcpv4_options":"\\[53
+    Should Match Regexp    ${probes}    "protocol":"PPPOE","pppoe_tags":"\\[[^"]*0x0101
+    ${format} =    In The Guest Should Succeed    cat /var/lib/osvbng-cp/FORMAT
+    Should Be Equal    ${format.strip()}    3
+    In The Guest Should Succeed    osvbng configure
+    In The Guest Should Succeed    osvbng set /system/config/e2e-later on
+    In The Guest Should Succeed    osvbng commit -m "a leaf only 0.0.7 has"
+
+A Rollback To A Release That Cannot Load The Configuration Is Refused Before Anything Changes
+    [Documentation]    #860: 0.0.1 has no node for the leaf 0.0.7's
+    ...    configuration sets, and would stop on it at its start. The
+    ...    rollback has 0.0.1's own control plane check the running
+    ...    configuration first, refuses with the node named, and starts
+    ...    0.0.7's control plane again with nothing changed.
+    ${rc}    ${out} =    In The Guest    osvbng update rollback
+    Should Be Equal As Integers    ${rc}    1    ${out}
+    Should Contain    ${out}    cannot load the running configuration, nothing was changed
+    Should Contain    ${out}    e2e-later
+    The Release Running Should Be    0.0.7
+    ${format} =    In The Guest Should Succeed    cat /var/lib/osvbng-cp/FORMAT
+    Should Be Equal    ${format.strip()}    3
+    The Sessions Held
+
+A Rollback From The Later Release Converts Its Data Back First
+    [Documentation]    ADR 0098 point 7: with the leaf deleted and
+    ...    committed, the rollback goes ahead: 0.0.1 reads format 2, so
+    ...    0.0.7 converts the data back before 0.0.1's packages go in,
+    ...    and 0.0.1 starts on it with the sessions held. The leaf is
+    ...    still in a generation of the history, which 0.0.1 leaves out
+    ...    of its own.
+    In The Guest Should Succeed    osvbng configure
+    In The Guest Should Succeed    osvbng delete /system/config/e2e-later
+    In The Guest Should Succeed    osvbng commit -m "the leaf out before going back"
+    ${vpp} =    Process Of    vpp_main
+    ${out} =    In The Guest Should Succeed    osvbng update rollback
+    Should Contain    ${out}    converting the control plane's data from format 3 back to format 2
+    The Release Running Should Be    0.0.1
+    ${format} =    In The Guest Should Succeed    cat /var/lib/osvbng-cp/FORMAT
+    Should Be Equal    ${format.strip()}    2
+    Process Should Be    vpp_main    ${vpp}
+    The Sessions Held
+
 A Release Whose Control Plane Does Not Start Is Rolled Back By The Tool
     [Documentation]    UPD-5: the apply waits its sixty seconds for a
     ...    healthy control plane, then puts the release before back
@@ -391,6 +498,27 @@ The Release Running Should Be
         Should Be Equal    ${exe}    /usr/bin/${program}    ${program} runs a replaced file
     END
 
+Restart Should Be Pending
+    [Arguments]    ${pending}
+    ${out} =    State Leaf In The Guest    /user-planes/user-plane[name=${logical-up}]/state/pending-dataplane-restart
+    Should Contain    ${out}    ${pending}
+
+Restart The Dataplane
+    [Documentation]    The operator's restart (ADR 0049), answered once
+    ...    the user plane reports its new dataplane life.
+    [Arguments]    ${why}
+    In The Guest Should Succeed
+    ...    osvbng request user-planes user-plane ${logical-up} restart-dataplane acknowledge-disruption true -m "${why}"
+    Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
+
+VPP Log Level Should Be
+    [Documentation]    The log level the running VPP read from its
+    ...    startup.conf (src/vlib/log.c, show logging configuration):
+    ...    notice by default, info with 0.0.6's option.
+    [Arguments]    ${level}
+    ${out} =    In The Guest Should Succeed    vppctl -s /run/vpp/cli.sock show logging configuration
+    Should Match Regexp    ${out}    (?m)^\\s+Log Level:\\s+${level}\\s*$
+
 The Sessions Held
     Wait Until Keyword Succeeds    90s    2s    The User Plane Is Converged
     Wait Until Keyword Succeeds    60s    2s
@@ -422,6 +550,8 @@ Deploy Box
     ...    ${bundles}/broken.bundle    ${bundles}/broken.bundle.sig
     ...    ${bundles}/deps.bundle    ${bundles}/deps.bundle.sig
     ...    ${bundles}/floor.bundle    ${bundles}/floor.bundle.sig
+    ...    ${bundles}/conf.bundle    ${bundles}/conf.bundle.sig
+    ...    ${bundles}/later.bundle    ${bundles}/later.bundle.sig
     ...    ${bundles}/altered.bundle    ${bundles}/altered.bundle.sig
     ...    ${bundles}/test.pub    ${CURDIR}/config/cp/config.json    /root/    stderr=STDOUT
     Should Be Equal As Integers    ${result.rc}    0    ${result.stdout}

@@ -121,3 +121,11 @@ func TestBackConvertsOneFormatAtATimeAndStampsBehindEachStep(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A release knows no way back from a format past its own steps: the
+// convert path refuses it rather than stamping data it never changed.
+func TestAReleaseHasNoWayBackFromAFormatItDoesNotKnow(t *testing.T) {
+	if err := StepBack(Current + 1); err == nil || !strings.Contains(err.Error(), "no way back") {
+		t.Fatalf("got %v", err)
+	}
+}

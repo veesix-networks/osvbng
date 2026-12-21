@@ -358,6 +358,12 @@ that fails changes nothing: the control plane is started again as it
 was and `rollback` says why. 1.1.0 is the first release with a new
 format (2: an L2TP tunnel's queued messages are kept one a record).
 
+Before an `apply` or a `rollback` installs a control plane, that
+release checks it can load the running configuration. A setting only
+a later release has, set and committed, makes an older one refuse,
+naming it, with nothing changed: delete it, commit, and roll back
+again.
+
 An update that stopped half way (the host lost power, the rollback
 itself failed) is shown by `status`, and the next `apply` is refused
 until `rollback` has finished it.

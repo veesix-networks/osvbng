@@ -738,8 +738,15 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 		fmt.Fprintf(&b, "linux-cp {\n  default netns %s\n  lcp-sync\n  persistent-taps\n  skip-route-protocol %d\n}\n",
 			lc.Netns, kernelnet.SubscriberRouteProtocol)
 	}
+	b.WriteString(laterStartupConf)
 	return b.String()
 }
+
+// laterStartupConf is empty in every build but one made with the
+// e2econf tag: a release whose agent renders an option the one before
+// it did not, which tests/56-host-packages updates to and rolls back
+// from (#860, ADR 0126's amendment point 1).
+var laterStartupConf string
 
 // ensureVPP attaches to a live VPP or launches one (ADR 0022: the
 // dataplane epoch is VPP's lifetime, not the agent's). Liveness is the

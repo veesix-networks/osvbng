@@ -271,6 +271,42 @@ type DatastoreOptions struct {
 	OnConfirm func(ConfirmEvent)
 }
 
+// storedTree reads a persisted generation under this schema. A
+// generation stored under an earlier module revision is read in its
+// stored form (MergeStored).
+func storedTree(s *Schema, r Record) (*Tree, error) {
+	tree := NewTree(s)
+	if len(r.Tree) == 0 {
+		return tree, nil
+	}
+	v, err := DecodeJSON(r.Tree)
+	if err != nil {
+		return nil, fmt.Errorf("generation %d: %w", r.Number, err)
+	}
+	if err := tree.MergeStored(v); err != nil {
+		return nil, fmt.Errorf("generation %d: %w", r.Number, err)
+	}
+	return tree, nil
+}
+
+// CheckStored says whether the running configuration the store holds
+// loads under this schema: what `osvbng-cp -check-config` answers for
+// `osvbng update`, run from the release about to be installed, before
+// anything changes (#860). A configuration with a node this release
+// does not have (one a later release added, set and committed) would
+// leave its control plane unable to start; the error names the node.
+func CheckStored(s *Schema, p Persistence) error {
+	records, err := p.Load()
+	if err != nil {
+		return fmt.Errorf("load generations: %w", err)
+	}
+	if len(records) == 0 {
+		return nil
+	}
+	_, err = storedTree(s, records[len(records)-1])
+	return err
+}
+
 // Open builds the datastore from persisted generations. With none,
 // running is the empty tree at generation 0 and the first commit is
 // generation 1 (the chart seeds it, design doc "Persistence"). An
@@ -303,18 +339,21 @@ func Open(log *slog.Logger, s *Schema, opts DatastoreOptions) (*Datastore, error
 	if err != nil {
 		return nil, fmt.Errorf("load generations: %w", err)
 	}
-	for _, r := range records {
-		tree := NewTree(s)
-		if len(r.Tree) > 0 {
-			v, err := DecodeJSON(r.Tree)
-			if err != nil {
-				return nil, fmt.Errorf("generation %d: %w", r.Number, err)
-			}
-			// A generation stored under an earlier module revision is
-			// read in its stored form (MergeStored).
-			if err := tree.MergeStored(v); err != nil {
-				return nil, fmt.Errorf("generation %d: %w", r.Number, err)
-			}
+	for i, r := range records {
+		tree, err := storedTree(s, r)
+		if err != nil && i < len(records)-1 && !r.Unconfirmed {
+			// A generation of the history a later release wrote, with a
+			// node this schema lacks, is history this CP cannot go back
+			// to; it stays on disk for the release that wrote it. Only
+			// the running generation must load, and `osvbng update`
+			// checks that one against the release it installs before it
+			// installs it (#860).
+			d.log.Warn("a configuration generation of the history does not load under this release's schema; it is left out of the history",
+				"generation", r.Number, "err", err)
+			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		g := &Generation{Number: r.Number, Principal: r.Principal, Frontend: r.Frontend,
 			Message: r.Message, At: r.At, tree: tree, Unconfirmed: r.Unconfirmed}
