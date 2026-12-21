@@ -344,6 +344,10 @@ func TestAPeersSecondTunnelAndFurtherSessionsAreAccepted(t *testing.T) {
 		circuit: "tg-1", resilienceGroup: "srg-1", networkInstance: "default",
 		tunnelProfile: "tp", l2tpProfile: "lns", hostName: "osvbng-lac",
 	}
+	if len(first.requestAVPs) == 0 {
+		t.Fatal("the call kept none of its request (ADR 0128)")
+	}
+	first.requestAVPs = nil
 	if !reflect.DeepEqual(first, want) {
 		t.Fatalf("the call\n%+v\nwant\n%+v", first, want)
 	}

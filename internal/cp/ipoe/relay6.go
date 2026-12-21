@@ -195,6 +195,16 @@ func (f *Frontend) relay6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d Deli
 		for _, s := range d6.Servers {
 			tx.Servers = append(tx.Servers, s.String())
 		}
+		// What the session keeps of the message a Reply may bind it on
+		// (rfc8415 18.3: a Solicit with Rapid Commit, a Request, a
+		// Renew, a Rebind), ADR 0128.
+		switch m.Type {
+		case dhcpv6.TypeSolicit, dhcpv6.TypeRequest, dhcpv6.TypeRenew, dhcpv6.TypeRebind:
+			var cut bool
+			if tx.Request, cut = pipeline.KeptRequest(m.Raw); cut {
+				f.count("request-truncated")
+			}
+		}
 		timedOut, err := f.tx6.begin(context.Background(), tx, recordLife(d6.TransactionTimeout), d6.TransactionTimeout)
 		if err != nil {
 			f.drop("refused: transaction store")
@@ -577,7 +587,8 @@ func (f *Frontend) upstream6(fctx *pipeline.FrameContext) {
 					adm = &pipeline.Admission{SubscriberKey: key, ClientMAC: tx.MAC, Circuit: tx.AC}
 				}
 			}
-			ev := &journalv1.Dhcpv6Evidence{Profile: d.Profile, Duid: tx.DUID, LinkLocal: tx.LinkLocal, Hostname: tx.Hostname, VendorClass: tx.VendorClass}
+			ev := &journalv1.Dhcpv6Evidence{Profile: d.Profile, Duid: tx.DUID, LinkLocal: tx.LinkLocal, Hostname: tx.Hostname, VendorClass: tx.VendorClass,
+				Request: tx.Request}
 			if bound.NA != nil {
 				ev.IaidNa = bound.NA.IAID
 			}

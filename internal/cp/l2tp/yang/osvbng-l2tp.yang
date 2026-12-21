@@ -693,6 +693,10 @@ module osvbng-l2tp {
         type uint64;
         description "LNS sessions the core refused to install.";
       }
+      leaf request-truncated {
+        type uint64;
+        description "Call AVPs, or DHCPv6 messages over an LNS session, longer than a session keeps of them (1024 bytes), of which the first 1024 were kept (ADR 0128).";
+      }
       leaf protocol-rejects {
         type uint64;
         description "LCP Protocol-Rejects sent for a PPP protocol an LNS session's link does not run (rfc1661 5.7).";

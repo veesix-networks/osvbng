@@ -372,6 +372,12 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 			// the relay added (rfc2131 4.2, rfc2132 9.14, 3.14, 9.13,
 			// rfc3046 3.1, 3.2).
 			ev := m.Evidence()
+			// The request the lease is bound or renewed on, kept
+			// whole (ADR 0128): every ACK replaces it.
+			request, cut := pipeline.KeptRequest(m.RawOptions())
+			if cut {
+				f.count("request-truncated")
+			}
 			var drew uint32
 			fill := func(sc *journalv1.SessionContext) {
 				sc.AccessProtocol = "IPOE"
@@ -382,6 +388,7 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 					VendorClass:      ev.VendorClass,
 					AgentCircuitId:   ev.AgentCircuitID,
 					AgentRemoteId:    ev.AgentRemoteID,
+					Request:          request,
 				}}
 				// The gateway this ACK names as the router is where the
 				// subscriber sends BFD (bfd.go).

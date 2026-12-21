@@ -195,6 +195,11 @@ func (f *Frontend) act6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d Delive
 		// behind an LDRA: the next hop, ADR 0042 point 1), the Client
 		// FQDN and Vendor Class as evidence.
 		ev := &journalv1.Dhcpv6Evidence{Profile: d.Profile, Duid: hex.EncodeToString(m.ClientID), LinkLocal: clientLinkLocal(m).String(), Hostname: m.ClientFQDN, VendorClass: m.VendorClass}
+		// The message this Reply binds the session on (ADR 0128).
+		var cut bool
+		if ev.Request, cut = pipeline.KeptRequest(m.Raw); cut {
+			f.count("request-truncated")
+		}
 		if res.Binding.NA != nil {
 			ev.IaidNa = res.Binding.NA.IAID
 		}

@@ -5,6 +5,7 @@
 package pppoe
 
 import (
+	"bytes"
 	"crypto/md5"
 	"encoding/binary"
 	"fmt"
@@ -722,6 +723,11 @@ func TestFullExchangeChapInstallsThePppoeSession(t *testing.T) {
 	if !ok || sc.GetAccessProtocol() != "PPPOE" || sc.GetUsername() != "alice" || pe.GetSessionId() != uint32(c.id) || pe.GetAuthenticationProtocol() != "CHAP" ||
 		pe.GetAuthenticationOutcome() != "ACCEPTED" || pe.GetPeerMagic() != c.magic || pe.GetLocalMru() != pppoeMRU || pe.GetPeerMru() != pppoeMRU || !pe.GetIpcpOpened() || pe.GetHostUniq() != "0000000000000007" {
 		t.Fatalf("context %+v", sc)
+	}
+	// ADR 0128: the session keeps the PADR's tags as they arrived, its
+	// Host-Uniq (rfc2516 Appendix A, 0x0103) among them.
+	if tags := pe.GetDiscoveryTags(); !bytes.Contains(tags, []byte{0x01, 0x03, 0x00, 0x08, 0, 0, 0, 0, 0, 0, 0, 7}) {
+		t.Fatalf("kept tags %x", tags)
 	}
 	if n := l.fe.counted(); n["pado-sent"] != 1 || n["pads-sent"] != 1 || n["sessions-installed"] != 1 {
 		t.Fatalf("counters %v", n)

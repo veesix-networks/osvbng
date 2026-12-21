@@ -171,6 +171,17 @@ type Evidence struct {
 	AgentRemoteID    string
 }
 
+// RawOptions is the options field of the message as received, after the
+// magic cookie (rfc2131 3: the first four octets of the options field
+// are the cookie), what a session keeps of its request (ADR 0128); nil
+// for a message too short to carry one.
+func (m *Message) RawOptions() []byte {
+	if len(m.Raw) <= headerLen+4 {
+		return nil
+	}
+	return m.Raw[headerLen+4:]
+}
+
 // Evidence extracts the session evidence from the message. Sub-options
 // are opaque values (rfc3046 3.1, 3.2: "SHOULD NOT be internally
 // parsed"); they are kept as the bytes the access node inserted.

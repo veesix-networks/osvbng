@@ -511,6 +511,11 @@ func TestRelayedExchangeInstallsTheSessionFromTheAck(t *testing.T) {
 	if sc == nil || sc.GetDhcpv4().GetProfile() != "relay" || sc.GetAccessProtocol() != "IPOE" {
 		t.Fatalf("context %v", sc)
 	}
+	// ADR 0128: the session keeps the REQUEST's options as they arrived,
+	// its parameter request list among them.
+	if req := sc.GetDhcpv4().GetRequest(); !bytes.Contains(req, []byte{dhcpv4.OptMessageType, 1, dhcpv4.TypeRequest}) || !bytes.Contains(req, []byte{55, 3, 1, 3, 6}) {
+		t.Fatalf("kept request %x", req)
+	}
 	// The ACK closed the transaction: the same reply again is unknown.
 	l.reply(t, serverFrame{typ: dhcpv4.TypeAck, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
 	if l.fe.counted()["reply for an unknown transaction"] != 1 {

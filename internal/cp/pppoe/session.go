@@ -66,9 +66,12 @@ type pppSession struct {
 	hostUniq    []byte
 	circuitID   string
 	remoteID    string
-	cookie      []byte
-	maxPayload  uint16 // the PPP-Max-Payload echoed, zero when not (rfc4638 sec 4)
-	lastPADS    []byte
+	// discoveryTags are the PADR's tags as received, what the session
+	// keeps of its request (ADR 0128): the access node says them once.
+	discoveryTags []byte
+	cookie        []byte
+	maxPayload    uint16 // the PPP-Max-Payload echoed, zero when not (rfc4638 sec 4)
+	lastPADS      []byte
 
 	// The PPP link: LCP, the authentication, IPCP and IPv6CP (ADR
 	// 0072).
@@ -380,6 +383,7 @@ func (s *pppSession) fill(sc *journalv1.SessionContext) {
 		HostUniq:               hex.EncodeToString(s.hostUniq),
 		AgentCircuitId:         s.circuitID,
 		AgentRemoteId:          s.remoteID,
+		DiscoveryTags:          s.discoveryTags,
 		LocalMru:               uint32(st.LocalMRU),
 		PeerMru:                uint32(st.PeerMRU),
 		LocalMagic:             st.LocalMagic,

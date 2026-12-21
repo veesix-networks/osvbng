@@ -185,6 +185,12 @@ func (f *Frontend) relay(fctx *pipeline.FrameContext, m *dhcpv4.Message, d Deliv
 			for _, s := range d.Servers {
 				tx.Servers = append(tx.Servers, s.String())
 			}
+			if m.Type == dhcpv4.TypeRequest {
+				var cut bool
+				if tx.Request, cut = pipeline.KeptRequest(m.RawOptions()); cut {
+					f.count("request-truncated")
+				}
+			}
 			timedOut, err := f.tx.begin(context.Background(), tx, recordLife(d.TransactionTimeout), d.TransactionTimeout)
 			if err != nil {
 				// Redis away: no forward, the client retransmits (the
@@ -502,6 +508,8 @@ func (f *Frontend) upstream(fctx *pipeline.FrameContext) {
 				sc.AccessProtocol = "IPOE"
 				sc.Evidence = &journalv1.SessionContext_Dhcpv4{Dhcpv4: &journalv1.Dhcpv4Evidence{
 					Profile: d.Profile, Hostname: ev.Hostname, AgentCircuitId: ev.AgentCircuitID, AgentRemoteId: ev.AgentRemoteID,
+					// The client's REQUEST this ACK answers (ADR 0128).
+					Request: tx.Request,
 				}}
 				// The router is the server's to name (rfc2132 3.5), and
 				// the proxy rewrites none of it: the session can hold a

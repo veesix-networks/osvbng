@@ -158,6 +158,15 @@ func (s *Server) relayPPP(now time.Time, m *Message, l PPPLink, sess PPPSession)
 		Key: l.Key, Access: l.Access, Mode: l.Mode, Gateway: l.RelayGateway.String(), Peer: m.SrcIP.String(), Xid: m.XID,
 		DUID: hex.EncodeToString(m.ClientID), Type: m.Type, Hostname: m.ClientFQDN, VendorClass: m.VendorClass, Started: now,
 	}
+	// What the session keeps of a message a Reply may bind it on
+	// (rfc8415 18.3), ADR 0128.
+	switch m.Type {
+	case TypeSolicit, TypeRequest, TypeRenew, TypeRebind:
+		var cut bool
+		if tx.Request, cut = pipeline.KeptRequest(m.Raw); cut {
+			sess.Count("request-truncated")
+		}
+	}
 	if err := s.Tx.begin(ctx, tx, RecordLife(m.Type, d.TransactionTimeout)); err != nil {
 		drop("transaction store")
 		l.Sample.Warn("dhcpv6 over ppp not relayed, transaction store", "key", l.Key, "err", err)
@@ -393,7 +402,8 @@ func (s *Server) upstreamPPP(now time.Time, m *Message, l PPPLink, sess PPPSessi
 			return
 		}
 		bound, _ := alloc.Lookup(l.Key)
-		ev := &journalv1.Dhcpv6Evidence{Profile: l.Profile, Duid: tx.DUID, LinkLocal: tx.Peer, Hostname: tx.Hostname, VendorClass: tx.VendorClass}
+		ev := &journalv1.Dhcpv6Evidence{Profile: l.Profile, Duid: tx.DUID, LinkLocal: tx.Peer, Hostname: tx.Hostname, VendorClass: tx.VendorClass,
+			Request: tx.Request}
 		if bound.NA != nil {
 			ev.IaidNa = bound.NA.IAID
 		}

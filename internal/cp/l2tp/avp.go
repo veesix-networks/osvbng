@@ -293,6 +293,10 @@ type message struct {
 	// local error message) and the message accepted"; the log line is
 	// the caller's.
 	dropped []avp
+	// raw, on a received message, is its AVPs as they arrived, a slice
+	// of the datagram: what an LNS call keeps of its ICRQ and ICCN (ADR
+	// 0128), copied out by whoever keeps it.
+	raw []byte
 }
 
 // marshal builds the whole control message. The Message Type AVP is
@@ -463,6 +467,7 @@ func parseMessage(b []byte, secret []byte) (message, verdict, result) {
 	if ended {
 		return m, verdictEnd, end
 	}
+	m.raw = b
 	return m, verdictAccept, result{}
 }
 
