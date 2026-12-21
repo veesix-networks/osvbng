@@ -37,6 +37,20 @@ own=${2:-}
 own_state=${3:-}
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is not set}
 
+# The gate is the Release PR's: a leg dispatched by hand on any other
+# commit sets its own status and leaves `release-gate` alone. Without
+# this a load leg run on an ordinary pull request (#725, 2026-12-21)
+# read the four legs it had not run as pending and took back the
+# success release-gate.yml had given that pull request, which then
+# could not merge.
+# The Release PR is found as scripts/release-cycle.sh finds it.
+release=$(gh pr list -R "$repo" --state open --json headRefName,headRefOid \
+  -q '.[] | select(.headRefName | startswith("release-please--")) | .headRefOid' | head -1)
+if [ -z "$release" ] || [ "$sha" != "$release" ]; then
+  echo "release-gate on ${sha::8}: left alone, not the Release PR's commit"
+  exit 0
+fi
+
 statuses=$(gh api "repos/$repo/commits/$sha/status" -q '.statuses[] | "\(.context) \(.state)"')
 state=success
 summary=

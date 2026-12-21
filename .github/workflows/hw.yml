@@ -91,6 +91,8 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      # scripts/release-gate.sh finds the Release PR before it sets the gate.
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
       # The NIC's own list by dispatch is the release's hardware run
@@ -211,6 +213,8 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      # scripts/release-gate.sh finds the Release PR before it sets the gate.
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -298,6 +302,8 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      # scripts/release-gate.sh finds the Release PR before it sets the gate.
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
