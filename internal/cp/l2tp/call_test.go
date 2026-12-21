@@ -15,6 +15,7 @@ import (
 	"time"
 
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/pipeline"
 )
 
 // The peer's messages of the call tables, with what section 6
@@ -1042,3 +1043,26 @@ func (f *failingSet) SetMeta(name string, val []byte) error {
 func TestCallSerialNumbersRiseAcrossTunnelsAndRestarts(t *testing.T) { serialsOnlyRise(t) }
 
 func TestCallSerialNumbersOnlyRiseAcrossTunnelsAndRestarts(t *testing.T) { serialsOnlyRise(t) }
+
+// ADR 0128: a call keeps its ICRQ's and ICCN's AVPs as they arrived,
+// one after the other, up to the cap, and a call that went past it is
+// counted once however many messages were cut.
+func TestACallKeepsItsRequestAvpsWithinTheCap(t *testing.T) {
+	b := newBed(t)
+	b.open()
+	in := &connectedCall{}
+	icrq, iccn := bytes.Repeat([]byte{1}, 600), bytes.Repeat([]byte{2}, 600)
+	b.tun.keepRequest(in, icrq)
+	if !bytes.Equal(in.requestAVPs, icrq) || b.counts["request-truncated"] != 0 {
+		t.Fatalf("after the ICRQ: %d bytes, counted %d", len(in.requestAVPs), b.counts["request-truncated"])
+	}
+	b.tun.keepRequest(in, iccn)
+	if len(in.requestAVPs) != pipeline.RequestCap || !bytes.Equal(in.requestAVPs[:600], icrq) || !bytes.Equal(in.requestAVPs[600:], iccn[:pipeline.RequestCap-600]) ||
+		b.counts["request-truncated"] != 1 {
+		t.Fatalf("after the ICCN: %d bytes, counted %d", len(in.requestAVPs), b.counts["request-truncated"])
+	}
+	b.tun.keepRequest(in, iccn)
+	if len(in.requestAVPs) != pipeline.RequestCap || b.counts["request-truncated"] != 1 {
+		t.Fatalf("a call already at the cap: %d bytes, counted %d", len(in.requestAVPs), b.counts["request-truncated"])
+	}
+}

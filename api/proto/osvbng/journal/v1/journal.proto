@@ -258,6 +258,11 @@ message L2tpEvidence {
   // send_sequence. Unset on a LAC session, whose bridge follows the
   // LNS.
   bool send_sequence = 14;
+  // On an LNS, the AVPs of the call's ICRQ then its ICCN (rfc2661 6.6,
+  // 6.8), as received, at most RequestCap bytes (ADR 0128): each sent
+  // once in the call's life. Empty on a LAC and for a call admitted
+  // before it was kept.
+  bytes call_avps = 15;
 }
 
 // NatEventRecord is one event the IPFIX exporter sends (ADR 0062 point
@@ -783,6 +788,12 @@ message Dhcpv6Evidence {
   string link_local = 5;
   string hostname = 6;
   string vendor_class = 7;
+  // The Solicit with Rapid Commit, Request, Renew or Rebind that last
+  // bound the session (rfc8415 18.3), the whole message as received at
+  // the outermost level, so a relay's Relay-Forward with the client's
+  // message inside it, at most RequestCap bytes (ADR 0128). Empty for a
+  // session admitted before it was kept.
+  bytes request = 8;
 }
 
 // AuthEvidence is what a protocol learned about the client beyond its
@@ -878,6 +889,11 @@ message PppoeEvidence {
   bool ipv6cp_opened = 16;
   string local_interface_id = 17;
   string peer_interface_id = 18;
+  // The tags of the PADR the session was accepted on (rfc2516 5.3), as
+  // received, at most RequestCap bytes (ADR 0128): what the access node
+  // said once and never again in the session's life. Empty for a
+  // session admitted before it was kept.
+  bytes discovery_tags = 19;
 }
 
 // PppEvidence is the negotiated state of a PPP link whose transport is
@@ -921,6 +937,12 @@ message Dhcpv4Evidence {
   string vendor_class = 4;
   string agent_circuit_id = 5;
   string agent_remote_id = 6;
+  // The options of the DHCPREQUEST that bound or last renewed the lease
+  // (rfc2131 4.3.2), as received, relay agent information included, at
+  // most RequestCap bytes (ADR 0128). A later release reads a field
+  // nobody parsed before from these, with no renewal. Empty for a
+  // session admitted before it was kept.
+  bytes request = 7;
 }
 
 // AdmissionStage is how far an in-flight admission got

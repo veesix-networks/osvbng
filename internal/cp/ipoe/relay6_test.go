@@ -657,6 +657,11 @@ func TestRelayedReplyInstallsTheIPv6Session(t *testing.T) {
 	if sc == nil || sc.GetDhcpv6().GetProfile() != "relay6" || sc.GetDhcpv6().GetDuid() != hex.EncodeToString(duid7) || sc.GetDhcpv6().GetIaidNa() != 1 || sc.GetDhcpv6().GetIaidPd() != 2 || sc.GetDhcpv6().GetLinkLocal() != clientLL.String() || sc.GetDhcpv6().GetHostname() != "cpe.lab" || sc.GetAccessProtocol() != "IPOE" {
 		t.Fatalf("context %v", sc)
 	}
+	// ADR 0128: the session keeps the client's message whole, its DUID
+	// in it.
+	if req := sc.GetDhcpv6().GetRequest(); len(req) == 0 || !bytes.Contains(req, duid7) {
+		t.Fatalf("kept request %x", req)
+	}
 	rec := l.leaseRecords(t)[keyRelay6]
 	if !bytes.Equal(rec.GetIaNa().GetUpstreamDuid(), keaDUID) || rec.GetIaPd().GetAddress() != keaPrefix.String() {
 		t.Fatalf("lease record %v", rec)

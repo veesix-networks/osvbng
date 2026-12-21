@@ -641,6 +641,10 @@ module osvbng-ipoe {
         type uint64;
         description "Sessions the core refused to install at the ACK or the Reply.";
       }
+      leaf request-truncated {
+        type uint64;
+        description "Requests longer than a session keeps of them (1024 bytes), of which the first 1024 were kept (ADR 0128).";
+      }
       leaf rs-sessions-started {
         type uint64;
         description "Sessions a Router Solicitation started: a subscriber that sent no DHCP, admitted and given a SLAAC prefix of its own (ADR 0105).";

@@ -1455,7 +1455,12 @@ type L2TpEvidence struct {
 	// so a restored CP rebuilds the L2tpSession entity with the same
 	// send_sequence. Unset on a LAC session, whose bridge follows the
 	// LNS.
-	SendSequence  bool `protobuf:"varint,14,opt,name=send_sequence,json=sendSequence,proto3" json:"send_sequence,omitempty"`
+	SendSequence bool `protobuf:"varint,14,opt,name=send_sequence,json=sendSequence,proto3" json:"send_sequence,omitempty"`
+	// On an LNS, the AVPs of the call's ICRQ then its ICCN (rfc2661 6.6,
+	// 6.8), as received, at most RequestCap bytes (ADR 0128): each sent
+	// once in the call's life. Empty on a LAC and for a call admitted
+	// before it was kept.
+	CallAvps      []byte `protobuf:"bytes,15,opt,name=call_avps,json=callAvps,proto3" json:"call_avps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1586,6 +1591,13 @@ func (x *L2TpEvidence) GetSendSequence() bool {
 		return x.SendSequence
 	}
 	return false
+}
+
+func (x *L2TpEvidence) GetCallAvps() []byte {
+	if x != nil {
+		return x.CallAvps
+	}
+	return nil
 }
 
 // NatEventRecord is one event the IPFIX exporter sends (ADR 0062 point
@@ -3624,14 +3636,20 @@ func (x *AaaAddressing) GetInterfaceId() string {
 // Client FQDN's name (rfc4704) and the Vendor Class (21.16) as
 // evidence, never used to select parameters.
 type Dhcpv6Evidence struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Profile       string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	Duid          string                 `protobuf:"bytes,2,opt,name=duid,proto3" json:"duid,omitempty"`
-	IaidNa        uint32                 `protobuf:"varint,3,opt,name=iaid_na,json=iaidNa,proto3" json:"iaid_na,omitempty"`
-	IaidPd        uint32                 `protobuf:"varint,4,opt,name=iaid_pd,json=iaidPd,proto3" json:"iaid_pd,omitempty"`
-	LinkLocal     string                 `protobuf:"bytes,5,opt,name=link_local,json=linkLocal,proto3" json:"link_local,omitempty"`
-	Hostname      string                 `protobuf:"bytes,6,opt,name=hostname,proto3" json:"hostname,omitempty"`
-	VendorClass   string                 `protobuf:"bytes,7,opt,name=vendor_class,json=vendorClass,proto3" json:"vendor_class,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Profile     string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
+	Duid        string                 `protobuf:"bytes,2,opt,name=duid,proto3" json:"duid,omitempty"`
+	IaidNa      uint32                 `protobuf:"varint,3,opt,name=iaid_na,json=iaidNa,proto3" json:"iaid_na,omitempty"`
+	IaidPd      uint32                 `protobuf:"varint,4,opt,name=iaid_pd,json=iaidPd,proto3" json:"iaid_pd,omitempty"`
+	LinkLocal   string                 `protobuf:"bytes,5,opt,name=link_local,json=linkLocal,proto3" json:"link_local,omitempty"`
+	Hostname    string                 `protobuf:"bytes,6,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	VendorClass string                 `protobuf:"bytes,7,opt,name=vendor_class,json=vendorClass,proto3" json:"vendor_class,omitempty"`
+	// The Solicit with Rapid Commit, Request, Renew or Rebind that last
+	// bound the session (rfc8415 18.3), the whole message as received at
+	// the outermost level, so a relay's Relay-Forward with the client's
+	// message inside it, at most RequestCap bytes (ADR 0128). Empty for a
+	// session admitted before it was kept.
+	Request       []byte `protobuf:"bytes,8,opt,name=request,proto3" json:"request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3713,6 +3731,13 @@ func (x *Dhcpv6Evidence) GetVendorClass() string {
 		return x.VendorClass
 	}
 	return ""
+}
+
+func (x *Dhcpv6Evidence) GetRequest() []byte {
+	if x != nil {
+		return x.Request
+	}
+	return nil
 }
 
 // AuthEvidence is what a protocol learned about the client beyond its
@@ -3824,8 +3849,13 @@ type PppoeEvidence struct {
 	Ipv6CpOpened     bool   `protobuf:"varint,16,opt,name=ipv6cp_opened,json=ipv6cpOpened,proto3" json:"ipv6cp_opened,omitempty"`
 	LocalInterfaceId string `protobuf:"bytes,17,opt,name=local_interface_id,json=localInterfaceId,proto3" json:"local_interface_id,omitempty"`
 	PeerInterfaceId  string `protobuf:"bytes,18,opt,name=peer_interface_id,json=peerInterfaceId,proto3" json:"peer_interface_id,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The tags of the PADR the session was accepted on (rfc2516 5.3), as
+	// received, at most RequestCap bytes (ADR 0128): what the access node
+	// said once and never again in the session's life. Empty for a
+	// session admitted before it was kept.
+	DiscoveryTags []byte `protobuf:"bytes,19,opt,name=discovery_tags,json=discoveryTags,proto3" json:"discovery_tags,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PppoeEvidence) Reset() {
@@ -3982,6 +4012,13 @@ func (x *PppoeEvidence) GetPeerInterfaceId() string {
 		return x.PeerInterfaceId
 	}
 	return ""
+}
+
+func (x *PppoeEvidence) GetDiscoveryTags() []byte {
+	if x != nil {
+		return x.DiscoveryTags
+	}
+	return nil
 }
 
 // PppEvidence is the negotiated state of a PPP link whose transport is
@@ -4150,8 +4187,14 @@ type Dhcpv4Evidence struct {
 	VendorClass      string                 `protobuf:"bytes,4,opt,name=vendor_class,json=vendorClass,proto3" json:"vendor_class,omitempty"`
 	AgentCircuitId   string                 `protobuf:"bytes,5,opt,name=agent_circuit_id,json=agentCircuitId,proto3" json:"agent_circuit_id,omitempty"`
 	AgentRemoteId    string                 `protobuf:"bytes,6,opt,name=agent_remote_id,json=agentRemoteId,proto3" json:"agent_remote_id,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The options of the DHCPREQUEST that bound or last renewed the lease
+	// (rfc2131 4.3.2), as received, relay agent information included, at
+	// most RequestCap bytes (ADR 0128). A later release reads a field
+	// nobody parsed before from these, with no renewal. Empty for a
+	// session admitted before it was kept.
+	Request       []byte `protobuf:"bytes,7,opt,name=request,proto3" json:"request,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Dhcpv4Evidence) Reset() {
@@ -4224,6 +4267,13 @@ func (x *Dhcpv4Evidence) GetAgentRemoteId() string {
 		return x.AgentRemoteId
 	}
 	return ""
+}
+
+func (x *Dhcpv4Evidence) GetRequest() []byte {
+	if x != nil {
+		return x.Request
+	}
+	return nil
 }
 
 // Admission is the pipeline core's record of an attempt in flight
@@ -4630,7 +4680,7 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\x14STATE_WAIT_CTL_REPLY\x10\x01\x12\x17\n" +
 	"\x13STATE_WAIT_CTL_CONN\x10\x02\x12\x15\n" +
 	"\x11STATE_ESTABLISHED\x10\x03\x12\x11\n" +
-	"\rSTATE_STOPPED\x10\x04\"\x86\x06\n" +
+	"\rSTATE_STOPPED\x10\x04\"\xa3\x06\n" +
 	"\fL2tpEvidence\x12<\n" +
 	"\x04role\x18\x01 \x01(\x0e2(.osvbng.journal.v1.L2tpTunnelRecord.RoleR\x04role\x12\x1b\n" +
 	"\ttunnel_id\x18\x02 \x01(\tR\btunnelId\x12(\n" +
@@ -4647,7 +4697,8 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\x10private_group_id\x18\v \x01(\tR\x0eprivateGroupId\x12B\n" +
 	"\tproxy_lcp\x18\f \x01(\x0e2%.osvbng.journal.v1.L2tpEvidence.ProxyR\bproxyLcp\x12X\n" +
 	"\x14proxy_authentication\x18\r \x01(\x0e2%.osvbng.journal.v1.L2tpEvidence.ProxyR\x13proxyAuthentication\x12#\n" +
-	"\rsend_sequence\x18\x0e \x01(\bR\fsendSequence\"m\n" +
+	"\rsend_sequence\x18\x0e \x01(\bR\fsendSequence\x12\x1b\n" +
+	"\tcall_avps\x18\x0f \x01(\fR\bcallAvps\"m\n" +
 	"\x05Proxy\x12\x15\n" +
 	"\x11PROXY_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -4873,7 +4924,7 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	" \x01(\tR\vslaacPrefix\x12\x1d\n" +
 	"\n" +
 	"slaac_pool\x18\v \x01(\tR\tslaacPool\x12!\n" +
-	"\finterface_id\x18\f \x01(\tR\vinterfaceId\"\xce\x01\n" +
+	"\finterface_id\x18\f \x01(\tR\vinterfaceId\"\xe8\x01\n" +
 	"\x0eDhcpv6Evidence\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x12\n" +
 	"\x04duid\x18\x02 \x01(\tR\x04duid\x12\x17\n" +
@@ -4882,13 +4933,14 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\n" +
 	"link_local\x18\x05 \x01(\tR\tlinkLocal\x12\x1a\n" +
 	"\bhostname\x18\x06 \x01(\tR\bhostname\x12!\n" +
-	"\fvendor_class\x18\a \x01(\tR\vvendorClass\"\x7f\n" +
+	"\fvendor_class\x18\a \x01(\tR\vvendorClass\x12\x18\n" +
+	"\arequest\x18\b \x01(\fR\arequest\"\x7f\n" +
 	"\fAuthEvidence\x12\x1d\n" +
 	"\n" +
 	"circuit_id\x18\x01 \x01(\tR\tcircuitId\x12\x1b\n" +
 	"\tremote_id\x18\x02 \x01(\tR\bremoteId\x12\x1a\n" +
 	"\bhostname\x18\x03 \x01(\tR\bhostname\x12\x17\n" +
-	"\apeer_id\x18\x04 \x01(\tR\x06peerId\"\xb7\x05\n" +
+	"\apeer_id\x18\x04 \x01(\tR\x06peerId\"\xde\x05\n" +
 	"\rPppoeEvidence\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
 	"\n" +
@@ -4913,7 +4965,8 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"echoMisses\x12#\n" +
 	"\ripv6cp_opened\x18\x10 \x01(\bR\fipv6cpOpened\x12,\n" +
 	"\x12local_interface_id\x18\x11 \x01(\tR\x10localInterfaceId\x12*\n" +
-	"\x11peer_interface_id\x18\x12 \x01(\tR\x0fpeerInterfaceId\"\x84\x04\n" +
+	"\x11peer_interface_id\x18\x12 \x01(\tR\x0fpeerInterfaceId\x12%\n" +
+	"\x0ediscovery_tags\x18\x13 \x01(\fR\rdiscoveryTags\"\x84\x04\n" +
 	"\vPppEvidence\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1b\n" +
 	"\tlocal_mru\x18\x02 \x01(\rR\blocalMru\x12\x19\n" +
@@ -4932,14 +4985,15 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"echoMisses\x12#\n" +
 	"\ripv6cp_opened\x18\v \x01(\bR\fipv6cpOpened\x12,\n" +
 	"\x12local_interface_id\x18\f \x01(\tR\x10localInterfaceId\x12*\n" +
-	"\x11peer_interface_id\x18\r \x01(\tR\x0fpeerInterfaceId\"\xe8\x01\n" +
+	"\x11peer_interface_id\x18\r \x01(\tR\x0fpeerInterfaceId\"\x82\x02\n" +
 	"\x0eDhcpv4Evidence\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12+\n" +
 	"\x11client_identifier\x18\x02 \x01(\tR\x10clientIdentifier\x12\x1a\n" +
 	"\bhostname\x18\x03 \x01(\tR\bhostname\x12!\n" +
 	"\fvendor_class\x18\x04 \x01(\tR\vvendorClass\x12(\n" +
 	"\x10agent_circuit_id\x18\x05 \x01(\tR\x0eagentCircuitId\x12&\n" +
-	"\x0fagent_remote_id\x18\x06 \x01(\tR\ragentRemoteId\"\xde\x01\n" +
+	"\x0fagent_remote_id\x18\x06 \x01(\tR\ragentRemoteId\x12\x18\n" +
+	"\arequest\x18\a \x01(\fR\arequest\"\xde\x01\n" +
 	"\tAdmission\x127\n" +
 	"\x05stage\x18\x01 \x01(\x0e2!.osvbng.journal.v1.AdmissionStageR\x05stage\x129\n" +
 	"\n" +

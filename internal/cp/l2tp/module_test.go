@@ -735,6 +735,7 @@ module: osvbng-l2tp
        |        +--ro sessions-installed?          uint64
        |        +--ro sessions-rebuilt?            uint64
        |        +--ro install-failures?            uint64
+       |        +--ro request-truncated?           uint64
        |        +--ro protocol-rejects?            uint64
        |        +--ro terminate-requests-received? uint64
        |        +--ro ipcp-rejected-by-peer?       uint64

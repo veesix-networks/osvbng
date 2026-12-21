@@ -298,6 +298,7 @@ func evidence(call lnsCall) *journalv1.L2TpEvidence {
 		SubAddress:       call.subAddress,
 		PrivateGroupId:   call.privateGroupID,
 		SendSequence:     call.sequencing,
+		CallAvps:         call.requestAVPs,
 	}
 }
 

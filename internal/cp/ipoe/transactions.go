@@ -53,9 +53,13 @@ type transaction struct {
 	// frame; nil on a forward that admitted nothing (a bound client's
 	// renewal).
 	Admission *pipeline.Admission `json:"admission,omitempty"`
-	Servers   []string            `json:"servers"`
-	Replied   []string            `json:"replied,omitempty"`
-	Started   time.Time           `json:"started"`
+	// Request is what the session keeps of a forwarded DHCPREQUEST, its
+	// options as the client sent them (ADR 0128), for the Commit at the
+	// server's ACK; nil for any other message.
+	Request []byte    `json:"request,omitempty"`
+	Servers []string  `json:"servers"`
+	Replied []string  `json:"replied,omitempty"`
+	Started time.Time `json:"started"`
 	// Offers, under PROXY: the offered address to the server that
 	// offered it, so the REQUEST's option 50 names the upstream whose
 	// identifier is restored (ADR 0039 point 10).

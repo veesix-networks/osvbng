@@ -40,7 +40,10 @@ type pppTx struct {
 	// unique on its link only).
 	DUID string `json:"duid"`
 	// Type is the message forwarded: a Release's Reply grants nothing.
-	Type        uint8     `json:"type"`
+	Type uint8 `json:"type"`
+	// Request is what the session keeps of a message a Reply may bind it
+	// on (ADR 0128), for the bind at the server's Reply; nil otherwise.
+	Request     []byte    `json:"request,omitempty"`
 	Hostname    string    `json:"hostname,omitempty"`
 	VendorClass string    `json:"vendor_class,omitempty"`
 	Replied     []string  `json:"replied,omitempty"`

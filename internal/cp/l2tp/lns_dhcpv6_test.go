@@ -356,8 +356,15 @@ func TestARenewAfterATakeoverIsServedFromTheJournaledBinding(t *testing.T) {
 		t.Fatalf("the Renew's Reply %+v", renewed)
 	}
 	s := st.lnsFe.held(p.entity)
-	if st.counter("sessions-rebuilt") != 1 || !proto.Equal(st.record(p.key).GetDhcpv6(), before) || !s.v6Installed || !p.quiet() {
-		t.Fatalf("rebuilt %d, evidence %+v, want %+v", st.counter("sessions-rebuilt"), st.record(p.key).GetDhcpv6(), before)
+	// ADR 0128: the renewal is what the session keeps of the client's
+	// request now; the rest of the evidence is the Solicit's.
+	after := proto.Clone(st.record(p.key).GetDhcpv6()).(*journalv1.Dhcpv6Evidence)
+	if req := after.GetRequest(); len(req) == 0 || req[0] != dhcpv6.TypeRenew {
+		t.Fatalf("kept request %x", req)
+	}
+	after.Request = before.GetRequest()
+	if st.counter("sessions-rebuilt") != 1 || !proto.Equal(after, before) || !s.v6Installed || !p.quiet() {
+		t.Fatalf("rebuilt %d, evidence %+v, want %+v", st.counter("sessions-rebuilt"), after, before)
 	}
 	if e := st.plane.l2tpSession(p.entity); !proto.Equal(e.GetAddressing(), entity.GetAddressing()) || !proto.Equal(e.GetIpv6Ra(), entity.GetIpv6Ra()) {
 		t.Fatalf("the entity changed across the takeover:\n%+v\n%+v", e, entity)

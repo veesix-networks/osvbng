@@ -5,6 +5,7 @@
 package l2tp
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/binary"
@@ -763,6 +764,11 @@ func TestAnLnsKeepsTheCallsNumbersAsEvidence(t *testing.T) {
 	if ev.GetCallingNumber() != "0123" || ev.GetCalledNumber() != "4567" || ev.GetSubAddress() != "89" || ev.GetPrivateGroupId() != "vpn-7" ||
 		ev.GetTxConnectSpeed() != 100_000_000 || ev.GetRxConnectSpeed() != 20_000_000 {
 		t.Fatalf("the evidence %+v", ev)
+	}
+	// ADR 0128: the ICRQ's AVPs and then the ICCN's, as they arrived.
+	if kept := ev.GetCallAvps(); !bytes.Contains(kept, []byte("0123")) || !bytes.Contains(kept, []byte("vpn-7")) ||
+		bytes.Index(kept, []byte("0123")) > bytes.Index(kept, []byte("vpn-7")) {
+		t.Fatalf("the call's AVPs %x", kept)
 	}
 	if err := st.comp.AddProviders(st.pipe.StateProvider(), NewStateProvider(st.pipe), st.c.StateProvider()); err != nil {
 		t.Fatal(err)

@@ -336,6 +336,10 @@ module osvbng-pppoe {
         type uint64;
         description "Sessions the core refused to install.";
       }
+      leaf request-truncated {
+        type uint64;
+        description "PADR tags, or DHCPv6 messages over a session, longer than a session keeps of them (1024 bytes), of which the first 1024 were kept (ADR 0128).";
+      }
       leaf inject-failures {
         type uint64;
         description "Frames the user plane refused to inject toward the client.";

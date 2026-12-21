@@ -721,12 +721,22 @@ func TestAPeersIcrqAndIccnAreReadIntoTheCall(t *testing.T) {
 		proxyAuthenType: proxyAuthenCHAP, proxyAuthenName: "alice", proxyAuthenChallenge: []byte("challenge"), proxyAuthenID: 9,
 		proxyAuthenResponse: []byte("0123456789abcdef"), proxyAuthenComplete: true,
 	}
+	// ADR 0128: the ICRQ's AVPs and then the ICCN's, as they arrived.
+	if !bytes.Contains(got.requestAVPs, []byte("0123")) || bytes.Index(got.requestAVPs, []byte("0123")) > bytes.Index(got.requestAVPs, []byte("vpn-7")) {
+		t.Errorf("the call's request %x", got.requestAVPs)
+	}
+	got.requestAVPs = nil
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the call\n%+v\nwant\n%+v", got, want)
 	}
 	// The minimal ICRQ and ICCN.
 	key = b.pickUp(0x7002)
-	if got, want := b.connected[key], (connectedCall{key: key, localSessionID: b.tun.calls[key].local, peerSessionID: 0x7002, callSerialNumber: 4242, txConnectSpeed: 100_000_000}); !reflect.DeepEqual(got, want) {
+	minimal := b.connected[key]
+	if len(minimal.requestAVPs) == 0 {
+		t.Error("the minimal call kept none of its request")
+	}
+	minimal.requestAVPs = nil
+	if got, want := minimal, (connectedCall{key: key, localSessionID: b.tun.calls[key].local, peerSessionID: 0x7002, callSerialNumber: 4242, txConnectSpeed: 100_000_000}); !reflect.DeepEqual(got, want) {
 		t.Errorf("the minimal call\n%+v\nwant\n%+v", got, want)
 	}
 }

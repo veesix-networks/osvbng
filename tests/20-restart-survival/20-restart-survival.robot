@@ -194,6 +194,26 @@ A CP Restart Keeps Every Session Without A Second Start
     Log Line Present    ${cp}    "msg":"sessions restored","count":3
     The Group Held    1    2    ${since}
 
+A Later Release Reads A Field Of Every Session's Request Without A Renewal
+    [Documentation]    ADR 0128 point 5: the CP restarts as a build that
+    ...    reads what no release has read, the option codes of each
+    ...    IPoE session's DHCPREQUEST, its DHCPv6 Option Request option
+    ...    and the PPPoE session's PADR tags, from the requests the
+    ...    sessions were admitted on, with no renewal between (BNG
+    ...    Blaster's DHCPREQUEST carries no parameter request list,
+    ...    so the codes stand for a field); then the release under test
+    ...    comes back. Neither restart costs a session or a Start.
+    ${since} =    Get Time    epoch
+    ${before} =    Restart CP As A Later Release That Reads The Kept Requests    ${cp}
+    Log Line Present    ${cp}    "msg":"sessions restored","count":3
+    The Probe Read From Every Session    ${cp}    ${before}    2    dhcpv4_options    [53${SPACE}
+    The Probe Read From Every Session    ${cp}    ${before}    1    dhcpv6_oro    [23]
+    The Probe Read From Every Session    ${cp}    ${before}    1    pppoe_tags    0x0101
+    Restart CP As The Release Under Test    ${cp}
+    Log Line Present    ${cp}    "msg":"sessions restored","count":3
+    The Group Held    1    2    ${since}
+    [Teardown]    Run Keyword If Test Failed    Restart CP As The Release Under Test    ${cp}
+
 An Agent Kill On The Active Member Adopts The Dataplane
     [Documentation]    ADR 0022 point 2: VPP keeps its PID, the new
     ...    agent adopts the live dataplane and its group, and the

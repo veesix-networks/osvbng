@@ -12,6 +12,7 @@ import (
 	"time"
 
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/pipeline"
 )
 
 // The calls of a tunnel: the LAC's incoming call of rfc2661 7.4.1
@@ -78,6 +79,9 @@ type connectedCall struct {
 	// Sequencing Required was present: Ns on every data message we
 	// send (5.4, L2TP-109).
 	sequencing bool
+	// requestAVPs are the ICRQ's AVPs then the ICCN's as received, what
+	// the session keeps of its call (ADR 0128): each message comes once.
+	requestAVPs []byte
 	// 4.4.5, the proxy LCP AVPs: each "a copy of the body" of a
 	// Configure-Request "starting at the first option".
 	initialReceivedConfreq []byte
@@ -443,6 +447,7 @@ func (t *tunnel) icrq(now time.Time, d delivery, assigned uint16) {
 			callingNumber: text(calling), calledNumber: text(called), subAddress: text(sub),
 		},
 	}
+	t.keepRequest(c.in, m.raw)
 	c.in.key = c.key
 	t.calls[c.key], t.byLocal[local], t.byPeer[assigned] = c, c, c
 	t.exchanging[c.key] = c
@@ -504,12 +509,25 @@ func (t *tunnel) admitCall(now time.Time, d delivery, assigned uint16) (uint16, 
 	return local, result{}, true
 }
 
+// keepRequest adds a message's AVPs to what the call keeps of its
+// request, within pipeline.RequestCap (ADR 0128), and counts a request
+// cut short once, at the message that first crossed the cap.
+func (t *tunnel) keepRequest(in *connectedCall, raw []byte) {
+	full := len(in.requestAVPs) >= pipeline.RequestCap
+	kept, cut := pipeline.KeptRequest(append(append([]byte(nil), in.requestAVPs...), raw...))
+	in.requestAVPs = kept
+	if cut && !full {
+		t.host.count("request-truncated", 1)
+	}
+}
+
 // iccn is rows N5 and N6: wait-connect, Receive ICCN, for a message
 // the codec accepted. 6.8: (Tx) Connect Speed and Framing Type "MUST
 // be present", which the codec holds; we advertised both framing bits,
 // so no Framing Type is one we did not offer (row N6, L2TP-46).
 func (t *tunnel) iccn(now time.Time, c *call, m message) {
 	in := c.in
+	t.keepRequest(in, m.raw)
 	// 5.4: with Sequencing Required "sequence numbers MUST be present
 	// at all times on the data channel" (L2TP-109). A group with a
 	// member that cannot send them has no such session to offer (row

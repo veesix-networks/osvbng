@@ -180,6 +180,11 @@ func (s *Server) servePPP(now time.Time, m *Message, d Delivery, l PPPLink, sess
 		// before takes the binding over in the engine (DH6-14), and the
 		// evidence follows it.
 		ev := &journalv1.Dhcpv6Evidence{Profile: l.Profile, Duid: hex.EncodeToString(m.ClientID), LinkLocal: m.SrcIP.String(), Hostname: m.ClientFQDN, VendorClass: m.VendorClass}
+		// The message this Reply binds the session on (ADR 0128).
+		var cut bool
+		if ev.Request, cut = pipeline.KeptRequest(m.Raw); cut {
+			sess.Count("request-truncated")
+		}
 		if res.Binding.NA != nil {
 			ev.IaidNa = res.Binding.NA.IAID
 		}

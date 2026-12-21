@@ -503,6 +503,11 @@ func (f *Frontend) padr(fctx *pipeline.FrameContext, fr *Frame) {
 		if v, ok := fr.Tag(tagVendorSpecific); ok {
 			s.circuitID, s.remoteID = vendorEvidence(v)
 		}
+		// A discovery packet's payload is its tags (rfc2516 5.3).
+		var cut bool
+		if s.discoveryTags, cut = pipeline.KeptRequest(fr.Payload); cut {
+			f.count("request-truncated")
+		}
 		if v := maxPayloadTag(fr); v > pppoeMRU && v <= d.maxPayload {
 			s.maxPayload = v
 		}
@@ -730,7 +735,7 @@ func (f *Frontend) rebuild(fctx *pipeline.FrameContext, key string, id uint16) *
 	mac, _ := net.ParseMAC(sc.GetMacAddress())
 	s := &pppSession{fe: f, key: key, acID: sc.GetCircuit(), group: fctx.Group(), mac: mac, macS: sc.GetMacAddress(), id: id, d: d, trig: fctx.Trigger(),
 		serviceName: pe.GetServiceName(), circuitID: pe.GetAgentCircuitId(), remoteID: pe.GetAgentRemoteId(),
-		admitted: true, installed: true, v4Installed: pe.GetIpcpOpened()}
+		discoveryTags: pe.GetDiscoveryTags(), admitted: true, installed: true, v4Installed: pe.GetIpcpOpened()}
 	st := ppp.State{
 		LocalMRU: uint16(pe.GetLocalMru()), PeerMRU: uint16(pe.GetPeerMru()),
 		LocalMagic: pe.GetLocalMagic(), PeerMagic: pe.GetPeerMagic(),
