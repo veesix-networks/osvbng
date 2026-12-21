@@ -45,6 +45,11 @@ on:
         description: Run tests/60-acceptance, the whole suite on both nodes, after the NIC legs; it sets its release status
         type: boolean
         default: false
+      load:
+        description: The load leg after the others, which sets its release status; steady is each protocol held under traffic, full adds the limits and the soak
+        type: choice
+        options: [none, steady, full]
+        default: none
       perf:
         description: Run the perf rig and the debug build as well
         type: boolean
@@ -86,6 +91,8 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      # scripts/release-gate.sh finds the Release PR before it sets the gate.
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
       # The NIC's own list by dispatch is the release's hardware run
@@ -206,6 +213,8 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      # scripts/release-gate.sh finds the Release PR before it sets the gate.
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -271,6 +280,100 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=release-cycle/acceptance \
             -f description="the acceptance suite: $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
           scripts/release-gate.sh "$GITHUB_SHA" release-cycle/acceptance "$state"
+
+  # The load leg (ADR 0116 points 2 to 4, context design/load.md): the
+  # box of deploy/box on this node's ConnectX-5 and a generator on the
+  # peer's, after every other leg and never beside one, since it takes
+  # both nodes and its figures are a quiet machine's. `steady` is
+  # tests/67-load-steady, a patch release's: each access protocol held
+  # under traffic for five minutes with no flow losing a packet. `full`
+  # is a minor or major release's and adds tests/66-load-mlx5 with its
+  # soak: the limits, the ramp past them, the large population. Either
+  # sets the status `release-cycle/load`, the fifth that
+  # scripts/release-gate.sh and release.yml's gate read. A figure means
+  # nothing on a node whose kernel shares the user plane's CPUs, so the
+  # leg refuses one that was not prepared at boot (`osvbng host
+  # prepare`, which osvbng-dut applies to both nodes).
+  load:
+    needs: [suites, acceptance]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.load != 'none' && inputs.load != '' }}
+    runs-on: [self-hosted, vbng-hw, nic-x520]
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      statuses: write
+      # scripts/release-gate.sh finds the Release PR before it sets the gate.
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Status pending
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=release-cycle/load \
+            -f description="the load leg (${{ inputs.load }}), running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+      - name: Reclaim workspace
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Submodules
+        run: git submodule update --init
+      - name: The nodes were prepared at boot
+        run: |
+          for node in here peer; do
+            if [ "$node" = here ]; then line=$(cat /proc/cmdline); else line=$(ssh -o BatchMode=yes peer cat /proc/cmdline); fi
+            for parameter in isolcpus= nohz_full= rcu_nocbs=; do
+              case " $line" in
+                *" $parameter"*) ;;
+                *) echo "the node $node was not booted with $parameter: osvbng host prepare, then a reboot" >&2; exit 1 ;;
+              esac
+            done
+          done
+      - name: Take the host
+        id: claim
+        run: scripts/host-claim.sh take "hw run $GITHUB_RUN_ID load" || [ $? = 3 ]
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build VPP
+        run: make vpp-build
+      - name: Build FRR
+        run: make frr-build
+      - name: Build images
+        run: tests/build-images.sh
+      # As root, as the acceptance suite is: the rig's scripts read the
+      # ports' counters and reach the peer as the user who ran sudo.
+      - name: Each protocol held steady
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=67-load-steady ROBOT_ARGS="-v workers:8 -v prepare:no"
+      - name: The limits and the soak
+        if: inputs.load == 'full'
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=66-load-mlx5 ROBOT_ARGS="-v workers:8 -v prepare:no -v soak:yes"
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hw-load-results
+          path: tests/out/
+          retention-days: 90
+      - name: Teardown
+        if: always() && steps.claim.outcome == 'success'
+        run: |
+          sudo -E env "PATH=$PATH" "HOME=$HOME" make lab-down suite=67-load-steady || true
+          sudo -E env "PATH=$PATH" "HOME=$HOME" make lab-down suite=66-load-mlx5 || true
+      - name: Give the Go caches back
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$(go env GOCACHE)" "$(go env GOMODCACHE)" || true
+      - name: Status
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          state=failure
+          [ "$RESULT" = success ] && state=success
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=release-cycle/load \
+            -f description="the load leg (${{ inputs.load }}): $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          scripts/release-gate.sh "$GITHUB_SHA" release-cycle/load "$state"
 
   # The release's numbers (ADR 0063 point 6): the perf rig on the
   # release build and the debug build's assertions under four workers,

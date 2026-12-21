@@ -14,6 +14,7 @@
 # timer tick stay, which a run's context records as "runtime".
 #
 #   node.sh isolate <cpulist> [siblings-off]     e.g. 1-13, before the user plane starts
+#   node.sh memory-away <cpulist>                the rest of the host's memory off the user plane's node
 #   node.sh restore
 #   node.sh context               the node's facts for a result file, as JSON
 
@@ -98,6 +99,43 @@ isolate)
   fi
   echo "isolated cpus $want with their siblings ($sibs), the system on $rest"
   ;;
+memory-away)
+  # A ConnectX port writes what it receives into the user plane's
+  # memory, and those writes share the memory channels of that NUMA
+  # node with everything else that touches memory there. When
+  # something else takes the bandwidth the card cannot hand frames to
+  # the host and discards them at the port (rx_discards_phy, VPP's
+  # rx-miss 0), on a box whose workers and queues had room. Measured
+  # 2026-12-20 (design/load.md, osvbng #810) at 30 Gb/s each way on a
+  # node with three of its six channels a socket populated: fourteen
+  # processes writing into the user plane's node from the other
+  # socket's CPUs lost 143 million frames a port in thirty seconds and
+  # none writing into the other node; a pull request's `make ci` on
+  # the node lost a few hundred to a few thousand in five builds of
+  # seven, and none in seven with its memory held to the other node.
+  # That was the soak's last sporadic loss: a CI job or a build
+  # landing on the box node.
+  #
+  # So every other unit's memory is held to the nodes the user plane
+  # is not on, for as long as the run lasts, whatever isolated the
+  # CPUs. The box's control plane and Redis are among them. A host
+  # with one node has nowhere to send it and is left as it is.
+  want=$2
+  mine=$(for c in $(expand "$want"); do basename "$(ls -d /sys/devices/system/cpu/cpu"$c"/node* | head -1)" | sed 's/node//'; done | sort -un | paste -sd,)
+  others=$(comm -23 <(expand "$(cat /sys/devices/system/node/online)" | sort) <(expand "$mine" | sort) | sort -n | paste -sd,)
+  if [ -z "$others" ]; then
+    echo "one memory node: nothing to move"
+    exit 0
+  fi
+  echo "$others" > "$state.mems"
+  for unit in $(units none) user.slice; do
+    # A unit that was given the user plane's CPUs is the user plane,
+    # standing from an earlier run: its memory stays where it is.
+    [ "$(cat /sys/fs/cgroup/system.slice/"$unit"/cpuset.cpus 2>/dev/null)" = "$want" ] && continue
+    systemctl set-property --runtime "$unit" AllowedMemoryNodes="$others" 2>/dev/null || true
+  done
+  echo "memory of everything but the user plane on node $others, the user plane on node $mine"
+  ;;
 restore)
   for f in /sys/devices/system/cpu/cpu[0-9]*/online; do
     [ "$(cat "$f")" = 1 ] || echo 1 > "$f"
@@ -120,6 +158,13 @@ restore)
   if [ -f "$state.timer_migration" ]; then
     cat "$state.timer_migration" > /proc/sys/kernel/timer_migration
     rm -f "$state.timer_migration"
+  fi
+  if [ -f "$state.mems" ]; then
+    nodes=$(cat /sys/devices/system/node/online)
+    for unit in $(units none) user.slice system.slice init.scope; do
+      systemctl set-property --runtime "$unit" AllowedMemoryNodes="$nodes" 2>/dev/null || true
+    done
+    rm -f "$state.mems"
   fi
   rm -f "$state"
   echo "restored"
@@ -208,7 +253,7 @@ print(json.dumps(out))
 PY
   ;;
 *)
-  echo "usage: $0 isolate <cpulist> [siblings-off] | restore | context | flow-control-off | pause" >&2
+  echo "usage: $0 isolate <cpulist> [siblings-off] | memory-away <cpulist> | restore | context | flow-control-off | pause" >&2
   exit 1
   ;;
 esac

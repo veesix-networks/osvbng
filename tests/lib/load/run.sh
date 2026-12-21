@@ -36,8 +36,10 @@ as_user() { if [ "$(id -un)" = "$user" ]; then "$@"; else sudo -u "$user" "$@"; 
 peer() { as_user ssh -o BatchMode=yes "$PEER" "$@"; }
 
 push() { # the rig's files to the peer and into the container
-  peer 'mkdir -p /srv/trex/load'
-  as_user scp -q "$here"/loadrig.py "$here"/trex_ipoe.py "$here"/trex.Dockerfile "$here"/trex_cfg.yaml "$here"/node.sh "$PEER":/srv/trex/load/
+  # Written on the peer as root: whoever ran the rig there last, a
+  # session's user or a runner's, owns what is in the directory.
+  tar -C "$here" -cf - loadrig.py trex_ipoe.py trex.Dockerfile trex_cfg.yaml node.sh |
+    peer 'sudo mkdir -p /srv/trex/load && sudo tar -C /srv/trex/load -xf - --no-same-owner'
 }
 
 case "${1:-}" in
@@ -45,12 +47,17 @@ generator-up)
   push
   peer "set -e
     cd /srv/trex
-    [ -d $TREX_VERSION ] || { curl -fsS -o $TREX_VERSION.tar.gz https://trex-tgn.cisco.com/trex/release/$TREX_VERSION.tar.gz && tar xzf $TREX_VERSION.tar.gz; }
+    [ -d $TREX_VERSION ] || curl -fsS https://trex-tgn.cisco.com/trex/release/$TREX_VERSION.tar.gz | sudo tar xzf -
     sudo docker image inspect osvbng-trex:$TREX_VERSION >/dev/null 2>&1 || sudo docker build -q -t osvbng-trex:$TREX_VERSION -f load/trex.Dockerfile load
     # The ports' own MACs: the card delivers nothing addressed to another.
     m0=\$(cat /sys/bus/pci/devices/0000:12:00.0/net/*/address); m1=\$(cat /sys/bus/pci/devices/0000:12:00.1/net/*/address)
-    sed -e \"s/@MAC0@/\$m0/\" -e \"s/@MAC1@/\$m1/\" load/trex_cfg.yaml > trex_cfg.yaml
+    sed -e \"s/@MAC0@/\$m0/\" -e \"s/@MAC1@/\$m1/\" load/trex_cfg.yaml | sudo tee trex_cfg.yaml > /dev/null
     sudo docker rm -f trex >/dev/null 2>&1 || true
+    # The generator's ports discard as the box's do when something
+    # else uses the memory of the node TRex receives on (node.sh
+    # memory-away): a churn run lost 26 frames at the generator's own
+    # port that way. Its CPUs are the trex_cfg.yaml's, 1 to 13.
+    sudo bash load/node.sh memory-away 1-13
     sudo docker run -d --name trex --privileged --network host \
       -v /srv/trex/$TREX_VERSION:/opt/trex -v /srv/trex/trex_cfg.yaml:/etc/trex_cfg.yaml:ro -v /srv/trex/load:/opt/load:ro \
       -v /dev/hugepages:/dev/hugepages -v /sys:/sys -v /lib/modules:/lib/modules:ro -v /dev/infiniband:/dev/infiniband \
@@ -60,14 +67,14 @@ generator-up)
   echo "generator up"
   ;;
 generator-down)
-  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true'
+  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true; [ -f /srv/trex/load/node.sh ] && sudo bash /srv/trex/load/node.sh restore >/dev/null || true'
   echo "generator down"
   ;;
 run)
   spec=$2 out=$3 up=$4
   mkdir -p "$out"
   push
-  as_user scp -q "$spec" "$PEER":/srv/trex/load/spec.json
+  peer 'sudo tee /srv/trex/load/spec.json > /dev/null' < "$spec"
   # The two nodes' clocks, so the box's samples sit on the generator's
   # time line: the box's clock less the peer's, the ssh round trip halved.
   a=$(date +%s.%N); g=$(peer 'date +%s.%N'); b=$(date +%s.%N)

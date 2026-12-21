@@ -48,12 +48,21 @@ run)
   fi
   # shellcheck disable=SC2086
   python3 "$here/blaster_config.py" "$access" "$gbps" "$sessions" $kernel > "$out/blaster.json" 2> "$out/offered-pps"
-  peer 'mkdir -p /srv/trex/blaster && sudo rm -f /srv/trex/blaster/report.json /srv/trex/blaster/blaster.log'
-  as_user scp -q "$out/blaster.json" "$here/node.sh" "$PEER":/srv/trex/blaster/
+  # Written on the peer as root: whoever ran the rig there last, a
+  # session's user or a runner's, owns what is in the directory.
+  peer 'sudo mkdir -p /srv/trex/blaster && sudo rm -f /srv/trex/blaster/report.json /srv/trex/blaster/blaster.log'
+  peer 'sudo tee /srv/trex/blaster/blaster.json > /dev/null' < "$out/blaster.json"
+  peer 'sudo tee /srv/trex/blaster/node.sh > /dev/null' < "$here/node.sh"
   # No pause frames either way and each port's count before, as run.sh
   # has them for TRex and for the same reason: the generator's ports
   # here, the box's by the user plane itself (ADR 0115).
   peer 'sudo bash /srv/trex/blaster/node.sh flow-control-off'
+  # Nothing else's memory on the node the generator receives on, as
+  # run.sh has it for TRex: a ConnectX port discards what it cannot
+  # write to the host when something else uses that node's memory
+  # (node.sh memory-away). Its CPUs are the cpusets of
+  # blaster_config.py, 1 to 13.
+  peer 'sudo bash /srv/trex/blaster/node.sh memory-away 1-13' > /dev/null
   "$here/node.sh" pause > "$out/pause-box-before.json"
   peer 'sudo bash /srv/trex/blaster/node.sh pause' > "$out/pause-generator-before.json"
   # A run that died leaves its hugepage files, and the next finds no
@@ -99,6 +108,7 @@ run)
   ;;
 down)
   peer 'sudo docker rm -f blaster >/dev/null 2>&1; sudo rm -f /dev/hugepages/rtemap_*' || true
+  peer '[ -f /srv/trex/blaster/node.sh ] && sudo bash /srv/trex/blaster/node.sh restore > /dev/null' || true
   ;;
 *)
   echo "usage: $0 run <access> <gbps> <sessions> <seconds> <out-dir> | down" >&2

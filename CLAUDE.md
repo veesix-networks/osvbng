@@ -371,9 +371,12 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
      tests/60-acceptance whole, slow cases included.
      `make release-cycle` starts it on the Release PR's branch
      (nightly.yml on the lab runner, hw.yml on the nodes by NIC
-     label, then hw.yml's `acceptance` leg on both nodes). Each run
+     label, then hw.yml's `acceptance` leg on both nodes and its
+     `load` leg last: each access protocol held steady under traffic
+     for a patch release, the limits and the soak as well for a minor
+     or a major one, ADR 0116). Each run
      puts its result on the Release PR's last commit
-     and the status `release-gate` is green when all four passed
+     and the status `release-gate` is green when all five passed
      (scripts/release-gate.sh). main requires `release-gate` of every
      pull request: an ordinary one gets it at once, the Release PR
      only from the cycle, so a release cannot merge without it, and
@@ -729,7 +732,8 @@ needs: tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is
 the X520's and the nightly skips it. A new node is a Debian 13
 install, an entry in osvbng-dut's inventory and one playbook run.
 
-**Load is tests/66-load-mlx5, by hand** (ADR 0112, osvbng-context
+**Load is tests/66-load-mlx5, by hand or as the release cycle's
+last leg** (ADR 0112, ADR 0116, osvbng-context
 design/load.md, docs/hardware/throughput.md). The box is deploy/box
 on both ports of a node's ConnectX-5; the generator is TRex on the
 peer node (`tests/lib/load/run.sh generator-up`), which brings IPoE
@@ -748,7 +752,11 @@ discards what the host had room for (`rx_discards_phy` with rx-miss
 0), which the user plane undoes on its ports, the rig on the
 generator's, and merge.py refuses a run without (ADR 0115's
 amendment, #842; a worker or barrier stall loses in rx-miss instead,
-which is how the two are told apart). Never
+which is how the two are told apart). The same discard comes
+from anything else using the memory of the user plane's NUMA node
+hard, a CI job or a build on the box node included: the suites hold
+every other unit's memory to the other node for a run (`node.sh
+memory-away`, #810, #844). Never
 read `show runtime` while a trial runs: it stops the workers. The
 profiles are `tests/66-load-mlx5/specs/*.json`; each run writes
 `result.json` and `report.html` under `tests/out/load/<profile>/`. Its

@@ -120,13 +120,26 @@ class Rig(object):
     # One stream stands for every subscriber, whatever order the box
     # gave out its addresses in: what is a subscriber's own in a frame
     # is a list with one entry a subscriber, and the lists of a stream
-    # step as one, packet by packet. Every core walks them from their
-    # start, which keeps them in step on each. A range per stream was
-    # the first shape, one stream for each run of subscribers whose MAC
-    # and address rose together: a box that answered a thousand
+    # step as one, packet by packet. A range per stream was the first
+    # shape, one stream for each run of subscribers whose MAC and
+    # address rose together: a box that answered a thousand
     # subscribers out of order made hundreds of streams of them, and
     # TRex offers less than it is asked and in bursts across that many.
-    EACH = dict(op='inc', split_to_cores=False)
+    #
+    # The lists are split between TRex's cores, each core taking its
+    # own run of subscribers; every list of a stream is split the same
+    # way, so a subscriber's MAC and address stay paired. Unsplit,
+    # every core walked the whole lists from their start and the
+    # twenty cores sent their batches in step: full-size frames on
+    # both ports then reached the box a megabyte at a time at line
+    # rate, more than a ConnectX port's buffer holds while both ports
+    # drain through one PCIe 3.0 link, and the box's ports discarded
+    # the rest. Measured 2026-12-21 (osvbng #810), 1518 octet frames at
+    # 10 Gb/s each way for 60 s after the rig's warm-up: testpmd in
+    # place of the user plane discarded in 7 runs of 8 with the lists
+    # unsplit and 1 of 8 split; osvbng in 14 of 16 unsplit, about a
+    # thousand frames, and 2 of 8 split, 42 frames.
+    EACH = dict(op='inc', split_to_cores=True)
     # TRex takes a request of a megabyte: a stream's lists hold this
     # many subscribers, and a larger population is a few streams.
     LIST = 16000

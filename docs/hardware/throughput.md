@@ -51,13 +51,19 @@ measured yet (see [What is not tested](../project/testing.md#what-is-not-tested)
 - Both machines run their 100G card in a PCIe 3.0 slot, which
   carries about 90 Gb/s of frames in each direction between the card
   and the machine. 100 Gb/s in both directions on both ports at once
-  cannot be carried here.
+  cannot be carried here: full-size frames at 50 Gb/s each way are
+  past it. Both ports share the card's one link to the machine, so
+  traffic that arrives on both at once in bursts is what it absorbs
+  worst. A card that can run PCIe 4.0 says so itself: `lspci -vv`
+  shows its link `Speed 8GT/s (downgraded)` in a 3.0 slot. A
+  dual-port 100G card wants a PCIe 4.0 slot, or a card a port, before
+  both ports are run hard at once.
 
 ## How a figure is believed
 
 A run counts only where three counts agree on where every frame
 went: the generator's, the box's ports' and the box's forwarding
-graph's. Four things made earlier figures of this page wrong, and
+graph's. Six things made earlier figures of this page wrong, and
 the suite now refuses a run that shows any of them:
 
 - Ethernet flow control. The ports come up sending and obeying pause
@@ -71,16 +77,34 @@ the suite now refuses a run that shows any of them:
   The user plane gives its ports the whole buffer back, the suite
   does the same for the generator's, and a run on a port that holds
   less is refused.
+- The generator's own bursts. The rig's streams had every TRex core
+  step through the subscribers together, so the generator's twenty
+  cores sent their batches at the same instant: with full-size frames
+  on both ports a megabyte arrived at line rate, more than the box's
+  port buffer holds, and the box discarded frames at 10 Gb/s that it
+  forwards at 40. DPDK's own testpmd in place of the user plane
+  discarded the same way. The streams now split the subscribers
+  between the cores.
+- Memory on the user plane's NUMA node. The card writes what it
+  receives into the user plane's memory, and when something else
+  takes that node's memory bandwidth it discards at the port just as
+  it does with a short buffer. A build running on the box node cost
+  a few hundred to a few thousand frames, and a deliberate hammer on
+  that node's memory half the traffic; the same on the other node's
+  memory cost nothing. The suite holds every other unit's memory to
+  the other node for a run. The lab nodes have three of their six
+  memory channels a socket populated, which makes them easier to
+  upset than a full host.
 - The port's own discards. What a port discards before any queue is
   counted by the kernel (`rx_discards_phy`), not by VPP, and is now
   in the box's count.
 - The generator's own receive. Frames the generator's port discarded
   read as the box's loss; a run with any is not the box's figure.
 
-And one of the suite's own making: it read the ports' discard
-counters every second, and that query itself cost the box a few
-hundred to twenty thousand frames once or twice in half an hour at
-30 Gb/s. They are read once before and once after each trial now.
+An earlier version of this page put that half-hour loss down to the
+suite reading the ports' discard counters every second. That was
+wrong: 970,000 queries of the card under load cost nothing. It was
+the short buffer and the memory above.
 
 Read the rates in packets first. The mix is seven frames of 64
 octets, four of 594 and one of 1518, 362 octets on average, which is
@@ -101,7 +125,7 @@ worker count below has both.
 | Stepped up, a minute a step | 10, 20, 30 Gb/s | None lost at any step |
 | Stepped up, past the limit | 40 and 45 Gb/s | 4.3 percent and 14.8 percent lost, all of it discarded by the box's ports |
 | Throughput search | up to 45 Gb/s | None lost at 34.4 to 35.9 Gb/s each way over five runs, 11.1 to 11.6 million packets a second each way, each confirmed for a minute; 38.0 Gb/s within half a percent every time |
-| Frames of 1518 octets, forty seconds a step | 30, 40 and 45 Gb/s, up to 3.65 million packets a second | None lost at any step |
+| Frames of 1518 octets, forty seconds a step | 10, 30, 40 and 45 Gb/s, up to 3.65 million packets a second | A few frames to a few hundred a step from 10 to 40 Gb/s (on 2026-12-21: 4, 85, 108), some runs none. DPDK's testpmd in place of the user plane loses the same way here (at 30 Gb/s in 3 runs of 8, 603 frames, against osvbng's 5 of 8, 291): both ports of one card bursting full-size frames into a PCIe 3.0 slot |
 | Frames of 1518 octets, past the limit | 50 Gb/s | 13 percent lost, nearly all of it frames the box's ports had no room to transmit: both ports of one card in a PCIe 3.0 slot. Every worker kept forwarding |
 | 65,000 subscribers, the whole address pool | 10 and 20 Gb/s, two minutes each | All bound, at 230 a second; none lost at either rate, delay 12 microseconds on average and 55 at most. Fifteen streams carry them, each listing 16,000 subscribers |
 | While subscribers come and go | 10 Gb/s for a minute, 2,200 other subscribers bound and released meanwhile | Every one bound; the box's ports lost no frame |
@@ -259,9 +283,10 @@ generator's limit.
 
 ## Running it yourself
 
-The suite runs by hand, never on a schedule, on a host with both
-ports of a ConnectX card cabled to a second host that runs the
-generator:
+The suite runs before a minor or a major release, as the last leg of
+what a release must pass, and by hand, never on a schedule, on a host
+with both ports of a ConnectX card cabled to a second host that runs
+the generator:
 
     make lab suite=66-load-mlx5
     make lab suite=66-load-mlx5 ROBOT_ARGS="-v workers:1"
@@ -269,6 +294,9 @@ generator:
 
 The profiles are the files under `tests/66-load-mlx5/specs/`: the
 rates, the durations, the subscriber count and the search's limits
-are theirs to change. The churn profile restarts TRex in its software
+are theirs to change. The soak has no rate of its own: it holds the
+mix for half an hour at half of what the same run's search held
+within half a percent, so it asks of each host what that host can
+do, and its bar is no frame lost. The churn profile restarts TRex in its software
 mode, the only one in which it passes DHCP to its subscriber
 emulation while it sends.

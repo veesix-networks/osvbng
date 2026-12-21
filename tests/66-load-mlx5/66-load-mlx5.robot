@@ -66,6 +66,11 @@ ${siblings}         ${EMPTY}
 ${prepare}          yes
 # The half-hour soak is asked for by name: -v soak:yes.
 ${soak}             no
+# The share of the search's half percent rate the soak holds for half
+# an hour with nothing lost. Measured on the lab's nodes on 2026-12-20,
+# where that rate is 42 Gb/s each way: at 30 Gb/s the ports discarded
+# in three soaks of five; at 20.5, none in two.
+${soak-share}       0.5
 
 *** Test Cases ***
 The Box Comes Up On Both Ports With Nothing Set For Its Buffers
@@ -82,6 +87,9 @@ The Box Comes Up On Both Ports With Nothing Set For Its Buffers
     IF    '${prepare}' == 'yes'
         Host Should Succeed    ${load}/node.sh isolate ${cpus} ${siblings}
     END
+    # Whatever isolated the CPUs, nothing else's memory shares the
+    # user plane's node while a run lasts (node.sh memory-away).
+    Host Should Succeed    ${load}/node.sh memory-away ${cpus}
     Compose Should Succeed    up -d up
     Wait For UP Attached    ${up}    120s
     Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
@@ -136,15 +144,24 @@ The Throughput Search Ends On A Confirmed Trial
 
 Full-Size Frames Stepped Up
     [Documentation]    The other end of the range from the mix: frames
-    ...    of 1518 octets at 30, 40, 45 and 50 Gb/s each way, forty
-    ...    seconds each. The first step loses nothing; the last is past
-    ...    what both ports of one card carry through its slot here, and
-    ...    what matters of it is that the box loses what it cannot
-    ...    carry and no more: every worker still receives and the
-    ...    buffer pool is not run dry (osvbng #713).
+    ...    of 1518 octets at 10, 30, 40, 45 and 50 Gb/s each way, forty
+    ...    seconds each. What each step loses is the result, logged
+    ...    step by step and read by whoever releases (Brandon,
+    ...    2026-12-21), not a bar: on the lab's nodes the platform
+    ...    itself loses some of it. Both ports of one ConnectX
+    ...    bursting full-size frames into a PCIe 3.0 slot discard at
+    ...    the card, and DPDK's testpmd in place of the user plane, the
+    ...    same queues, rings and streams, discarded in 3 runs of 8 at
+    ...    30 Gb/s, 603 frames, where osvbng discarded in 5 of 8, 291
+    ...    (osvbng #845, design/load.md). What is held at the last step,
+    ...    past what the slot carries, is that the box loses what it
+    ...    cannot carry and no more: the buffer pool is not run dry
+    ...    (osvbng #713).
     [Tags]    slow
     ${r} =    Load Run    large
-    Trial Should Lose Nothing    ${r}[phases][0]
+    FOR    ${phase}    IN    @{r}[phases]
+        Log    ${phase}[name]: lost ${phase}[upstream][lost] up and ${phase}[downstream][lost] down, the box's ports discarded ${phase}[upstream][box_missed] and ${phase}[downstream][box_missed]    console=yes
+    END
     ${last} =    Set Variable    ${r}[phases][-1]
     ${no-buffers} =    Evaluate    (lambda a, b: sum(b["interfaces"][n]["rx_no_buf"] - a["interfaces"][n]["rx_no_buf"] for n in b["interfaces"]))([s for s in $r["box"]["samples"] if s["t"] <= $last["t_start"]][-1], [s for s in $r["box"]["samples"] if s["t"] >= $last["t_end"]][0])
     Should Be Equal As Integers    ${no-buffers}    0    the box's ports found no buffer for ${no-buffers} frames
@@ -189,11 +206,36 @@ IMIX Held While Subscribers Come And Go
     END
 
 IMIX Held For Half An Hour
-    [Documentation]    The soak, asked for by name (-v soak:yes): the mix at
-    ...    30 Gb/s each way for thirty minutes with nothing lost.
+    [Documentation]    The soak, asked for by name (-v soak:yes): the mix
+    ...    for thirty minutes with nothing lost, at ${soak-share} of the
+    ...    rate this box held within half a percent in this run's
+    ...    throughput search. The rate is the box's own, never a number written
+    ...    here: 30 Gb/s each way was, and on the lab's nodes it sat at
+    ...    three quarters of what the search finds and inside the range
+    ...    where both ports of the ConnectX press on the one PCIe 3.0
+    ...    link they share (osvbng #845, design/load.md), so the soak
+    ...    measured the server. A host with more room soaks at more,
+    ...    with nothing edited. The search is run first when this run
+    ...    has not held one. Its half percent answer, not its zero loss
+    ...    one: the zero loss trials fail on a single control frame the
+    ...    box rightly consumed (osvbng #832), which put that answer at
+    ...    17.9 Gb/s in one run and 41 in another on the same box, while
+    ...    the half percent one read 42.2 to 42.9 in every run.
     [Tags]    slow
     Skip If    '${soak}' != 'yes'    asked for with -v soak:yes
-    ${r} =    Load Run    soak
+    ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load")    modules=os
+    ${found}    ${text} =    Run Keyword And Ignore Error    Get File    ${out}/search/result.json
+    IF    '${found}' == 'PASS'
+        ${search} =    Evaluate    json.loads($text)    modules=json
+    ELSE
+        ${search} =    Load Run    search
+    END
+    ${limit} =    Evaluate    [g["throughput_gbps"] for g in $search["search"] if g["loss_goal"] == 0.005][0]
+    Should Be True    ${limit} > 0    the search held no rate within half a percent, so there is nothing to soak at
+    ${rate} =    Evaluate    round(${soak-share} * ${limit}, 2)
+    ${spec} =    Evaluate    json.dumps({"name": "IMIX held for half an hour, %s Gb/s each way, %s of the %s the search held" % ($rate, ${soak-share}, round(${limit}, 2)), "profile": "steady", "subscribers": 1000, "vlans": [200], "mix": "imix", "phases": [{"name": "soak", "gbps": $rate, "seconds": 1800}]})    modules=json
+    Create File    ${out}/soak.json    ${spec}
+    ${r} =    Load Run    soak    ${out}/soak.json
     Trial Should Lose Nothing    ${r}[phases][0]
 
 *** Keywords ***
@@ -216,9 +258,9 @@ Load Run
     ...    counts agree and the generator kept every rate it was asked
     ...    for, except where a profile's later steps are meant to pass
     ...    what it can offer).
-    [Arguments]    ${profile}
+    [Arguments]    ${profile}    ${spec}=${CURDIR}/specs/${profile}.json
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load", $profile)    modules=os
-    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/run.sh run ${CURDIR}/specs/${profile}.json ${out} ${up} 2>&1
+    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/run.sh run ${spec} ${out} ${up} 2>&1
     Should Be Equal As Integers    ${rc}    0    the ${profile} run failed: ${log}
     ${text} =    Get File    ${out}/result.json
     ${r} =    Evaluate    json.loads($text)    modules=json
@@ -252,6 +294,13 @@ Compose Should Succeed
     RETURN    ${out}
 
 Deploy Box
+    # A standing box (KEEP_LAB, ADR 0063) is left as it stands, so a
+    # case run by itself with lab-case finds the box the last run left.
+    # The suite has no topology for Lab Is Standing: the box's user
+    # plane running is the standing lab.
+    ${keep} =    Lab Is Kept
+    ${rc}    ${running} =    Run And Return Rc And Output    docker inspect -f '{{.State.Running}}' ${up}
+    IF    ${keep} and $running == 'true'    RETURN
     Run And Return Rc And Output    ${compose} down -v
     Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Run And Return Rc And Output    sudo ${load}/node.sh restore

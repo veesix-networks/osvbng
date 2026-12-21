@@ -97,6 +97,9 @@ The Box Comes Up On Both Ports
     IF    '${prepare}' == 'yes'
         Host Should Succeed    ${load}/node.sh isolate ${cpus}
     END
+    # Whatever isolated the CPUs, nothing else's memory shares the
+    # user plane's node while a run lasts (node.sh memory-away).
+    Host Should Succeed    ${load}/node.sh memory-away ${cpus}
     IF    '${bind}' == 'yes'
         ${ports} =    Host Should Succeed    sed -n s/^OSVBNG_DPDK_PORTS=//p ${box-env}
         Host Should Succeed    ${CURDIR}/../lib/hw-lag.sh bind "${ports}"
@@ -206,6 +209,16 @@ Protocol Should Hold Steady
     ${r} =    Evaluate    json.loads($text)["report"]    modules=json
     Log    ${r}[traffic-streams]    console=yes
     Should Be Equal As Integers    ${r}[sessions-established]    ${sessions}
+    # Where a frame was dropped is read before whether one was: a frame
+    # the generator's own port discarded is counted by BNG Blaster as a
+    # flow's loss, and is not the box's (it read as the box's on
+    # 2026-12-20, one frame of a flow with 261 discarded at the
+    # generator's access port and none at the box's).
+    FOR    ${node}    IN    box    generator
+        ${before} =    Discarded    ${out}/pause-${node}-before.json
+        ${after} =    Discarded    ${out}/pause-${node}-after.json
+        Should Be Equal As Integers    ${after}    ${before}    the ${node}'s ports discarded ${{ $after - $before }} frames
+    END
     ${flows} =    Set Variable    ${r}[traffic-streams]
     Should Be Equal As Integers    ${flows}[verified-flows]    ${flows}[total-flows]
     Should Be Equal As Integers    ${flows}[flow-rx-packet-loss-max]    0    a flow lost ${flows}[flow-rx-packet-loss-max] packets
@@ -218,11 +231,6 @@ Protocol Should Hold Steady
     ${sent} =    Evaluate    sum(i["tx-stream-packets"] for i in $r["network-interfaces"] + $r["access-interfaces"])
     Should Be True    ${sent} >= 0.98 * 2 * ${asked} * ${seconds}    the generator sent ${sent} packets, ${asked} a second each way were asked for ${seconds} seconds
     Should Be Equal As Integers    ${missed-after}    ${missed-before}    the box's ports missed frames
-    FOR    ${node}    IN    box    generator
-        ${before} =    Discarded    ${out}/pause-${node}-before.json
-        ${after} =    Discarded    ${out}/pause-${node}-after.json
-        Should Be Equal As Integers    ${after}    ${before}    the ${node}'s ports discarded frames
-    END
 
 Box Ports Missed
     [Documentation]    Frames the box's ports had no buffer for, both
@@ -256,6 +264,13 @@ Compose Should Succeed
     RETURN    ${out}
 
 Deploy Box
+    # A standing box (KEEP_LAB, ADR 0063) is left as it stands, so a
+    # case run by itself with lab-case finds the box the last run left.
+    # The suite has no topology for Lab Is Standing: the box's user
+    # plane running is the standing lab.
+    ${keep} =    Lab Is Kept
+    ${rc}    ${running} =    Run And Return Rc And Output    docker inspect -f '{{.State.Running}}' ${up}
+    IF    ${keep} and $running == 'true'    RETURN
     Run And Return Rc And Output    ${compose} down -v
     Run And Return Rc And Output    docker volume rm osvbng_cp-data osvbng_up-data
     Run And Return Rc And Output    sudo ${load}/node.sh restore
