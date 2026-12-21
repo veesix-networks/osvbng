@@ -125,7 +125,7 @@ worker count below has both.
 | Stepped up, a minute a step | 10, 20, 30 Gb/s | None lost at any step |
 | Stepped up, past the limit | 40 and 45 Gb/s | 4.3 percent and 14.8 percent lost, all of it discarded by the box's ports |
 | Throughput search | up to 45 Gb/s | None lost at 34.4 to 35.9 Gb/s each way over five runs, 11.1 to 11.6 million packets a second each way, each confirmed for a minute; 38.0 Gb/s within half a percent every time |
-| Frames of 1518 octets, forty seconds a step | 30, 40 and 45 Gb/s, up to 3.65 million packets a second | None lost at any step |
+| Frames of 1518 octets, forty seconds a step | 10, 30, 40 and 45 Gb/s, up to 3.65 million packets a second | A few frames to a few hundred a step from 10 to 40 Gb/s (on 2026-12-21: 4, 85, 108), some runs none. DPDK's testpmd in place of the user plane loses the same way here (at 30 Gb/s in 3 runs of 8, 603 frames, against osvbng's 5 of 8, 291): both ports of one card bursting full-size frames into a PCIe 3.0 slot |
 | Frames of 1518 octets, past the limit | 50 Gb/s | 13 percent lost, nearly all of it frames the box's ports had no room to transmit: both ports of one card in a PCIe 3.0 slot. Every worker kept forwarding |
 | 65,000 subscribers, the whole address pool | 10 and 20 Gb/s, two minutes each | All bound, at 230 a second; none lost at either rate, delay 12 microseconds on average and 55 at most. Fifteen streams carry them, each listing 16,000 subscribers |
 | While subscribers come and go | 10 Gb/s for a minute, 2,200 other subscribers bound and released meanwhile | Every one bound; the box's ports lost no frame |

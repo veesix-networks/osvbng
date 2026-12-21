@@ -145,18 +145,23 @@ The Throughput Search Ends On A Confirmed Trial
 Full-Size Frames Stepped Up
     [Documentation]    The other end of the range from the mix: frames
     ...    of 1518 octets at 10, 30, 40, 45 and 50 Gb/s each way, forty
-    ...    seconds each. The first step loses nothing: it was 30 Gb/s,
-    ...    which is six tenths of what both ports of the card carry
-    ...    through a PCIe 3.0 slot and already loses a few frames there
-    ...    (osvbng #845); what the later steps lose is the result, as
-    ...    in the mix's ramp. The last is past
-    ...    what both ports of one card carry through its slot here, and
-    ...    what matters of it is that the box loses what it cannot
-    ...    carry and no more: every worker still receives and the
-    ...    buffer pool is not run dry (osvbng #713).
+    ...    seconds each. What each step loses is the result, logged
+    ...    step by step and read by whoever releases (Brandon,
+    ...    2026-12-21), not a bar: on the lab's nodes the platform
+    ...    itself loses some of it. Both ports of one ConnectX
+    ...    bursting full-size frames into a PCIe 3.0 slot discard at
+    ...    the card, and DPDK's testpmd in place of the user plane, the
+    ...    same queues, rings and streams, discarded in 3 runs of 8 at
+    ...    30 Gb/s, 603 frames, where osvbng discarded in 5 of 8, 291
+    ...    (osvbng #845, design/load.md). What is held at the last step,
+    ...    past what the slot carries, is that the box loses what it
+    ...    cannot carry and no more: the buffer pool is not run dry
+    ...    (osvbng #713).
     [Tags]    slow
     ${r} =    Load Run    large
-    Trial Should Lose Nothing    ${r}[phases][0]
+    FOR    ${phase}    IN    @{r}[phases]
+        Log    ${phase}[name]: lost ${phase}[upstream][lost] up and ${phase}[downstream][lost] down, the box's ports discarded ${phase}[upstream][box_missed] and ${phase}[downstream][box_missed]    console=yes
+    END
     ${last} =    Set Variable    ${r}[phases][-1]
     ${no-buffers} =    Evaluate    (lambda a, b: sum(b["interfaces"][n]["rx_no_buf"] - a["interfaces"][n]["rx_no_buf"] for n in b["interfaces"]))([s for s in $r["box"]["samples"] if s["t"] <= $last["t_start"]][-1], [s for s in $r["box"]["samples"] if s["t"] >= $last["t_end"]][0])
     Should Be Equal As Integers    ${no-buffers}    0    the box's ports found no buffer for ${no-buffers} frames
