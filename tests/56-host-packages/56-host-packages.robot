@@ -375,6 +375,8 @@ A Later Release Reads The Sessions, The Data And The Configuration The First Wro
     In The Guest Should Succeed    osvbng set /system/config/e2e-later on
     In The Guest Should Succeed    osvbng commit -m "a leaf only 0.0.7 has"
     # Taken out again: 0.0.1 would refuse a configuration that has it.
+    # A commit closes the candidate, so a new one is opened.
+    In The Guest Should Succeed    osvbng configure
     In The Guest Should Succeed    osvbng delete /system/config/e2e-later
     In The Guest Should Succeed    osvbng commit -m "the leaf out before going back"
 
