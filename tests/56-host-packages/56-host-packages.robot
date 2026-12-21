@@ -12,8 +12,12 @@ box, bngblaster on its access port and a core router on the other.
 
 The releases are built from this checkout as release.yml builds one
 (tests/lib/host-bundles.sh): 0.0.1, 0.0.2 with the same dataplane
-packages, and 0.0.3 whose control plane exits at once, signed with a
-key made for the run that the box trusts as a self-builder's.
+packages, 0.0.3 whose control plane exits at once, 0.0.4 whose
+dependencies differ and 0.0.5 that needs a newer Debian base, signed
+with a key made for the run that the box trusts as a self-builder's.
+Each carries the Debian packages its debs need (ADR 0126), and the
+updates to 0.0.4 and back are made with the guest's default route
+taken away.
 
 The order is the operator's (docs/deploy/packages.md): the bundle, its
 signature and the command copied to the box, `osvbng install` typed
@@ -28,8 +32,7 @@ health check's sixty seconds, longer than a lease's renewal or a PPP
 echo tolerates, so that case asserts nothing of the sessions.
 
 Not proven here: a DPDK port (the guest's NICs are virtio, under
-af_packet), an update that changes the dataplane packages, a second
-box.
+af_packet), a second box.
 
 *** Settings ***
 Library             OperatingSystem
@@ -232,6 +235,73 @@ A Rollback Puts The Release Before Back With Subscribers Online And VPP Kept
     Process Should Be    vpp_main    ${vpp}
     The Sessions Held
 
+Every Package Of The Bundle Is Installed And Held
+    [Documentation]    ADR 0126 points 2 and 3: the install took every
+    ...    package the reviewed list names from the bundle, the
+    ...    Debian ones the debs need included, and holds each, so an
+    ...    `apt upgrade` from Debian's sources replaces none of them.
+    ${names} =    Run    grep -v '^#' ${CURDIR}/../../deploy/deb/packages | awk 'NF {print $1}'
+    ${held} =    In The Guest Should Succeed    apt-mark showhold
+    @{held} =    Split To Lines    ${held}
+    FOR    ${name}    IN    @{{ $names.split() }}    osvbng-e2e-a    osvbng-e2e-b
+        List Should Contain Value    ${held}    ${name}    ${name} is not held
+    END
+    ${upgradable} =    In The Guest Should Succeed
+    ...    apt-get -s -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null upgrade | grep -c '^Inst ' || true
+    Should Be Equal    ${upgradable.strip()}    0
+
+A Bundle Whose Dependencies Differ Is Applied With No Network By Its Own Update Command
+    [Documentation]    ADR 0126 points 5 and 8, osvbng #851: the guest's
+    ...    default route is taken away, so no archive can be reached.
+    ...    0.0.4 upgrades one dependency, adds one and no longer
+    ...    carries a third. Its plan, made by 0.0.4's own command,
+    ...    names each and the user plane restart that follows; the
+    ...    apply installs and removes them and holds the new set, and
+    ...    the subscribers stay up across the user plane's restart.
+    [Teardown]    In The Guest    ip route replace ${default}
+    ${default} =    In The Guest Should Succeed    ip route show default
+    Should Not Be Empty    ${default}    the guest has no default route to take away
+    Set Test Variable    ${default}
+    In The Guest Should Succeed    ip route del default
+    ${route} =    In The Guest Should Succeed    ip route show default
+    Should Be Empty    ${route}
+    ${plan} =    In The Guest Should Succeed    osvbng update plan /root/deps.bundle
+    Should Contain    ${plan}    its own update command applies it
+    Should Match Regexp    ${plan}    (?m)^\\s+osvbng-e2e-a\\s+2, was 1$
+    Should Match Regexp    ${plan}    (?m)^\\s+osvbng-e2e-c\\s+1, was not installed$
+    Should Match Regexp    ${plan}    (?m)^\\s+osvbng-e2e-b\\s+removed, no longer needed$
+    Should Contain    ${plan}    Needs --restart-dataplane
+    In The Guest Should Succeed    osvbng update apply --restart-dataplane /root/deps.bundle
+    The Release Running Should Be    0.0.4
+    Installed Version Should Be    osvbng-e2e-a    2
+    Installed Version Should Be    osvbng-e2e-c    1
+    Package Should Not Be Installed    osvbng-e2e-b
+    ${held} =    In The Guest Should Succeed    apt-mark showhold
+    Should Contain    ${held}    osvbng-e2e-c
+    Should Not Contain    ${held}    osvbng-e2e-b
+    The Sessions Held
+    # The way back is the earlier set whole, offline as well.
+    In The Guest Should Succeed    osvbng update rollback --restart-dataplane
+    The Release Running Should Be    0.0.1
+    Installed Version Should Be    osvbng-e2e-a    1
+    Installed Version Should Be    osvbng-e2e-b    1
+    Package Should Not Be Installed    osvbng-e2e-c
+    The Sessions Held
+
+A Bundle That Needs A Newer Debian Base Is Refused Before Anything Changes
+    [Documentation]    ADR 0126 point 4: 0.0.5 carries a package that
+    ...    needs a libc6 no Debian 13 has. The plan and the apply both
+    ...    refuse, name what is missing and say to update the base
+    ...    first; nothing is installed.
+    FOR    ${verb}    IN    plan    apply
+        ${rc}    ${out} =    In The Guest    osvbng update ${verb} /root/floor.bundle
+        Should Be Equal As Integers    ${rc}    1    ${out}
+        Should Contain    ${out}    update the base from Debian first
+        Should Contain    ${out}    libc6
+    END
+    The Release Running Should Be    0.0.1
+    Package Should Not Be Installed    osvbng-e2e-floor
+
 A Release Whose Control Plane Does Not Start Is Rolled Back By The Tool
     [Documentation]    UPD-5: the apply waits its sixty seconds for a
     ...    healthy control plane, then puts the release before back
@@ -293,6 +363,11 @@ Removing The Packages Stops The User Plane And Leaves No Device Of Its Own
     Unit Should Be    osvbng-cp    active
 
 *** Keywords ***
+Package Should Not Be Installed
+    [Arguments]    ${package}
+    ${rc}    ${out} =    In The Guest    dpkg-query -W -f "\\\${db:Status-Status}" ${package}
+    Should Not Be Equal    ${out.strip()}    installed    ${package} is installed
+
 Dataplane Devices
     [Documentation]    The kernel devices of the user plane's namespace
     ...    but its loopback, each as its index and its name: the same
@@ -345,6 +420,8 @@ Deploy Box
     ...    ${bundles}/osvbng    ${bundles}/first.bundle    ${bundles}/first.bundle.sig
     ...    ${bundles}/second.bundle    ${bundles}/second.bundle.sig
     ...    ${bundles}/broken.bundle    ${bundles}/broken.bundle.sig
+    ...    ${bundles}/deps.bundle    ${bundles}/deps.bundle.sig
+    ...    ${bundles}/floor.bundle    ${bundles}/floor.bundle.sig
     ...    ${bundles}/altered.bundle    ${bundles}/altered.bundle.sig
     ...    ${bundles}/test.pub    ${CURDIR}/config/cp/config.json    /root/    stderr=STDOUT
     Should Be Equal As Integers    ${result.rc}    0    ${result.stdout}

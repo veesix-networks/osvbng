@@ -171,6 +171,10 @@ jobs:
           image="osvbng-$SEMVER-debian13-amd64.qcow2"
           ./deploy/image/build.sh "$bundle" "dist/release/osvbng-$SEMVER-linux-amd64" "dist/release/$image"
           (cd dist/release && sha256sum "$image" > "$image.sha256")
+          # The source of the Debian packages the image and the bundle
+          # carry, as the image's dpkg names them (ADR 0126 point 7).
+          mv "dist/release/$image.sources" dist/sources.list
+          ./deploy/deb/sources.sh dist/sources.list "dist/release/osvbng-$SEMVER-debian13-sources.tar"
       - name: Log in to the registries
         if: env.PUBLISH == 'true'
         # The names osvbng's v0 publishing already set in the repository.

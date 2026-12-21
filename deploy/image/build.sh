@@ -76,6 +76,12 @@ apt-get autoremove -y -q --purge >/dev/null
 ls /boot/vmlinuz-* | grep -v cloud >/dev/null
 '
 
+# The source of every Debian package the image holds, by name and
+# version, for the release to publish beside it (ADR 0126 point 7):
+# osvbng's, VPP's and FRR's own are this project's and not Debian's.
+"$vm" ssh "$dir" "dpkg-query -W -f '\${source:Package} \${source:Version}\n' | sort -u" |
+  grep -vE '^(osvbng|vpp|frr) ' > "$out.sources"
+
 # A booted guest back to an image: what was copied in and what this
 # boot made (the build's own login, the host keys, the machine id,
 # cloud-init's record of having run), so the first boot of a copy is
