@@ -124,9 +124,20 @@ With No Route To Debian The Node Step Asks Its Settings And Finishes From The Ke
     Should Contain    ${out}    osvbng is installed.
     Should Not Contain    ${out}    FAILED
     ${log} =    In The Guest Should Succeed    cat /var/log/osvbng/install.log
-    ${installs} =    Get Count    ${log}    + apt-get [install
-    Should Be Equal As Integers    ${installs}    1    apt installed again on the node: the image's own install is the one
-    Should Contain    ${log}    + apt-get [remove -y osvbng-up osvbng-dataplane]
+    # The install runs apt through env with no archive (ADR 0126).
+    @{installs} =    Get Regexp Matches    ${log}    (?m)^\\+ env \\[DEBIAN_FRONTEND=noninteractive apt-get .* install -y
+    Length Should Be    ${installs}    1    apt installed again on the node: the image's own install is the one
+    # A control plane alone sheds the user plane's packages, and what
+    # they needed with them, by dpkg; its own and Redis stay.
+    @{removed} =    Get Regexp Matches    ${log}    (?m)^\\+ dpkg \\[--remove (.*)\\]$    1
+    Length Should Be    ${removed}    1    the node step did not shed the user plane's packages once
+    @{gone} =    Split String    ${removed}[0]
+    FOR    ${package}    IN    osvbng-up    osvbng-dataplane    vpp    frr    libyang3
+        List Should Contain Value    ${gone}    ${package}
+    END
+    FOR    ${package}    IN    osvbng    osvbng-cp    redis-server
+        List Should Not Contain Value    ${gone}    ${package}
+    END
 
 The Host Runs The Role It Took And Holds Only Its Program
     Unit Should Be    osvbng-cp    active
