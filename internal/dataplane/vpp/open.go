@@ -89,11 +89,6 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 		return nil, err
 	}
 
-	hostPorts, aggregates, err := parseHostPorts(kv.String("host-ports", ""))
-	if err != nil {
-		return nil, err
-	}
-
 	lc := defaultLaunchConfig()
 	lc.RunDir = kv.String("run-dir", lc.RunDir)
 	lc.PluginDir = kv.String("plugin-dir", "")
@@ -126,57 +121,12 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 
 	launch := kv.String("launch", "") == "true"
 
-	dpdk, unbound, err := parseDPDKPorts(kv.String("dpdk-ports", ""))
+	node := nodeBinding{Host: kv.String("host-ports", ""), DPDK: kv.String("dpdk-ports", ""), Vdevs: kv.String("dpdk-vdevs", "")}
+	b, err := node.bind(nil, nil)
 	if err != nil {
-		return nil, fmt.Errorf("setting \"dpdk-ports\": %w", err)
+		return nil, err
 	}
-	vdevs, err := parseDPDKVdevs(kv.String("dpdk-vdevs", ""))
-	if err != nil {
-		return nil, fmt.Errorf("setting \"dpdk-vdevs\": %w", err)
-	}
-	dpdk = append(dpdk, vdevs...)
-	// A role is one kind of port (DPP-26): one device, or the several
-	// of one binding (ADR 0111 point 1), never two bindings.
-	seen := map[string]bool{}
-	for _, role := range hostPorts {
-		seen[role] = true
-	}
-	for _, a := range aggregates {
-		if seen[a.Role] {
-			return nil, fmt.Errorf("port %q is bound twice: a role is one binding of one kind", a.Role)
-		}
-		seen[a.Role] = true
-	}
-	dpdkAggs := dpdkAggregates(dpdk)
-	for _, a := range dpdkAggs {
-		if seen[a.Role] {
-			return nil, fmt.Errorf("port %q is bound twice: a role is one binding of one kind", a.Role)
-		}
-		seen[a.Role] = true
-	}
-	aggregates = append(aggregates, dpdkAggs...)
-	pci := map[string]bool{}
-	for _, p := range dpdk {
-		if p.PCI != "" {
-			if pci[p.PCI] {
-				return nil, fmt.Errorf("device %s is bound twice", p.PCI)
-			}
-			pci[p.PCI] = true
-		}
-		if p.Of != "" {
-			continue // counted under its role above
-		}
-		if seen[p.Role] {
-			return nil, fmt.Errorf("port %q is bound twice: a role is one device of one kind", p.Role)
-		}
-		seen[p.Role] = true
-	}
-	for role := range unbound {
-		if seen[role] {
-			return nil, fmt.Errorf("port %q is bound twice: a role is one device of one kind", role)
-		}
-		seen[role] = true
-	}
+	hostPorts, aggregates, dpdk, unbound := b.HostPorts, b.Aggregates, b.DPDK, b.Unbound
 	if len(dpdk) > 0 || len(unbound) > 0 {
 		// Only a launched VPP has the dpdk block rendered, and DPDK
 		// runs on the hugepages the operator sized (ADR 0052 point 8,
@@ -237,6 +187,7 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 		HostPorts:      hostPorts,
 		Aggregates:     aggregates,
 		UnboundPorts:   unbound,
+		Node:           node,
 		Netns:          lc.Netns,
 	}
 	return New(log, cfg, ports), nil

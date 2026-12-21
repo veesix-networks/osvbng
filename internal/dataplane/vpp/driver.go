@@ -145,6 +145,12 @@ type Config struct {
 	// Launch.DPDK: they exist only as startup.conf renders them.
 	UnboundPorts map[string]string
 
+	// Node is the binding the node gave (host-ports, dpdk-ports,
+	// dpdk-vdevs as written). HostPorts, Aggregates, UnboundPorts and
+	// Launch.DPDK are it with the configuration's devices taken over
+	// at each launch (binding.go, ADR 0127 point 3).
+	Node nodeBinding
+
 	// Netns is the network namespace the kernel mirror lives in, the
 	// one the routing stack runs in (ADR 0038 point 2). Empty means no
 	// mirror: linux-cp is not loaded and kernel_mirror is refused.
@@ -297,6 +303,10 @@ type Driver struct {
 	// launchedConf is the startup.conf the running life read, empty
 	// when unknown.
 	launchedConf string
+	// heldPorts are the devices each port's configuration names, for
+	// the next launch; launchedPorts the ones the running life was
+	// launched with (binding.go, ADR 0127).
+	heldPorts, launchedPorts map[string][]string
 	// hostFindings is what the host lacks for this life's polling
 	// CPUs (host.go, ADR 0113 point 5). Under launchMu.
 	hostFindings []string
@@ -866,6 +876,10 @@ func (d *Driver) Capabilities() *upv1.Capabilities {
 	// Contract v0.24 (ADR 0111): a port of several devices is VPP's
 	// bond with its lacp plugin.
 	caps.PortAggregation = d.caps.Aggregation
+	// Contract v0.30 (ADR 0127): the devices a port's configuration
+	// names are bound at a launch, which only a driver that launches
+	// VPP makes.
+	caps.PortDevices = d.cfg.LaunchVPP
 	if p := d.caps.Pppoe; p != nil {
 		caps.PluginVersions["bng_pppoe"] = fmt.Sprintf("%d.%d", p.APIVersion>>16, p.APIVersion&0xffff)
 		caps.AccessTechnologies = append(caps.AccessTechnologies, upv1.AccessTechnology_ACCESS_TECHNOLOGY_PPPOE)

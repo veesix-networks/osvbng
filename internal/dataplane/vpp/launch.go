@@ -471,6 +471,10 @@ func (d *Driver) RestartPending() bool {
 	if want != *d.launched {
 		return true
 	}
+	// A port's devices changed in the configuration (ADR 0127 point 5).
+	if !samePorts(d.heldPorts, d.launchedPorts) {
+		return true
+	}
 	if d.launchedConf == "" {
 		return false
 	}
@@ -569,8 +573,18 @@ func (d *Driver) readLaunchRecord() {
 		}
 	}
 	conf, _ := os.ReadFile(filepath.Join(d.cfg.Launch.RunDir, "startup.conf"))
+	// The devices the configuration named when that VPP was launched;
+	// none recorded (a VPP an earlier agent launched) is the node's
+	// binding alone, as it was then.
+	ports := map[string][]string{}
+	if raw, err := os.ReadFile(filepath.Join(d.cfg.Launch.RunDir, portsRecord)); err == nil {
+		_ = json.Unmarshal(raw, &ports)
+	}
+	if err := d.bindLife(ports, false); err != nil {
+		d.log.Error("the adopted dataplane's ports", "err", err)
+	}
 	d.launchMu.Lock()
-	d.launched, d.launchedConf = s, string(conf)
+	d.launched, d.launchedConf, d.launchedPorts = s, string(conf), ports
 	d.launchMu.Unlock()
 }
 
@@ -844,11 +858,29 @@ var launchTimeout = 30 * time.Second
 // 0022). Whoever supervises the agent reaps it (tini in the UP image,
 // in the lab and under Kubernetes alike, ADR 0050 point 6).
 func (d *Driver) launchVPP() error {
-	lc := d.cfg.Launch
-
-	if err := os.MkdirAll(lc.RunDir, 0o755); err != nil {
+	if err := os.MkdirAll(d.cfg.Launch.RunDir, 0o755); err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}
+	// The ports this life starts with: the node's binding with the
+	// devices the configuration holds now (ADR 0127 point 3), recorded
+	// beside startup.conf for an agent that adopts this VPP.
+	d.launchMu.Lock()
+	held := map[string][]string{}
+	for role, devs := range d.heldPorts {
+		held[role] = devs
+	}
+	d.launchMu.Unlock()
+	if err := d.bindLife(held, true); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	rec, _ := json.Marshal(held)
+	if err := os.WriteFile(filepath.Join(d.cfg.Launch.RunDir, portsRecord), rec, 0o644); err != nil {
+		return fmt.Errorf("launch: %w", err)
+	}
+	d.launchMu.Lock()
+	d.launchedPorts = held
+	d.launchMu.Unlock()
+	lc := d.cfg.Launch
 
 	shmPath, eventSocket := d.puntPaths()
 
@@ -867,7 +899,7 @@ func (d *Driver) launchVPP() error {
 	if err := checkPuntRegion(shmPath, ls.Workers); err != nil {
 		return err
 	}
-	rec, _ := json.Marshal(ls)
+	rec, _ = json.Marshal(ls)
 	if err := os.WriteFile(filepath.Join(lc.RunDir, launchRecord), rec, 0o644); err != nil {
 		return fmt.Errorf("launch: %w", err)
 	}

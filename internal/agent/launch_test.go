@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 
@@ -138,10 +139,33 @@ func TestRestartPendingRidesTheStatusReport(t *testing.T) {
 // one, so the CP shows why a dataplane that keeps dying does; a run
 // the agent's own context ended is no dataplane exit.
 func TestRunDataplaneReportsHowItEnded(t *testing.T) {
-	a := &Agent{statusReq: make(chan struct{}, 1)}
+	m, err := OpenMirror(slog.Default(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	// Two ports in the mirror, one naming its devices (ADR 0127): the
+	// dataplane is handed that one's before the life starts.
+	for _, p := range []*upv1.DataplanePort{{Id: "access0", Name: "access0", Devices: []string{"0000:41:00.0", "0000:41:00.1"}},
+		{Id: "core0", Name: "core0"}} {
+		if err := m.Put("dataplane_port", p.Id, &upv1.Entity{Kind: &upv1.Entity_DataplanePort{DataplanePort: p}}, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dp := NewMock()
+	a := &Agent{statusReq: make(chan struct{}, 1), dp: dp, mirror: m, log: slog.Default()}
 	died := errors.New("vpp api /run/vpp/api.sock not answering: vpp died (signal: aborted)")
-	if err := a.RunDataplane(context.Background(), func(context.Context) error { return died }); !errors.Is(err, died) {
+	var heldAtRun map[string][]string
+	if err := a.RunDataplane(context.Background(), func(context.Context) error {
+		dp.mu.Lock()
+		heldAtRun = dp.Held
+		dp.mu.Unlock()
+		return died
+	}); !errors.Is(err, died) {
 		t.Fatalf("run returned %v", err)
+	}
+	if len(heldAtRun) != 1 || strings.Join(heldAtRun["access0"], "+") != "0000:41:00.0+0000:41:00.1" {
+		t.Fatalf("held at the run %v", heldAtRun)
 	}
 	if got := a.lastDataplaneExit(); got != died.Error() {
 		t.Fatalf("last exit %q", got)

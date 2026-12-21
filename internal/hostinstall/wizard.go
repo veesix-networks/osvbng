@@ -109,48 +109,11 @@ func Ask(p *Prompter, a *Answers, h Host) error {
 	if err != nil {
 		return err
 	}
-	if len(a.Ports) == 0 {
-		fmt.Fprintln(p.Out, "The ports. Give each interface the user plane takes a role the configuration names")
-		fmt.Fprintln(p.Out, "(access0, core0), or press Enter to leave it to the host. The same role on two")
-		fmt.Fprintln(p.Out, "interfaces makes them one port, a link aggregate.")
-		for _, n := range h.NICs {
-			if n.Management {
-				fmt.Fprintf(p.Out, "  %s (%s, %s): the host's default route uses it, not offered\n", n.Name, n.Driver, n.State)
-				continue
-			}
-			role, aerr := p.Ask(fmt.Sprintf("  %s (%s, %s) role", n.Name, n.Driver, n.State), "", func(s string) error {
-				if s == "" {
-					return nil
-				}
-				return checkName(s)
-			})
-			if aerr != nil {
-				return aerr
-			}
-			if role == "" {
-				continue
-			}
-			port := Port{Role: role, Device: n.Name, Kind: KindKernel}
-			// A ConnectX port runs under DPDK beside its kernel
-			// driver; the Intel families run on vfio-pci, which the
-			// user plane's unit binds at its start.
-			if dpdkDrivers[n.Driver] && n.PCI != "" {
-				kind, aerr := p.Ask("    as a DPDK port or a kernel interface (dpdk, kernel)", KindDPDK, func(s string) error {
-					if s != KindDPDK && s != KindKernel {
-						return fmt.Errorf("%q is not dpdk or kernel", s)
-					}
-					return nil
-				})
-				if aerr != nil {
-					return aerr
-				}
-				if kind == KindDPDK {
-					port.Kind, port.Device = KindDPDK, n.PCI
-				}
-			}
-			a.Ports = append(a.Ports, port)
-		}
-	}
+	// The ports are not asked (ADR 0127 point 6): each is bound to its
+	// devices in the user plane's configuration, from the devices it
+	// reports, so the install says where to find them.
+	fmt.Fprintln(p.Out, "The ports are bound in the configuration, under /user-planes/user-plane/ports/port/config/device;")
+	fmt.Fprintln(p.Out, "`osvbng show user-planes` lists the devices this user plane could carry them on.")
 	def := ""
 	if h.CPUs > 2 {
 		def = fmt.Sprintf("1-%d", h.CPUs-1)
@@ -159,11 +122,11 @@ func Ask(p *Prompter, a *Answers, h Host) error {
 	if err != nil {
 		return err
 	}
-	for _, port := range a.Ports {
-		if port.Kind != KindDPDK || a.Hugepages > 0 {
-			continue
-		}
-		ask(&a.HugepageSize, "Hugepage size for the DPDK ports (2M, 1G)", "2M", func(s string) error {
+	// Hugepages for any user plane: a DPDK port can be configured at any
+	// time after the install, and DPDK runs only on hugepages reserved
+	// at boot (ADR 0052 point 8).
+	if a.Hugepages == 0 {
+		ask(&a.HugepageSize, "Hugepage size for DPDK ports (2M, 1G)", "2M", func(s string) error {
 			if s != "2M" && s != "1G" {
 				return fmt.Errorf("%q is not 2M or 1G", s)
 			}
