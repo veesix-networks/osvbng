@@ -51,21 +51,19 @@ measured yet (see [What is not tested](../project/testing.md#what-is-not-tested)
 - Both machines run their 100G card in a PCIe 3.0 slot, which
   carries about 90 Gb/s of frames in each direction between the card
   and the machine. 100 Gb/s in both directions on both ports at once
-  cannot be carried here, and the ports begin to discard well before
-  that. Both ports share the card's one link to the machine: with
-  full-size frames at 40 Gb/s each way the box's ports discarded
-  several hundred to a few thousand frames in 100 seconds, and with
-  the same 40 Gb/s arriving on one port only, 30 to 50; at 50 Gb/s it
-  was 30 million against 90. A card that can run PCIe 4.0 says so
-  itself: `lspci -vv` shows its link `Speed 8GT/s (downgraded)` in a
-  3.0 slot. A dual-port 100G card wants a PCIe 4.0 slot, or a card a
-  port, before both ports are run hard at once.
+  cannot be carried here: full-size frames at 50 Gb/s each way are
+  past it. Both ports share the card's one link to the machine, so
+  traffic that arrives on both at once in bursts is what it absorbs
+  worst. A card that can run PCIe 4.0 says so itself: `lspci -vv`
+  shows its link `Speed 8GT/s (downgraded)` in a 3.0 slot. A
+  dual-port 100G card wants a PCIe 4.0 slot, or a card a port, before
+  both ports are run hard at once.
 
 ## How a figure is believed
 
 A run counts only where three counts agree on where every frame
 went: the generator's, the box's ports' and the box's forwarding
-graph's. Five things made earlier figures of this page wrong, and
+graph's. Six things made earlier figures of this page wrong, and
 the suite now refuses a run that shows any of them:
 
 - Ethernet flow control. The ports come up sending and obeying pause
@@ -79,6 +77,14 @@ the suite now refuses a run that shows any of them:
   The user plane gives its ports the whole buffer back, the suite
   does the same for the generator's, and a run on a port that holds
   less is refused.
+- The generator's own bursts. The rig's streams had every TRex core
+  step through the subscribers together, so the generator's twenty
+  cores sent their batches at the same instant: with full-size frames
+  on both ports a megabyte arrived at line rate, more than the box's
+  port buffer holds, and the box discarded frames at 10 Gb/s that it
+  forwards at 40. DPDK's own testpmd in place of the user plane
+  discarded the same way. The streams now split the subscribers
+  between the cores.
 - Memory on the user plane's NUMA node. The card writes what it
   receives into the user plane's memory, and when something else
   takes that node's memory bandwidth it discards at the port just as
