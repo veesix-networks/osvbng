@@ -15,14 +15,15 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/pipeline"
 )
 
-// The fields this probe reads are ones no release has kept as evidence:
-// the parameter request list (rfc2132 9.8) and the Option Request
-// option (rfc8415 21.7). See pipeline.RequestProbes.
+// The probe reads what no release has kept as evidence: the codes of
+// the DHCPREQUEST's options (rfc2131 4.1), and the Option Request
+// option of the client's DHCPv6 message (rfc8415 21.7). See
+// pipeline.RequestProbes.
 func init() {
 	pipeline.RequestProbes["IPOE"] = func(sc *journalv1.SessionContext) []any {
 		out := []any{"protocol", "IPOE"}
 		if req := sc.GetDhcpv4().GetRequest(); len(req) > 0 {
-			out = append(out, "dhcpv4_prl", fmt.Sprint(dhcpv4Option(req, dhcpv4.OptParamRequest)))
+			out = append(out, "dhcpv4_options", fmt.Sprint(dhcpv4Codes(req)))
 		}
 		if req := sc.GetDhcpv6().GetRequest(); len(req) > 0 {
 			if m, err := dhcpv6.ParseMessage(req); err == nil {
@@ -35,9 +36,10 @@ func init() {
 	}
 }
 
-// dhcpv4Option is one option of an options field (rfc2131 4.1, rfc2132
-// 2: a code, a length and the value; 0 is a pad, 255 the end).
-func dhcpv4Option(opts []byte, code byte) []byte {
+// dhcpv4Codes is the codes of an options field in order (rfc2131 4.1,
+// rfc2132 2: a code, a length and the value; 0 is a pad, 255 the end).
+func dhcpv4Codes(opts []byte) []int {
+	var codes []int
 	for len(opts) >= 2 && opts[0] != dhcpv4.OptEnd {
 		if opts[0] == 0 {
 			opts = opts[1:]
@@ -45,12 +47,10 @@ func dhcpv4Option(opts []byte, code byte) []byte {
 		}
 		n := int(opts[1])
 		if len(opts) < 2+n {
-			return nil
+			break
 		}
-		if opts[0] == code {
-			return opts[2 : 2+n]
-		}
+		codes = append(codes, int(opts[0]))
 		opts = opts[2+n:]
 	}
-	return nil
+	return codes
 }

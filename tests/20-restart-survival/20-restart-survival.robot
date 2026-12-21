@@ -196,17 +196,18 @@ A CP Restart Keeps Every Session Without A Second Start
 
 A Later Release Reads A Field Of Every Session's Request Without A Renewal
     [Documentation]    ADR 0128 point 5: the CP restarts as a build that
-    ...    reads what no release has read, each IPoE session's DHCPv4
-    ...    parameter request list and DHCPv6 Option Request option and
-    ...    the PPPoE session's PADR tags, from the requests the sessions
-    ...    were admitted on, which no subscriber sends again; then the
-    ...    release under test comes back. Neither restart costs a
-    ...    session or a Start.
+    ...    reads what no release has read, the option codes of each
+    ...    IPoE session's DHCPREQUEST, its DHCPv6 Option Request option
+    ...    and the PPPoE session's PADR tags, from the requests the
+    ...    sessions were admitted on, with no renewal between (BNG
+    ...    Blaster's DHCPREQUEST carries no parameter request list,
+    ...    so the codes stand for a field); then the release under test
+    ...    comes back. Neither restart costs a session or a Start.
     ${since} =    Get Time    epoch
     ${before} =    Restart CP As A Later Release That Reads The Kept Requests    ${cp}
     Log Line Present    ${cp}    "msg":"sessions restored","count":3
-    The Probe Read From Every Session    ${cp}    ${before}    2    dhcpv4_prl    [1
-    The Probe Read From Every Session    ${cp}    ${before}    1    dhcpv6_oro    [
+    The Probe Read From Every Session    ${cp}    ${before}    2    dhcpv4_options    [53${SPACE}
+    The Probe Read From Every Session    ${cp}    ${before}    1    dhcpv6_oro    [23]
     The Probe Read From Every Session    ${cp}    ${before}    1    pppoe_tags    0x0101
     Restart CP As The Release Under Test    ${cp}
     Log Line Present    ${cp}    "msg":"sessions restored","count":3
