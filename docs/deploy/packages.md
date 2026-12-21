@@ -31,15 +31,9 @@ ports:
 - An update to the next release, and a rollback, with those
   subscribers online: no session renegotiated, every flow moving, and
   VPP the same process throughout.
-- Every package of the bundle installed and held, the Debian ones it
-  carries included.
-- With the virtual machine's route to the outside taken away, an
-  update to a release whose dependencies differ (one upgraded, one
-  added, one no longer needed), applied by that release's own
-  `osvbng update`, with the subscribers online across the user plane's
-  restart; and the rollback, which puts the earlier set back whole.
-- A release that needs a newer Debian base than the host has refused
-  by `plan` and `apply`, naming what is missing, with nothing changed.
+- With no network, an update whose dependencies changed, and its
+  rollback, with subscribers online.
+- A release needing a newer Debian base refused before any change.
 - A release whose control plane does not start rolled back by the tool
   itself, VPP untouched.
 - The user plane's kernel devices kept, each with the index it had,
@@ -101,29 +95,16 @@ versioned by their content, not by the release: a release that
 changes none of them ships the same ones, and updating to it restarts
 no user plane.
 
-The Debian packages the bundle carries are listed, with their
-licences, in
-[deploy/deb/packages](https://github.com/veesix-networks/osvbng/blob/main/deploy/deb/packages):
-the ones VPP, FRR and the control plane need above the cloud image
-(libnl, libunwind, libyang, c-ares, Redis and a few more), at the
-versions of a dated snapshot of Debian's archive. A release changes
-one only on purpose, and the release is tested with exactly that set.
-Updating one the control plane needs (Redis) restarts the control
-plane; updating one the user plane needs restarts the user plane.
+The bundle also carries the Debian libraries these need (listed in
+[deploy/deb/packages](https://github.com/veesix-networks/osvbng/blob/main/deploy/deb/packages)),
+at the versions the release was tested with.
 
-Installing and updating need no network: every package comes from the
-bundle. Each is held afterwards, so `apt upgrade` from Debian's
-sources leaves them alone; there is no apt repository, and a host is
-updated with `osvbng update`, which checks the bundle's signature and
-the health of what it restarted.
-
-osvbng installs, updates and rolls back all of the packages above;
-you never run apt for them. The one thing it leaves to you is the
-Debian base underneath (the kernel, the C library, OpenSSL, Python),
-which you patch with Debian's own security updates as on any Debian
-host, on your own schedule. A bundle needs that base to be at least
-what the release was built against; `osvbng update plan` says when it
-is not and what to update first.
+- Installing and updating need no network.
+- osvbng installs, updates and rolls back every package in the
+  bundle. Don't use apt for them: they are held, so `apt upgrade`
+  leaves them alone.
+- Patching the Debian base (kernel, libc, OpenSSL) is yours, with
+  Debian's security updates as usual.
 
 ## Install
 
@@ -306,36 +287,15 @@ restarts the agent: VPP keeps forwarding, subscribers stay up
 restarts the control plane: the user plane keeps forwarding, new sessions wait for it
 ```
 
-`apply` installs the packages that changed, removes the ones the
-earlier release carried that this one does not, restarts what the
-plan named, and waits up to a minute for each to be healthy: the
-control plane's unit active, the agent attached to the dataplane, and,
-for an update that promised not to touch it, VPP still the same
-process. If any of that fails it puts the previous release back by
-itself and says so. Neither needs the network.
+`apply` installs what changed, restarts what the plan named and checks
+each is healthy within a minute. If not, it rolls back by itself.
 
-`plan` and `apply` are run by the update command of the release being
-installed, not the one on the host: when the bundle's `osvbng` is
-later than the installed one, the command checks the signature, takes
-the later command out of the bundle and hands the update to it, and
-says so (`osvbng 1.2.1 is later than this host's 1.2.0: its own update
-command applies it`). So a host on any release reaches any later one,
-whatever the later one changed about updating.
+If the host's Debian base is too old for the release, `plan` stops
+and says which package to update first (`apt update && apt upgrade`).
 
-A bundle needs a Debian base at least as recent as the one it was
-built against. When the host's is older, `plan` and `apply` stop
-before changing anything and name what is missing:
-
-```
-osvbng update: this host's Debian base does not have what osvbng 1.3.0 needs; update the base from Debian first (apt update, then apt upgrade) and plan again
-```
-
-An update that only replaces the agent can still change how VPP is
-started, a new option it writes into VPP's configuration. VPP takes it
-at its next start, and until then `osvbng show user-planes` shows
-`pending-dataplane-restart` for the user plane, so nothing waits
-unseen. Restart the user plane when you choose to (`systemctl restart
-osvbng-up`, after moving its resilience groups away).
+If `osvbng show user-planes` shows `pending-dataplane-restart` after
+an update, the new release changes how VPP starts. Restart the user
+plane when convenient (move its resilience groups away first).
 
 A bundle is a whole release, not a patch on the one before it. `plan`
 compares it with whatever release the host has, so there is no chain
