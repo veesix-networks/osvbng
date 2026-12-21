@@ -565,8 +565,9 @@ type Capabilities struct {
 	SubscriberRoutes bool `protobuf:"varint,34,opt,name=subscriber_routes,json=subscriberRoutes,proto3" json:"subscriber_routes,omitempty"`
 	// Contract v0.30 (ADR 0127): the UP binds a port to the devices
 	// DataplanePort.devices names and reports the devices it could use
-	// in StatusReport.devices. The CP refuses a commit that sets a
-	// port's devices on a UP that does not advertise it.
+	// in StatusReport.devices. A UP that does not advertise it ignores
+	// the field, and the CP shows that port's configured devices as not
+	// taken by that UP.
 	PortDevices   bool `protobuf:"varint,35,opt,name=port_devices,json=portDevices,proto3" json:"port_devices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

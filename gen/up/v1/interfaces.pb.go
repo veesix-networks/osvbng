@@ -334,7 +334,7 @@ type DataplanePort struct {
 	// as ADR 0127 words it). Empty leaves the role to the node's own
 	// binding. Taken at the dataplane's next start: a change is held and
 	// reported as StatusReport.dataplane_restart_pending until then. A UP
-	// that does not advertise port_devices is never sent one.
+	// that does not advertise port_devices ignores it.
 	Devices       []string `protobuf:"bytes,10,rep,name=devices,proto3" json:"devices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
