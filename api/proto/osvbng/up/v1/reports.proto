@@ -312,6 +312,31 @@ message StatusReport {
   // shows them and acts on none: an unprepared host loses frames under
   // load, which is the operator's to know before load finds it.
   repeated string host_findings = 11;
+  // Contract v0.30 (ADR 0127 point 4): the network devices this UP
+  // could carry a port on, so the operator binds roles without logging
+  // in to the box; the full set on every report, ordered by PCI
+  // address. A UP that does not advertise port_devices sends none.
+  repeated HostDevice devices = 12;
+}
+
+// HostDevice is one network device a UP has (ADR 0127 point 4). Its
+// names are this UP's own and mean nothing on another.
+message HostDevice {
+  // "0000:41:00.1"; empty for a device that is not on PCI (a veth).
+  string pci_address = 1;
+  // The kernel interface, empty while the device is bound to vfio-pci.
+  string kernel_name = 2;
+  // The kernel driver it is bound to ("mlx5_core", "ixgbevf",
+  // "vfio-pci", "virtio_net").
+  string driver = 3;
+  string mac = 4;
+  // The link as the kernel reports it; false while the kernel cannot
+  // see it (bound to vfio-pci).
+  bool link_up = 5;
+  // -1 where the platform has no NUMA.
+  int32 numa_node = 6;
+  // The role this UP has bound the device to, empty for none.
+  string port = 7;
 }
 
 // VxlanTerminatorStatus is the remote a terminator forwards to on this

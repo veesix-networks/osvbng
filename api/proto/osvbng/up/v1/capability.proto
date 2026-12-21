@@ -221,4 +221,10 @@ message Capabilities {
   // for the operator's policy to advertise. A UP that does not
   // advertise it refuses such an Srg by name.
   bool subscriber_routes = 34;
+  // Contract v0.30 (ADR 0127): the UP binds a port to the devices
+  // DataplanePort.devices names and reports the devices it could use
+  // in StatusReport.devices. A UP that does not advertise it ignores
+  // the field, and the CP shows that port's configured devices as not
+  // taken by that UP.
+  bool port_devices = 35;
 }

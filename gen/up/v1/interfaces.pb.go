@@ -325,7 +325,17 @@ type DataplanePort struct {
 	// on a port it can set, so an overloaded UP discards instead of
 	// pausing its neighbours. True turns both on, and a port whose flow
 	// control the UP cannot set refuses the entity. It applies live.
-	FlowControl   bool `protobuf:"varint,9,opt,name=flow_control,json=flowControl,proto3" json:"flow_control,omitempty"`
+	FlowControl bool `protobuf:"varint,9,opt,name=flow_control,json=flowControl,proto3" json:"flow_control,omitempty"`
+	// Contract v0.30 (ADR 0127): the devices of this UP that carry the
+	// role, in order: a PCI address ("0000:41:00.1"), run under DPDK, or
+	// a kernel interface name ("ens4"), run under af_packet. Several make
+	// the port an aggregate, the list's order being the members'. Sent
+	// to this UP alone and read by nothing that names a session (rule 5
+	// as ADR 0127 words it). Empty leaves the role to the node's own
+	// binding. Taken at the dataplane's next start: a change is held and
+	// reported as StatusReport.dataplane_restart_pending until then. A UP
+	// that does not advertise port_devices is never sent one.
+	Devices       []string `protobuf:"bytes,10,rep,name=devices,proto3" json:"devices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -393,6 +403,13 @@ func (x *DataplanePort) GetFlowControl() bool {
 		return x.FlowControl
 	}
 	return false
+}
+
+func (x *DataplanePort) GetDevices() []string {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
 }
 
 // PortAggregation is the operator's settings of a link aggregate (ADR
@@ -949,13 +966,15 @@ var File_osvbng_up_v1_interfaces_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\n" +
-	"\x1dosvbng/up/v1/interfaces.proto\x12\fosvbng.up.v1\x1a\x1dosvbng/up/v1/attachment.proto\"\xf1\x01\n" +
+	"\x1dosvbng/up/v1/interfaces.proto\x12\fosvbng.up.v1\x1a\x1dosvbng/up/v1/attachment.proto\"\x8b\x02\n" +
 	"\rDataplanePort\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x10\n" +
 	"\x03mtu\x18\a \x01(\rR\x03mtu\x12?\n" +
 	"\vaggregation\x18\b \x01(\v2\x1d.osvbng.up.v1.PortAggregationR\vaggregation\x12!\n" +
-	"\fflow_control\x18\t \x01(\bR\vflowControlJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\vpci_addressR\trx_queuesR\ttx_queuesR\vdescription\"\x85\x05\n" +
+	"\fflow_control\x18\t \x01(\bR\vflowControl\x12\x18\n" +
+	"\adevices\x18\n" +
+	" \x03(\tR\adevicesJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\vpci_addressR\trx_queuesR\ttx_queuesR\vdescription\"\x85\x05\n" +
 	"\x0fPortAggregation\x12@\n" +
 	"\blag_type\x18\x01 \x01(\x0e2%.osvbng.up.v1.PortAggregation.LagTypeR\alagType\x126\n" +
 	"\x04hash\x18\x02 \x01(\x0e2\".osvbng.up.v1.PortAggregation.HashR\x04hash\x12O\n" +

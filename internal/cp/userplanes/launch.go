@@ -164,6 +164,12 @@ func classify(c config.Change) (config.Impact, string) {
 		p[4].Name == "aggregation" && aggregationRestarts(p[len(p)-1].Name) {
 		return config.DataplaneRestart, "user-plane " + p[1].Keys["name"] + " port " + p[3].Keys["name"]
 	}
+	// A port's devices (ADR 0127 point 5): VPP takes its devices when it
+	// starts.
+	if len(p) >= 6 && p[0].Name == "user-planes" && p[1].Name == "user-plane" && p[2].Name == "ports" &&
+		p[4].Name == "config" && p[5].Name == "device" {
+		return config.DataplaneRestart, "user-plane " + p[1].Keys["name"] + " port " + p[3].Keys["name"]
+	}
 	return config.Hitless, ""
 }
 
@@ -195,7 +201,8 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 	for _, up := range cfg.UserPlane {
 		name := up.Config.Name
 		for _, p := range up.Ports.Port {
-			desired[name] = append(desired[name], portEntity(p.Config.Name, p.Config.MTU, p.Config.FlowControl, p.Aggregation.Config))
+			desired[name] = append(desired[name], portEntity(p.Config.Name, p.Config.MTU, p.Config.FlowControl,
+				p.Aggregation.Config, p.Config.Device))
 		}
 		for _, p := range up.PuntPolicers.PuntPolicer {
 			pp := &upv1.PuntPolicer{Id: p.Config.Protocol,
