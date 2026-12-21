@@ -21,10 +21,10 @@ import (
 	"strings"
 )
 
-// Current is the format this CP reads and writes. Raise it in the
-// change that alters what the journal or the configuration store
-// keeps on disk, with the conversion from the format before it and
-// the update hook that converts back.
+// Current (format.go) is the format this CP reads and writes. Raise it
+// in the change that alters what the journal or the configuration
+// store keeps on disk, with the conversion from the format before it
+// and the update hook that converts back.
 //
 // The formats:
 //
@@ -35,7 +35,6 @@ import (
 //     before in the new shape when it meets one, so the way forward
 //     is no step here, only the stamp. The way back is
 //     l2tp.ToFormat1, which the CP runs for `-convert-data-to 1`.
-const Current = 2
 
 // File is the stamp's name in the data directory.
 const File = "FORMAT"

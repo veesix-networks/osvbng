@@ -26,6 +26,14 @@
 #                   gone and osvbng-e2e-c added: a dataplane restart
 #   floor.bundle    0.0.5, carrying osvbng-e2e-floor, which needs a
 #                   libc6 no Debian 13 has
+#   conf.bundle     0.0.6, built with the e2econf tag: its agent
+#                   renders one more startup.conf option, which VPP
+#                   reads only at its next start
+#   later.bundle    0.0.7, built with the e2elater and requestprobe
+#                   tags: its control plane reads fields of every
+#                   session's kept request at restore (ADR 0128),
+#                   writes data format 3 and loads a module with a leaf
+#                   the first release's configuration lacks
 #   altered.bundle  second.bundle with one byte changed, under
 #                   second.bundle's signature
 #   test.pub        the public half of the run's key
@@ -78,7 +86,8 @@ e2e osvbng-e2e-floor 1 "libc6 (>= 99)"
 # bundle <name> <version> <e2e deb>...: debs/<version>, the resolved
 # dependencies and the test's packages into <name>.bundle, checked
 # against deploy/deb/packages and the test's packages as the release
-# is against the list alone.
+# is against the list alone. FORMAT is the data format the release
+# writes, 2 unless said.
 bundle() {
   local name=$1 version=$2 list=$work/packages-$1
   shift 2
@@ -87,7 +96,7 @@ bundle() {
   for deb in "$@"; do
     echo "$(dpkg-deb -f "$deb" Package) up MIT -" >> "$list"
   done
-  go run ./cmd/bundle create -version "$version" -base debian13 -arch amd64 -data-format 2 \
+  go run ./cmd/bundle create -version "$version" -base debian13 -arch amd64 -data-format "${FORMAT:-2}" \
     -packages "$list" -out "$out/$name.bundle" \
     "$out/debs/$version"/*.deb "${dataplane[@]}" "$out/deps"/*.deb "$@"
 }
@@ -95,6 +104,10 @@ bundle() {
 for version in 0.0.1 0.0.2 0.0.3 0.0.4 0.0.5; do
   ./deploy/deb/build.sh "$version" "$out/debs/$version" >/dev/null
 done
+# The later releases differ from the first by a build tag alone
+# (#860): what a real one changes in its code, these change by tag.
+GOFLAGS=-tags=e2econf ./deploy/deb/build.sh 0.0.6 "$out/debs/0.0.6" >/dev/null
+GOFLAGS=-tags=e2elater,requestprobe ./deploy/deb/build.sh 0.0.7 "$out/debs/0.0.7" >/dev/null
 # The dependencies are those of the first release's debs: every
 # release here has the same.
 ./deploy/deb/deps.sh "$out/deps" "$out/debs/0.0.1"/*.deb "${dataplane[@]}"
@@ -112,6 +125,8 @@ bundle second 0.0.2 "$e/osvbng-e2e-a_1_all.deb" "$e/osvbng-e2e-b_1_all.deb"
 bundle broken 0.0.3 "$e/osvbng-e2e-a_1_all.deb" "$e/osvbng-e2e-b_1_all.deb"
 bundle deps 0.0.4 "$e/osvbng-e2e-a_2_all.deb" "$e/osvbng-e2e-c_1_all.deb"
 bundle floor 0.0.5 "$e/osvbng-e2e-a_1_all.deb" "$e/osvbng-e2e-b_1_all.deb" "$e/osvbng-e2e-floor_1_all.deb"
+bundle conf 0.0.6 "$e/osvbng-e2e-a_1_all.deb" "$e/osvbng-e2e-b_1_all.deb"
+FORMAT=3 bundle later 0.0.7 "$e/osvbng-e2e-a_1_all.deb" "$e/osvbng-e2e-b_1_all.deb"
 
 cp "$out/second.bundle" "$out/altered.bundle"
 cp "$out/second.bundle.sig" "$out/altered.bundle.sig"

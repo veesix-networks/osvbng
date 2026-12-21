@@ -29,6 +29,11 @@ var systemYANG string
 // Module is the system YANG module as loaded into the schema.
 var Module = config.Module{Name: "osvbng-system", YANG: systemYANG}
 
+// LaterModules is empty in every build but one made with the e2elater
+// tag: the module a later release adds, which tests/56-host-packages
+// updates to over a configuration the first release wrote (#860).
+var LaterModules []config.Module
+
 // Identity is the applied instance identity: what the reconciler has
 // realized from running, read by the gNMI target check. It is applied
 // state, not configuration, so a reader never sees a committed but
@@ -68,7 +73,7 @@ type Replica interface {
 func Registration(id *Identity, rep Replica) config.Registration {
 	return config.Registration{
 		Component:   "system",
-		Modules:     []config.Module{Module},
+		Modules:     append([]config.Module{Module}, LaterModules...),
 		Classifiers: []config.Classifier{classify},
 		Reconcilers: []config.Reconciler{&reconciler{id: id}},
 		State:       []config.StateProvider{provider{rep: rep}},

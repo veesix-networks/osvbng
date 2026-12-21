@@ -37,6 +37,7 @@ import (
 // it implements and its own (ADR 0061 point 10).
 func Modules() []config.Module {
 	mods := append(config.BaseModules(), aaa.Module, access.Module, httpaaa.Module, ipam.Module, ipoe.Module, l2gw.Module, l2tp.Module, nat.Module, netinst.Module, pipeline.Module, ppp.Module, pppoe.Module, qos.Module, radius.Module, routing.PolicyModule, routing.Module, system.Module, userplanes.Module)
+	mods = append(mods, system.LaterModules...)
 	return append(mods, netconf.Modules()...)
 }
 

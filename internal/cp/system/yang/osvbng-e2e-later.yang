@@ -1,0 +1,39 @@
+module osvbng-e2e-later {
+  yang-version 1.1;
+  namespace "urn:v6n:osvbng:e2e-later";
+  prefix osvbng-e2e-later;
+  import osvbng-extensions { prefix osvbng; }
+  import osvbng-system { prefix osvbng-system; }
+  organization "veesix ::networks";
+  contact "veesix ::networks, https://github.com/veesix-networks";
+  description
+    "Loaded only by a CP built with the e2elater tag: the leaf a later
+     release adds to a configuration an earlier one wrote, which
+     tests/56-host-packages updates to (osvbng #860). No release
+     carries it.";
+  osvbng:version "0.1.0";
+  revision 2026-12-21 {
+    description "Initial revision.";
+    reference "osvbng #860";
+  }
+
+  grouping e2e-later-config {
+    description "The later release's leaf.";
+    leaf e2e-later {
+      type string;
+      default "unset";
+      osvbng:help "A leaf only the later release of the update tests has";
+      description "Read by nothing; that a commit can set it says the later release's schema is the one in force.";
+    }
+  }
+
+  augment "/osvbng-system:system/osvbng-system:config" {
+    description "The later release's leaf.";
+    uses e2e-later-config;
+  }
+
+  augment "/osvbng-system:system/osvbng-system:state" {
+    description "The later release's leaf, as applied.";
+    uses e2e-later-config;
+  }
+}

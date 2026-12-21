@@ -135,7 +135,10 @@ func main() {
 	// The way back for a rollback of the packages: each format's step
 	// belongs to the package whose records changed.
 	if *convertDataTo != 0 {
-		err := dataformat.Back(*dataDir, *convertDataTo, func(int) error {
+		err := dataformat.Back(*dataDir, *convertDataTo, func(from int) error {
+			if from != 2 {
+				return dataformat.StepBack(from)
+			}
 			j, err := journal.Open(*dataDir)
 			if err != nil {
 				return err
