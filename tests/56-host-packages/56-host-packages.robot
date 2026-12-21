@@ -350,7 +350,7 @@ Removing The Packages Stops The User Plane And Leaves No Device Of Its Own
     ${devices} =    Dataplane Devices
     Should Not Be Empty    ${devices}    the user plane has no kernel device to remove
     ${host} =    In The Guest Should Succeed    ip -o link show | cut -d: -f2 | sort
-    In The Guest Should Succeed    DEBIAN_FRONTEND=noninteractive apt-get remove -y --allow-change-held-packages osvbng-dataplane
+    In The Guest Should Succeed    DEBIAN_FRONTEND=noninteractive apt-get remove -y --allow-change-held-packages osvbng-dataplane osvbng-up
     ${rc}    ${out} =    In The Guest    dpkg-query -W -f "\\\${db:Status-Status} " osvbng-up osvbng-dataplane
     Should Not Contain    ${out}    installed    the packages are still there: ${out}
     Unit Should Be    osvbng-up    inactive

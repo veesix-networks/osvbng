@@ -97,12 +97,16 @@ if [ -n "$plugins" ]; then
   done
 fi
 
-# epoch_count is how many dataplane epochs the agent in a container has
-# started, adopted or relaunched alike; wait_epoch waits for one more
-# than a count taken before an action. The line is the agent's own, so
-# the wait is on the observable, not a sleep. grep -c exits 1 on a
-# count of zero, which under set -e would end the script.
-epoch_count() { docker logs "$1" 2>&1 | grep -c '"msg":"dataplane epoch started, resyncing"' || true; }
+# epoch_count is how many times the agent in a container has attached
+# to its dataplane and put its mirror back, adopted or relaunched
+# alike; wait_epoch waits for one more than a count taken before an
+# action. The lines are the agent's own, so the wait is on the
+# observable, not a sleep: "mirror re-applied" ends an adopt, "epoch
+# started" a relaunch. "epoch started, resyncing" alone missed an
+# agent that attached before the control plane welcomed it (#851).
+# grep -c exits 1 on a count of zero, which under set -e would end the
+# script.
+epoch_count() { docker logs "$1" 2>&1 | grep -cE '"msg":"dataplane (adopted, mirror re-applied|epoch started)' || true; }
 wait_epoch() { # container, count before
   local now
   for _ in $(seq 1 450); do

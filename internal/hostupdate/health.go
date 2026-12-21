@@ -24,11 +24,17 @@ import (
 const (
 	unitCP = "osvbng-cp.service"
 	unitUP = "osvbng-up.service"
-	// The agent logs this at every dataplane epoch, adopted or
-	// launched (internal/agent): it has attached to VPP and is
-	// programming it. `make lab-sync` waits on the same line.
-	epochLine = "dataplane epoch started"
 )
+
+// attachedLines are what the agent logs once it has attached to VPP
+// and put its mirror back (internal/agent, OnDataplaneEpoch): the
+// first for a VPP it adopted, the second for one it launched. One of
+// them ends every attach. "dataplane epoch started, resyncing" is not
+// enough: an agent that adopts a running VPP logs it only when its
+// first Hello reached the control plane before it attached, so an
+// agent welcomed after attaching never did, and a rollback to it read
+// as a failure (tests/56, #851).
+var attachedLines = []string{"dataplane adopted, mirror re-applied", "dataplane epoch started"}
 
 // Exec is the real System.
 type Exec struct{}
@@ -174,10 +180,12 @@ func (u *Updater) agentAttached(ctx context.Context, since time.Time, old string
 	if err != nil {
 		return fmt.Errorf("reading the agent's log: %w", err)
 	}
-	if !strings.Contains(string(out), epochLine) {
-		return errors.New("the agent has not attached to the dataplane")
+	for _, line := range attachedLines {
+		if strings.Contains(string(out), line) {
+			return nil
+		}
 	}
-	return nil
+	return errors.New("the agent has not attached to the dataplane")
 }
 
 // wait polls a health check until it passes, HealthTimeout runs out

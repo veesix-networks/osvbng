@@ -59,6 +59,8 @@ type host struct {
 	// cpStartLimited is the control plane's unit at systemd's start
 	// limit: a start is refused until reset-failed.
 	cpStartLimited bool
+	// adoptedVPP is the VPP the agent last attached to.
+	adoptedVPP int
 }
 
 func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, error) {
@@ -206,12 +208,19 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 	return nil, nil
 }
 
+// attach is what the new agent logs: a VPP it launched starts an
+// epoch; one it adopted is re-applied and, when its first Hello was
+// welcomed after it attached, says nothing about an epoch at all.
 func (h *host) attach() {
-	if h.installed[pkgUP] != h.unhealthyVersion {
-		h.log = `{"msg":"dataplane epoch started, resyncing"}` + "\n"
-	} else {
+	switch {
+	case h.installed[pkgUP] == h.unhealthyVersion:
 		h.log = ""
+	case h.vppPID != h.adoptedVPP:
+		h.log = `{"msg":"dataplane epoch started, reprogrammed from mirror"}` + "\n"
+	default:
+		h.log = `{"msg":"dataplane adopted, mirror re-applied"}` + "\n"
 	}
+	h.adoptedVPP = h.vppPID
 }
 
 func pidOut(pid int) ([]byte, error) {
@@ -251,7 +260,7 @@ func newRig(t *testing.T, r release) *rig {
 	}
 	key, _ := bundle.ParsePublicKey(pub)
 	dir := t.TempDir()
-	h := &host{t: t, agentPID: 100, vppPID: 200, cpActive: true, fail: map[string]bool{},
+	h := &host{t: t, agentPID: 100, vppPID: 200, adoptedVPP: 200, cpActive: true, fail: map[string]bool{},
 		installed: map[string]string{pkgCLI: r.osvbng, pkgCP: r.osvbng, pkgUP: r.osvbng,
 			"osvbng-dataplane": r.dataplane, "vpp": r.vpp}}
 	out := &bytes.Buffer{}
