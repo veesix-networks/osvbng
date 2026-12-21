@@ -34,11 +34,14 @@ func fakeSys(t *testing.T, pci map[string]string, ifaces ...string) string {
 		os.WriteFile(filepath.Join(dir, "address"), []byte("52:54:00:00:00:01\n"), 0o644)
 		os.WriteFile(filepath.Join(dir, "carrier"), []byte("1\n"), 0o644)
 	}
-	oldRoot, oldPath, oldRun, oldDrv := sysRoot, bindDPDKPath, runBindDPDK, pciKernelDriver
+	oldRoot, oldPath, oldRun, oldDrv, oldPrep := sysRoot, bindDPDKPath, runBindDPDK, pciKernelDriver, prepareHostIf
 	sysRoot = root
 	bindDPDKPath = filepath.Join(root, "absent")
 	pciKernelDriver = func(addr string) string { return pci[addr] }
-	t.Cleanup(func() { sysRoot, bindDPDKPath, runBindDPDK, pciKernelDriver = oldRoot, oldPath, oldRun, oldDrv })
+	prepareHostIf = func(string) error { return nil }
+	t.Cleanup(func() {
+		sysRoot, bindDPDKPath, runBindDPDK, pciKernelDriver, prepareHostIf = oldRoot, oldPath, oldRun, oldDrv, oldPrep
+	})
 	return root
 }
 
@@ -99,6 +102,11 @@ func TestALaunchBindsTheConfiguredDevicesItCan(t *testing.T) {
 		}
 		return nil, nil
 	}
+	var prepared []string
+	prepareHostIf = func(ifname string) error {
+		prepared = append(prepared, ifname)
+		return nil
+	}
 	lc := defaultLaunchConfig()
 	lc.Hugepages = 1 << 30
 	d := New(slog.Default(), Config{LaunchVPP: true, Launch: lc}, nil)
@@ -119,6 +127,12 @@ func TestALaunchBindsTheConfiguredDevicesItCan(t *testing.T) {
 	}
 	if d.cfg.HostPorts["ens4"] != "lan0" {
 		t.Fatalf("host ports %v", d.cfg.HostPorts)
+	}
+	// The kernel interface the configuration binds is brought up
+	// promiscuous; the one it does not have, and the PCI devices, are
+	// not touched.
+	if strings.Join(prepared, ",") != "ens4" {
+		t.Fatalf("prepared %v", prepared)
 	}
 	if !strings.Contains(d.cfg.UnboundPorts["core0"], "IOMMU group") || !strings.Contains(d.cfg.UnboundPorts["gone0"], "no interface ens9") {
 		t.Fatalf("unbound %v", d.cfg.UnboundPorts)

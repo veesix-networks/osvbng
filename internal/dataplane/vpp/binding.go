@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/vishvananda/netlink"
 )
 
 // nodeBinding is the binding of roles to devices the node gave the
@@ -203,6 +205,22 @@ var (
 		cmd.Env = append(os.Environ(), "OSVBNG_DPDK_PORTS="+spec)
 		return cmd.CombinedOutput()
 	}
+	// prepareHostIf brings a kernel interface a port is bound to up and
+	// promiscuous, as the user plane's supervisor does for the node's
+	// own (docker/up-entrypoint.sh): VPP reads it through a packet
+	// socket, which sees only what the NIC lets through, and a real or
+	// virtio NIC filters out the subscribers' tagged frames and a
+	// resilience group's virtual MAC (found by tests/56, #852).
+	prepareHostIf = func(ifname string) error {
+		link, err := netlink.LinkByName(ifname)
+		if err != nil {
+			return err
+		}
+		if err := netlink.LinkSetUp(link); err != nil {
+			return err
+		}
+		return netlink.SetPromiscOn(link)
+	}
 )
 
 // deviceMissing says why this node cannot carry a configured device,
@@ -242,6 +260,17 @@ func (d *Driver) bindLife(configured map[string][]string, prepare bool) error {
 		}
 	}
 	if prepare {
+		for role, devs := range configured {
+			if refused[role] != "" || len(devs) == 0 || pciAddress.MatchString(devs[0]) {
+				continue
+			}
+			for _, ifname := range devs {
+				if err := prepareHostIf(ifname); err != nil {
+					refused[role] = fmt.Sprintf("interface %s could not be brought up promiscuous: %v", ifname, err)
+					break
+				}
+			}
+		}
 		if _, err := os.Stat(bindDPDKPath); err == nil {
 			roles := make([]string, 0, len(configured))
 			for role := range configured {
