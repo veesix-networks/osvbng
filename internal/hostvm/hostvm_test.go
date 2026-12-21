@@ -115,6 +115,7 @@ func TestAPreparedHostMakesTheVMWhereItsNICsAre(t *testing.T) {
 		"--cpu host-passthrough", "--network bridge=br0,model=virtio",
 		"--numatune memory.nodeset=1,memory.mode=strict",
 		"--hostdev 0000:41:00.0", "--hostdev 0000:41:02.0",
+		"--machine q35", "--iommu model=intel,driver.intremap=on,driver.caching_mode=on",
 		"--cloud-init user-data=/var/lib/libvirt/images/bng1-seed/user-data,meta-data=/var/lib/libvirt/images/bng1-seed/meta-data",
 	} {
 		if !strings.Contains(install, want) {

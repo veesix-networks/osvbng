@@ -243,6 +243,15 @@ func Args(p Plan, node int, disk, userData, metaData string) ([]string, error) {
 	if node >= 0 {
 		args = append(args, "--numatune", fmt.Sprintf("memory.nodeset=%d,memory.mode=strict", node))
 	}
+	if len(p.Devices) > 0 {
+		// An IOMMU inside the guest: osvbng binds an Intel device there
+		// to vfio-pci, which needs one, as on any host. The q35
+		// machine with interrupt remapping and caching mode, which
+		// VFIO needs to map a passed-through device's memory (as
+		// tests/lib/host-vm.sh gives its guests).
+		args = append(args, "--machine", "q35", "--features", "ioapic.driver=qemu",
+			"--iommu", "model=intel,driver.intremap=on,driver.caching_mode=on,driver.aw_bits=48")
+	}
 	for _, d := range p.Devices {
 		args = append(args, "--hostdev", d)
 	}
