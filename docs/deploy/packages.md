@@ -117,9 +117,11 @@ sources leaves them alone; there is no apt repository, and a host is
 updated with `osvbng update`, which checks the bundle's signature and
 the health of what it restarted.
 
-Everything else on the host, the kernel, the C library, OpenSSL,
-Python, is Debian's, and patching it from Debian's security archive is
-yours, as on any Debian host. A bundle needs the base to be at least
+osvbng installs, updates and rolls back all of the packages above;
+you never run apt for them. The one thing it leaves to you is the
+Debian base underneath (the kernel, the C library, OpenSSL, Python),
+which you patch with Debian's own security updates as on any Debian
+host, on your own schedule. A bundle needs that base to be at least
 what the release was built against; `osvbng update plan` says when it
 is not and what to update first.
 
@@ -269,70 +271,6 @@ To build the image of your own bundle, on a host with KVM:
 ```
 deploy/image/build.sh <bundle> <osvbng command> <out.qcow2> [<your key.pub>]
 ```
-
-### By hand
-
-What the installer does, for a host where you would rather do it
-yourself. As root, with the bundle and its signature in the current
-directory. VPP's and FRR's own units must never start (the agent
-launches VPP and the supervisor starts FRR), so they are masked
-before anything is installed:
-
-```
-systemctl mask vpp.service frr.service
-mkdir bundle && tar -xf osvbng-<version>-debian13-amd64.bundle -C bundle
-VPP_INSTALL_SKIP_SYSCTL=1 apt-get -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null \
-  install --no-install-recommends ./bundle/debs/*.deb
-apt-mark hold $(for d in ./bundle/debs/*.deb; do dpkg-deb -f "$d" Package; done)
-```
-
-apt takes every package from the bundle, Redis and the libraries VPP
-and FRR need included, and reads no archive. `bundle/manifest.json`
-gives each package's role: for a host that runs only the control
-plane, install the `all` and `cp` ones; for a user plane alone, the
-`all` and `up` ones.
-
-Nothing is started by the install. Start the control plane and commit
-a configuration before the user plane's first start, so VPP is
-launched with the workers and buffers the configuration gives it:
-
-```
-systemctl enable --now osvbng-cp
-osvbng configure
-osvbng set / "$(cat config.json)"
-osvbng commit -m "first configuration"
-```
-
-Then the user plane's node settings in `/etc/osvbng/up.env`, the same
-names as [one box](one-box.md) under Compose:
-
-```
-OSVBNG_NODE_ID=box-1
-OSVBNG_LOGICAL_UP=up-1
-OSVBNG_HOST_PORTS=eno2:access0;eno3:core0
-```
-
-Several devices joined by `+` make a role a link aggregate
-(`eno2+eno4:access0`, [One box](one-box.md#several-links-as-one-port));
-`osvbng install` writes that when the same role is given to two
-interfaces.
-
-and the CPUs VPP runs on, as the unit's affinity. The first is VPP's
-main thread, shared with FRR; each worker the configuration asks for
-runs on one of the others, and the agent runs on what is left, so
-give it one CPU more than the main thread and the workers need:
-
-```
-mkdir -p /etc/systemd/system/osvbng-up.service.d
-printf '[Service]\nCPUAffinity=2 3 4 5\n' > /etc/systemd/system/osvbng-up.service.d/cpus.conf
-systemctl daemon-reload
-systemctl enable --now osvbng-up
-osvbng show user-planes
-```
-
-The host preparation is the same as for [one box](one-box.md):
-hugepages reserved at boot for a DPDK port, and the CPUs kept from the
-host's own work.
 
 ## What runs
 
