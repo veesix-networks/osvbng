@@ -50,6 +50,14 @@ volume, or the CP chart's claim and Secrets), the UP's mirror in its
 own (`up-data`, or `/var/lib/osvbng-up/<logical-up>` on the node).
 None of them is touched by an image change.
 
+Each session also keeps the request it was admitted on: the DHCP
+options of its last request or renewal, its PPPoE PADR tags, an LNS
+call's ICRQ and ICCN AVPs. A release, or a configuration change, that
+needs a field nobody read before reads it from there, for the
+sessions already up, without reconnecting a subscriber. A copy is at
+most 1024 bytes; a longer request keeps its first 1024 and is counted
+in `request-truncated` on the protocol's counters.
+
 ## One box, Docker Compose
 
 Change both image tags in `.env`, then pull and restart the CP first:

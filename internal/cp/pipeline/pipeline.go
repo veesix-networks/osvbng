@@ -2666,6 +2666,11 @@ func (p *Pipeline) Restore() (sessions, withdrawn int, err error) {
 	}
 	p.resumeAccounting()
 	reasserted := p.restoreNatMappings()
+	for _, s := range p.sessions {
+		if probe := RequestProbes[s.sc.GetAccessProtocol()]; probe != nil {
+			p.log.Info("request probe", append([]any{"key", s.key}, probe(s.sc)...)...)
+		}
+	}
 	p.log.Info("sessions restored", "count", len(p.sessions), "withdrawn", withdrawn, "stops_pending", len(p.stopping), "nat_mappings_reasserted", reasserted)
 	return len(p.sessions), withdrawn, nil
 }

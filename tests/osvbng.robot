@@ -781,6 +781,41 @@ Restart CP
     ${rc}    ${out} =    Run And Return Rc And Output    docker restart ${cp}
     Should Be Equal As Integers    ${rc}    0    ${out}
 
+Restart CP As A Later Release That Reads The Kept Requests
+    [Documentation]    ADR 0128 point 5: the CP restarts as a build
+    ...    whose restore reads fields of every session's kept request
+    ...    that no release reads, and logs one "request probe" line a
+    ...    session (tests/lib/request-probe.sh). Returns the count of
+    ...    those lines before the restart.
+    [Arguments]    ${cp}
+    ${probes} =    Count Log Lines    ${cp}    "msg":"request probe"
+    ${restores} =    Count Log Lines    ${cp}    "msg":"sessions restored"
+    ${rc}    ${out} =    Run And Return Rc And Output    ${CURDIR}/lib/request-probe.sh in ${cp}
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    Start CP    ${cp}
+    Wait For New Log Line    ${cp}    "msg":"sessions restored"    ${restores}    60s
+    RETURN    ${probes}
+
+Restart CP As The Release Under Test
+    [Documentation]    Undoes the keyword above: the binary it replaced
+    ...    goes back and the CP restores from its journal again.
+    [Arguments]    ${cp}
+    ${restores} =    Count Log Lines    ${cp}    "msg":"sessions restored"
+    ${rc}    ${out} =    Run And Return Rc And Output    ${CURDIR}/lib/request-probe.sh out ${cp}
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    IF    $out == 'none'    RETURN
+    Start CP    ${cp}
+    Wait For New Log Line    ${cp}    "msg":"sessions restored"    ${restores}    60s
+
+The Probe Read From Every Session
+    [Documentation]    The lines the later release logged after the
+    ...    count taken before it started, one a session, each holding
+    ...    what it read (the JSON's field and a value it must contain).
+    [Arguments]    ${cp}    ${before}    ${sessions}    ${field}    ${contains}
+    ${rc}    ${lines} =    Run And Return Rc And Output
+    ...    docker logs ${cp} 2>&1 | grep -F '"msg":"request probe"' | tail -n +$((${before} + 1)) | grep -F '"${field}":' | grep -cF -- '${contains}' || true
+    Should Be Equal As Integers    ${lines}    ${sessions}    ${sessions} sessions should have ${field} with ${contains} read from their kept request
+
 Stop Redis
     [Documentation]    The shard's lock is away (ADR 0031 point 3); the
     ...    CP refuses admissions and endings until Start Redis.

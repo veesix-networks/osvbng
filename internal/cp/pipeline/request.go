@@ -4,6 +4,8 @@
 
 package pipeline
 
+import journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
+
 // RequestCap is the most a session keeps of the request it was admitted
 // or last renewed on, per protocol (ADR 0128 point 2): with one copy per
 // protocol, replaced and never appended, and written only once a
@@ -25,3 +27,11 @@ func KeptRequest(b []byte) (kept []byte, truncated bool) {
 	}
 	return append([]byte(nil), b...), truncated
 }
+
+// RequestProbes is empty in every build but one made with the
+// requestprobe tag, in which each frontend reads fields of a restored
+// session's kept request with its own parser and the restore logs
+// them. That build plays the later release of ADR 0128 point 5 in
+// tests/20-restart-survival and tests/46-l2tp-lns: one that reads a
+// field the running one never did, for sessions it did not admit.
+var RequestProbes = map[string]func(*journalv1.SessionContext) []any{}

@@ -1114,6 +1114,24 @@ A Session Addressed By DHCPv6 Alone Outlives Its Release And Is Bound Again
     ...    Docker Exec Should Succeed    ${lac1}    ping -6 -c 3 -i 0.3 -W 2 -I ${address} ${core-ip6}
     [Teardown]    Put The Dual Profile Back
 
+A Later Release Reads The Call's AVPs Without A New Call
+    [Documentation]    ADR 0128 point 5: the CP restarts as a build that
+    ...    reads the AVPs of the ICRQ and the ICCN the session's call was
+    ...    accepted on (rfc2661 6.6, 6.8), which the LAC never sends
+    ...    again, the ICCN's required Framing Type among them; then the
+    ...    release under test comes back. The call and pppd never notice.
+    ${ours}    ${sub} =    Ensure Session    ${lac1}    ${lac1-ip}    plain
+    ${pid} =    pppd PID    ${lac1}    plain
+    ${before} =    Restart CP As A Later Release That Reads The Kept Requests    ${cp}
+    The Probe Read From Every Session    ${cp}    ${before}    1    l2tp_avps    ${SPACE}19
+    Restart CP As The Release Under Test    ${cp}
+    ${ours-after}    ${sub-after} =    Wait Until Keyword Succeeds    30s    1s
+    ...    Only Session Is    ${lac1}    ${lac1-ip}    plain
+    Should Be Equal    ${sub-after}[id]    ${sub}[id]    the session's id changed across the restarts
+    ${after} =    pppd PID    ${lac1}    plain
+    Should Be Equal    ${after}    ${pid}    pppd restarted across the restarts
+    [Teardown]    Run Keyword If Test Failed    Restart CP As The Release Under Test    ${cp}
+
 The Binding Survives A CP Restart And A Renew Is Answered
     [Documentation]    L2TP-V6-11, L2TP-V6-12 (rfc8415 11 and 4.2,
     ...    rfc6939 5 and 6; design/l2tp.md "After a CP restart"): the
