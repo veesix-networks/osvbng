@@ -131,19 +131,24 @@ func (e Env) Check(p Plan) (node int, problems []string) {
 			add("CPU %d is on NUMA node %d, the NICs on node %d: pin the VM to CPUs of node %d", c, n, node, node)
 		}
 	}
+	// What osvbng host prepare fixes: the CPUs kept from the host and
+	// the hugepages, both on the kernel command line.
+	unprepared := false
 	if len(cpus) > 0 {
 		for _, f := range (hostprep.Host{Root: e.Root}).Check(cpus) {
 			add("%s: %s", f.Code, f.Detail)
+			unprepared = true
 		}
 	}
 	if kb, ok := pageKB[p.HugepageSize]; ok && node >= 0 {
 		want := p.MemoryGB * 1048576 / kb
 		free, _ := strconv.Atoi(e.read(fmt.Sprintf("/sys/devices/system/node/node%d/hugepages/hugepages-%dkB/free_hugepages", node, kb)))
 		if free < want {
-			add("NUMA node %d has %d free %s hugepages, the VM needs %d: run osvbng host prepare with --hugepages and reboot", node, free, p.HugepageSize, want)
+			add("NUMA node %d has %d free %s hugepages, the VM needs %d", node, free, p.HugepageSize, want)
+			unprepared = true
 		}
 	}
-	if len(problems) > 0 && len(cpus) > 0 {
+	if unprepared {
 		add("prepare the host: osvbng host prepare --cpus %s --hugepage-size %s --hugepages <count> --iommu, then reboot", p.CPUs, p.HugepageSize)
 	}
 	return node, problems
