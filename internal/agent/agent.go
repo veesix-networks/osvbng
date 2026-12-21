@@ -1295,6 +1295,8 @@ func (a *Agent) sendStatus(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 		// What the host lacks for the dataplane's polling CPUs (ADR
 		// 0113 point 5): reported, never acted on here.
 		HostFindings: a.dp.HostFindings(),
+		// What the node has to bind a port to (ADR 0127 point 4).
+		Devices: a.dp.HostDevices(),
 	}}})
 }
 
@@ -1308,6 +1310,11 @@ func (a *Agent) lastDataplaneExit() string {
 // ended is kept for the StatusReport and a report is asked for, so the
 // CP shows why a dataplane that keeps dying does.
 func (a *Agent) RunDataplane(ctx context.Context, run func(context.Context) error) error {
+	// The devices each port's configuration names reach the dataplane
+	// before the life starts (ADR 0127), from the mirror: a life the
+	// dataplane launches binds them, the first one after the UP's
+	// first sync and one started with the CP away alike.
+	a.dp.HoldPorts(a.mirroredPortDevices())
 	err := run(ctx)
 	if err != nil && ctx.Err() == nil {
 		a.mu.Lock()
@@ -1316,6 +1323,40 @@ func (a *Agent) RunDataplane(ctx context.Context, run func(context.Context) erro
 		a.RequestStatus()
 	}
 	return err
+}
+
+// mirroredPortDevices is the devices every DataplanePort names, by
+// role: the latest the control plane sent, whether the dataplane took
+// it or holds it pending. A port moved to a device the running
+// dataplane does not have is refused by that dataplane, so it is
+// pending and never mirrored, and it is the next launch that must
+// bind it (found by tests/56, #852). A port that names none is absent.
+func (a *Agent) mirroredPortDevices() map[string][]string {
+	out := map[string][]string{}
+	recs, _, err := a.mirror.List()
+	if err != nil {
+		a.log.Error("mirror records for the ports' devices", "err", err)
+	}
+	for _, r := range recs {
+		if p := r.Entity.GetDataplanePort(); p != nil && len(p.GetDevices()) > 0 {
+			out[p.GetName()] = p.GetDevices()
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, pe := range a.pending {
+		if key[0] != "dataplane_port" {
+			continue
+		}
+		if p := pe.entity.GetDataplanePort(); p != nil {
+			if len(p.GetDevices()) > 0 {
+				out[p.GetName()] = p.GetDevices()
+			} else {
+				delete(out, p.GetName())
+			}
+		}
+	}
+	return out
 }
 
 // RequestStatus asks for a StatusReport on the next loop turn; the

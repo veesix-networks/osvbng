@@ -1425,7 +1425,12 @@ type StatusReport struct {
 	// prepared host and for a dataplane with no polling CPU. The CP
 	// shows them and acts on none: an unprepared host loses frames under
 	// load, which is the operator's to know before load finds it.
-	HostFindings  []string `protobuf:"bytes,11,rep,name=host_findings,json=hostFindings,proto3" json:"host_findings,omitempty"`
+	HostFindings []string `protobuf:"bytes,11,rep,name=host_findings,json=hostFindings,proto3" json:"host_findings,omitempty"`
+	// Contract v0.30 (ADR 0127 point 4): the network devices this UP
+	// could carry a port on, so the operator binds roles without logging
+	// in to the box; the full set on every report, ordered by PCI
+	// address. A UP that does not advertise port_devices sends none.
+	Devices       []*HostDevice `protobuf:"bytes,12,rep,name=devices,proto3" json:"devices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1537,6 +1542,115 @@ func (x *StatusReport) GetHostFindings() []string {
 	return nil
 }
 
+func (x *StatusReport) GetDevices() []*HostDevice {
+	if x != nil {
+		return x.Devices
+	}
+	return nil
+}
+
+// HostDevice is one network device a UP has (ADR 0127 point 4). Its
+// names are this UP's own and mean nothing on another.
+type HostDevice struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "0000:41:00.1"; empty for a device that is not on PCI (a veth).
+	PciAddress string `protobuf:"bytes,1,opt,name=pci_address,json=pciAddress,proto3" json:"pci_address,omitempty"`
+	// The kernel interface, empty while the device is bound to vfio-pci.
+	KernelName string `protobuf:"bytes,2,opt,name=kernel_name,json=kernelName,proto3" json:"kernel_name,omitempty"`
+	// The kernel driver it is bound to ("mlx5_core", "ixgbevf",
+	// "vfio-pci", "virtio_net").
+	Driver string `protobuf:"bytes,3,opt,name=driver,proto3" json:"driver,omitempty"`
+	Mac    string `protobuf:"bytes,4,opt,name=mac,proto3" json:"mac,omitempty"`
+	// The link as the kernel reports it; false while the kernel cannot
+	// see it (bound to vfio-pci).
+	LinkUp bool `protobuf:"varint,5,opt,name=link_up,json=linkUp,proto3" json:"link_up,omitempty"`
+	// -1 where the platform has no NUMA.
+	NumaNode int32 `protobuf:"varint,6,opt,name=numa_node,json=numaNode,proto3" json:"numa_node,omitempty"`
+	// The role this UP has bound the device to, empty for none.
+	Port          string `protobuf:"bytes,7,opt,name=port,proto3" json:"port,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HostDevice) Reset() {
+	*x = HostDevice{}
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HostDevice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HostDevice) ProtoMessage() {}
+
+func (x *HostDevice) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HostDevice.ProtoReflect.Descriptor instead.
+func (*HostDevice) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *HostDevice) GetPciAddress() string {
+	if x != nil {
+		return x.PciAddress
+	}
+	return ""
+}
+
+func (x *HostDevice) GetKernelName() string {
+	if x != nil {
+		return x.KernelName
+	}
+	return ""
+}
+
+func (x *HostDevice) GetDriver() string {
+	if x != nil {
+		return x.Driver
+	}
+	return ""
+}
+
+func (x *HostDevice) GetMac() string {
+	if x != nil {
+		return x.Mac
+	}
+	return ""
+}
+
+func (x *HostDevice) GetLinkUp() bool {
+	if x != nil {
+		return x.LinkUp
+	}
+	return false
+}
+
+func (x *HostDevice) GetNumaNode() int32 {
+	if x != nil {
+		return x.NumaNode
+	}
+	return 0
+}
+
+func (x *HostDevice) GetPort() string {
+	if x != nil {
+		return x.Port
+	}
+	return ""
+}
+
 // VxlanTerminatorStatus is the remote a terminator forwards to on this
 // UP and, for one learned by EVPN, the remotes the routing stack
 // learned: one is the remote in force, none or several forward to none
@@ -1555,7 +1669,7 @@ type VxlanTerminatorStatus struct {
 
 func (x *VxlanTerminatorStatus) Reset() {
 	*x = VxlanTerminatorStatus{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[11]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1567,7 +1681,7 @@ func (x *VxlanTerminatorStatus) String() string {
 func (*VxlanTerminatorStatus) ProtoMessage() {}
 
 func (x *VxlanTerminatorStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[11]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1580,7 +1694,7 @@ func (x *VxlanTerminatorStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VxlanTerminatorStatus.ProtoReflect.Descriptor instead.
 func (*VxlanTerminatorStatus) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{11}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *VxlanTerminatorStatus) GetId() string {
@@ -1630,7 +1744,7 @@ type PortStatus struct {
 
 func (x *PortStatus) Reset() {
 	*x = PortStatus{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[12]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1642,7 +1756,7 @@ func (x *PortStatus) String() string {
 func (*PortStatus) ProtoMessage() {}
 
 func (x *PortStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[12]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1655,7 +1769,7 @@ func (x *PortStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortStatus.ProtoReflect.Descriptor instead.
 func (*PortStatus) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{12}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PortStatus) GetPort() string {
@@ -1707,7 +1821,7 @@ type PortMemberStatus struct {
 
 func (x *PortMemberStatus) Reset() {
 	*x = PortMemberStatus{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1719,7 +1833,7 @@ func (x *PortMemberStatus) String() string {
 func (*PortMemberStatus) ProtoMessage() {}
 
 func (x *PortMemberStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[13]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1732,7 +1846,7 @@ func (x *PortMemberStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortMemberStatus.ProtoReflect.Descriptor instead.
 func (*PortMemberStatus) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{13}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *PortMemberStatus) GetIndex() uint32 {
@@ -1781,7 +1895,7 @@ type NetworkInstanceStatus struct {
 
 func (x *NetworkInstanceStatus) Reset() {
 	*x = NetworkInstanceStatus{}
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[14]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1793,7 +1907,7 @@ func (x *NetworkInstanceStatus) String() string {
 func (*NetworkInstanceStatus) ProtoMessage() {}
 
 func (x *NetworkInstanceStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_reports_proto_msgTypes[14]
+	mi := &file_osvbng_up_v1_reports_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1806,7 +1920,7 @@ func (x *NetworkInstanceStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkInstanceStatus.ProtoReflect.Descriptor instead.
 func (*NetworkInstanceStatus) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{14}
+	return file_osvbng_up_v1_reports_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *NetworkInstanceStatus) GetVrfId() string {
@@ -1970,7 +2084,7 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"STATE_DOWN\x10\x02\x12\x0e\n" +
 	"\n" +
 	"STATE_INIT\x10\x03\x12\f\n" +
-	"\bSTATE_UP\x10\x04\"\x93\x05\n" +
+	"\bSTATE_UP\x10\x04\"\xc7\x05\n" +
 	"\fStatusReport\x12.\n" +
 	"\x05ports\x18\x01 \x03(\v2\x18.osvbng.up.v1.PortStatusR\x05ports\x12P\n" +
 	"\x11network_instances\x18\x02 \x03(\v2#.osvbng.up.v1.NetworkInstanceStatusR\x10networkInstances\x12G\n" +
@@ -1983,7 +2097,19 @@ const file_osvbng_up_v1_reports_proto_rawDesc = "" +
 	"\x11vxlan_terminators\x18\t \x03(\v2#.osvbng.up.v1.VxlanTerminatorStatusR\x10vxlanTerminators\x12.\n" +
 	"\x13dataplane_last_exit\x18\n" +
 	" \x01(\tR\x11dataplaneLastExit\x12#\n" +
-	"\rhost_findings\x18\v \x03(\tR\fhostFindings\"\xa0\x01\n" +
+	"\rhost_findings\x18\v \x03(\tR\fhostFindings\x122\n" +
+	"\adevices\x18\f \x03(\v2\x18.osvbng.up.v1.HostDeviceR\adevices\"\xc2\x01\n" +
+	"\n" +
+	"HostDevice\x12\x1f\n" +
+	"\vpci_address\x18\x01 \x01(\tR\n" +
+	"pciAddress\x12\x1f\n" +
+	"\vkernel_name\x18\x02 \x01(\tR\n" +
+	"kernelName\x12\x16\n" +
+	"\x06driver\x18\x03 \x01(\tR\x06driver\x12\x10\n" +
+	"\x03mac\x18\x04 \x01(\tR\x03mac\x12\x17\n" +
+	"\alink_up\x18\x05 \x01(\bR\x06linkUp\x12\x1b\n" +
+	"\tnuma_node\x18\x06 \x01(\x05R\bnumaNode\x12\x12\n" +
+	"\x04port\x18\a \x01(\tR\x04port\"\xa0\x01\n" +
 	"\x15VxlanTerminatorStatus\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0eremote_address\x18\x02 \x01(\tR\rremoteAddress\x128\n" +
@@ -2021,7 +2147,7 @@ func file_osvbng_up_v1_reports_proto_rawDescGZIP() []byte {
 }
 
 var file_osvbng_up_v1_reports_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_osvbng_up_v1_reports_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_osvbng_up_v1_reports_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_osvbng_up_v1_reports_proto_goTypes = []any{
 	(ClassCounters_Class)(0),      // 0: osvbng.up.v1.ClassCounters.Class
 	(SessionEvent_Type)(0),        // 1: osvbng.up.v1.SessionEvent.Type
@@ -2037,12 +2163,13 @@ var file_osvbng_up_v1_reports_proto_goTypes = []any{
 	(*SessionEvent)(nil),          // 11: osvbng.up.v1.SessionEvent
 	(*BfdStatus)(nil),             // 12: osvbng.up.v1.BfdStatus
 	(*StatusReport)(nil),          // 13: osvbng.up.v1.StatusReport
-	(*VxlanTerminatorStatus)(nil), // 14: osvbng.up.v1.VxlanTerminatorStatus
-	(*PortStatus)(nil),            // 15: osvbng.up.v1.PortStatus
-	(*PortMemberStatus)(nil),      // 16: osvbng.up.v1.PortMemberStatus
-	(*NetworkInstanceStatus)(nil), // 17: osvbng.up.v1.NetworkInstanceStatus
-	(*Generation)(nil),            // 18: osvbng.up.v1.Generation
-	(*SrgStatus)(nil),             // 19: osvbng.up.v1.SrgStatus
+	(*HostDevice)(nil),            // 14: osvbng.up.v1.HostDevice
+	(*VxlanTerminatorStatus)(nil), // 15: osvbng.up.v1.VxlanTerminatorStatus
+	(*PortStatus)(nil),            // 16: osvbng.up.v1.PortStatus
+	(*PortMemberStatus)(nil),      // 17: osvbng.up.v1.PortMemberStatus
+	(*NetworkInstanceStatus)(nil), // 18: osvbng.up.v1.NetworkInstanceStatus
+	(*Generation)(nil),            // 19: osvbng.up.v1.Generation
+	(*SrgStatus)(nil),             // 20: osvbng.up.v1.SrgStatus
 }
 var file_osvbng_up_v1_reports_proto_depIdxs = []int32{
 	8,  // 0: osvbng.up.v1.SessionCounters.upstream_policer:type_name -> osvbng.up.v1.PolicerCounters
@@ -2058,19 +2185,20 @@ var file_osvbng_up_v1_reports_proto_depIdxs = []int32{
 	2,  // 10: osvbng.up.v1.BfdStatus.state:type_name -> osvbng.up.v1.BfdStatus.State
 	2,  // 11: osvbng.up.v1.BfdStatus.previous_state:type_name -> osvbng.up.v1.BfdStatus.State
 	2,  // 12: osvbng.up.v1.BfdStatus.remote_state:type_name -> osvbng.up.v1.BfdStatus.State
-	15, // 13: osvbng.up.v1.StatusReport.ports:type_name -> osvbng.up.v1.PortStatus
-	17, // 14: osvbng.up.v1.StatusReport.network_instances:type_name -> osvbng.up.v1.NetworkInstanceStatus
-	18, // 15: osvbng.up.v1.StatusReport.applied_generation:type_name -> osvbng.up.v1.Generation
-	18, // 16: osvbng.up.v1.StatusReport.mirror_generation:type_name -> osvbng.up.v1.Generation
-	19, // 17: osvbng.up.v1.StatusReport.srgs:type_name -> osvbng.up.v1.SrgStatus
+	16, // 13: osvbng.up.v1.StatusReport.ports:type_name -> osvbng.up.v1.PortStatus
+	18, // 14: osvbng.up.v1.StatusReport.network_instances:type_name -> osvbng.up.v1.NetworkInstanceStatus
+	19, // 15: osvbng.up.v1.StatusReport.applied_generation:type_name -> osvbng.up.v1.Generation
+	19, // 16: osvbng.up.v1.StatusReport.mirror_generation:type_name -> osvbng.up.v1.Generation
+	20, // 17: osvbng.up.v1.StatusReport.srgs:type_name -> osvbng.up.v1.SrgStatus
 	5,  // 18: osvbng.up.v1.StatusReport.nat_pools:type_name -> osvbng.up.v1.NatPoolStatus
-	14, // 19: osvbng.up.v1.StatusReport.vxlan_terminators:type_name -> osvbng.up.v1.VxlanTerminatorStatus
-	16, // 20: osvbng.up.v1.PortStatus.members:type_name -> osvbng.up.v1.PortMemberStatus
-	21, // [21:21] is the sub-list for method output_type
-	21, // [21:21] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	15, // 19: osvbng.up.v1.StatusReport.vxlan_terminators:type_name -> osvbng.up.v1.VxlanTerminatorStatus
+	14, // 20: osvbng.up.v1.StatusReport.devices:type_name -> osvbng.up.v1.HostDevice
+	17, // 21: osvbng.up.v1.PortStatus.members:type_name -> osvbng.up.v1.PortMemberStatus
+	22, // [22:22] is the sub-list for method output_type
+	22, // [22:22] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_reports_proto_init() }
@@ -2086,7 +2214,7 @@ func file_osvbng_up_v1_reports_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_reports_proto_rawDesc), len(file_osvbng_up_v1_reports_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   15,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

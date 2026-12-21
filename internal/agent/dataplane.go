@@ -161,6 +161,14 @@ type Dataplane interface {
 	// on a prepared host and for a dataplane with no polling CPU.
 	HostFindings() []string
 
+	// HoldPorts hands the dataplane, before a life starts, the devices
+	// each port's configuration names, from the mirror (ADR 0127): the
+	// life binds them. HostDevices is what the node has to bind, carried
+	// in every StatusReport (contract v0.30, ADR 0127 point 4). A
+	// dataplane that binds nothing ignores the first and has none.
+	HoldPorts(devices map[string][]string)
+	HostDevices() []*upv1.HostDevice
+
 	// RestartDataplane stops the running dataplane so its next launch
 	// takes the launch settings held (ADR 0049 point 4): the
 	// DataplaneRestart Action the CP sends on the operator's
@@ -196,6 +204,10 @@ type mockKey struct {
 // Mock records applied entities and injected frames, and exposes a punt
 // channel tests drive by hand; safe for concurrent use.
 type Mock struct {
+	// Devices is what HostDevices answers, set before the mock is used;
+	// Held is what HoldPorts was last handed, under mu.
+	Devices []*upv1.HostDevice
+	Held    map[string][]string
 	// HostFound is what HostFindings answers, set before the mock is
 	// used; nil for a host with nothing to report.
 	HostFound []string
@@ -470,6 +482,17 @@ func (m *Mock) RestartPending() bool { return false }
 // HostFindings is the mock's HostFound: it polls on no CPU, and a
 // test sets what a host would have lacked.
 func (m *Mock) HostFindings() []string { return m.HostFound }
+
+// HoldPorts records what it was handed, for a test to read; the mock
+// binds nothing.
+func (m *Mock) HoldPorts(devices map[string][]string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Held = devices
+}
+
+// HostDevices is the mock's Devices.
+func (m *Mock) HostDevices() []*upv1.HostDevice { return m.Devices }
 
 // RestartDataplane is refused for the reason the launch settings are:
 // the mock has no process to stop (ADR 0049 point 5).

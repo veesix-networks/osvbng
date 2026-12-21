@@ -6,18 +6,26 @@ rate at which it may punt control packets. Every circuit, uplink and
 resilience group refers to a user plane and a port by the names given
 here.
 
-## Names, not devices
+## Names and devices
 
-A user plane associates under its logical name, the `name` its agent
-presents when it connects. A port is a role name such as `access0` or
-`core0`, never a device or a PCI address. Which device carries a role
-is the node's binding, set where the user plane is deployed
-(`OSVBNG_DPDK_PORTS=access0:0000:01:00.0` under Docker Compose, see
-[One box](../deploy/one-box.md)), and the user plane keeps that mapping
-to itself. A user plane with no device bound to a role refuses the
-port; a bound device the configuration does not name stays down. The
-same role name on two user planes is what lets a resilience group span
-them.
+A port has a role name, such as `access0` or `core0`. Circuits,
+uplinks and resilience groups refer to the port by that name.
+
+Bind each port to a device with `device`: a PCI address (runs under
+DPDK) or a kernel interface name (runs under af_packet). To see the
+devices a user plane has:
+
+```text
+$ osvbng show user-planes
+...
+device
+user-plane  name          kernel-name  driver     mac                link-up  numa-node  port
+up-1        0000:41:00.0  ens4f0       mlx5_core  b8:ce:f6:00:00:01  true     1          access0
+up-1        0000:41:00.1  -            vfio-pci   -                  false    1          -
+```
+
+Under Kubernetes, leave `device` unset: the chart binds the ports
+([Kubernetes](../deploy/kubernetes.md)).
 
 ## The tree
 
@@ -54,6 +62,7 @@ module: osvbng-user-planes
         |     |  +--rw description?   string
         |     |  +--rw mtu?           uint16
         |     |  +--rw flow-control?  boolean
+        |     |  +--rw device*        string
         |     +--rw aggregation
         |     |  +--rw config
         |     |     +--rw lag-type?        enumeration
@@ -109,6 +118,7 @@ running. Core placement stays the node's.
 | `description` | string, up to 255 | unset | Free text. |
 | `mtu` | 68 to 9216 | 1500 | The port's L3 MTU, taken by every interface on the port that sets none of its own. A change applies live, except one that takes a DPDK port past 2000 on a user plane running without jumbo frames: that is refused until the dataplane restarts with them (`jumbo-frames`, and `pending-dataplane-restart` says so). The members of a resilience group carry the same MTU on each of the group's ports. VLAN tags are not counted in it: a port's device carries the MTU behind two tags, so a QinQ subscriber's full-size packet passes with nothing set. A user plane whose port cannot carry it refuses the port; the kernel interface of an af_packet port and of a ConnectX port is sized for it. |
 | `flow-control` | true, false | false | Whether the port sends and obeys Ethernet pause frames. Off, a user plane past what it can forward discards and counts it; on, it pauses its neighbours instead. A ConnectX port comes up with it on, and the user plane turns it off when it takes the port. It is set on the port's kernel interface and applies live. A ConnectX card cuts a port's receive buffer to a thirteenth when pause frames are turned off, so the user plane also sets the buffer back to the port's whole (`dcb buffer show dev <interface>`), unless priority flow control or more than one buffer has been configured on the port, which it leaves alone. An Intel port under DPDK has it off from its driver and is refused when true. |
+| `device` | PCI address or interface name, one or more | unset | The devices that carry the port. Several make it an [aggregate](#aggregation). Takes effect at the next dataplane restart. |
 
 ### Aggregation
 
@@ -303,7 +313,9 @@ name      associated  dataplane  applied-generation  mirror-generation  desired-
 - `host-findings`, what the host under the user plane lacks for the
   CPUs its dataplane polls on, read when the dataplane started and
   empty on a [prepared host](../deploy/host.md). A user plane with a
-  finding runs, and loses frames under load.
+  finding runs, and loses frames under load;
+- `devices`, the network devices the user plane can bind a port to
+  (see [Names and devices](#names-and-devices)).
 
 A port's state adds `link-up` and `speed-mbps` (0 when the dataplane
 does not say). For an aggregate, `link-up` is whether `min-links`
@@ -319,12 +331,13 @@ committed settings.
 | --- | --- |
 | `dataplane-profile` | A `CGNAT` profile on a user plane that holds a port an access circuit rides, or a member of a resilience group a VXLAN terminator's circuits ride: `user-plane up-1: profile CGNAT loads no session plugin and circuit olt1 rides its port "access0"`. |
 | `group-port-mtu` | A port of a resilience group with different MTUs on two members. |
-| commit | A change under `dataplane`, or of a port's `lag-type`, `hash`, `lacp-interval` or `lacp-mode`, without `-acknowledge dataplane-restart`. |
+| commit | A change under `dataplane`, or of a port's `device`, `lag-type`, `hash`, `lacp-interval` or `lacp-mode`, without `-acknowledge dataplane-restart`. |
 
 A user plane refuses a port, with the reason in the control plane's
-log as an entity status: an aggregation set on a port its node binds
-to one device, `STATIC` on kernel interfaces, and `min-links` above
-the number of devices its node binds.
+log as an entity status: a `device` it does not have, or cannot bind
+(the host uses it, or the IOMMU is off); an aggregation set on a port
+of one device; `STATIC` on kernel interfaces; and `min-links` above
+the number of devices.
 
 Other modules refuse a circuit, uplink or group member that names a
 port no user plane holds; those refusals are on their pages.

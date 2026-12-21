@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/kernelnet"
@@ -77,10 +78,20 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 	if d.circuits.isTerminator(name) {
 		return fmt.Errorf("dataplane_port %s: %q is a vxlan terminator on this UP, not a port", id, name)
 	}
+	// The devices the configuration names for the role are held for the
+	// next launch (ADR 0127 point 5), whatever this life holds: a port
+	// moved to another device keeps forwarding on the old one until the
+	// operator restarts the dataplane, and the UP says a restart is
+	// pending meanwhile.
+	d.holdDevices(name, e.GetDevices())
 	idx, ok := d.circuits.PortIndex(name)
 	if !ok {
 		if why := d.circuits.portFault(name); why != "" {
 			return fmt.Errorf("dataplane_port %s: %s", id, why)
+		}
+		if len(e.GetDevices()) > 0 {
+			return fmt.Errorf("dataplane_port %s: %s is held for the next dataplane start, and this one has no device bound to %q",
+				id, strings.Join(e.GetDevices(), "+"), name)
 		}
 		return fmt.Errorf("dataplane_port %s: no device is bound to %q on this node", id, name)
 	}
@@ -287,6 +298,9 @@ func (d *Driver) keepPortBuffer(name, ifname string) {
 // does not hold is already gone, and so is a name that is a
 // terminator's: the tunnel's admin state is its own entity's.
 func (d *Driver) deletePort(id string) error {
+	// Its configured devices go with it: the role is the node's again
+	// at the next launch.
+	d.holdDevices(id, nil)
 	if _, ok := d.circuits.PortIndex(id); !ok || d.circuits.isTerminator(id) {
 		return nil
 	}

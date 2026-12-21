@@ -55,19 +55,18 @@ ${port}             0000:00:03.0
 ${sessions}         2
 
 *** Test Cases ***
-The Installer Takes The Function As A DPDK Port And Prepares The Host For vfio-pci
-    [Documentation]    The check accepts a port on ixgbevf, where it
-    ...    refused every driver but mlx5_core before. Nothing is bound
-    ...    by the install: the settings name the port, the IOMMU is on
-    ...    the kernel command line for the next boot and vfio-pci
-    ...    loads at boot.
+The Installer Prepares The Host For vfio-pci And Binds No Port
+    [Documentation]    ADR 0127 point 6: the install names no port and
+    ...    binds nothing; the IOMMU is on the kernel command line for
+    ...    the next boot and vfio-pci loads at boot, for whatever DPDK
+    ...    port the configuration binds.
     ${driver} =    In The Guest Should Succeed    basename $(readlink /sys/bus/pci/devices/${port}/driver)
     Should Be Equal    ${driver}    ixgbevf
     ${out} =    In The Guest Should Succeed    cd /root && ./osvbng install --bundle first.bundle --answers answers.json
     Should Contain    ${out}    [5/5] start the services ok
     Should Contain    ${out}    Reboot this host
     ${env} =    In The Guest Should Succeed    cat /etc/osvbng/up.env
-    Should Contain    ${env}    OSVBNG_DPDK_PORTS=access0:${port}
+    Should Contain    ${env}    OSVBNG_DPDK_PORTS=\n
     ${grub} =    In The Guest Should Succeed    cat /etc/default/grub.d/osvbng.cfg
     Should Contain    ${grub}    intel_iommu=on iommu=pt
     ${modules} =    In The Guest Should Succeed    cat /etc/modules-load.d/osvbng.conf
@@ -75,11 +74,12 @@ The Installer Takes The Function As A DPDK Port And Prepares The Host For vfio-p
     ${driver} =    In The Guest Should Succeed    basename $(readlink /sys/bus/pci/devices/${port}/driver)
     Should Be Equal    ${driver}    ixgbevf    the install bound the port itself
 
-After The Reboot The Unit Binds The Port And VPP Holds It By Its Role
-    [Documentation]    The unit's ExecStartPre moves the function from
-    ...    ixgbevf to vfio-pci and says so, VPP's DPDK takes it under
-    ...    the role's name with its link up at the card's speed, and
-    ...    the user plane converges.
+After The Reboot The User Plane Binds The Configured Port And VPP Holds It By Its Role
+    [Documentation]    ADR 0127: the configuration names the function
+    ...    as access0's device; before VPP starts the user plane moves
+    ...    it from ixgbevf to vfio-pci and says so, VPP's DPDK takes it
+    ...    under the role's name with its link up at the card's speed,
+    ...    and the user plane converges.
     In The Guest Should Succeed    osvbng configure
     In The Guest Should Succeed    osvbng set / "$(cat /root/config.json)"
     In The Guest Should Succeed    osvbng commit -m "the lab's configuration"

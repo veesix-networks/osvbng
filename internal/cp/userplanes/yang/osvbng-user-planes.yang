@@ -15,6 +15,10 @@ module osvbng-user-planes {
      names. The same role name on two UPs is what lets a group span
      them.";
   osvbng:version "0.13.0";
+  revision 2026-12-21 {
+    description "ADR 0127: a port's device, the devices of the user plane that carry its role; the state's devices, what the user plane could carry a port on; the capability port-devices.";
+    reference "ADR 0127; contract v0.30";
+  }
   revision 2026-12-17 {
     description "ADR 0114: the dataplane's jumbo-frames, whether a user plane carries frames longer than one receive buffer.";
     reference "ADR 0114; contract v0.27";
@@ -207,6 +211,27 @@ module osvbng-user-planes {
          true.";
       reference "ADR 0115";
     }
+    leaf-list device {
+      type string {
+        pattern '[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]|[a-zA-Z][a-zA-Z0-9._-]{0,14}';
+      }
+      ordered-by user;
+      osvbng:help "A device of this user plane that carries the role: a PCI address (DPDK) or a kernel interface (af_packet)";
+      description
+        "The devices of this user plane that carry the role, in order: a
+         PCI address such as 0000:41:00.1, run under DPDK, or a kernel
+         interface name such as ens4, run under af_packet. Several make
+         the port an aggregate (ADR 0111), the members in this order.
+         Unset, the role is carried by what the user plane's node binds
+         to it (the chart's values, the compose file's environment, an
+         installed host's /etc/osvbng/up.env). The devices are this
+         user plane's own and are sent to it alone. The user plane
+         refuses a device it does not have, one on a driver it cannot
+         run, and one another port holds, and reports the devices it
+         could use under its state. A change takes effect at the next
+         dataplane start (dataplane-restart).";
+      reference "ADR 0127";
+    }
   }
 
   grouping port-aggregation-config {
@@ -370,6 +395,10 @@ module osvbng-user-planes {
         type boolean;
         description "The UP makes one port of the several devices its node binds to a role (contract v0.24, ADR 0111).";
       }
+      leaf port-devices {
+        type boolean;
+        description "The UP binds a port to the devices its configuration names and reports the devices it could use (contract v0.30, ADR 0127). A UP without it ignores a port's device.";
+      }
       leaf vxlan-evpn {
         type boolean;
         description "A VXLAN terminator's remote may be learned by EVPN on the UP: its routing stack announces the VNI and learns the remote, and its dataplane holds a tunnel with no remote (contract v0.17, ADR 0091 points 3 and 4).";
@@ -440,6 +469,61 @@ module osvbng-user-planes {
          default). A host with
          a finding loses frames under load; `osvbng host prepare` on it
          and a reboot clear them (ADR 0113).";
+    }
+    container devices {
+      description
+        "The network devices the UP could carry a port on, as it last
+         reported them, ordered by PCI address (ADR 0127 point 4): what
+         a port's device is chosen from without logging in to the box.
+         The names are this UP's own.";
+      list device {
+        key "name";
+        description "One device.";
+        leaf name {
+          type leafref { path "../state/name"; }
+          description "Its PCI address, or its kernel interface where it is not on PCI.";
+        }
+        container state {
+          description "The device as last reported.";
+          uses host-device-state;
+        }
+      }
+    }
+  }
+
+  grouping host-device-state {
+    description "One network device a user plane reported (ADR 0127 point 4).";
+    leaf name {
+      type string;
+      description "Its PCI address, or its kernel interface where it is not on PCI.";
+    }
+    leaf pci-address {
+      type string;
+      description "Its PCI address; absent for a device not on PCI.";
+    }
+    leaf kernel-name {
+      type string;
+      description "Its kernel interface; absent while it is bound to vfio-pci.";
+    }
+    leaf driver {
+      type string;
+      description "The kernel driver it is bound to.";
+    }
+    leaf mac {
+      type string;
+      description "Its MAC address.";
+    }
+    leaf link-up {
+      type boolean;
+      description "Its link as the kernel reports it; false while the kernel cannot see it (vfio-pci).";
+    }
+    leaf numa-node {
+      type int32;
+      description "Its NUMA node, -1 where the platform has none.";
+    }
+    leaf port {
+      type string;
+      description "The port role the UP bound it to; absent for none.";
     }
   }
 

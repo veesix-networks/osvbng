@@ -30,13 +30,13 @@ func (a *aggregationConfig) set() bool {
 // portEntity renders one logical port as the DataplanePort placed on
 // its UP (ADR 0052 point 4, DPP-1, DPP-3): the role name, as id and
 // name, and the MTU, an unset leaf rendered as DefaultMTU so the UP
-// never guesses. Nothing node-local is known here to render: the
-// device behind the role is the node's binding (point 1), and so are
-// the devices behind an aggregated one (ADR 0111 point 1, AGG-1). An
-// aggregation the operator set is rendered with every leaf's default
-// filled in, for the same reason the MTU is (AGG-5).
-func portEntity(name string, mtu *uint32, flowControl bool, agg *aggregationConfig) *upv1.Entity {
-	e := &upv1.DataplanePort{Id: name, Name: name, Mtu: DefaultMTU, FlowControl: flowControl}
+// never guesses. The devices the operator named for the role on this
+// UP go to this UP alone (ADR 0127 points 1 and 2); none named leaves
+// the role to the node's binding (ADR 0052 point 1). An aggregation
+// the operator set is rendered with every leaf's default filled in,
+// for the same reason the MTU is (AGG-5).
+func portEntity(name string, mtu *uint32, flowControl bool, agg *aggregationConfig, devices []string) *upv1.Entity {
+	e := &upv1.DataplanePort{Id: name, Name: name, Mtu: DefaultMTU, FlowControl: flowControl, Devices: devices}
 	if mtu != nil {
 		e.Mtu = *mtu
 	}

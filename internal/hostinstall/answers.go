@@ -31,7 +31,9 @@ type Answers struct {
 	// plane; for a control plane alone, the address it listens on for
 	// its user planes. The SCi and CPRi ports are the defaults.
 	CP string `json:"cp,omitempty"`
-	// Ports are the user plane's, each a role the configuration names.
+	// Ports bind roles to devices on the node, in up.env. Optional and
+	// never asked since ADR 0127: a port's devices are its
+	// configuration's, which win over these for a role it names.
 	Ports []Port `json:"ports,omitempty"`
 	// CPUs VPP runs on, as a list ("2-5", "2,3,8-11"); the first is
 	// the main thread's.
@@ -150,9 +152,10 @@ func (a *Answers) Validate() error {
 	if err := checkCPUs(a.CPUs); err != nil {
 		return fmt.Errorf("cpus: %w", err)
 	}
-	if len(a.Ports) == 0 {
-		return fmt.Errorf("ports: a user plane needs at least one port")
-	}
+	// Ports are optional (ADR 0127 point 6): the configuration binds
+	// them. An answers file that names some binds them on the node, in
+	// up.env, as an install before 1.1.0 did; the configuration's
+	// devices win over them for a role it names.
 	dpdk := false
 	// A device carries one role. A role given to several devices of
 	// one kind is one port the user plane aggregates (ADR 0111 point

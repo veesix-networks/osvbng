@@ -260,41 +260,36 @@ func (in *Installer) write(path, content string) error {
 	return os.WriteFile(full, []byte(content), 0o644)
 }
 
-// modules are the kernel modules the DPDK ports need loaded, now and
-// at boot: the verbs modules for a ConnectX port, vfio-pci for every
-// other, in that order and each once.
+// modules are the kernel modules a DPDK port on this host may need
+// loaded, now and at boot. The ports are the configuration's (ADR 0127)
+// and not known here, so a user plane host is made ready for any of
+// its devices: the verbs modules where it has a ConnectX device, under
+// which a ConnectX port runs beside its kernel driver, and vfio-pci,
+// which every other DPDK port is bound to.
 func (in *Installer) modules() []string {
-	var verbs, vfio bool
-	for _, p := range in.Answers.Ports {
-		if p.Kind != KindDPDK {
-			continue
-		}
-		driver, _ := os.Readlink(in.path("/sys/bus/pci/devices/" + p.Device + "/driver"))
-		if filepath.Base(driver) == mlx5 {
-			verbs = true
-		} else {
-			vfio = true
-		}
-	}
 	var out []string
-	if verbs {
-		out = append(out, "mlx5_ib", "ib_uverbs")
+	devs, _ := os.ReadDir(in.path("/sys/bus/pci/devices"))
+	for _, d := range devs {
+		driver, _ := os.Readlink(in.path("/sys/bus/pci/devices/" + d.Name() + "/driver"))
+		if filepath.Base(driver) == mlx5 {
+			out = append(out, "mlx5_ib", "ib_uverbs")
+			break
+		}
 	}
-	if vfio {
-		out = append(out, "vfio-pci")
-	}
-	return out
+	return append(out, "vfio-pci")
 }
 
 // prepare does what a user plane needs of the host (deploy/box
 // README): its CPUs kept from the host and hugepages reserved, on the
-// kernel command line through a GRUB drop-in, and the modules its
-// DPDK ports need. A port on vfio-pci also needs the IOMMU on, in
+// kernel command line through a GRUB drop-in, and the modules a DPDK
+// port may need. A port on vfio-pci also needs the IOMMU on, in
 // passthrough mode so the host's own drivers keep their speed (as
 // osvbng-dut sets up a lab node; intel_iommu is ignored where the
-// IOMMU is AMD's, which is on by default). The binding itself is the unit's,
-// at every start (deploy/deb/bind-dpdk-ports.sh). A command line that
-// is not the booted one needs a reboot, which the summary says.
+// IOMMU is AMD's, which is on by default); it is turned on for every
+// user plane, since its ports are configured after the install (ADR
+// 0127). The binding itself is the user plane's, before each launch
+// (deploy/deb/bind-dpdk-ports.sh). A command line that is not the
+// booted one needs a reboot, which the summary says.
 //
 // The command line is hostprep's, the same `osvbng host prepare`
 // writes on a host that is not installed from the packages (ADR
@@ -307,7 +302,7 @@ func (in *Installer) prepare(ctx context.Context) error {
 	modules := in.modules()
 	host := hostprep.Host{Root: in.Root}
 	want, err := host.Params(hostprep.Plan{CPUs: a.CPUs, HugepageSize: a.HugepageSize, Hugepages: a.Hugepages,
-		IOMMU: len(modules) > 0 && modules[len(modules)-1] == "vfio-pci"})
+		IOMMU: true})
 	if err != nil {
 		return err
 	}

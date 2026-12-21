@@ -224,7 +224,9 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, "isolcpus=managed_irq,domain,1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024") {
 		t.Fatalf("grub drop-in %q", got)
 	}
-	if got := w.read("/etc/modules-load.d/osvbng.conf"); got != "mlx5_ib\nib_uverbs\n" {
+	// The host has a ConnectX device: its verbs modules, and vfio-pci
+	// for any other DPDK port the configuration binds later (ADR 0127).
+	if got := w.read("/etc/modules-load.d/osvbng.conf"); got != "mlx5_ib\nib_uverbs\nvfio-pci\n" {
 		t.Fatalf("modules %q", got)
 	}
 	if w.read("/etc/osvbng/cp.env") != "" {
@@ -247,7 +249,7 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 		t.Fatalf("rerun %d: %s %v", code, out, w.b.calls)
 	}
 	// Booted with the command line the install wrote: no reboot asked.
-	os.WriteFile(filepath.Join(w.root, "proc/cmdline"), []byte("ro isolcpus=managed_irq,domain,1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024\n"), 0o644)
+	os.WriteFile(filepath.Join(w.root, "proc/cmdline"), []byte("ro isolcpus=managed_irq,domain,1-3 nohz_full=1-3 rcu_nocbs=1-3 default_hugepagesz=2M hugepagesz=2M hugepages=1024 intel_iommu=on iommu=pt\n"), 0o644)
 	os.Remove(w.env.StatePath)
 	code, out, _ = w.install("", "--answers", w.answers(boxAnswers))
 	if code != 0 || strings.Contains(out, "Reboot") || !strings.Contains(out, "systemctl start osvbng-up") {
@@ -374,8 +376,7 @@ func TestAFileThatCannotBeWrittenFailsItsStep(t *testing.T) {
 	}
 }
 
-// A port already bound to vfio-pci is accepted as it is, and gets no
-// verbs modules.
+// A port already bound to vfio-pci is accepted as it is.
 func TestAPortOnVfioIsTakenAsBound(t *testing.T) {
 	w := newWorld(t)
 	dev := filepath.Join(w.root, "sys/devices/0000:04:00.0")
@@ -387,16 +388,17 @@ func TestAPortOnVfioIsTakenAsBound(t *testing.T) {
 	if code, _, stderr := w.install("", "--answers", w.answers(a)); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if !w.b.called("modprobe -a vfio-pci") || w.read("/etc/modules-load.d/osvbng.conf") != "vfio-pci\n" {
-		t.Fatalf("modules %q, calls %v", w.read("/etc/modules-load.d/osvbng.conf"), w.b.calls)
+	if !w.b.called("modprobe -a mlx5_ib ib_uverbs vfio-pci") ||
+		!strings.Contains(w.read("/etc/osvbng/up.env"), "OSVBNG_DPDK_PORTS=access0:0000:04:00.0") {
+		t.Fatalf("up.env %q, calls %v", w.read("/etc/osvbng/up.env"), w.b.calls)
 	}
 }
 
-// An Intel port on its kernel driver is taken as a DPDK port: the
-// host is prepared for vfio-pci (the module at boot, the IOMMU on the
-// kernel command line, so a reboot is asked), and the binding is left
-// to the user plane's unit. Beside a ConnectX port both sets of
-// modules are loaded.
+// An answers file that names an Intel port on its kernel driver binds
+// it on the node as a DPDK port: the host is prepared for vfio-pci
+// (the module at boot, the IOMMU on the kernel command line, so a
+// reboot is asked), and the binding is left to the user plane. Beside
+// a ConnectX port both sets of modules are loaded.
 func TestAnIntelPortIsPreparedForVfio(t *testing.T) {
 	w := newWorld(t)
 	a := boxAnswers
@@ -416,15 +418,15 @@ func TestAnIntelPortIsPreparedForVfio(t *testing.T) {
 		t.Fatalf("up.env %q, output %s", w.read("/etc/osvbng/up.env"), out)
 	}
 
-	// The question offers it as a DPDK port, as it does a ConnectX one.
+	// The questions ask for no port (ADR 0127 point 6), and say where
+	// the ports are bound.
 	h := Host{Hostname: "h", CPUs: 4, NICs: []NIC{{Name: "enp3s0", Driver: "ixgbe", PCI: "0000:03:00.0", State: "down"}}}
 	asked := &Answers{}
 	var qs bytes.Buffer
-	in := "\n\n\naccess0\n\n\n\n\n"
-	if err := Ask(&Prompter{In: bufio.NewReader(strings.NewReader(in)), Out: &qs}, asked, h); err != nil {
+	if err := Ask(&Prompter{In: bufio.NewReader(strings.NewReader("\n\n\n\n\n\n")), Out: &qs}, asked, h); err != nil {
 		t.Fatal(err)
 	}
-	if len(asked.Ports) != 1 || asked.Ports[0] != (Port{Role: "access0", Device: "0000:03:00.0", Kind: KindDPDK}) {
+	if len(asked.Ports) != 0 || strings.Contains(qs.String(), "enp3s0") || !strings.Contains(qs.String(), "ports/port/config/device") {
 		t.Fatalf("answers %+v\n%s", asked, qs.String())
 	}
 }
@@ -459,10 +461,10 @@ func TestAControlPlaneAloneAndAUserPlaneAlone(t *testing.T) {
 	if got := w.read("/etc/osvbng/up.env"); !strings.Contains(got, "OSVBNG_CP=192.0.2.10:9500") || !strings.Contains(got, "OSVBNG_HUGEPAGES=\n") {
 		t.Fatalf("up.env %q", got)
 	}
-	if w.b.called("systemctl enable --now") || w.b.called("modprobe") || strings.Contains(out, "Commit a configuration") {
+	if w.b.called("systemctl enable --now") || strings.Contains(out, "Commit a configuration") {
 		t.Fatalf("a user plane alone started a control plane: %v", w.b.calls)
 	}
-	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, `isolcpus=managed_irq,domain,2-3 nohz_full=2-3 rcu_nocbs=2-3"`) {
+	if got := w.read("/etc/default/grub.d/osvbng.cfg"); !strings.Contains(got, `isolcpus=managed_irq,domain,2-3 nohz_full=2-3 rcu_nocbs=2-3 intel_iommu=on iommu=pt"`) {
 		t.Fatalf("grub drop-in %q", got)
 	}
 }
@@ -565,37 +567,27 @@ func TestAMachineImageIsThePackagesAndTheNodeFinishesTheInstall(t *testing.T) {
 	}
 }
 
-// The questions, answered on standard input: a ConnectX port offered
-// as DPDK, the management interface never offered, hugepages asked
-// because a DPDK port was chosen.
+// The questions, answered on standard input: the role, the node, the
+// user plane's name, its CPUs and its hugepages. No port is asked (ADR
+// 0127 point 6); the install says where the ports are bound.
 func TestTheQuestionsFillTheAnswers(t *testing.T) {
 	w := newWorld(t)
-	typed := strings.Join([]string{
-		"",        // role: box
-		"box-9",   // node
-		"",        // logical UP: up-1
-		"",        // enp1s0 role... sorted: eno1 is management; enp1s0 first
-		"access0", // enp3s0? see below
-	}, "\n")
-	_ = typed
-	// Interfaces are asked in name order: eno1 (management, not
-	// asked), enp1s0 (ConnectX), enp3s0 (Intel), ens4 (virtio).
-	input := "\nbox-9\n\naccess0\n\n\ncore0\n\n1G\n8\n"
+	input := "\nbox-9\n\n\n1G\n8\n"
 	code, out, stderr := w.install(input)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, stderr, out)
 	}
-	if !strings.Contains(out, "eno1 (igb, up): the host's default route uses it, not offered") ||
-		!strings.Contains(out, "enp1s0 (mlx5_core, up) role") || !strings.Contains(out, "of this host's 4") {
+	if !strings.Contains(out, "ports/port/config/device") || strings.Contains(out, "enp1s0") || !strings.Contains(out, "of this host's 4") {
 		t.Fatalf("questions: %s", out)
 	}
 	st, _ := LoadState(w.env.StatePath)
 	a := st.Answers
 	if a.Role != RoleBox || a.NodeID != "box-9" || a.LogicalUP != "up-1" || a.CPUs != "1-3" ||
-		a.HugepageSize != "1G" || a.Hugepages != 8 || len(a.Ports) != 2 ||
-		a.Ports[0] != (Port{Role: "access0", Device: "0000:01:00.0", Kind: KindDPDK}) ||
-		a.Ports[1] != (Port{Role: "core0", Device: "ens4", Kind: KindKernel}) {
+		a.HugepageSize != "1G" || a.Hugepages != 8 || len(a.Ports) != 0 {
 		t.Fatalf("answers %+v", a)
+	}
+	if env := w.read("/etc/osvbng/up.env"); !strings.Contains(env, "OSVBNG_DPDK_PORTS=\n") || !strings.Contains(env, "OSVBNG_HOST_PORTS=\n") {
+		t.Fatalf("up.env binds ports nobody named: %s", env)
 	}
 }
 
@@ -611,26 +603,24 @@ func TestTheQuestionsForEachRoleAndWrongAnswers(t *testing.T) {
 	if out, err := ask("cp\n\n192.0.2.1\n", a); err != nil || a.CP != "192.0.2.1" || !strings.Contains(out, "an address is needed") {
 		t.Fatalf("cp: %+v, %v", a, err)
 	}
-	// A user plane alone, a ConnectX port kept on the kernel, wrong
-	// answers on the way: no default for two CPUs, so it is typed.
+	// A user plane alone, a wrong answer on the way: no default for two
+	// CPUs, so it is typed; the hugepages are the defaults.
 	a = &Answers{}
-	out, err := ask("up\n192.0.2.1\n\n\nBad Role!\nacc0\nfast\nkernel\n1\n0-1\n", a)
-	if err != nil || a.Ports[0] != (Port{Role: "acc0", Device: "enp1s0", Kind: KindKernel}) || a.CPUs != "0-1" || a.Hugepages != 0 {
+	out, err := ask("up\n192.0.2.1\n\n\n1\n0-1\n\n\n", a)
+	if err != nil || len(a.Ports) != 0 || a.CPUs != "0-1" || a.HugepageSize != "2M" || a.Hugepages != 1024 {
 		t.Fatalf("up: %+v, %v\n%s", a, err, out)
 	}
-	for _, want := range []string{"is not a name", `"fast" is not dpdk or kernel`, "is one CPU"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("no %q in %s", want, out)
-		}
+	if !strings.Contains(out, "is one CPU") {
+		t.Fatalf("no refusal in %s", out)
 	}
-	// A DPDK port with wrong hugepage answers.
+	// Wrong hugepage answers.
 	a = &Answers{}
-	out, err = ask("\n\n\nacc0\n\n0-1\n4K\n\nmany\n\n", a)
+	out, err = ask("\n\n\n0-1\n4K\n\nmany\n\n", a)
 	if err != nil || a.HugepageSize != "2M" || a.Hugepages != 1024 || !strings.Contains(out, "is not 2M or 1G") || !strings.Contains(out, "is not a count") {
 		t.Fatalf("hugepages: %+v, %v\n%s", a, err, out)
 	}
 	// Input that ends at each question is an error at that question.
-	full := "\n\n\nacc0\n\n0-1\n\n\n"
+	full := "\n\n\n0-1\n\n\n"
 	for cut := 0; cut < strings.Count(full, "\n"); cut++ {
 		lines := strings.SplitAfter(full, "\n")
 		if _, err := ask(strings.Join(lines[:cut], ""), &Answers{}); err == nil {
@@ -657,7 +647,6 @@ func TestAnswersAreRefusedByField(t *testing.T) {
 		"cpus: \"x\"":     func(a *Answers) { a.CPUs = "x" },
 		"runs backwards":  func(a *Answers) { a.CPUs = "5-2" },
 		"is one CPU":      func(a *Answers) { a.CPUs = "3" },
-		"at least one":    func(a *Answers) { a.Ports = nil },
 		"ports: role":     func(a *Answers) { a.Ports = []Port{{Role: "", Device: "ens4", Kind: KindKernel}} },
 		"twice":           func(a *Answers) { a.Ports = append(a.Ports, a.Ports[1]) },
 		"PCI address":     func(a *Answers) { a.Ports = []Port{{Role: "a", Device: "ens4", Kind: KindDPDK}} },

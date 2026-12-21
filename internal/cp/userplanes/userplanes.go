@@ -83,6 +83,9 @@ type tree struct {
 					// FlowControl is the port's flow-control leaf (ADR
 					// 0115): absent and false are the same, off.
 					FlowControl bool `json:"flow-control"`
+					// Device is the devices of this UP that carry the
+					// role (ADR 0127), in order.
+					Device []string `json:"device"`
 				} `json:"config"`
 				Aggregation struct {
 					Config *aggregationConfig `json:"config"`

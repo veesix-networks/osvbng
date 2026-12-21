@@ -50,6 +50,16 @@ message DataplanePort {
   // pausing its neighbours. True turns both on, and a port whose flow
   // control the UP cannot set refuses the entity. It applies live.
   bool flow_control = 9;
+  // Contract v0.30 (ADR 0127): the devices of this UP that carry the
+  // role, in order: a PCI address ("0000:41:00.1"), run under DPDK, or
+  // a kernel interface name ("ens4"), run under af_packet. Several make
+  // the port an aggregate, the list's order being the members'. Sent
+  // to this UP alone and read by nothing that names a session (rule 5
+  // as ADR 0127 words it). Empty leaves the role to the node's own
+  // binding. Taken at the dataplane's next start: a change is held and
+  // reported as StatusReport.dataplane_restart_pending until then. A UP
+  // that does not advertise port_devices ignores it.
+  repeated string devices = 10;
 }
 
 // PortAggregation is the operator's settings of a link aggregate (ADR

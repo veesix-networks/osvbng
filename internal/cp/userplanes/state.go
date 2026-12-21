@@ -103,6 +103,10 @@ func (p provider) upState(name string) map[string]any {
 		if found := r.GetHostFindings(); len(found) > 0 {
 			obj["host-findings"] = found
 		}
+		// ADR 0127 point 4: what a port's device is chosen from.
+		if devs := r.GetDevices(); len(devs) > 0 {
+			obj["devices"] = map[string]any{"device": hostDevices(devs)}
+		}
 	}
 	if at, mismatched := p.src.LastAudit(name); !at.IsZero() {
 		obj["last-audit-at"] = at.UnixNano()
@@ -122,6 +126,27 @@ func members(ps *upv1.PortStatus) []any {
 			st["partner-key"] = m.GetPartnerKey()
 		}
 		out = append(out, map[string]any{"index": m.GetIndex(), "state": st})
+	}
+	return out
+}
+
+// hostDevices renders the devices a UP reported, each keyed by its PCI
+// address or, off PCI, its kernel name; an absent leaf is left out.
+func hostDevices(devs []*upv1.HostDevice) []map[string]any {
+	out := make([]map[string]any, 0, len(devs))
+	for _, d := range devs {
+		name := d.GetPciAddress()
+		if name == "" {
+			name = d.GetKernelName()
+		}
+		st := map[string]any{"name": name, "link-up": d.GetLinkUp(), "numa-node": d.GetNumaNode()}
+		for leaf, v := range map[string]string{"pci-address": d.GetPciAddress(), "kernel-name": d.GetKernelName(),
+			"driver": d.GetDriver(), "mac": d.GetMac(), "port": d.GetPort()} {
+			if v != "" {
+				st[leaf] = v
+			}
+		}
+		out = append(out, map[string]any{"name": name, "state": st})
 	}
 	return out
 }
@@ -152,6 +177,7 @@ func capabilities(c *upv1.Capabilities) map[string]any {
 		"dataplane-restart": c.GetDataplaneRestart(),
 		"vxlan-evpn":        c.GetVxlanEvpn(),
 		"port-aggregation":  c.GetPortAggregation(),
+		"port-devices":      c.GetPortDevices(),
 	}
 	if names := enumNames(len(c.GetAccessTechnologies()), func(i int) string { return c.GetAccessTechnologies()[i].String() }, "ACCESS_TECHNOLOGY_"); len(names) > 0 {
 		obj["access-technology"] = names
