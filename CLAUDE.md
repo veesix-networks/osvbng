@@ -374,7 +374,12 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
      label, then hw.yml's `acceptance` leg on both nodes and its
      `load` leg last: each access protocol held steady under traffic
      for a patch release, the limits and the soak as well for a minor
-     or a major one, ADR 0116). Each run
+     or a major one, ADR 0116). The load leg holds osvbng to zero
+     loss only where the platform carries the traffic with room and
+     to no regression against testpmd and the last release; limits
+     are reported, not gated, and what a customer's box carries is a
+     hardware qualification outside the cycle (ADR 0125, #847,
+     #849). Each run
      puts its result on the Release PR's last commit
      and the status `release-gate` is green when all five passed
      (scripts/release-gate.sh). main requires `release-gate` of every
