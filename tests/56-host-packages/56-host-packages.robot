@@ -66,20 +66,21 @@ ${flows}            6
 *** Test Cases ***
 The Installer Asks On The Serial Console And Installs In Five Steps
     [Documentation]    INS-5, INS-1 to INS-3: the command typed at a
-    ...    root login on ttyS0, each question answered there (two
-    ...    defaults taken, the user plane named, the two NICs given
-    ...    their roles), nothing piped in. The default route's
-    ...    interface is shown and not offered.
+    ...    root login on ttyS0, each question answered there (the
+    ...    defaults taken, the user plane named), nothing piped in. No
+    ...    port is asked (ADR 0127 point 6): the configuration binds
+    ...    them, and the install says where.
     ${rc}    ${out} =    On The Console    600
     ...    ./osvbng install --bundle first.bundle
     ...    What does this host run.*:${SPACE}    ${EMPTY}
     ...    Name of this node.*:${SPACE}    ${EMPTY}
     ...    Name of the user plane.*:${SPACE}    ${logical-up}
-    ...    ens4 \\(virtio_net, \\w+\\) role:${SPACE}    access0
-    ...    ens5 \\(virtio_net, \\w+\\) role:${SPACE}    core0
     ...    CPUs for VPP.*:${SPACE}    ${EMPTY}
+    ...    Hugepage size.*:${SPACE}    ${EMPTY}
+    ...    How many hugepages.*:${SPACE}    ${EMPTY}
     Should Be Equal As Integers    ${rc}    0    the install failed: ${out}
-    Should Contain    ${out}    ens3 (virtio_net, up): the host's default route uses it, not offered
+    Should Contain    ${out}    ports/port/config/device
+    Should Not Contain    ${out}    role:
     FOR    ${step}    IN    [1/5] check the host and the bundle    [2/5] install the packages
     ...    [3/5] write the node's settings    [4/5] prepare the host    [5/5] start the services
         Should Contain    ${out}    ${step}
@@ -173,6 +174,40 @@ An IPoE And A PPPoE Subscriber Come Online Through The Box With Every Flow Verif
     Wait For Sessions Established    ${subscribers}    ${sessions}
     Wait For Traffic Flowing    ${subscribers}    ${sessions}    flows=${flows}
     Subscribers On The Control Plane Should Be    ${sessions}
+
+The Ports Are Bound By The Configuration And Listed With The Devices
+    [Documentation]    ADR 0127: the install asked for no port; the
+    ...    configuration bound access0 to ens4 and core0 to ens5, and
+    ...    the user plane lists its devices with the port each carries.
+    ${out} =    In The Guest Should Succeed    osvbng show user-planes
+    Should Match Regexp    ${out}    (?m)^${logical-up}\\s+\\S+\\s+ens4\\s+virtio_net\\s.*\\saccess0$
+    Should Match Regexp    ${out}    (?m)^${logical-up}\\s+\\S+\\s+ens5\\s+virtio_net\\s.*\\score0$
+    ${env} =    In The Guest Should Succeed    cat /etc/osvbng/up.env
+    Should Contain    ${env}    OSVBNG_HOST_PORTS=\n
+
+A Port Added On A Device The Box Lacks Is Held, Then Refused, Then Removed
+    [Documentation]    ADR 0127 points 4 and 5: a port bound to ens9,
+    ...    which the guest does not have, is committed with the
+    ...    dataplane-restart acknowledged and held: the user plane says
+    ...    a restart is pending. After the restart the port is refused
+    ...    with the reason; removing it is pending again until the next
+    ...    restart. The subscribers on access0 hold through both.
+    In The Guest Should Succeed    osvbng configure
+    In The Guest Should Succeed
+    ...    osvbng set / '{"user-planes":{"user-plane":[{"config":{"name":"${logical-up}"},"ports":{"port":[{"config":{"name":"spare0","device":["ens9"]}}]}}]}}'
+    In The Guest Should Succeed    osvbng commit -m "spare0 on ens9" -acknowledge dataplane-restart
+    Wait Until Keyword Succeeds    30s    1s    Restart Should Be Pending    true
+    Restart The Dataplane    spare0
+    Wait Until Keyword Succeeds    60s    2s    The Control Plane Logged    no interface ens9
+    Restart Should Be Pending    false
+    The Sessions Held
+    In The Guest Should Succeed    osvbng configure
+    In The Guest Should Succeed    osvbng delete '/user-planes/user-plane[name=${logical-up}]/ports/port[name=spare0]'
+    In The Guest Should Succeed    osvbng commit -m "spare0 gone" -acknowledge dataplane-restart
+    Wait Until Keyword Succeeds    30s    1s    Restart Should Be Pending    true
+    Restart The Dataplane    no spare0
+    Restart Should Be Pending    false
+    The Sessions Held
 
 A Bundle That Was Altered Is Refused And Nothing Changes
     [Documentation]    UPD-2: one byte differs from what was signed.
@@ -363,6 +398,24 @@ Removing The Packages Stops The User Plane And Leaves No Device Of Its Own
     Unit Should Be    osvbng-cp    active
 
 *** Keywords ***
+Restart Should Be Pending
+    [Arguments]    ${pending}
+    ${out} =    State Leaf In The Guest    /user-planes/user-plane[name=${logical-up}]/state/pending-dataplane-restart
+    Should Contain    ${out}    ${pending}
+
+Restart The Dataplane
+    [Documentation]    The operator's restart (ADR 0049), answered once
+    ...    the user plane reports its new dataplane life.
+    [Arguments]    ${why}
+    In The Guest Should Succeed
+    ...    osvbng request user-planes user-plane ${logical-up} restart-dataplane acknowledge-disruption true -m "${why}"
+    Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
+
+The Control Plane Logged
+    [Arguments]    ${text}
+    ${log} =    In The Guest Should Succeed    journalctl -u osvbng-cp -o cat --since -5min
+    Should Contain    ${log}    ${text}
+
 Package Should Not Be Installed
     [Arguments]    ${package}
     ${rc}    ${out} =    In The Guest    dpkg-query -W -f "\\\${db:Status-Status}" ${package}

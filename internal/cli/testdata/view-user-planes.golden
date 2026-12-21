@@ -1,2 +1,8 @@
+user-plane
 name  associated  dataplane  applied-generation  mirror-generation  desired-generation  last-audit-clean  pending-dataplane-restart  host-findings
 up-1  true        vpp        7                   7                  7                   true              false                      cpus-not-adaptive-tick,siblings-not-isolated
+
+device
+user-plane  name          kernel-name  driver     mac                link-up  numa-node  port
+up-1        0000:41:00.0  ens4f0       mlx5_core  b8:ce:f6:00:00:01  true     1          access0
+up-1        0000:41:00.1  -            vfio-pci   -                  false    1          -

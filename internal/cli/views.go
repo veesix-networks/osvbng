@@ -27,10 +27,13 @@ var views = map[string][]viewTable{
 		path:    "/access/resilience-groups/resilience-group/members/member",
 		columns: []string{"resilience-group", "user-plane", "requested-state", "operational-state", "condition", "detail"},
 	}},
-	"user-planes": {{
-		path:    "/user-planes/user-plane",
-		columns: []string{"name", "associated", "dataplane", "applied-generation", "mirror-generation", "desired-generation", "last-audit-clean", "pending-dataplane-restart", "host-findings"},
-	}},
+	"user-planes": {
+		{path: "/user-planes/user-plane",
+			columns: []string{"name", "associated", "dataplane", "applied-generation", "mirror-generation", "desired-generation", "last-audit-clean", "pending-dataplane-restart", "host-findings"}},
+		// What each user plane could carry a port on (ADR 0127 point 4).
+		{path: "/user-planes/user-plane/state/devices/device",
+			columns: []string{"user-plane", "name", "kernel-name", "driver", "mac", "link-up", "numa-node", "port"}},
+	},
 	"pools": {
 		{path: "/subscriber-management/ipv4-pools/ipv4-pool", columns: []string{"name", "prefix", "network-instance", "resilience-group", "allocated", "free"}},
 		{path: "/subscriber-management/ipv6-pools/ipv6-pool", columns: []string{"name", "prefix", "network-instance", "resilience-group", "allocated", "free"}},

@@ -253,11 +253,17 @@ func (d *Driver) bindLife(configured map[string][]string, prepare bool) error {
 				if refused[role] != "" || len(devs) == 0 || !pciAddress.MatchString(devs[0]) {
 					continue
 				}
-				if out, err := runBindDPDK(role + ":" + strings.Join(devs, "+")); err != nil {
-					refused[role] = strings.TrimSpace(string(out))
-					if refused[role] == "" {
-						refused[role] = err.Error()
+				out, err := runBindDPDK(role + ":" + strings.Join(devs, "+"))
+				said := strings.TrimSpace(string(out))
+				if err != nil {
+					if said == "" {
+						said = err.Error()
 					}
+					refused[role] = said
+					continue
+				}
+				if said != "" {
+					d.log.Info("dpdk devices ready", "port", role, "binding", said)
 				}
 			}
 		}

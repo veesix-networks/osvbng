@@ -2,7 +2,7 @@
   "user-planes": {"user-plane": [
     {"config": {"name": "up-vm-1"},
      "dataplane": {"config": {"workers": 2}},
-     "ports": {"port": [{"config": {"name": "access0"}}, {"config": {"name": "core0"}}]}}
+     "ports": {"port": [{"config": {"name": "access0", "device": ["0000:00:03.0"]}}, {"config": {"name": "core0"}}]}}
   ]},
   "network-instances": {"network-instance": [
     {"config": {"name": "default", "type": "DEFAULT_INSTANCE"},
