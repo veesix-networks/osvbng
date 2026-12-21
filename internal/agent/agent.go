@@ -1325,8 +1325,12 @@ func (a *Agent) RunDataplane(ctx context.Context, run func(context.Context) erro
 	return err
 }
 
-// mirroredPortDevices is the devices every DataplanePort in the
-// mirror names, by role; a port that names none is absent.
+// mirroredPortDevices is the devices every DataplanePort names, by
+// role: the latest the control plane sent, whether the dataplane took
+// it or holds it pending. A port moved to a device the running
+// dataplane does not have is refused by that dataplane, so it is
+// pending and never mirrored, and it is the next launch that must
+// bind it (found by tests/56, #852). A port that names none is absent.
 func (a *Agent) mirroredPortDevices() map[string][]string {
 	out := map[string][]string{}
 	recs, _, err := a.mirror.List()
@@ -1336,6 +1340,20 @@ func (a *Agent) mirroredPortDevices() map[string][]string {
 	for _, r := range recs {
 		if p := r.Entity.GetDataplanePort(); p != nil && len(p.GetDevices()) > 0 {
 			out[p.GetName()] = p.GetDevices()
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, pe := range a.pending {
+		if key[0] != "dataplane_port" {
+			continue
+		}
+		if p := pe.entity.GetDataplanePort(); p != nil {
+			if len(p.GetDevices()) > 0 {
+				out[p.GetName()] = p.GetDevices()
+			} else {
+				delete(out, p.GetName())
+			}
 		}
 	}
 	return out

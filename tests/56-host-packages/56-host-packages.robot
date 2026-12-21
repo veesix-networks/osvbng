@@ -180,8 +180,8 @@ The Ports Are Bound By The Configuration And Listed With The Devices
     ...    configuration bound access0 to ens4 and core0 to ens5, and
     ...    the user plane lists its devices with the port each carries.
     ${out} =    In The Guest Should Succeed    osvbng show user-planes
-    Should Match Regexp    ${out}    (?m)^${logical-up}\\s+\\S+\\s+ens4\\s+virtio_net\\s.*\\saccess0$
-    Should Match Regexp    ${out}    (?m)^${logical-up}\\s+\\S+\\s+ens5\\s+virtio_net\\s.*\\score0$
+    Should Match Regexp    ${out}    (?m)^${logical-up}\\s+\\S+\\s+ens4\\s+virtio-pci\\s.*\\saccess0$
+    Should Match Regexp    ${out}    (?m)^${logical-up}\\s+\\S+\\s+ens5\\s+virtio-pci\\s.*\\score0$
     ${env} =    In The Guest Should Succeed    cat /etc/osvbng/up.env
     Should Contain    ${env}    OSVBNG_HOST_PORTS=\n
 

@@ -64,8 +64,14 @@ func (d *Driver) HostDevices() []*upv1.HostDevice {
 		if n, err := strconv.Atoi(readSys(filepath.Join(dir, "numa_node"))); err == nil {
 			dev.NumaNode = int32(n)
 		}
-		if nets, _ := os.ReadDir(filepath.Join(dir, "net")); len(nets) > 0 {
-			dev.KernelName = nets[0].Name()
+		// A NIC's interface is under net/; a virtio NIC's under the
+		// virtio device its PCI function carries (virtio0/net/).
+		nets, _ := filepath.Glob(filepath.Join(dir, "net", "*"))
+		if len(nets) == 0 {
+			nets, _ = filepath.Glob(filepath.Join(dir, "virtio*", "net", "*"))
+		}
+		if len(nets) > 0 {
+			dev.KernelName = filepath.Base(nets[0])
 			kernelLink(dev)
 			seen[dev.KernelName] = true
 			if dev.Port == "" {

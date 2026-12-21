@@ -153,7 +153,12 @@ func TestRunDataplaneReportsHowItEnded(t *testing.T) {
 		}
 	}
 	dp := NewMock()
-	a := &Agent{statusReq: make(chan struct{}, 1), dp: dp, mirror: m, log: slog.Default()}
+	a := &Agent{statusReq: make(chan struct{}, 1), dp: dp, mirror: m, log: slog.Default(), pending: map[[2]string]*pendingEntity{}}
+	// core0 moved to a device the running dataplane lacks: refused by
+	// it, so pending and not mirrored; the next life binds it all the
+	// same.
+	a.pending[[2]string{"dataplane_port", "core0"}] = &pendingEntity{entity: &upv1.Entity{Kind: &upv1.Entity_DataplanePort{
+		DataplanePort: &upv1.DataplanePort{Id: "core0", Name: "core0", Devices: []string{"ens9"}}}}}
 	died := errors.New("vpp api /run/vpp/api.sock not answering: vpp died (signal: aborted)")
 	var heldAtRun map[string][]string
 	if err := a.RunDataplane(context.Background(), func(context.Context) error {
@@ -164,7 +169,7 @@ func TestRunDataplaneReportsHowItEnded(t *testing.T) {
 	}); !errors.Is(err, died) {
 		t.Fatalf("run returned %v", err)
 	}
-	if len(heldAtRun) != 1 || strings.Join(heldAtRun["access0"], "+") != "0000:41:00.0+0000:41:00.1" {
+	if len(heldAtRun) != 2 || strings.Join(heldAtRun["access0"], "+") != "0000:41:00.0+0000:41:00.1" || heldAtRun["core0"][0] != "ens9" {
 		t.Fatalf("held at the run %v", heldAtRun)
 	}
 	if got := a.lastDataplaneExit(); got != died.Error() {

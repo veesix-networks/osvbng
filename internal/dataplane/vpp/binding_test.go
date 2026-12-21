@@ -170,8 +170,11 @@ func TestChangedDevicesAreARestartPending(t *testing.T) {
 // kernel name, MAC and link, ordered by address, with the role this
 // life bound it to; a bound kernel interface off PCI too.
 func TestTheUserPlaneReportsTheDevicesItHas(t *testing.T) {
-	root := fakeSys(t, map[string]string{"0000:41:00.1": "vfio-pci", "0000:41:00.0": "mlx5_core"}, "ens4", "veth1")
+	root := fakeSys(t, map[string]string{"0000:41:00.1": "vfio-pci", "0000:41:00.0": "mlx5_core", "0000:00:03.0": "virtio-pci"},
+		"ens4", "veth1", "ens3")
 	os.MkdirAll(filepath.Join(root, "sys/bus/pci/devices/0000:41:00.0/net/ens4"), 0o755)
+	// A virtio NIC's interface is under its virtio device.
+	os.MkdirAll(filepath.Join(root, "sys/bus/pci/devices/0000:00:03.0/virtio0/net/ens3"), 0o755)
 	// A PCI device that is not a network controller is left out.
 	other := filepath.Join(root, "sys/bus/pci/devices/0000:00:1f.0")
 	os.MkdirAll(other, 0o755)
@@ -182,6 +185,7 @@ func TestTheUserPlaneReportsTheDevicesItHas(t *testing.T) {
 	d := New(slog.Default(), Config{LaunchVPP: true, Launch: lc, HostPorts: map[string]string{"ens4": "core0", "veth1": "lan0"}}, nil)
 	got := d.HostDevices()
 	want := []*upv1.HostDevice{
+		{PciAddress: "0000:00:03.0", KernelName: "ens3", Driver: "virtio-pci", Mac: "52:54:00:00:00:01", LinkUp: true, NumaNode: 1},
 		{PciAddress: "0000:41:00.0", KernelName: "ens4", Driver: "mlx5_core", Mac: "52:54:00:00:00:01", LinkUp: true, NumaNode: 1, Port: "core0"},
 		{PciAddress: "0000:41:00.1", Driver: "vfio-pci", NumaNode: 1, Port: "access0"},
 		{KernelName: "veth1", Mac: "52:54:00:00:00:01", LinkUp: true, NumaNode: -1, Port: "lan0"},
