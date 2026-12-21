@@ -4,12 +4,44 @@ description: Troubleshoot VPP on an osvbng user plane. Use when VPP loses frames
 argument-hint: "What VPP is doing wrong, on which box or suite, and the rate and duration if it is under load"
 ---
 
-Written after osvbng #810 (2026-12-20): a soak that lost a few hundred
-frames in half an hour took fourteen hours to explain, most of them
-spent on causes a five minute test would have ruled out. This is what
-that day taught about how VPP is laid out on a user plane, what each
-tool shows and costs, and the order to look in. Rule 14 governs: no
-timer, retry or tolerance until the cause is shown.
+Written after osvbng #810 (2026-12-20 and 21). A soak that lost a few
+hundred frames in half an hour took about thirty hours to explain.
+Four causes were found, and only one was in osvbng: the ConnectX
+receive buffer (#842). The others were the host's memory placement,
+the soak's fixed rate and, the largest, the load generator itself.
+Almost all of that time went on theories tested with slow soaks and
+four-run comparisons; the answer came in a few hours once every
+question was a control with one variable. Rule 14 governs: no timer,
+retry or tolerance until the cause is shown.
+
+## The method, in order
+
+1. **Which counter moved** (below). One command a port, before and
+   after. It says where the frame died and which half of this skill
+   applies.
+2. **Run the control before investigating osvbng.** Put DPDK's
+   testpmd in place of the user plane on the same box, the same
+   ports, CPUs, queues and rings, and send the same traffic. If
+   testpmd loses the same way, it is the platform or the generator,
+   and nothing in osvbng is to be looked at. If testpmd is clean,
+   bisect upwards: VPP alone with osvbng's startup settings, VPP with
+   osvbng's plugins loaded, then the real box. On #810 this would
+   have found the cause on the first day.
+3. **One variable a test, eight runs a side.** The soak failed six
+   times in ten unchanged and plain VPP dropped in 3 runs of 12, so
+   two or four clean runs prove nothing: they fooled this
+   investigation twice. Eight runs each side under identical
+   conditions, nothing monitoring, one counter read before and after.
+   Say "n of m and so many frames", never "fixed".
+4. **A one-minute trial, never a soak, as the search tool.** Find a
+   shape that reproduces in a minute (here: 1518 octet frames, both
+   directions, 10 Gb/s, after the rig's warm-up). The soak is the
+   final confirmation, once.
+5. **Switch the cause on and off before calling it the cause.** Same
+   box, minutes apart, the one thing changed, both ways, eight runs
+   each.
+6. **Write what each run showed**, on the issue, and say plainly when
+   an earlier conclusion is withdrawn.
 
 ## How VPP sits on a user plane
 
@@ -18,158 +50,156 @@ timer, retry or tolerance until the cause is shown.
   that file first, it is what VPP was actually started with.
 - Threads: `vpp_main` on the first CPU of the user plane's set, one
   `vpp_wk_N` a CPU after it (`show threads`). Workers poll the NIC and
-  never make a system call. The main thread never touches a packet: it
-  runs the API, the CLI, linux-cp, and the process nodes (`dpdk-process`
-  polls each port's link every `link-state-poll-interval`, 100 ms here,
-  and its counters every 10 s). It sleeps in `epoll_wait` between them,
-  so its CPU is mostly idle.
+  never make a system call. The main thread never touches a packet:
+  it runs the API, the CLI, linux-cp and the process nodes
+  (`dpdk-process` reads each port's link every 100 ms here and its
+  counters every 10 s).
 - Everything in the container that is not a worker runs on the main
-  thread's CPU: FRR's daemons, watchfrr, the agent, `dpdk-intr`, the
-  statistics exporter and every `docker exec`. On an isolated host
-  (`isolcpus=domain`) nothing balances them elsewhere. They preempt
-  the main thread for milliseconds at a time. That delays the control
-  plane; it does not stop a worker.
-- The only way the main thread stops workers is the barrier
-  (`vlib_worker_thread_barrier_sync`): API handlers and some CLI
-  commands take it. `show runtime`, `show hardware-interfaces`, `show
-  errors` and an event-logger resize all take it, so none is run while
-  traffic that matters flows.
+  thread's CPU: FRR, watchfrr, the agent, `dpdk-intr`, the exporter,
+  every `docker exec`. They delay the control plane; they do not stop
+  a worker. The workers also poll the linux-cp tap queues.
+- The main thread stops workers only through the barrier. `show
+  runtime`, `show hardware-interfaces`, `show errors` and an
+  event-logger resize take it, so none is run while traffic that
+  matters flows.
 - A ConnectX port is bifurcated: the kernel's mlx5 driver keeps the
-  interface while DPDK forwards on it. Link state, pause settings,
-  the receive buffer and the port's own counters are the kernel
-  interface's (`ethtool`, `dcb`), and the PMD reaches them by ioctl on
-  it. An Intel port on vfio-pci has no kernel side at all.
-- One receive queue a worker on each port, 8,192 descriptors a queue
-  on mlx5. Worker N polls queue N of every port, so one stalled worker
-  shows on every port at once. One transmit queue a thread.
+  interface while DPDK forwards on it. Link, pause, the receive
+  buffer and the port's own counters are the kernel interface's
+  (`ethtool`, `dcb`). An Intel port on vfio-pci has no kernel side.
+- One receive queue a worker on each port (8,192 descriptors on mlx5)
+  and one transmit queue a thread, none shared (`show interface
+  rx-placement`, `show hardware-interfaces`).
 
 ## What each tool shows, and what it costs
 
 | Tool | Shows | Cost |
 | --- | --- | --- |
-| The statistics segment (`vpp_prometheus_export`, `/if/*`, `/sys/*`) | Packets by worker and port, rx-miss, drops, vector rate, loops, buffers | None to the workers; the exporter takes the main thread's CPU for milliseconds |
-| `show runtime`, `show errors`, `show hardware-interfaces`, `show interface` | Per-node calls, vectors and clocks; error counters; the PMD's own view | The barrier: every worker stops. Before and after a run only |
-| `show log`, the agent's log (`docker logs`) | What VPP and the agent did and when | None |
-| `event-logger trace barrier` then `show event-logger all` | Every barrier with who asked and how long | Enable before traffic, read after it; resizing or reading under load is itself a stall |
-| `ethtool -S <kernel interface>` on a ConnectX | The port's own counters: `rx_discards_phy`, pause, `outbound_pci_stalled_wr`, `tx_pci_signal_integrity` | None measurable: 970,000 device queries under load lost nothing. Run it from a housekeeping CPU |
-| ftrace with `tracing_cpumask` on VPP's CPUs (sched_switch, irq, softirq, timer, workqueue, raw_syscalls with epoll_wait filtered out) | Anything the kernel did on a worker's or the main thread's CPU | Small. On an isolated worker expect almost nothing; that silence is a finding |
-| A kprobe on `mlx5_cmd_do` in its own trace instance | Every firmware command to the card: who sent it, which register, how long | Small |
-| `perf record -C <cpus> -e cycles -c <period>` | Where the workers spend cycles | Use a fixed period, never `-F`: frequency mode turns the scheduler tick back on on nohz_full CPUs. Its samples have gaps of several milliseconds, so it cannot show a stall shorter than that |
-| The generator's latency probes read every second | A delay in the box, to the second | None |
-
-The image has no VPP debug symbols: `libvlib` and the plugins resolve
-to addresses only.
+| The statistics segment (`vpp_prometheus_export`) | Packets by worker and port, rx-miss, drops, vectors, buffers | None to the workers |
+| `show runtime`, `show errors`, `show hardware-interfaces` | Per-node clocks, errors, the PMD's view | The barrier. Before and after only |
+| `trace add dpdk-input N`, `show trace` | One frame's path and its buffer and mbuf fields at each node, at transmit too | Taken while traffic runs it costs frames: do not count that run |
+| `event-logger trace barrier` | Every barrier, who and how long | Enable before, read after |
+| `ethtool -S <kernel interface>` | The port's own counters | Read before and after a run. Polled under load it is not proven harmless with full-size frames (a 5 Hz monitor with a kprobe coincided with discards on plain VPP once) |
+| ftrace on VPP's CPUs | What the kernel did there | Small; silence on a worker is a finding |
+| A kprobe on `mlx5_cmd_do` | Every firmware command, by process and opcode | Small. At steady state expect only register reads and the counter poll |
+| `perf record -c <period>` | Where workers spend cycles | Never `-F`: it turns the tick back on on nohz_full CPUs |
+| The generator's latency probes | Delay through the box | None |
 
 ## The first question: which counter moved
-
-For anything that loses frames this decides everything else, and it
-takes one command a port. Read both, before and after.
 
 | What moved | Where the frame died | Next |
 | --- | --- | --- |
 | VPP's rx-miss (`/if/rx-miss`, the PMD's out of buffer) | A receive queue filled: a worker did not poll for longer than its ring lasts | "A worker stopped" |
-| The port's `rx_discards_phy`, rx-miss 0 | In the NIC before any queue: the card could not hand frames to the host | "The card could not deliver" |
+| The port's `rx_discards_phy`, rx-miss 0 | In the NIC before any queue | "Frames lost before any queue" |
 | `drops`, a node's error counter, `tx-error` | In the graph or at transmit | `show errors` and the node, after the run |
 | The generator's count only | Not the box: the generator's own port, or control frames counted as traffic (#832) | The generator's counters |
 
-Prove which side you are on by causing the other: a SCHED_FIFO spinner
-pinned to a worker's CPU for 50 ms moves rx-miss and leaves
-`rx_discards_phy` alone. One minute. On #810 it was run in hour ten.
+The two left columns are separate causes, shown directly: a
+SCHED_FIFO spinner on one worker for 50 ms, or on all eight for 8 ms,
+moves rx-miss and leaves `rx_discards_phy` alone, and testpmd with
+seven of its eight queues unpolled counted 343 million `RX-dropped`
+with `rx_discards_phy` at 0.
+
+## Frames lost before any queue (rx_discards_phy, rx-miss 0)
+
+The control first (method, step 2). Then, in the order they were
+found to matter:
+
+1. **The generator's own bursts.** TRex streams whose field engine
+   has every core walk the same lists from their start
+   (`split_to_cores=False`) make the cores send their batches at the
+   same instant. With full-size frames on both ports that put a
+   megabyte on the box's port at line rate and the card discarded the
+   rest, at 10 Gb/s, with testpmd as with osvbng. Rate and frame size
+   are not the trigger, burst size is. `tests/lib/load/loadrig.py`
+   splits the lists between cores now; check any new stream does.
+2. **The port's receive buffer.** `dcb buffer show dev <interface>`.
+   A ConnectX card cuts buffer 0 from the whole (262,016 bytes on a
+   ConnectX-5) to 20,352 when pause is turned off; the user plane
+   sets it back (PFC-6, #842).
+3. **Memory on the user plane's NUMA node.** The card writes into
+   VPP's memory and shares that node's memory channels with
+   everything else. Test with a memory writer bound to that node
+   against one bound to the other. `node.sh memory-away` holds other
+   units' memory away for a load run; a production host has nothing
+   that does (#844).
+4. **The host's margin.** Two 100G ports of one card share its PCIe
+   link: in a PCIe 3.0 slot (`lspci -vv` says `8GT/s (downgraded)`)
+   full-size frames at 50 Gb/s each way are past it, and at 30 to 40
+   a few frames a step are lost with testpmd as with osvbng (#845).
+   `outbound_pci_stalled_wr` reads about one per cent for every
+   10 Gb/s each way. It rounds a microsecond burst to zero, so a zero
+   does not clear the link.
+5. **The PCIe link's errors.** `tx_pci_signal_integrity` and the root
+   port's CESta. On the lab they never moved.
+6. **Flow control.** With pause on a port never discards here: it
+   slows the sender. `ethtool -a`, the pause counters.
+
+Tested on #810 and found not to matter: 1 GB hugepages in place of
+2 MB, 2 workers in place of 8, the tap queues out of the workers'
+polling, the card's SR-IOV virtual functions, the SRG virtual MAC as a
+secondary address and as the source, 1,000 MACs each way, ring sizes
+of 512 to 8,192, `mprq_en=1`, CQE compression off (worse), the
+main thread and every non-worker process on the other socket, the
+agent, FRR and the exporter frozen, the rig's sampler, the link poll
+at 5 ms and at 3 s, 970,000 link queries from outside VPP.
 
 ## A worker stopped (rx-miss, uneven workers, latency spikes)
 
 1. The ring in time: descriptors a queue over packets a second a
-   queue. 8,192 at 30 Gb/s of IMIX over eight workers is 6.7 ms; a
-   shorter stall delays and loses nothing.
-2. The kernel on its CPU: ftrace as above. On a lab node without
-   `node.sh isolate` the kernel's periodic work lands on a polling
-   worker (design/load.md); on a host booted with isolcpus, nohz_full
-   and rcu_nocbs it should not.
+   queue. 8,192 at 30 Gb/s of IMIX over eight workers is 6.7 ms.
+2. The kernel on its CPU: ftrace. With isolcpus, nohz_full and
+   rcu_nocbs it should be almost silent.
 3. The barrier: the event logger, enabled before the run.
-4. A worker that never appears in `show threads` on its own CPU, or
-   two on one, is a launch fault: the agent's `vpp launch settings`
-   log line and startup.conf.
-5. Workers sharing unevenly is the NIC's hash and the traffic's flows,
-   read from per-worker rx packets in the statistics segment.
+4. A worker missing from `show threads`, or two on one CPU: the
+   agent's `vpp launch settings` log line and startup.conf.
+5. Uneven workers: the NIC's hash and the flows, from per-worker rx
+   packets in the statistics segment.
 
-## The card could not deliver (rx_discards_phy, rx-miss 0)
+## Bisecting osvbng against VPP, without guessing
 
-Each of these was a real cause or a real trap.
+These worked on #810; each answers one question in minutes.
 
-1. **The port's receive buffer.** `dcb buffer show dev <interface>`. A
-   ConnectX card cuts buffer 0 from the whole (262,016 bytes on a
-   ConnectX-5) to 20,352 when pause is turned off, which the user
-   plane does by default (ADR 0115). The user plane sets it back
-   (PFC-6, #842); if it reads short, look for "receive buffer" in the
-   agent's log.
-2. **Memory on the user plane's NUMA node.** The card writes into
-   VPP's memory and shares that node's memory channels with everything
-   else. A build, a CI job, a backup or an analysis script using
-   memory there makes the card discard. Test it with a memory writer
-   bound to that node (`numactl --membind`) against the same one bound
-   to the other. The suites hold other units' memory away for a run
-   (`node.sh memory-away`); a production host has nothing that does
-   (#844).
-3. **The host's margin.** `outbound_pci_stalled_wr` is the share of
-   the last second the card had frames and no PCIe credit to write
-   them: about one per cent for every 10 Gb/s each way on the lab with
-   nothing else running. `dmidecode -t memory` for populated channels
-   (the lab's nodes have three of six a socket), `lspci -vv` for the
-   slot's speed against the card's.
-4. **The PCIe link.** `tx_pci_signal_integrity` counts recoveries and
-   the root port's CESta latches a bad TLP. Read them across an event
-   before blaming the link.
-5. **Flow control.** With pause on a port never discards here: it
-   slows the sender, and every limit reads as the sender's. v0 ran
-   that way. `ethtool -a` and the pause counters.
+- **VPP alone** with osvbng's settings: run the `osvbng-up` image's
+  `vpp` with the rendered startup.conf's `cpu`, `memory`, `buffers`
+  and `dpdk` sections and only `dpdk_plugin.so`, and route the same
+  traffic by CLI (a VLAN sub-interface, static neighbours). Then the
+  same with every osvbng plugin loaded.
+- **Freeze everything but VPP** after the subscribers are bound and
+  before the traffic: SIGSTOP the container's processes but `vpp` and
+  the `vhost-*` kernel threads, read the counter, resume after.
+- **Replay the rig's traffic to live sessions without DHCP**: `show
+  bng_ipoe sessions` lists each session's MAC and address; build the
+  rig's own streams from that list. This splits what the sessions do
+  from what bringing them up does.
+- **Split the traffic's shape from its start sequence**: the same
+  streams started once, and after the rig's warm-up and pause.
+- **Diff the frames**: a trace of one downstream frame at transmit
+  from each stack, field by field; and every card counter across one
+  trial of each.
 
-## Other things VPP does wrong, and where to look
+## Pitfalls that cost hours
 
-- **VPP restarted or will not start**: the agent's log names the
-  launch, the exit and the relaunch; `show log` after it; startup.conf.
-  Two VPPs at boot was #824.
-- **A link that flaps or reads down**: the PMD reads a ConnectX link
-  from the kernel interface (`ip link`, `ethtool`), so start there. A
-  failed query makes VPP read the link as down for one poll.
-- **A slow API or a control plane that lags**: the main thread's CPU.
-  ftrace `sched_switch` on that CPU shows who preempts it and for how
-  long (the exporter for 4 to 7 ms a time on the lab).
-- **A figure that is too low**: `show runtime` after the run for
-  clocks a packet by node; vectors a call near 256 is a worker at its
-  limit, near 1 is an idle one. `no-multi-seg` and the PMD's burst
-  function (`show hardware-interfaces`) decide whether mlx5 uses its
-  vectorized receive.
-
-## How to work, so it takes an hour and not a day
-
-- **Get a timestamp on the fault before any theory.** Log the counter
-  every 2 s beside the run. The suites read ports only around a trial,
-  so their result files cannot say when.
-- **Know the pass rate before believing a pass.** The soak failed six
-  times in ten unchanged. Two passes after a change proved nothing,
-  and twice a change was called a fix on that. Say "n of m".
-- **Make it happen on demand.** A cause is found when you can switch
-  the fault on and off: the same box, minutes apart, one thing
-  changed, both directions, twice. Then raise the dose until a trial
-  takes a minute. If twenty times the dose does nothing, that was not
-  the cause.
-- **Replay a suspect from outside VPP.** The main thread's queries of
-  the card were suspected for hours; the same ioctls from a script at
-  ninety times the rate cleared them in ten minutes.
-- **Your own instruments are suspects.** A trace dump, a build or a
-  Python analysis on the box node uses memory on the user plane's
-  node; a pull request's CI job runs on the lab nodes (`journalctl |
-  grep "Running job"`); a profiler can change the tick.
-- **Never `pkill -f` or `pgrep -f` a pattern your own command line
-  contains.** It killed or hung the session four times.
-- **Write what each run showed, not what it suggests**, on the issue,
-  and say when an earlier conclusion is superseded.
+- testpmd: `--txq` must be given with `--rxq` or it forwards from one
+  queue only; with unicast promiscuous off the card drops frames sent
+  to a secondary MAC; `-i` with `--cmdline-file` needs stdin held
+  open (`sleep infinity |`).
+- `lab-case` of one load case finds no box unless the box's case runs
+  too (the setup leaves a standing box alone since #725, but does not
+  make one); a glob like `TheBox*` matches other cases.
+- The rig binds its subscribers over DHCP at every run: freezing the
+  agent before that means nothing is bound and the run is void.
+- A trial checkout on a node can be behind the fix being tested: say
+  `git log -1` and grep the line before believing a run.
+- Your own instruments are suspects: a trace dump, a build or an
+  analysis on the box node uses memory on the user plane's node; a
+  pull request's CI job runs on the lab nodes (`journalctl | grep
+  "Running job"`).
+- Never `pkill -f` a pattern your own command line contains.
 
 ## Where the detail is
 
-`context/research/port-flow-control.md` (every measurement of #842),
-`context/design/load.md` (the rig and what each check is for),
-`context/research/vpp-dataplane-performance.md`,
-`tests/lib/load/node.sh` (isolate, memory-away, flow-control-off),
-`tests/lib/load/vpp_sampler.py` (reading VPP without stopping it),
-`docs/hardware/throughput.md`, osvbng #810, #842, #844, #845.
+`context/design/load.md` (the rig, each check and what it was found
+for), `context/research/port-flow-control.md`, `context/research/
+vpp-dataplane-performance.md`, `tests/lib/load/` (`node.sh`,
+`loadrig.py`, `vpp_sampler.py`), `docs/hardware/throughput.md`,
+osvbng #810, #842, #844, #845, #847.

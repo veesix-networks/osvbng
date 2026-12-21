@@ -756,7 +756,11 @@ which is how the two are told apart). The same discard comes
 from anything else using the memory of the user plane's NUMA node
 hard, a CI job or a build on the box node included: the suites hold
 every other unit's memory to the other node for a run (`node.sh
-memory-away`, #810, #844). Never
+memory-away`, #810, #844). When a load run loses frames, the
+first step is a control: DPDK's testpmd in place of the user plane on
+the same box and traffic (`/vpp-troubleshooting`, #847). On #810 the
+largest loss was the generator's own cores bursting in step, which
+testpmd lost to exactly as osvbng did. Never
 read `show runtime` while a trial runs: it stops the workers. The
 profiles are `tests/66-load-mlx5/specs/*.json`; each run writes
 `result.json` and `report.html` under `tests/out/load/<profile>/`. Its
