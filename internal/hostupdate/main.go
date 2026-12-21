@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/veesix-networks/osvbng/internal/bundle"
@@ -71,12 +72,21 @@ type Env struct {
 	OSRelease      string
 	Now            func() time.Time
 	Sleep          func(time.Duration)
+	// Handed is set in the command a handoff started, which never
+	// hands off again.
+	Handed bool
+	// Exec replaces this process with another command, as execve does.
+	Exec func(path string, argv, env []string) error
 }
+
+// HandoffEnv marks the command a handoff started (ADR 0126 point 8).
+const HandoffEnv = "OSVBNG_UPDATE_HANDED_OFF"
 
 // Host is the real Env.
 func Host() Env {
 	return Env{Sys: Exec{}, StateDir: DefaultStateDir, KeysDir: DefaultKeysDir,
-		DataFormatFile: DefaultDataFormatFile, OSRelease: osRelease, Now: time.Now, Sleep: time.Sleep}
+		DataFormatFile: DefaultDataFormatFile, OSRelease: osRelease, Now: time.Now, Sleep: time.Sleep,
+		Handed: os.Getenv(HandoffEnv) != "", Exec: syscall.Exec}
 }
 
 // Main is `osvbng update`.
@@ -108,6 +118,19 @@ func Main(ctx context.Context, env Env, args []string, stdout, stderr io.Writer)
 		Base: Base(string(rel)), Arch: runtime.GOARCH, DataFormatFile: env.DataFormatFile,
 		HealthTimeout: 60 * time.Second, HealthPoll: time.Second, Out: stdout,
 		Now: env.Now, Sleep: env.Sleep}
+	if (args[0] == "plan" || args[0] == "apply") && !env.Handed {
+		cmd, err := u.Handoff(ctx, fs.Arg(0))
+		if err != nil {
+			fmt.Fprintln(stderr, "osvbng update:", err)
+			return 1
+		}
+		if cmd != "" {
+			err = env.Exec(cmd, append([]string{cmd, "update"}, args...), append(os.Environ(), HandoffEnv+"=1"))
+			// Exec returns only when it failed.
+			fmt.Fprintln(stderr, "osvbng update: starting the bundle's own update command:", err)
+			return 1
+		}
+	}
 	switch args[0] {
 	case "plan":
 		var p *Plan
@@ -135,7 +158,7 @@ func Main(ctx context.Context, env Env, args []string, stdout, stderr io.Writer)
 }
 
 func printPlan(w io.Writer, p *Plan) {
-	if len(p.Changes) == 0 {
+	if p.empty() {
 		fmt.Fprintf(w, "osvbng %s is already installed, nothing to do\n", p.To)
 		return
 	}
@@ -146,6 +169,9 @@ func printPlan(w io.Writer, p *Plan) {
 			from = "not installed"
 		}
 		fmt.Fprintf(w, "  %-18s %s, was %s\n", c.Name, c.To, from)
+	}
+	for _, name := range p.Removes {
+		fmt.Fprintf(w, "  %-18s removed, no longer needed\n", name)
 	}
 	switch {
 	case p.Restart.Dataplane:

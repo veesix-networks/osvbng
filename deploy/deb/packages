@@ -1,0 +1,38 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Every package a release bundle carries (ADR 0126 point 2), and
+# nothing else: `bundle create -packages` fails when the debs it is
+# handed are not exactly these, so a dependency that appears or goes
+# is a line changed here, in review. The Debian ones are what the
+# debs above them need that Debian's cloud image (deploy/deb/base.env)
+# does not hold, at the versions of the snapshot named there
+# (deploy/deb/deps.sh finds them).
+#
+# role:    all, cp or up, the hosts that install it
+# licence: as the package's copyright file states it
+#
+# name               role  licence                                 needed by
+osvbng               all   AGPL-3.0-or-later                       -
+osvbng-cp            cp    AGPL-3.0-or-later                       -
+osvbng-up            up    AGPL-3.0-or-later                       -
+osvbng-dataplane     up    AGPL-3.0-or-later                       -
+libvppinfra          up    Apache-2.0                              vpp
+vpp                  up    Apache-2.0                              osvbng-dataplane
+vpp-plugin-core      up    Apache-2.0                              osvbng-dataplane
+vpp-plugin-dpdk      up    Apache-2.0,BSD-3-Clause                 osvbng-dataplane
+frr                  up    GPL-2.0-or-later                        osvbng-dataplane
+frr-pythontools      up    GPL-2.0-or-later                        osvbng-dataplane
+libnl-3-200          up    LGPL-2.1                                vpp
+libnl-route-3-200    up    LGPL-2.1                                vpp
+libunwind8           up    Expat,GPL-2+                            libvppinfra
+libyang3             up    BSD-3-clause                            frr
+libcares2            up    Expat,ISC,BSD-3-clause                  frr
+libpcre2-posix3      up    BSD-3-clause                            frr
+logrotate            up    GPL-2,GPL-3+,BSD-3-Clause               frr
+lsof                 up    BSD-4-clause,GPL-2+,Purdue              frr
+liblsof0             up    BSD-4-clause,GPL-2+,Purdue              lsof
+redis-server         cp    AGPL-3.0                                osvbng-cp
+redis-tools          cp    AGPL-3.0                                redis-server
+liblzf1              cp    BSD-2-clause,GPL-2                      redis-tools

@@ -31,8 +31,8 @@ func fixture(t *testing.T) (string, Input) {
 	return dir, Input{
 		Version: "1.2.0", Base: "debian13", Arch: "amd64", DataFormat: 1,
 		Debs: []Deb{
-			{Name: "osvbng-cp", Version: "1.2.0", Path: write("osvbng-cp_1.2.0_amd64.deb", "cp")},
-			{Name: "osvbng-up", Version: "1.2.0", Path: write("osvbng-up_1.2.0_amd64.deb", "up")},
+			{Name: "osvbng-cp", Version: "1.2.0", Path: write("osvbng-cp_1.2.0_amd64.deb", "cp"), Role: RoleCP, License: "AGPL-3.0-or-later"},
+			{Name: "osvbng-up", Version: "1.2.0", Path: write("osvbng-up_1.2.0_amd64.deb", "up"), Role: RoleUP, License: "AGPL-3.0-or-later"},
 		},
 		Pre:  write("pre.sh", "#!/bin/sh\n"),
 		Post: write("post.sh", "#!/bin/sh\nexit 0\n"),
@@ -138,13 +138,30 @@ func TestCreateReportsAWriteFailureWhereverItFalls(t *testing.T) {
 func TestValidateRefusesEachBrokenManifest(t *testing.T) {
 	good := func() *Manifest {
 		return &Manifest{Schema: Schema, Version: "1.0.0", Base: "debian13", Arch: "amd64", DataFormat: 1,
-			Packages: []Package{{Name: "a", Version: "1", File: "a.deb", SHA256: strings.Repeat("0", 64)}}}
+			Packages: []Package{{Name: "a", Version: "1", File: "a.deb", SHA256: strings.Repeat("0", 64),
+				Role: RoleUP, License: "MIT"}}}
 	}
 	if err := good().Validate(); err != nil {
 		t.Fatal(err)
 	}
+	// A layout 1 manifest has no roles or licences: the role follows
+	// the name as it did then.
+	old := good()
+	old.Schema, old.Packages[0].Role, old.Packages[0].License = 1, "", ""
+	old.Packages = append(old.Packages, Package{Name: "osvbng-cp", Version: "1", File: "cp.deb", SHA256: strings.Repeat("0", 64)},
+		Package{Name: "osvbng", Version: "1", File: "o.deb", SHA256: strings.Repeat("0", 64)})
+	if err := old.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if old.Packages[0].Role != RoleUP || old.Packages[1].Role != RoleCP || old.Packages[2].Role != RoleAll {
+		t.Fatalf("layout 1 roles %+v", old.Packages)
+	}
 	for name, change := range map[string]func(*Manifest){
 		"a later schema":        func(m *Manifest) { m.Schema = Schema + 1 },
+		"no schema":             func(m *Manifest) { m.Schema = 0 },
+		"no role":               func(m *Manifest) { m.Packages[0].Role = "" },
+		"an unknown role":       func(m *Manifest) { m.Packages[0].Role = "edge" },
+		"no licence":            func(m *Manifest) { m.Packages[0].License = "" },
 		"no version":            func(m *Manifest) { m.Version = "" },
 		"no base":               func(m *Manifest) { m.Base = "" },
 		"no architecture":       func(m *Manifest) { m.Arch = "" },
@@ -211,7 +228,7 @@ func manifestJSON(t *testing.T, change func(*Manifest)) string {
 		t.Fatal(err)
 	}
 	m := &Manifest{Schema: Schema, Version: "1.0.0", Base: "debian13", Arch: "amd64", DataFormat: 1,
-		Packages: []Package{{Name: "osvbng-cp", Version: "1.0.0", File: "cp.deb", SHA256: sum}}}
+		Packages: []Package{{Name: "osvbng-cp", Version: "1.0.0", File: "cp.deb", SHA256: sum, Role: RoleCP, License: "AGPL-3.0-or-later"}}}
 	if change != nil {
 		change(m)
 	}
@@ -397,7 +414,7 @@ func TestExtractRefusesABundleCutInsideADeb(t *testing.T) {
 	if err := os.WriteFile(big, bytes.Repeat([]byte("x"), 64<<10), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	in.Debs = []Deb{{Name: "big", Version: "1", Path: big}}
+	in.Debs = []Deb{{Name: "big", Version: "1", Path: big, Role: RoleUP, License: "MIT"}}
 	path := pack(t, dir, in)
 	data, _ := os.ReadFile(path)
 	cut := filepath.Join(dir, "cut.bundle")

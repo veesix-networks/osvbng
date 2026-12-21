@@ -35,11 +35,19 @@ type box struct {
 }
 
 func (b *box) Run(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, error) {
+	// apt as the updater runs it, with no archive, reads as apt-get and
+	// its own arguments; one that would reach an archive fails the test.
+	if name == "env" && len(args) > 8 && args[1] == "apt-get" {
+		if args[3] != "Dir::Etc::SourceList=/dev/null" || args[5] != "Dir::Etc::SourceParts=/dev/null" {
+			b.t.Fatalf("apt reaches an archive: %v", args)
+		}
+		name, args = "apt-get", args[8:]
+	}
 	call := name + " " + strings.Join(args, " ")
 	b.calls = append(b.calls, call)
 	for prefix := range b.fail {
 		if strings.HasPrefix(call, prefix) {
-			return []byte("line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nscripted failure"), errors.New("exit status 1")
+			return []byte("line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nscripted failure"), errors.New("exit status 1")
 		}
 	}
 	switch name {
@@ -48,10 +56,13 @@ func (b *box) Run(_ context.Context, _ time.Duration, name string, args ...strin
 	case "ip":
 		return []byte(b.route), nil
 	case "dpkg-query":
-		if b.held[args[len(args)-1]] {
-			return []byte("installed"), nil
+		var out strings.Builder
+		for _, n := range args[3:] {
+			if b.held[n] {
+				out.WriteString(n + " 1.2.0 installed\n")
+			}
 		}
-		return []byte("dpkg-query: no packages found"), errors.New("exit status 1")
+		return []byte(out.String() + "dpkg-query: no packages found matching x\n"), errors.New("exit status 1")
 	case "systemctl":
 		if args[0] == "is-active" {
 			return []byte("active\n"), nil
@@ -118,10 +129,11 @@ func newWorld(t *testing.T) *world {
 	src := filepath.Join(dir, "src")
 	os.Mkdir(src, 0o755)
 	in := bundle.Input{Version: "1.2.0", Base: "debian13", Arch: "amd64", DataFormat: 1}
-	for _, name := range []string{"osvbng", "osvbng-cp", "osvbng-up", "vpp"} {
-		p := filepath.Join(src, name+"_1.2.0_amd64.deb")
-		os.WriteFile(p, []byte(name), 0o644)
-		in.Debs = append(in.Debs, bundle.Deb{Name: name, Version: "1.2.0", Path: p})
+	for _, p := range [][2]string{{"osvbng", bundle.RoleAll}, {"osvbng-cp", bundle.RoleCP}, {"redis-server", bundle.RoleCP},
+		{"osvbng-up", bundle.RoleUP}, {"vpp", bundle.RoleUP}} {
+		path := filepath.Join(src, p[0]+"_1.2.0_amd64.deb")
+		os.WriteFile(path, []byte(p[0]), 0o644)
+		in.Debs = append(in.Debs, bundle.Deb{Name: p[0], Version: "1.2.0", Path: path, Role: p[1], License: "AGPL-3.0-or-later"})
 	}
 	path := filepath.Join(dir, "osvbng.bundle")
 	f, _ := os.Create(path)
@@ -180,7 +192,8 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 	if strings.Contains(out, "[box]") {
 		t.Fatalf("a question was asked: %s", out)
 	}
-	if !w.b.called("systemctl mask vpp.service frr.service") || !w.b.called("apt-get update") ||
+	if !w.b.called("systemctl mask vpp.service frr.service") || w.b.called("apt-get update") ||
+		!w.b.called("apt-mark hold osvbng osvbng-cp redis-server osvbng-up vpp") ||
 		!w.b.called("systemctl daemon-reload") || !w.b.called("update-grub") ||
 		!w.b.called("modprobe -a mlx5_ib ib_uverbs") ||
 		!w.b.called("systemctl enable --now redis-server.service osvbng-cp.service") ||
@@ -223,7 +236,7 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 	}
 	// INS-3: the log holds the commands.
 	log, _ := os.ReadFile(w.env.LogPath)
-	if !strings.Contains(string(log), "+ apt-get [update]") || !strings.Contains(string(log), `step "install the packages" done`) {
+	if !strings.Contains(string(log), "+ env [DEBIAN_FRONTEND=noninteractive apt-get") || !strings.Contains(string(log), `step "install the packages" done`) {
 		t.Fatalf("log %s", log)
 	}
 
@@ -287,7 +300,7 @@ func TestABundleDamagedBetweenRunsFailsThePackageStep(t *testing.T) {
 }
 
 func TestEachCommandThatFailsStopsTheInstall(t *testing.T) {
-	for _, fail := range []string{"systemctl mask", "apt-get update", "systemctl daemon-reload", "update-grub", "modprobe",
+	for _, fail := range []string{"systemctl mask", "apt-get install", "apt-mark hold", "systemctl daemon-reload", "update-grub", "modprobe",
 		"systemctl enable --now", "systemctl is-active", "systemctl enable osvbng-up"} {
 		w := newWorld(t)
 		w.b.fail[fail] = true
@@ -494,7 +507,7 @@ func TestAMachineImageIsThePackagesAndTheNodeFinishesTheInstall(t *testing.T) {
 	// from is gone, and it holds every package.
 	os.Remove(w.bundle)
 	w.b.calls = nil
-	w.b.held = map[string]bool{"osvbng-cp": true, "osvbng-up": true, "osvbng-dataplane": true}
+	w.b.held = map[string]bool{"osvbng": true, "osvbng-cp": true, "redis-server": true, "osvbng-up": true, "vpp": true}
 	node := func(args ...string) (int, string, string) {
 		var out, errb bytes.Buffer
 		code := Main(context.Background(), w.env, args, strings.NewReader(""), &out, &errb)
@@ -515,12 +528,12 @@ func TestAMachineImageIsThePackagesAndTheNodeFinishesTheInstall(t *testing.T) {
 		t.Fatal("no settings written")
 	}
 
-	// A control plane alone sheds the agent and its dataplane package,
-	// a user plane alone the control plane, so `osvbng update` reads
-	// the role the host has.
+	// A control plane alone sheds the user plane's packages, a user
+	// plane alone the control plane's, what each needed with them, so
+	// `osvbng update` reads the role the host has.
 	for role, want := range map[string]string{
-		RoleCP: "apt-get remove -y osvbng-up osvbng-dataplane",
-		RoleUP: "apt-get remove -y osvbng-cp",
+		RoleCP: "dpkg --remove osvbng-up vpp",
+		RoleUP: "dpkg --remove osvbng-cp redis-server",
 	} {
 		os.Remove(w.env.StatePath)
 		state := &State{Bundle: kept, Done: []string{stepPackages}}
@@ -538,7 +551,7 @@ func TestAMachineImageIsThePackagesAndTheNodeFinishesTheInstall(t *testing.T) {
 	// A removal that fails stops the install at that step.
 	os.Remove(w.env.StatePath)
 	(&State{Bundle: kept, Done: []string{stepPackages}}).Save(w.env.StatePath)
-	w.b.fail["apt-get remove"] = true
+	w.b.fail["dpkg --remove"] = true
 	if code, _, stderr := node("--answers", w.answers(Answers{Role: RoleCP, CP: "192.0.2.10"})); code != 1 ||
 		!strings.Contains(stderr, `step "write the node's settings" failed`) {
 		t.Fatalf("a failed removal: exit %d: %s", code, stderr)
@@ -546,7 +559,7 @@ func TestAMachineImageIsThePackagesAndTheNodeFinishesTheInstall(t *testing.T) {
 
 	// A packages-only run that fails says so and keeps nothing done.
 	w = newWorld(t)
-	w.b.fail["apt-get update"] = true
+	w.b.fail["apt-get install"] = true
 	if code, _, stderr := w.install("", "--packages-only"); code != 1 || !strings.Contains(stderr, `step "install the packages" failed`) {
 		t.Fatalf("a failed packages-only run: exit %d: %s", code, stderr)
 	}

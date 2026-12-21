@@ -28,10 +28,19 @@ import (
 	"strings"
 )
 
-// Schema is the manifest layout this build writes and the only one it
-// reads: a bundle from a later layout is refused by name instead of
-// half understood.
-const Schema = 1
+// Schema is the manifest layout this build writes. It reads every
+// layout up to its own, since a rollback hands it an older bundle; a
+// later one is refused by name instead of half understood, and is
+// applied by the updater in that bundle (ADR 0126 point 8). Layout 2
+// added each package's role and licence (ADR 0126 point 2).
+const Schema = 2
+
+// The roles a package is installed for.
+const (
+	RoleAll = "all"
+	RoleCP  = "cp"
+	RoleUP  = "up"
+)
 
 // The entries of the tar, in the order Create writes them. Anything
 // else in a bundle is refused.
@@ -68,6 +77,23 @@ type Package struct {
 	Version string `json:"version"`
 	File    string `json:"file"`
 	SHA256  string `json:"sha256"`
+	// Role is the hosts that install it: RoleAll, RoleCP or RoleUP.
+	Role string `json:"role"`
+	// License is as the package's copyright file states it. Empty in a
+	// layout 1 bundle.
+	License string `json:"license,omitempty"`
+}
+
+// layout1Role is the role a layout 1 bundle left to the package's
+// name: it carried osvbng's, VPP's and FRR's debs only.
+func layout1Role(name string) string {
+	switch name {
+	case "osvbng":
+		return RoleAll
+	case "osvbng-cp":
+		return RoleCP
+	}
+	return RoleUP
 }
 
 // Hooks holds the hooks' digests.
@@ -79,8 +105,8 @@ type Hooks struct {
 // Validate refuses a manifest this build cannot act on.
 func (m *Manifest) Validate() error {
 	switch {
-	case m.Schema != Schema:
-		return fmt.Errorf("bundle manifest: schema %d, this build reads schema %d", m.Schema, Schema)
+	case m.Schema < 1 || m.Schema > Schema:
+		return fmt.Errorf("bundle manifest: schema %d, this build reads schemas 1 to %d", m.Schema, Schema)
 	case m.Version == "":
 		return errors.New("bundle manifest: no version")
 	case m.Base == "" || m.Arch == "":
@@ -91,8 +117,16 @@ func (m *Manifest) Validate() error {
 		return errors.New("bundle manifest: no packages")
 	}
 	seen := map[string]bool{}
-	for _, p := range m.Packages {
+	for i, p := range m.Packages {
+		if m.Schema == 1 {
+			m.Packages[i].Role = layout1Role(p.Name)
+			p.Role = m.Packages[i].Role
+		}
 		switch {
+		case p.Role != RoleAll && p.Role != RoleCP && p.Role != RoleUP:
+			return fmt.Errorf("bundle manifest: package %s has role %q", p.Name, p.Role)
+		case m.Schema > 1 && p.License == "":
+			return fmt.Errorf("bundle manifest: package %s has no licence", p.Name)
 		case p.Name == "" || p.Version == "":
 			return fmt.Errorf("bundle manifest: package %q has no name or version", p.File)
 		case p.File == "" || p.File != filepath.Base(p.File):
@@ -113,6 +147,8 @@ type Deb struct {
 	Name    string
 	Version string
 	Path    string
+	Role    string
+	License string
 }
 
 // Input is what Create packs. Pre and Post are hook files, empty for
@@ -135,7 +171,8 @@ func Create(w io.Writer, in Input) (*Manifest, error) {
 		if err != nil {
 			return nil, err
 		}
-		m.Packages = append(m.Packages, Package{Name: d.Name, Version: d.Version, File: filepath.Base(d.Path), SHA256: sum})
+		m.Packages = append(m.Packages, Package{Name: d.Name, Version: d.Version, File: filepath.Base(d.Path), SHA256: sum,
+			Role: d.Role, License: d.License})
 	}
 	for _, h := range []struct {
 		path string
@@ -322,6 +359,33 @@ func Extract(path, dir string) (*Contents, error) {
 		}
 	}
 	return c, nil
+}
+
+// CommandDeb copies the bundle's own `osvbng` deb to dst without
+// reading the manifest, whose layout may be later than this build's
+// (ADR 0126 point 8). The caller has verified the signature, so the
+// file is the release's. A bundle without one is refused.
+func CommandDeb(path, dst string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return fmt.Errorf("bundle %s: no osvbng package", path)
+		}
+		if err != nil {
+			return fmt.Errorf("bundle %s: %w", path, err)
+		}
+		name := strings.TrimPrefix(hdr.Name, debsDir)
+		if hdr.Typeflag == tar.TypeReg && name != hdr.Name && strings.HasPrefix(name, "osvbng_") && strings.HasSuffix(name, ".deb") {
+			_, err := writeOut(dst, 0o644, tr)
+			return err
+		}
+	}
 }
 
 // writeOut copies one entry to a new file and returns its SHA-256. An

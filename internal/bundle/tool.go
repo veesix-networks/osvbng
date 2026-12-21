@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 )
 
@@ -22,10 +23,46 @@ const toolUsage = `usage:
   bundle keygen
       print a new release key pair: the private key for the release
       workflow's secret, the public key for release-keys/
-  bundle create -version V -base B -arch A -data-format N -out FILE
-                [-pre HOOK] [-post HOOK] DEB...
-      write FILE and FILE.sig, signed with the key in $` + SigningKeyEnv + `
+  bundle create -version V -base B -arch A -data-format N -packages LIST
+                -out FILE [-pre HOOK] [-post HOOK] DEB...
+      write FILE and FILE.sig, signed with the key in $` + SigningKeyEnv + `;
+      the debs must be exactly the packages LIST names
+      (deploy/deb/packages)
 `
+
+// listed is one line of a package list: its role and licence.
+type listed struct{ role, license string }
+
+// readList reads a package list (deploy/deb/packages): a package a
+// line, its name, role, licence and what needs it, separated by
+// spaces, with # comments.
+func readList(path string) (map[string]listed, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]listed{}
+	for i, line := range strings.Split(string(data), "\n") {
+		if j := strings.IndexByte(line, '#'); j >= 0 {
+			line = line[:j]
+		}
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		if len(f) != 4 {
+			return nil, fmt.Errorf("%s:%d: want a name, a role, a licence and what needs it", path, i+1)
+		}
+		if f[1] != RoleAll && f[1] != RoleCP && f[1] != RoleUP {
+			return nil, fmt.Errorf("%s:%d: role %q is not all, cp or up", path, i+1, f[1])
+		}
+		if _, dup := out[f[0]]; dup {
+			return nil, fmt.Errorf("%s:%d: %s is listed twice", path, i+1, f[0])
+		}
+		out[f[0]] = listed{role: f[1], license: f[2]}
+	}
+	return out, nil
+}
 
 // debField reads one control field of a deb. A variable so a test
 // does not need dpkg-deb.
@@ -74,11 +111,16 @@ func create(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&in.Pre, "pre", "", "pre hook file")
 	fs.StringVar(&in.Post, "post", "", "post hook file")
 	out := fs.String("out", "", "the bundle file to write")
+	listPath := fs.String("packages", "", "the packages the bundle must hold (deploy/deb/packages)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *out == "" || fs.NArg() == 0 {
-		return fmt.Errorf("create needs -out and at least one deb")
+	if *out == "" || *listPath == "" || fs.NArg() == 0 {
+		return fmt.Errorf("create needs -out, -packages and at least one deb")
+	}
+	list, err := readList(*listPath)
+	if err != nil {
+		return err
 	}
 	key := os.Getenv(SigningKeyEnv)
 	if key == "" {
@@ -93,7 +135,26 @@ func create(args []string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		in.Debs = append(in.Debs, Deb{Name: name, Version: version, Path: path})
+		l, ok := list[name]
+		if !ok {
+			return fmt.Errorf("%s is not in %s: a package a bundle carries is added there, in review", name, *listPath)
+		}
+		in.Debs = append(in.Debs, Deb{Name: name, Version: version, Path: path, Role: l.role, License: l.license})
+	}
+	given := map[string]bool{}
+	for _, d := range in.Debs {
+		given[d.Name] = true
+	}
+	var missing []string
+	for name := range list {
+		if !given[name] {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return fmt.Errorf("%s names %s, which no deb given is: a package no longer needed is removed there, in review",
+			*listPath, strings.Join(missing, ", "))
 	}
 	f, err := os.Create(*out)
 	if err != nil {

@@ -34,7 +34,7 @@ type host struct {
 	log      string // the agent's journal
 	calls    []string
 
-	// fail names commands that fail ("dpkg --install", "systemctl
+	// fail names commands that fail ("apt-get install -y", "systemctl
 	// restart osvbng-cp.service", ...), by prefix of the call.
 	fail map[string]bool
 	// unhealthyVersion is an osvbng-cp version that never says it is
@@ -52,9 +52,22 @@ type host struct {
 	// host's files at one moment of an update.
 	on    map[string]func()
 	count map[string]int
+	// baseTooOld makes apt find a dependency the base cannot meet;
+	// held is what apt-mark last held.
+	baseTooOld bool
+	held       []string
 }
 
 func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, error) {
+	// apt as the updater runs it, through env with no archive, reads
+	// as apt-get and its own arguments.
+	if name == "env" && len(args) > 8 && args[1] == "apt-get" {
+		if args[0] != "DEBIAN_FRONTEND=noninteractive" || args[3] != "Dir::Etc::SourceList=/dev/null" ||
+			args[5] != "Dir::Etc::SourceParts=/dev/null" || !strings.HasPrefix(args[7], "Dir::State::Lists=") {
+			h.t.Fatalf("apt reaches an archive: %v", args)
+		}
+		name, args = "apt-get", args[8:]
+	}
 	call := name + " " + strings.Join(args, " ")
 	h.calls = append(h.calls, call)
 	for key, fn := range h.on {
@@ -96,7 +109,12 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 			return []byte(h.drift), errors.New("exit status 1")
 		}
 		return nil, nil
-	case name == "dpkg" && args[0] == "--install":
+	case name == "apt-get" && len(args) > 1 && args[0] == "install" && args[1] == "--simulate":
+		if h.baseTooOld {
+			return []byte("a:amd64 Depends libc6 (>= 99)\n"), errors.New("exit status 100")
+		}
+		return nil, nil
+	case name == "apt-get" && args[0] == "install":
 		for _, a := range args {
 			if !strings.HasSuffix(a, ".deb") {
 				continue
@@ -105,6 +123,27 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 			h.installed[parts[0]] = parts[1]
 		}
 		return []byte("Setting up\n"), nil
+	case name == "apt-mark" && args[0] == "hold":
+		h.held = append([]string{}, args[1:]...)
+		return nil, nil
+	case name == "apt-mark" && args[0] == "unhold":
+		return nil, nil
+	case name == "dpkg" && args[0] == "--remove":
+		for _, n := range args[1:] {
+			delete(h.installed, n)
+		}
+		return nil, nil
+	case name == "dpkg-deb" && args[0] == "-f":
+		// The rig's debs hold their name and version as their bytes.
+		data, err := os.ReadFile(args[1])
+		return []byte(strings.TrimPrefix(string(data), pkgCLI) + "\n"), err
+	case name == "dpkg" && args[0] == "--compare-versions":
+		if args[1] > args[3] {
+			return nil, nil
+		}
+		return nil, errors.New("exit status 1")
+	case name == "dpkg-deb" && args[0] == "-x":
+		return nil, nil
 	case call == "systemctl mask vpp.service frr.service", call == "systemctl daemon-reload":
 		return nil, nil
 	case call == "systemctl start --no-block "+unitCP, call == "systemctl start "+unitCP:
@@ -213,16 +252,27 @@ func newRig(t *testing.T, r release) *rig {
 
 // bundle writes a signed bundle of a release, with hooks when asked.
 func (r *rig) bundle(rel release, dataFormat int, hooks bool) string {
+	return r.bundleWith(rel, dataFormat, hooks, nil)
+}
+
+// dep is a package a bundle carries for its debs: name, version, role.
+type dep [3]string
+
+// bundleWith writes a signed bundle of a release that carries deps
+// beside osvbng's own packages.
+func (r *rig) bundleWith(rel release, dataFormat int, hooks bool, deps []dep) string {
 	r.t.Helper()
 	src := r.t.TempDir()
 	in := bundle.Input{Version: rel.osvbng, Base: "debian13", Arch: "amd64", DataFormat: dataFormat}
-	for _, p := range [][2]string{{pkgCLI, rel.osvbng}, {pkgCP, rel.osvbng}, {pkgUP, rel.osvbng},
-		{"osvbng-dataplane", rel.dataplane}, {"vpp", rel.vpp}} {
+	pkgs := []dep{{pkgCLI, rel.osvbng, bundle.RoleAll}, {pkgCP, rel.osvbng, bundle.RoleCP},
+		{pkgUP, rel.osvbng, bundle.RoleUP}, {"osvbng-dataplane", rel.dataplane, bundle.RoleUP},
+		{"vpp", rel.vpp, bundle.RoleUP}}
+	for _, p := range append(pkgs, deps...) {
 		path := filepath.Join(src, p[0]+"_"+p[1]+"_amd64.deb")
 		if err := os.WriteFile(path, []byte(p[0]+p[1]), 0o644); err != nil {
 			r.t.Fatal(err)
 		}
-		in.Debs = append(in.Debs, bundle.Deb{Name: p[0], Version: p[1], Path: path})
+		in.Debs = append(in.Debs, bundle.Deb{Name: p[0], Version: p[1], Path: path, Role: p[2], License: "AGPL-3.0-or-later"})
 	}
 	if hooks {
 		in.Pre, in.Post = filepath.Join(src, "pre"), filepath.Join(src, "post")
@@ -283,7 +333,7 @@ func TestPlanReportsAndChangesNothing(t *testing.T) {
 	if len(plan.Drift) != 1 {
 		t.Fatalf("drift %v", plan.Drift)
 	}
-	if r.h.called("dpkg --install") || r.h.called("systemctl") || r.h.called("pkill") {
+	if r.h.called("apt-get install -y") || r.h.called("systemctl") || r.h.called("pkill") {
 		t.Fatalf("the dry run changed the host: %v", r.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(r.u.StateDir, "journal.json")); err == nil {
@@ -322,7 +372,7 @@ func TestAPatchUpdateRespawnsTheAgentAndKeepsVPP(t *testing.T) {
 	}
 	// The same bundle again is nothing to do.
 	r.h.calls = nil
-	if err := r.u.Apply(ctx, r.bundle(v11, 1, false), false); err != nil || r.h.called("dpkg --install") {
+	if err := r.u.Apply(ctx, r.bundle(v11, 1, false), false); err != nil || r.h.called("apt-get install -y") {
 		t.Fatalf("a second apply: %v, %v", err, r.h.calls)
 	}
 }
@@ -334,7 +384,7 @@ func TestADataplaneUpdateNeedsTheOperatorsWord(t *testing.T) {
 	if err := r.u.Apply(ctx, path, false); !errors.Is(err, ErrDataplaneRestart) {
 		t.Fatalf("applied without the word: %v", err)
 	}
-	if r.h.installed["vpp"] != v10.vpp || r.h.called("dpkg --install") {
+	if r.h.installed["vpp"] != v10.vpp || r.h.called("apt-get install -y") {
 		t.Fatal("the refused update changed the host")
 	}
 	if err := r.u.Apply(ctx, path, true); err != nil {
@@ -439,7 +489,7 @@ func TestEachFailingCommandIsReportedAndRolledBack(t *testing.T) {
 		rel  release
 		want string
 	}{
-		{"dpkg --install", v11, "dpkg"},
+		{"apt-get install -y", v11, "apt-get install"},
 		{"systemctl daemon-reload", v11, "daemon-reload"},
 		{"systemctl stop " + unitCP, v11, "stopping " + unitCP},
 		{"systemctl start --no-block " + unitCP, v11, "starting " + unitCP},
@@ -464,9 +514,9 @@ func TestEachFailingCommandIsReportedAndRolledBack(t *testing.T) {
 func TestAnUnfinishedUpdateBlocksTheNextUntilRolledBack(t *testing.T) {
 	r := newRig(t, v10)
 	r.seed(v10)
-	// The update fails and so does its rollback: dpkg is broken.
-	r.h.fail["dpkg --install"] = true
-	if err := r.u.Apply(ctx, r.bundle(v11, 1, false), false); err == nil || !strings.Contains(err.Error(), "dpkg") {
+	// The update fails and so does its rollback: the install is broken.
+	r.h.fail["apt-get install -y"] = true
+	if err := r.u.Apply(ctx, r.bundle(v11, 1, false), false); err == nil || !strings.Contains(err.Error(), "apt-get install") {
 		t.Fatalf("err %v", err)
 	}
 	// dpkg failed before changing anything, so the way back is empty
@@ -506,7 +556,7 @@ func TestAnUnfinishedUpdateBlocksTheNextUntilRolledBack(t *testing.T) {
 	}
 }
 
-// failSecondInstall lets the first dpkg --install through and fails
+// failSecondInstall lets the first apt-get install -y through and fails
 // the next: the apply installs, its rollback cannot.
 type failSecondInstall struct {
 	*host
@@ -514,7 +564,7 @@ type failSecondInstall struct {
 }
 
 func (f *failSecondInstall) Run(c context.Context, d time.Duration, name string, args ...string) ([]byte, error) {
-	if name == "dpkg" && args[0] == "--install" {
+	if name == "env" && len(args) > 9 && args[8] == "install" && args[9] == "-y" {
 		f.installs++
 		if f.installs == 2 {
 			return []byte("dpkg: error"), errors.New("exit status 1")
@@ -546,7 +596,7 @@ func TestHooks(t *testing.T) {
 	if err := r.u.Apply(ctx, r.bundle(v11, 1, true), false); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("err %v", err)
 	}
-	if r.h.called("dpkg --install") {
+	if r.h.called("apt-get install -y") {
 		t.Fatal("installed after a failed pre hook")
 	}
 	if j, _ := r.u.ReadJournal(); j.To != "1.0.0" {
@@ -595,7 +645,7 @@ func TestABundleThisHostCannotUseIsRefusedBeforeAnyChange(t *testing.T) {
 		if err := r.u.Apply(ctx, c.path, true); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: apply: %v", name, err)
 		}
-		if r.h.called("dpkg --install") {
+		if r.h.called("apt-get install -y") {
 			t.Errorf("%s: installed", name)
 		}
 		r.h.installed, r.u.Base, r.u.Keys, r.h.fail = saved, base, keys, map[string]bool{}
@@ -635,7 +685,7 @@ func TestRollbackConvertsNewerDataBackOrIsRefused(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	if got := strings.Join(r.h.calls, "\n"); !strings.Contains(got, "systemctl stop "+unitCP+"\n"+convert+"\nsystemctl start "+unitCP) ||
-		strings.Contains(got, "dpkg --install") || r.h.installed[pkgCP] != "1.0.1" || !r.h.cpActive {
+		strings.Contains(got, "apt-get install -y") || r.h.installed[pkgCP] != "1.0.1" || !r.h.cpActive {
 		t.Fatalf("a failed conversion: installed %v, control plane active %t, calls:\n%s", r.h.installed, r.h.cpActive, got)
 	}
 	if j, _ := r.u.ReadJournal(); j.Phase != phaseFailed {
@@ -656,7 +706,7 @@ func TestRollbackConvertsNewerDataBackOrIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(r.h.calls, "\n")
-	stop, conv, inst := strings.Index(got, "systemctl stop "+unitCP), strings.Index(got, convert), strings.Index(got, "dpkg --install")
+	stop, conv, inst := strings.Index(got, "systemctl stop "+unitCP), strings.Index(got, convert), strings.Index(got, "apt-get install -y")
 	if stop < 0 || conv < stop || inst < conv || r.h.installed[pkgCP] != "1.0.0" || !r.h.cpActive {
 		t.Fatalf("the rollback: installed %v, control plane active %t, calls:\n%s", r.h.installed, r.h.cpActive, got)
 	}
@@ -754,11 +804,11 @@ func TestAStateDirectoryThatFailsMidUpdate(t *testing.T) {
 		file string
 	}{
 		"the journal before the install":  {"dpkg --verify#1", "journal.json.tmp"},
-		"the journal after the install":   {"dpkg --install#1", "journal.json.tmp"},
+		"the journal after the install":   {"apt-get install -y#1", "journal.json.tmp"},
 		"the journal at the commit":       {"systemctl is-active#1", "journal.json.tmp"},
 		"the bundle kept for rollback":    {"systemctl is-active#1", "previous.bundle"},
-		"the journal after the rollback":  {"dpkg --install#2", "journal.json.tmp"},
-		"the bundle to roll back to gone": {"dpkg --install#1", "current.bundle.sig"},
+		"the journal after the rollback":  {"apt-get install -y#2", "journal.json.tmp"},
+		"the bundle to roll back to gone": {"apt-get install -y#1", "current.bundle.sig"},
 	} {
 		r := newRig(t, v10)
 		r.seed(v10)
@@ -777,7 +827,7 @@ func TestAStateDirectoryThatFailsMidUpdate(t *testing.T) {
 	// The same for the operator's rollback.
 	for name, at := range map[string]string{
 		"before the reinstall": "dpkg-query#1",
-		"after the reinstall":  "dpkg --install#1",
+		"after the reinstall":  "apt-get install -y#1",
 	} {
 		r := newRig(t, v10)
 		r.seed(v10)
@@ -877,5 +927,96 @@ func TestWaitStopsWhenTheContextEnds(t *testing.T) {
 	err := r.u.wait(c, "x", func(context.Context) error { return errors.New("not yet") })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestTheBundlesDependenciesAreAddedUpgradedRemovedAndRolledBack(t *testing.T) {
+	r := newRig(t, v10)
+	r.h.installed[pkgCLI] = "0.9.0"
+	first := []dep{{"libkeep", "1", bundle.RoleUP}, {"libgone", "1", bundle.RoleUP}, {"libcp", "1", bundle.RoleCP}}
+	if err := r.u.Apply(ctx, r.bundleWith(v10, 1, false, first), true); err != nil {
+		t.Fatal(err)
+	}
+	// The next release upgrades one, drops one and adds one.
+	next := []dep{{"libkeep", "2", bundle.RoleUP}, {"libnew", "1", bundle.RoleUP}, {"libcp", "1", bundle.RoleCP}}
+	path := r.bundleWith(v11, 1, false, next)
+	plan, err := r.u.Plan(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Removes) != 1 || plan.Removes[0] != "libgone" || !plan.Restart.Dataplane {
+		t.Fatalf("plan %+v", plan)
+	}
+	if err := r.u.Apply(ctx, path, false); !errors.Is(err, ErrDataplaneRestart) {
+		t.Fatalf("a dependency of the user plane changed without the word: %v", err)
+	}
+	if err := r.u.Apply(ctx, path, true); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.installed["libkeep"] != "2" || r.h.installed["libnew"] != "1" || r.h.installed["libgone"] != "" {
+		t.Fatalf("installed %v", r.h.installed)
+	}
+	if !strings.Contains(strings.Join(r.h.held, " "), "libnew") || strings.Contains(strings.Join(r.h.held, " "), "libgone") {
+		t.Fatalf("held %v", r.h.held)
+	}
+	// The way back restores the earlier set whole.
+	if err := r.u.Rollback(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if r.h.installed["libkeep"] != "1" || r.h.installed["libgone"] != "1" || r.h.installed["libnew"] != "" {
+		t.Fatalf("after the rollback %v", r.h.installed)
+	}
+}
+
+func TestAnApplyThatFailsTakesBackWhatItAdded(t *testing.T) {
+	r := newRig(t, v10)
+	r.h.installed[pkgCLI] = "0.9.0"
+	if err := r.u.Apply(ctx, r.bundleWith(v10, 1, false, []dep{{"libold", "1", bundle.RoleUP}}), true); err != nil {
+		t.Fatal(err)
+	}
+	r.h.unhealthyVersion = "1.0.1"
+	err := r.u.Apply(ctx, r.bundleWith(v11, 1, false, []dep{{"libnew", "1", bundle.RoleUP}}), true)
+	if err == nil || !strings.Contains(err.Error(), "rolled back") {
+		t.Fatalf("err %v", err)
+	}
+	if r.h.installed["libnew"] != "" || r.h.installed["libold"] != "1" || r.h.installed[pkgCP] != "1.0.0" {
+		t.Fatalf("installed %v", r.h.installed)
+	}
+}
+
+func TestABaseTooOldIsRefusedBeforeAnythingChanges(t *testing.T) {
+	r := newRig(t, v10)
+	r.seed(v10)
+	r.h.baseTooOld = true
+	err := r.u.Apply(ctx, r.bundle(v11, 1, false), false)
+	if err == nil || !strings.Contains(err.Error(), "update the base from Debian first") || !strings.Contains(err.Error(), "libc6") {
+		t.Fatalf("err %v", err)
+	}
+	if r.h.called("apt-get install -y") || r.h.installed[pkgCP] != "1.0.0" {
+		t.Fatalf("the refused update changed the host: %v", r.h.calls)
+	}
+}
+
+func TestALaterBundleIsHandedToItsOwnCommand(t *testing.T) {
+	r := newRig(t, v10)
+	cmd, err := r.u.Handoff(ctx, r.bundle(v11, 1, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd != filepath.Join(r.u.StateDir, "handoff", "root", "usr", "bin", "osvbng") {
+		t.Fatalf("command %q", cmd)
+	}
+	// The same release, or an older one, is this command's.
+	for _, rel := range []release{v10, {"0.9.0", "d1", "26.06+osvbng1"}} {
+		if cmd, err := r.u.Handoff(ctx, r.bundle(rel, 1, false)); err != nil || cmd != "" {
+			t.Fatalf("%s: %q, %v", rel.osvbng, cmd, err)
+		}
+	}
+	// A bundle whose signature fails is refused before anything of it
+	// is read.
+	bad := r.bundle(v11, 1, false)
+	os.WriteFile(bad+bundle.SigSuffix, []byte("x"), 0o644)
+	if _, err := r.u.Handoff(ctx, bad); err == nil {
+		t.Fatal("handed off an unverified bundle")
 	}
 }

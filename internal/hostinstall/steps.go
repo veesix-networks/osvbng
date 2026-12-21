@@ -143,10 +143,11 @@ func (in *Installer) contents() (*bundle.Contents, error) {
 	return bundle.Extract(in.Bundle, dir)
 }
 
-// packages installs this role's debs with apt, which takes their
-// dependencies from the distribution. VPP's and FRR's own units are
-// masked first so their packages start nothing (ADR 0098 point 2),
-// and the bundle is kept as the host's current one.
+// packages installs this role's packages from the bundle, their
+// dependencies included, without the network (ADR 0126 point 5).
+// VPP's and FRR's own units are masked first so their packages start
+// nothing (ADR 0098 point 2), and the bundle is kept as the host's
+// current one.
 func (in *Installer) packages(ctx context.Context) error {
 	c, err := in.contents()
 	if err != nil {
@@ -161,60 +162,32 @@ func (in *Installer) packages(ctx context.Context) error {
 			return err
 		}
 	}
-	args := []string{"install", "-y", "--no-install-recommends"}
+	var debs, names []string
 	for _, p := range c.Manifest.Packages {
-		if mine(p.Name, hasCP, hasUP) {
-			args = append(args, c.Deb(p))
+		if hostupdate.Mine(p.Role, hasCP, hasUP) {
+			debs, names = append(debs, c.Deb(p)), append(names, p.Name)
 		}
 	}
-	if err := in.run(ctx, aptLimit, "apt-get", "update"); err != nil {
-		return err
-	}
-	if err := in.run(ctx, aptLimit, "apt-get", args...); err != nil {
+	if err := in.Updater.InstallDebs(ctx, debs, names); err != nil {
 		return err
 	}
 	if err := in.run(ctx, cmdLimit, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	return in.Updater.KeepInstalled(in.Bundle)
+	return in.Updater.KeepInstalled(in.Bundle, names)
 }
 
-// mine says whether a package of the bundle belongs on a host with
-// these roles: the command always, the control plane's own package,
-// and everything else for a user plane.
-func mine(name string, hasCP, hasUP bool) bool {
-	switch name {
-	case "osvbng":
-		return true
-	case "osvbng-cp":
-		return hasCP
-	}
-	return hasUP
-}
-
-// shed removes the program a host does not run. A host started from
-// a machine image holds both roles' packages, and `osvbng update`
-// reads a host's role from which of the two dpkg holds: a control
-// plane alone that kept osvbng-up would be told to restart an agent
-// it never ran, and the reverse. VPP's and FRR's packages stay, masked
-// and never started. On a host installed from the bundle there is
-// nothing to remove and no command runs.
+// shed removes the packages of the role a host does not run. A host
+// started from a machine image holds both roles' packages, and
+// `osvbng update` reads a host's role from which of osvbng-cp and
+// osvbng-up dpkg holds: a control plane alone that kept osvbng-up
+// would be told to restart an agent it never ran, and the reverse.
+// What the other role needed goes with it (Redis from a user plane,
+// VPP and FRR from a control plane). On a host installed from the
+// bundle there is nothing to remove and no package changes.
 func (in *Installer) shed(ctx context.Context) error {
-	a := in.Answers
-	var gone []string
-	for _, name := range []string{"osvbng-cp", "osvbng-up", "osvbng-dataplane"} {
-		if mine(name, a.hasCP(), a.hasUP()) {
-			continue
-		}
-		out, _ := in.Sys.Run(ctx, cmdLimit, "dpkg-query", "-W", "-f", "${db:Status-Status}", name)
-		if strings.TrimSpace(string(out)) == "installed" {
-			gone = append(gone, name)
-		}
-	}
-	if len(gone) == 0 {
-		return nil
-	}
-	return in.run(ctx, aptLimit, "apt-get", append([]string{"remove", "-y"}, gone...)...)
+	_, err := in.Updater.Shed(ctx, in.Answers.hasCP(), in.Answers.hasUP())
+	return err
 }
 
 // settings writes the two environment files and the user plane's CPU

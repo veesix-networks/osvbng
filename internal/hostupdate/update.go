@@ -57,6 +57,40 @@ type Restart struct {
 	Dataplane bool
 }
 
+// add counts one changed or removed package in the restart: the
+// command restarts nothing, the control plane's package and what it
+// needs restart the control plane, the agent's package respawns the
+// agent, and everything else of a user plane restarts it. A package
+// whose role is unknown restarts the user plane, the larger of the two.
+func (r *Restart) add(name, role string) {
+	switch {
+	case name == pkgCLI:
+	case name == pkgCP || role == bundle.RoleCP:
+		r.CP = true
+	case name == pkgUP:
+		r.Agent = true
+	default:
+		r.Dataplane = true
+	}
+}
+
+// Mine says whether a package of this role belongs on a host that
+// runs a control plane (cp), a user plane (up) or both.
+func Mine(role string, cp, up bool) bool {
+	switch role {
+	case bundle.RoleAll:
+		return true
+	case bundle.RoleCP:
+		return cp
+	case bundle.RoleUP:
+		return up
+	}
+	return false
+}
+
+// empty says the plan changes nothing on this host.
+func (p *Plan) empty() bool { return len(p.Changes) == 0 && len(p.Removes) == 0 }
+
 // Change is one package an update installs.
 type Change struct {
 	Name string
@@ -68,10 +102,16 @@ type Change struct {
 type Plan struct {
 	From, To string
 	Changes  []Change
-	Restart  Restart
+	// Removes are packages an earlier bundle installed on this host
+	// that this one does not carry (ADR 0126 point 5).
+	Removes []string
+	Restart Restart
 	// Drift is what `dpkg --verify` reports of the installed packages:
 	// packaged files changed on disk since they were installed.
 	Drift []string
+	// debs are the files of this host's packages in the staged bundle,
+	// names their names: what is handed to apt and held after.
+	debs, names []string
 }
 
 // System is the host as the updater sees it: commands with a timeout.
@@ -243,14 +283,14 @@ func (u *Updater) stage(ctx context.Context, path string) (*bundle.Contents, *Pl
 	}
 	plan := &Plan{From: have[pkgCLI], To: m.Version}
 	var verify []string
+	target := map[string]bool{}
 	for _, p := range m.Packages {
-		// A package is this host's when its role is: the CLI on every
-		// host, osvbng-cp on a control plane, everything else on a
-		// user plane.
-		mine := p.Name == pkgCLI || (p.Name == pkgCP && cp) || (p.Name != pkgCP && p.Name != pkgCLI && up)
-		if !mine {
+		if !Mine(p.Role, cp, up) {
 			continue
 		}
+		target[p.Name] = true
+		plan.debs = append(plan.debs, c.Deb(p))
+		plan.names = append(plan.names, p.Name)
 		if have[p.Name] != "" {
 			verify = append(verify, p.Name)
 		}
@@ -258,19 +298,42 @@ func (u *Updater) stage(ctx context.Context, path string) (*bundle.Contents, *Pl
 			continue
 		}
 		plan.Changes = append(plan.Changes, Change{Name: p.Name, From: have[p.Name], To: p.Version})
-		switch p.Name {
-		case pkgCLI:
-		case pkgCP:
-			plan.Restart.CP = true
-		case pkgUP:
-			plan.Restart.Agent = true
-		default:
-			plan.Restart.Dataplane = true
+		plan.Restart.add(p.Name, p.Role)
+	}
+	managed, err := u.managed(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	gone := []string{}
+	for _, name := range managed {
+		if !target[name] {
+			gone = append(gone, name)
+		}
+	}
+	if len(gone) > 0 {
+		held, err := u.installed(ctx, gone)
+		if err != nil {
+			return nil, nil, err
+		}
+		roles := u.keptRoles()
+		for _, name := range gone {
+			if held[name] != "" {
+				plan.Removes = append(plan.Removes, name)
+				plan.Restart.add(name, roles[name])
+			}
 		}
 	}
 	// A user plane restart starts the new agent with it.
 	if plan.Restart.Dataplane {
 		plan.Restart.Agent = false
+	}
+	// The bundle's packages need the base this host has: what they
+	// depend on and do not carry must be installed at the version they
+	// name. apt answers that without the network, from the bundle's
+	// files and dpkg's database (ADR 0126 point 4).
+	if out, err := u.apt(ctx, queryTimeout, append([]string{"install", "--simulate"}, plan.debs...)...); err != nil {
+		return nil, nil, fmt.Errorf("this host's Debian base does not have what osvbng %s needs; "+
+			"update the base from Debian first (apt update, then apt upgrade) and plan again:\n%s", m.Version, tail(out))
 	}
 	// dpkg --verify exits non-zero when it has something to report;
 	// its lines are the report either way.
@@ -281,6 +344,51 @@ func (u *Updater) stage(ctx context.Context, path string) (*bundle.Contents, *Pl
 		}
 	}
 	return c, plan, nil
+}
+
+// Handoff returns the `osvbng` command of the bundle's own release
+// when that release is later than the one installed here, and "" when
+// this command is the one to apply it (ADR 0126 point 8). A later
+// release may have changed the bundle's layout or the steps an update
+// takes, which only its own command knows. The signature is verified
+// first, which does not depend on the layout, and the command is
+// unpacked under StateDir.
+func (u *Updater) Handoff(ctx context.Context, path string) (string, error) {
+	if err := bundle.Verify(path, u.Keys); err != nil {
+		return "", err
+	}
+	have, err := u.installed(ctx, []string{pkgCLI})
+	if err != nil {
+		return "", err
+	}
+	if have[pkgCLI] == "" {
+		return "", nil
+	}
+	dir := filepath.Join(u.StateDir, "handoff")
+	os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	deb := filepath.Join(dir, "osvbng.deb")
+	if err := bundle.CommandDeb(path, deb); err != nil {
+		return "", err
+	}
+	out, err := u.Sys.Run(ctx, queryTimeout, "dpkg-deb", "-f", deb, "Version")
+	if err != nil {
+		return "", fmt.Errorf("dpkg-deb -f %s Version: %w: %s", deb, err, strings.TrimSpace(string(out)))
+	}
+	theirs := strings.TrimSpace(string(out))
+	// dpkg --compare-versions exits 0 when the relation holds and 1
+	// when it does not.
+	if _, err := u.Sys.Run(ctx, queryTimeout, "dpkg", "--compare-versions", theirs, "gt", have[pkgCLI]); err != nil {
+		return "", nil
+	}
+	root := filepath.Join(dir, "root")
+	if out, err := u.Sys.Run(ctx, queryTimeout, "dpkg-deb", "-x", deb, root); err != nil {
+		return "", fmt.Errorf("dpkg-deb -x %s: %w: %s", deb, err, strings.TrimSpace(string(out)))
+	}
+	u.say("osvbng %s is later than this host's %s: its own update command applies it", theirs, have[pkgCLI])
+	return filepath.Join(root, "usr", "bin", "osvbng"), nil
 }
 
 // Plan is the dry run (UPD-3): it verifies and unpacks the bundle and
@@ -314,7 +422,7 @@ func (u *Updater) Apply(ctx context.Context, path string, restartDataplane bool)
 		return err
 	}
 	defer os.RemoveAll(filepath.Join(u.StateDir, "staging"))
-	if len(plan.Changes) == 0 {
+	if plan.empty() {
 		u.say("osvbng %s is already installed, nothing to do", plan.To)
 		return nil
 	}
@@ -332,7 +440,7 @@ func (u *Updater) Apply(ctx context.Context, path string, restartDataplane bool)
 		return err
 	}
 	u.say("installing osvbng %s over %s", plan.To, plan.From)
-	if err := u.install(ctx, c, plan); err != nil {
+	if err := u.install(ctx, plan); err != nil {
 		return u.revert(ctx, j, err)
 	}
 	j.Phase = phaseInstalled
@@ -345,28 +453,42 @@ func (u *Updater) Apply(ctx context.Context, path string, restartDataplane bool)
 	return u.commit(ctx, c, j, path)
 }
 
-// install hands this host's changed debs to dpkg in one call, so dpkg
-// orders them by their dependencies. The units a stock VPP or FRR
-// package would start are masked first (ADR 0098 point 2), and the
-// operator's files under /etc are kept.
-func (u *Updater) install(ctx context.Context, c *bundle.Contents, plan *Plan) error {
+// install puts this host's packages of the staged bundle in place and
+// takes away what an earlier bundle installed that this one does not
+// carry (ADR 0126 point 5). The units a stock VPP or FRR package would
+// start are masked first (ADR 0098 point 2), and the operator's files
+// under /etc are kept.
+func (u *Updater) install(ctx context.Context, plan *Plan) error {
 	if plan.Restart.Dataplane {
 		if out, err := u.Sys.Run(ctx, queryTimeout, "systemctl", "mask", "vpp.service", "frr.service"); err != nil {
 			return fmt.Errorf("masking vpp.service and frr.service: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
-	changed := map[string]bool{}
-	for _, ch := range plan.Changes {
-		changed[ch.Name] = true
+	// What is installed before the removals is recorded first, so an
+	// apply that stops half way leaves its packages known to the
+	// rollback that follows.
+	managed, err := u.managed(ctx)
+	if err != nil {
+		return err
 	}
-	args := []string{"--install", "--force-confold", "--force-downgrade"}
-	for _, p := range c.Manifest.Packages {
-		if changed[p.Name] {
-			args = append(args, c.Deb(p))
+	if err := u.writeManaged(union(managed, plan.names)); err != nil {
+		return err
+	}
+	if err := u.InstallDebs(ctx, plan.debs, plan.names); err != nil {
+		return err
+	}
+	if len(plan.Removes) > 0 {
+		if out, err := u.Sys.Run(ctx, queryTimeout, "apt-mark", append([]string{"unhold"}, plan.Removes...)...); err != nil {
+			return fmt.Errorf("apt-mark unhold: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		// dpkg refuses to remove a package something installed still
+		// depends on, which is then kept and said.
+		if out, err := u.Sys.Run(ctx, dpkgTimeout, "dpkg", append([]string{"--remove"}, plan.Removes...)...); err != nil {
+			u.say("kept, as something on this host still needs it: %s", tail(out))
 		}
 	}
-	if out, err := u.Sys.Run(ctx, dpkgTimeout, "dpkg", args...); err != nil {
-		return fmt.Errorf("dpkg: %w: %s", err, tail(out))
+	if err := u.writeManaged(plan.names); err != nil {
+		return err
 	}
 	// The debs carry unit files and no maintainer script that tells
 	// systemd: without this a restart runs the unit as it was (seen on
@@ -375,6 +497,111 @@ func (u *Updater) install(ctx context.Context, c *bundle.Contents, plan *Plan) e
 		return fmt.Errorf("systemctl daemon-reload: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// InstallDebs installs the files debs, named names, with apt reading no
+// archive: every package they need either among them or installed
+// already, so nothing is fetched and an install never needs the
+// network (ADR 0126 point 5). A package of an earlier release is
+// replaced by an older one on a rollback, an operator's files under
+// /etc are kept, and every one is held afterwards, so an `apt
+// upgrade` from Debian's sources never replaces what the release
+// tested (point 3).
+func (u *Updater) InstallDebs(ctx context.Context, debs, names []string) error {
+	args := append([]string{"install", "-y", "--no-install-recommends", "--allow-downgrades",
+		"--allow-change-held-packages", "-o", "Dpkg::Options::=--force-confold"}, debs...)
+	if out, err := u.apt(ctx, dpkgTimeout, args...); err != nil {
+		return fmt.Errorf("apt-get install: %w: %s", err, tail(out))
+	}
+	if out, err := u.Sys.Run(ctx, queryTimeout, "apt-mark", append([]string{"hold"}, names...)...); err != nil {
+		return fmt.Errorf("apt-mark hold: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// apt runs apt-get with every archive left out: no sources, and lists
+// of its own that stay empty, so what the host's own sources last
+// fetched is not read either.
+func (u *Updater) apt(ctx context.Context, timeout time.Duration, args ...string) ([]byte, error) {
+	lists := filepath.Join(u.StateDir, "apt-lists")
+	if err := os.MkdirAll(filepath.Join(lists, "partial"), 0o700); err != nil {
+		return nil, err
+	}
+	full := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get",
+		"-o", "Dir::Etc::SourceList=/dev/null", "-o", "Dir::Etc::SourceParts=/dev/null",
+		"-o", "Dir::State::Lists=" + lists}, args...)
+	return u.Sys.Run(ctx, timeout, "env", full...)
+}
+
+func (u *Updater) managedPath() string { return filepath.Join(u.StateDir, "packages") }
+
+// managed is the packages the bundles installed on this host, one name
+// a line in StateDir. A host installed before the file was kept reads
+// the kept bundle's packages of its role.
+func (u *Updater) managed(ctx context.Context) ([]string, error) {
+	data, err := os.ReadFile(u.managedPath())
+	if err == nil {
+		return strings.Fields(string(data)), nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	m, err := readManifest(u.Kept())
+	if err != nil {
+		return nil, nil
+	}
+	var names []string
+	for _, p := range m.Packages {
+		names = append(names, p.Name)
+	}
+	have, err := u.installed(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	names = names[:0]
+	for _, p := range m.Packages {
+		if have[p.Name] != "" {
+			names = append(names, p.Name)
+		}
+	}
+	return names, nil
+}
+
+func (u *Updater) writeManaged(names []string) error {
+	if err := os.MkdirAll(u.StateDir, 0o700); err != nil {
+		return err
+	}
+	tmp := u.managedPath() + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(names, "\n")+"\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, u.managedPath())
+}
+
+// keptRoles is the role of each package of the kept bundles, for the
+// restart a removal needs; a package in neither reads as unknown.
+func (u *Updater) keptRoles() map[string]string {
+	roles := map[string]string{}
+	for _, which := range []string{"previous", "current"} {
+		if m, err := readManifest(u.keptPath(which)); err == nil {
+			for _, p := range m.Packages {
+				roles[p.Name] = p.Role
+			}
+		}
+	}
+	return roles
+}
+
+func union(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, n := range append(append([]string{}, a...), b...) {
+		if !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // tail is the end of a command's output, enough to say why it failed
@@ -432,12 +659,55 @@ func (u *Updater) keep(path string) error {
 
 // KeepInstalled records the bundle a host was installed from as its
 // current one, so the first update has a release to roll back to
-// (a host installed by hand has none; context/design/packaging.md).
-func (u *Updater) KeepInstalled(path string) error {
+// (a host installed by hand has none; context/design/packaging.md),
+// and names the packages it installed, which a later bundle that no
+// longer carries one removes.
+func (u *Updater) KeepInstalled(path string, names []string) error {
 	if err := os.MkdirAll(u.StateDir, 0o700); err != nil {
 		return err
 	}
+	if err := u.writeManaged(names); err != nil {
+		return err
+	}
 	return u.keep(path)
+}
+
+// Shed removes the packages of the role a host does not run, which a
+// host started from the machine image holds (ADR 0100), and says the
+// rest are what the bundles installed here. Nothing that is not
+// installed is named to dpkg.
+func (u *Updater) Shed(ctx context.Context, cp, up bool) ([]string, error) {
+	m, err := readManifest(u.Kept())
+	if err != nil {
+		return nil, err
+	}
+	var gone, kept []string
+	names := make([]string, len(m.Packages))
+	for i, p := range m.Packages {
+		names[i] = p.Name
+	}
+	have, err := u.installed(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range m.Packages {
+		switch {
+		case have[p.Name] == "":
+		case Mine(p.Role, cp, up):
+			kept = append(kept, p.Name)
+		default:
+			gone = append(gone, p.Name)
+		}
+	}
+	if len(gone) > 0 {
+		if out, err := u.Sys.Run(ctx, queryTimeout, "apt-mark", append([]string{"unhold"}, gone...)...); err != nil {
+			return nil, fmt.Errorf("apt-mark unhold: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+		if out, err := u.Sys.Run(ctx, dpkgTimeout, "dpkg", append([]string{"--remove"}, gone...)...); err != nil {
+			return nil, fmt.Errorf("dpkg --remove: %w: %s", err, tail(out))
+		}
+	}
+	return gone, u.writeManaged(kept)
 }
 
 func copyFile(src, dst string) error {
@@ -496,10 +766,10 @@ func (u *Updater) reinstall(ctx context.Context, path string) error {
 	if err := u.dataBack(ctx, c.Manifest); err != nil {
 		return err
 	}
-	if len(plan.Changes) == 0 {
+	if plan.empty() {
 		return nil
 	}
-	if err := u.install(ctx, c, plan); err != nil {
+	if err := u.install(ctx, plan); err != nil {
 		return err
 	}
 	return u.restartAndCheck(ctx, plan.Restart)
