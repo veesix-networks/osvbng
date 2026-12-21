@@ -520,11 +520,27 @@ func TestRestartPendingFollowsTheLaunchedSettings(t *testing.T) {
 	}
 
 	// A new agent life adopting that VPP reads the record back.
-	d2 := New(slog.Default(), Config{LaunchVPP: true, Launch: lc}, nil)
+	d2 := New(slog.Default(), Config{LaunchVPP: true, Launch: lc, ShmPath: "/dev/shm/x", SocketPath: "/x.evt"}, nil)
 	d2.readLaunchRecord()
 	_ = d2.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", HeapSizeMb: 1024}))
 	if d2.RestartPending() {
 		t.Fatal("adopted with the record of the same settings: not pending")
+	}
+	// An agent of another release adopts it with the same settings and
+	// would render another startup.conf: what it changed reaches VPP
+	// at its next start, so that start is owed (ADR 0126 point 6).
+	other := New(slog.Default(), Config{LaunchVPP: true, Launch: lc, ShmPath: "/dev/shm/y", SocketPath: "/x.evt"}, nil)
+	other.readLaunchRecord()
+	_ = other.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", HeapSizeMb: 1024}))
+	if !other.RestartPending() {
+		t.Fatal("adopted by an agent that renders another configuration: pending")
+	}
+	// The configuration file gone: known settings, unknown text, judged
+	// by the settings alone.
+	os.Remove(filepath.Join(dir, "startup.conf"))
+	other.readLaunchRecord()
+	if other.RestartPending() {
+		t.Fatal("no configuration to compare: the settings decide")
 	}
 	// No record: unknown, pending while settings are held.
 	os.Remove(filepath.Join(dir, launchRecord))

@@ -48,11 +48,13 @@
 set -euo pipefail
 
 # Debian's image by its dated build, so a run does not change under a
-# suite when Debian publishes the next one; the digest is Debian's
-# SHA512SUMS line for it.
-IMAGE_BUILD=20261208-2686
+# suite when Debian publishes the next one: the base a release is
+# built on (deploy/deb/base.env, ADR 0126).
+# shellcheck source=../../deploy/deb/base.env
+. "$(dirname "$0")/../../deploy/deb/base.env"
+IMAGE_BUILD=$DEBIAN_IMAGE_BUILD
 IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/$IMAGE_BUILD/debian-13-genericcloud-amd64-$IMAGE_BUILD.qcow2
-IMAGE_SHA512=8414e44f0a07f15e304020fdeae453fd4bccd68c4956172c77692fc4fb6431245414283335fab49c2d8ab4fd1ccec62324910a0bb743496b7eb3d5277e35e8dd
+IMAGE_SHA512=$DEBIAN_IMAGE_SHA512
 # The download is kept between runs, per account.
 CACHE=${OSVBNG_VM_CACHE:-$HOME/.cache/osvbng-vm}
 SSH_PORT=2456

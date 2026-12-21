@@ -55,11 +55,21 @@ fi
 # i40e, iavf or ice), and the image's ports are real NICs passed
 # through (osvbng #621). The installer names a port by the driver it
 # is on, so a function with none is refused. The cloud kernel is the
-# one running, so its removal is told not to stop for that.
+# one running, so its removal is told not to stop for that. It comes
+# from the snapshot the release's dependencies came from (ADR 0126
+# point 5), so two builds of one release hold the same kernel; the
+# image's own sources stay Debian's, for the operator's updates.
+. deploy/deb/base.env
+printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s trixie-security main\n' \
+  "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > "$dir.snapshot.list"
+"$vm" put "$dir" "$dir.snapshot.list" /root/snapshot.list
+rm -f "$dir.snapshot.list"
 "$vm" ssh "$dir" '
 set -e
 export DEBIAN_FRONTEND=noninteractive
-apt-get install -y -q linux-image-amd64 >/dev/null
+snapshot="-o Dir::Etc::SourceList=/root/snapshot.list -o Dir::Etc::SourceParts=/dev/null"
+apt-get $snapshot update -q >/dev/null
+apt-get $snapshot install -y -q linux-image-amd64 >/dev/null
 echo "linux-base linux-base/removing-running-kernel boolean false" | debconf-set-selections
 apt-get purge -y -q linux-image-cloud-amd64 "linux-image-*-cloud-amd64" >/dev/null
 apt-get autoremove -y -q --purge >/dev/null

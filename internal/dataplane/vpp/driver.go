@@ -294,6 +294,9 @@ type Driver struct {
 	launchMu sync.Mutex
 	desired  *upv1.DataplaneLaunch
 	launched *launchSettings
+	// launchedConf is the startup.conf the running life read, empty
+	// when unknown.
+	launchedConf string
 	// hostFindings is what the host lacks for this life's polling
 	// CPUs (host.go, ADR 0113 point 5). Under launchMu.
 	hostFindings []string
