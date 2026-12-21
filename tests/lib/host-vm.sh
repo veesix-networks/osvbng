@@ -48,11 +48,17 @@
 set -euo pipefail
 
 # Debian's image by its dated build, so a run does not change under a
-# suite when Debian publishes the next one; the digest is Debian's
-# SHA512SUMS line for it.
-IMAGE_BUILD=20261208-2686
+# suite when Debian publishes the next one: the base a release is
+# built on (deploy/deb/base.env, ADR 0126).
+# Run from a checkout it reads the file; copied alone to another node
+# (tests/60's box B, by tests/lib/acceptance-rig.sh) it is handed the
+# two values in its environment.
+base_env=$(dirname "$0")/../../deploy/deb/base.env
+# shellcheck source=../../deploy/deb/base.env
+[ ! -f "$base_env" ] || . "$base_env"
+IMAGE_BUILD=${DEBIAN_IMAGE_BUILD:-}
 IMAGE_URL=https://cloud.debian.org/images/cloud/trixie/$IMAGE_BUILD/debian-13-genericcloud-amd64-$IMAGE_BUILD.qcow2
-IMAGE_SHA512=8414e44f0a07f15e304020fdeae453fd4bccd68c4956172c77692fc4fb6431245414283335fab49c2d8ab4fd1ccec62324910a0bb743496b7eb3d5277e35e8dd
+IMAGE_SHA512=${DEBIAN_IMAGE_SHA512:-}
 # The download is kept between runs, per account.
 CACHE=${OSVBNG_VM_CACHE:-$HOME/.cache/osvbng-vm}
 SSH_PORT=2456
@@ -72,6 +78,10 @@ running() {
 }
 
 image() {
+  [ -n "$IMAGE_BUILD" ] && [ -n "$IMAGE_SHA512" ] || {
+    echo "no Debian image named: deploy/deb/base.env, or DEBIAN_IMAGE_BUILD and DEBIAN_IMAGE_SHA512 in the environment" >&2
+    exit 1
+  }
   local file=$CACHE/debian-13-genericcloud-amd64-$IMAGE_BUILD.qcow2
   if [ ! -f "$file" ]; then
     mkdir -p "$CACHE"

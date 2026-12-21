@@ -1,9 +1,17 @@
 # Packages on Debian 13
 
-The control plane and the user plane installed on a host as Debian
-packages, under systemd, with no Docker and no Kubernetes, and updated
-in place by one command. The base is Debian 13 (trixie) on x86-64 and
-nothing else.
+The control plane and the user plane installed as Debian packages,
+under systemd, with no Docker and no Kubernetes, and updated in place
+by one command. The base is Debian 13 (trixie) on x86-64 and nothing
+else: not Ubuntu, not an older Debian.
+
+This is what runs inside [the VM image](#the-vm-image), which is the
+supported way to run osvbng outside containers: the image is the base
+the release was tested on, and the packages below are how it is
+installed, updated and rolled back. Installing them straight onto a
+Debian 13 host of your own works the same way, but that host is not a
+supported route, because what else it runs and how it was set up are
+not the release's.
 
 ## What is proven
 
@@ -23,6 +31,9 @@ ports:
 - An update to the next release, and a rollback, with those
   subscribers online: no session renegotiated, every flow moving, and
   VPP the same process throughout.
+- With no network, an update whose dependencies changed, and its
+  rollback, with subscribers online.
+- A release needing a newer Debian base refused before any change.
 - A release whose control plane does not start rolled back by the tool
   itself, VPP untouched.
 - The user plane's kernel devices kept, each with the index it had,
@@ -54,18 +65,19 @@ the role it leads in and the role it follows in.
 
 Not proven yet, and so not described here: a physical function bound
 on bare metal (every suite's port is a VF inside a virtual machine),
-the ice family, an update under load, and an update that changes the
-dataplane packages with subscribers online.
+the ice family, an update under load, and an update from one
+published release to the next (from 1.2.0, osvbng #855).
 
 ## What a release publishes
 
-A release that has packages lists three more assets:
+A release that has packages lists four more assets:
 
 | Asset | What it is |
 | --- | --- |
-| `osvbng-<version>-debian13-amd64.bundle` | One archive of every package a host installs: osvbng's own, VPP with the osvbng plugins built in, and osvbng's build of FRR |
+| `osvbng-<version>-debian13-amd64.bundle` | One archive of every package a host installs: osvbng's own, VPP with the osvbng plugins built in, osvbng's build of FRR, and the Debian packages those need that Debian 13's cloud image does not hold |
 | `osvbng-<version>-debian13-amd64.bundle.sig` | Its signature, made with the project's release key |
 | `osvbng-<version>-debian13-amd64.qcow2` | A VM image: Debian 13 with the bundle's packages installed, see [The VM image](#the-vm-image) |
+| `osvbng-<version>-debian13-sources.tar` | The source of every Debian package the image and the bundle carry, at the versions they carry |
 
 The packages inside:
 
@@ -83,9 +95,16 @@ versioned by their content, not by the release: a release that
 changes none of them ships the same ones, and updating to it restarts
 no user plane.
 
-There is no apt repository. A host is updated with `osvbng update`,
-which checks the bundle's signature and the health of what it
-restarted; `apt upgrade` would do neither.
+The bundle also carries the Debian libraries these need (listed in
+[deploy/deb/packages](https://github.com/veesix-networks/osvbng/blob/main/deploy/deb/packages)),
+at the versions the release was tested with.
+
+- Installing and updating need no network.
+- osvbng installs, updates and rolls back every package in the
+  bundle. Don't use apt for them: they are held, so `apt upgrade`
+  leaves them alone.
+- Patching the Debian base (kernel, libc, OpenSSL) is yours, with
+  Debian's security updates as usual.
 
 ## Install
 
@@ -145,7 +164,7 @@ Reboot this host: the user plane's CPUs and hugepages are on the kernel command 
 | Step | What it does |
 | --- | --- |
 | check the host and the bundle | Root, Debian 13, the bundle's signature and contents, every port named present |
-| install the packages | Masks VPP's and FRR's own units, installs this role's packages with apt (their dependencies come from Debian), keeps the bundle for a later rollback |
+| install the packages | Masks VPP's and FRR's own units, installs this role's packages and the Debian packages they need from the bundle, with no network, holds them, keeps the bundle for a later rollback |
 | write the node's settings | `/etc/osvbng/up.env`, the user plane's `CPUAffinity`, and `cp.env` for a control plane alone |
 | prepare the host | What [`osvbng host prepare`](host.md) does: the user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the IOMMU on for a port on vfio-pci, and the kernel modules the DPDK ports need (the verbs modules for a ConnectX port, vfio-pci for an Intel one) |
 | start the services | Starts the control plane and waits for it to be healthy; enables the user plane |
@@ -234,68 +253,6 @@ To build the image of your own bundle, on a host with KVM:
 deploy/image/build.sh <bundle> <osvbng command> <out.qcow2> [<your key.pub>]
 ```
 
-### By hand
-
-What the installer does, for a host where you would rather do it
-yourself. As root, with the bundle and its signature in the current
-directory. VPP's and FRR's own units must never start (the agent
-launches VPP and the supervisor starts FRR), so they are masked
-before anything is installed:
-
-```
-systemctl mask vpp.service frr.service
-mkdir bundle && tar -xf osvbng-<version>-debian13-amd64.bundle -C bundle
-apt-get update
-VPP_INSTALL_SKIP_SYSCTL=1 apt-get install --no-install-recommends ./bundle/debs/*.deb
-```
-
-apt takes the packages from the bundle and their dependencies (Redis
-among them) from Debian. For a host that runs only the control plane,
-install `osvbng_*.deb` and `osvbng-cp_*.deb` alone; for a user plane
-alone, everything but `osvbng-cp_*.deb`.
-
-Nothing is started by the install. Start the control plane and commit
-a configuration before the user plane's first start, so VPP is
-launched with the workers and buffers the configuration gives it:
-
-```
-systemctl enable --now osvbng-cp
-osvbng configure
-osvbng set / "$(cat config.json)"
-osvbng commit -m "first configuration"
-```
-
-Then the user plane's node settings in `/etc/osvbng/up.env`, the same
-names as [one box](one-box.md) under Compose:
-
-```
-OSVBNG_NODE_ID=box-1
-OSVBNG_LOGICAL_UP=up-1
-OSVBNG_HOST_PORTS=eno2:access0;eno3:core0
-```
-
-Several devices joined by `+` make a role a link aggregate
-(`eno2+eno4:access0`, [One box](one-box.md#several-links-as-one-port));
-`osvbng install` writes that when the same role is given to two
-interfaces.
-
-and the CPUs VPP runs on, as the unit's affinity. The first is VPP's
-main thread, shared with FRR; each worker the configuration asks for
-runs on one of the others, and the agent runs on what is left, so
-give it one CPU more than the main thread and the workers need:
-
-```
-mkdir -p /etc/systemd/system/osvbng-up.service.d
-printf '[Service]\nCPUAffinity=2 3 4 5\n' > /etc/systemd/system/osvbng-up.service.d/cpus.conf
-systemctl daemon-reload
-systemctl enable --now osvbng-up
-osvbng show user-planes
-```
-
-The host preparation is the same as for [one box](one-box.md):
-hugepages reserved at boot for a DPDK port, and the CPUs kept from the
-host's own work.
-
 ## What runs
 
 | Unit | Processes | Stopping or restarting it |
@@ -330,12 +287,15 @@ restarts the agent: VPP keeps forwarding, subscribers stay up
 restarts the control plane: the user plane keeps forwarding, new sessions wait for it
 ```
 
-`apply` installs the packages that changed, restarts what the plan
-named, and waits up to a minute for each to be healthy: the control
-plane's unit active, the agent attached to the dataplane, and, for an
-update that promised not to touch it, VPP still the same process. If
-any of that fails it puts the previous release back by itself and
-says so.
+`apply` installs what changed, restarts what the plan named and checks
+each is healthy within a minute. If not, it rolls back by itself.
+
+If the host's Debian base is too old for the release, `plan` stops
+and says which package to update first (`apt update && apt upgrade`).
+
+If `osvbng show user-planes` shows `pending-dataplane-restart` after
+an update, the new release changes how VPP starts. Restart the user
+plane when convenient (move its resilience groups away first).
 
 A bundle is a whole release, not a patch on the one before it. `plan`
 compares it with whatever release the host has, so there is no chain
@@ -405,10 +365,13 @@ until `rollback` has finished it.
 ## Remove the user plane
 
 ```
-apt-get remove osvbng-dataplane
+apt-get remove --allow-change-held-packages osvbng-dataplane osvbng-up
 ```
 
-This removes `osvbng-up` with it, stops and disables the user plane's
+The packages are held so that nothing but `osvbng update` changes
+them, so apt is told that removing them is meant, and both are named:
+apt never takes a held package away by itself. This stops and
+disables the user plane's
 unit, and deletes the `dataplane` network namespace: the kernel
 devices that mirror VPP's interfaces, their addresses and the routes
 through them. Those devices are kept on purpose through a VPP

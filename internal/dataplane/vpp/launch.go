@@ -449,10 +449,15 @@ func (d *Driver) deleteLaunch() {
 }
 
 // RestartPending: the settings held differ from those the running life
-// started with. A life whose settings are unknown (adopted with no
-// record) is pending while any settings are held; with none held it is
-// not, there being nothing to take. A driver that does not launch VPP
-// refuses the settings and is never pending.
+// started with, or this agent would start it with another
+// configuration than the one it read. The second is an update: a new
+// agent that adopts the running VPP may render startup.conf
+// differently (an option a release added, a port its node now names),
+// which reaches VPP only at its next start, so the user plane says so
+// until then (ADR 0126 point 6). A life whose settings are unknown
+// (adopted with no record) is pending while any settings are held;
+// with none held it is not, there being nothing to take. A driver
+// that does not launch VPP refuses the settings and is never pending.
 func (d *Driver) RestartPending() bool {
 	if !d.cfg.LaunchVPP {
 		return false
@@ -462,7 +467,15 @@ func (d *Driver) RestartPending() bool {
 	if d.launched == nil {
 		return d.desired != nil
 	}
-	return d.desiredSettings() != *d.launched
+	want := d.desiredSettings()
+	if want != *d.launched {
+		return true
+	}
+	if d.launchedConf == "" {
+		return false
+	}
+	shm, eventSocket := d.puntPaths()
+	return renderStartupConf(d.cfg.Launch, want, shm, eventSocket) != d.launchedConf
 }
 
 // errStoppedForRestart ends an attachment whose VPP the operator's
@@ -544,8 +557,9 @@ func waitExit(ctx context.Context, pid int, bound time.Duration) bool {
 	}
 }
 
-// readLaunchRecord loads what an adopted VPP was launched with; a
-// missing or unreadable record leaves it unknown.
+// readLaunchRecord loads what an adopted VPP was launched with, its
+// settings and the configuration it read; a missing or unreadable
+// record leaves them unknown.
 func (d *Driver) readLaunchRecord() {
 	var s *launchSettings
 	if raw, err := os.ReadFile(filepath.Join(d.cfg.Launch.RunDir, launchRecord)); err == nil {
@@ -554,9 +568,22 @@ func (d *Driver) readLaunchRecord() {
 			s = &rec
 		}
 	}
+	conf, _ := os.ReadFile(filepath.Join(d.cfg.Launch.RunDir, "startup.conf"))
 	d.launchMu.Lock()
-	d.launched = s
+	d.launched, d.launchedConf = s, string(conf)
 	d.launchMu.Unlock()
+}
+
+// puntPaths are the punt region and event socket a launch names.
+func (d *Driver) puntPaths() (shm, eventSocket string) {
+	shm, eventSocket = d.cfg.ShmPath, d.cfg.SocketPath
+	if shm == "" {
+		shm = "/dev/shm/osvbng-punt"
+	}
+	if eventSocket == "" {
+		eventSocket = filepath.Join(d.cfg.Launch.RunDir, "bng-punt.evt")
+	}
+	return shm, eventSocket
 }
 
 // renderStartupConf builds VPP's configuration from driver settings.
@@ -823,14 +850,7 @@ func (d *Driver) launchVPP() error {
 		return fmt.Errorf("launch: %w", err)
 	}
 
-	shmPath := d.cfg.ShmPath
-	if shmPath == "" {
-		shmPath = "/dev/shm/osvbng-punt"
-	}
-	eventSocket := d.cfg.SocketPath
-	if eventSocket == "" {
-		eventSocket = filepath.Join(lc.RunDir, "bng-punt.evt")
-	}
+	shmPath, eventSocket := d.puntPaths()
 
 	// The settings held now are what this life starts with, recorded
 	// before the process exists so no attach can read an older record
@@ -857,7 +877,7 @@ func (d *Driver) launchVPP() error {
 		return fmt.Errorf("launch: %w", err)
 	}
 	d.launchMu.Lock()
-	d.launched = &ls
+	d.launched, d.launchedConf = &ls, conf
 	d.launchMu.Unlock()
 	cpus, err := lc.cpus()
 	if err != nil { // covskip: agentAffinity fails only as marked there

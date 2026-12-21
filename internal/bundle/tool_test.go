@@ -36,6 +36,20 @@ func fakeDebField(t *testing.T) {
 	t.Cleanup(func() { debField = old })
 }
 
+// list writes a package list naming the fixture's two debs and
+// returns its path.
+func list(t *testing.T, dir, body string) string {
+	t.Helper()
+	if body == "" {
+		body = "# name role licence needed-by\nosvbng-cp  cp  AGPL-3.0-or-later  -\nosvbng-up  up  AGPL-3.0-or-later  -  # a comment\n"
+	}
+	p := filepath.Join(dir, "packages")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 func run(args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
 	code := Main(args, &out, &errb)
@@ -63,7 +77,8 @@ func TestCreateWritesASignedBundle(t *testing.T) {
 	t.Setenv(SigningKeyEnv, priv)
 	out := filepath.Join(dir, "osvbng.bundle")
 	code, stdout, stderr := run("create", "-version", "1.2.0", "-base", "debian13", "-arch", "amd64",
-		"-data-format", "1", "-pre", in.Pre, "-post", in.Post, "-out", out, in.Debs[0].Path, in.Debs[1].Path)
+		"-data-format", "1", "-pre", in.Pre, "-post", in.Post, "-packages", list(t, dir, ""), "-out", out,
+		in.Debs[0].Path, in.Debs[1].Path)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
@@ -78,8 +93,68 @@ func TestCreateWritesASignedBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Manifest.Packages[0].Name != "osvbng-cp" || c.Manifest.Packages[0].Version != "1.2.0" {
+	if p := c.Manifest.Packages[0]; p.Name != "osvbng-cp" || p.Version != "1.2.0" || p.Role != RoleCP || p.License != "AGPL-3.0-or-later" {
 		t.Fatalf("packages %+v", c.Manifest.Packages)
+	}
+	cmd := filepath.Join(t.TempDir(), "cli.deb")
+	if err := CommandDeb(out, cmd); err == nil {
+		t.Fatal("found an osvbng deb in a bundle that has none")
+	}
+}
+
+func TestTheCommandDebIsFoundWithoutTheManifest(t *testing.T) {
+	dir, in := fixture(t)
+	cli := filepath.Join(dir, "osvbng_1.2.0_amd64.deb")
+	os.WriteFile(cli, []byte("the command"), 0o644)
+	in.Debs = append(in.Debs, Deb{Name: "osvbng", Version: "1.2.0", Path: cli, Role: RoleAll, License: "AGPL-3.0-or-later"})
+	path := pack(t, dir, in)
+	dst := filepath.Join(t.TempDir(), "osvbng.deb")
+	if err := CommandDeb(path, dst); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(dst); string(got) != "the command" {
+		t.Fatalf("got %q", got)
+	}
+	if err := CommandDeb(filepath.Join(dir, "absent"), dst+"2"); err == nil {
+		t.Fatal("read an absent bundle")
+	}
+	if err := CommandDeb(in.Pre, dst+"3"); err == nil {
+		t.Fatal("read a file that is no bundle")
+	}
+}
+
+func TestTheListDecidesWhatABundleHolds(t *testing.T) {
+	fakeDebField(t)
+	dir, in := fixture(t)
+	priv, _, _ := GenerateKey()
+	t.Setenv(SigningKeyEnv, priv)
+	out := filepath.Join(dir, "osvbng.bundle")
+	for name, c := range map[string]struct {
+		list string
+		debs []string
+		want string
+	}{
+		"a deb the list lacks":    {"osvbng-cp cp MIT -\n", []string{in.Debs[0].Path, in.Debs[1].Path}, "osvbng-up is not in"},
+		"a listed deb not given":  {"", []string{in.Debs[0].Path}, "names osvbng-up, which no deb given is"},
+		"a line short of a field": {"osvbng-cp cp MIT\n", []string{in.Debs[0].Path}, "want a name, a role"},
+		"an unknown role":         {"osvbng-cp edge MIT -\n", []string{in.Debs[0].Path}, `role "edge"`},
+		"a package twice":         {"osvbng-cp cp MIT -\nosvbng-cp cp MIT -\n", []string{in.Debs[0].Path}, "listed twice"},
+	} {
+		args := append([]string{"create", "-version", "1.2.0", "-base", "debian13", "-arch", "amd64", "-data-format", "1",
+			"-packages", list(t, dir, c.list), "-out", out}, c.debs...)
+		code, _, stderr := run(args...)
+		if code != 1 || !strings.Contains(stderr, c.want) {
+			t.Errorf("%s: exit %d: %s", name, code, stderr)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("%s: a bundle was left behind", name)
+			os.Remove(out)
+		}
+	}
+	args := []string{"create", "-version", "1.2.0", "-base", "debian13", "-arch", "amd64", "-data-format", "1",
+		"-packages", filepath.Join(dir, "absent"), "-out", out, in.Debs[0].Path}
+	if code, _, _ := run(args...); code != 1 {
+		t.Errorf("an absent list: exit %d", code)
 	}
 }
 
@@ -88,7 +163,8 @@ func TestTheToolRefusesAndLeavesNoBundle(t *testing.T) {
 	dir, in := fixture(t)
 	priv, _, _ := GenerateKey()
 	out := filepath.Join(dir, "osvbng.bundle")
-	base := []string{"create", "-version", "1.2.0", "-base", "debian13", "-arch", "amd64", "-data-format", "1", "-out", out}
+	base := []string{"create", "-version", "1.2.0", "-base", "debian13", "-arch", "amd64", "-data-format", "1",
+		"-packages", list(t, dir, "osvbng-cp cp AGPL-3.0-or-later -\n"), "-out", out}
 	noVersion := filepath.Join(dir, "x_noversion_amd64.deb")
 	os.WriteFile(noVersion, []byte("x"), 0o644)
 	cases := []struct {

@@ -144,6 +144,13 @@ jobs:
           OSVBNG_RELEASE_KEY: ${{ secrets.OSVBNG_RELEASE_KEY }}
         run: |
           ./deploy/deb/build.sh "$SEMVER" dist/debs
+          debs=(dist/debs/*.deb vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb
+            vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb
+            frr/dist/frr_*.deb frr/dist/frr-pythontools_*.deb)
+          # What they need above Debian's cloud image, from the pinned
+          # snapshot (ADR 0126 point 2); bundle create refuses a set
+          # deploy/deb/packages does not list.
+          ./deploy/deb/deps.sh dist/deps "${debs[@]}"
           if [ -z "$OSVBNG_RELEASE_KEY" ]; then
             [ "$PUBLISH" = true ] && { echo "OSVBNG_RELEASE_KEY is not set as a secret" >&2; exit 1; }
             echo "no release key: the debs are built, no bundle is written"
@@ -151,10 +158,8 @@ jobs:
           fi
           # data-format is dataformat.Current (internal/cp/dataformat).
           go run ./cmd/bundle create -version "$SEMVER" -base debian13 -arch amd64 -data-format 2 \
-            -out "dist/release/osvbng-$SEMVER-debian13-amd64.bundle" \
-            dist/debs/*.deb vpp/dist/libvppinfra_*.deb vpp/dist/vpp_*.deb \
-            vpp/dist/vpp-plugin-core_*.deb vpp/dist/vpp-plugin-dpdk_*.deb \
-            frr/dist/frr_*.deb frr/dist/frr-pythontools_*.deb
+            -packages deploy/deb/packages -out "dist/release/osvbng-$SEMVER-debian13-amd64.bundle" \
+            "${debs[@]}" dist/deps/*.deb
       # The VM image (ADR 0098 point 10): Debian's cloud image with the
       # bundle installed by `osvbng install --packages-only` under KVM
       # on this runner. It is made from the signed bundle, so a run
@@ -166,6 +171,10 @@ jobs:
           image="osvbng-$SEMVER-debian13-amd64.qcow2"
           ./deploy/image/build.sh "$bundle" "dist/release/osvbng-$SEMVER-linux-amd64" "dist/release/$image"
           (cd dist/release && sha256sum "$image" > "$image.sha256")
+          # The source of the Debian packages the image and the bundle
+          # carry, as the image's dpkg names them (ADR 0126 point 7).
+          mv "dist/release/$image.sources" dist/sources.list
+          ./deploy/deb/sources.sh dist/sources.list "dist/release/osvbng-$SEMVER-debian13-sources.tar"
       - name: Log in to the registries
         if: env.PUBLISH == 'true'
         # The names osvbng's v0 publishing already set in the repository.

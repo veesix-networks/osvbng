@@ -24,8 +24,36 @@ func cmdRig(t *testing.T) (*rig, Env) {
 	os.WriteFile(filepath.Join(keys, "test.pub"), []byte(encodeKey(pub)+"\n"), 0o644)
 	rel := filepath.Join(r.dir, "os-release")
 	os.WriteFile(rel, []byte("PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nID=debian\nVERSION_ID=\"13\"\n"), 0o644)
+	// Handed: these tests drive this command, which a handoff would
+	// replace; TestTheCommandHandsALaterBundleToItsOwn drives that.
 	return r, Env{Sys: r.h, StateDir: r.u.StateDir, KeysDir: keys, DataFormatFile: r.u.DataFormatFile, OSRelease: rel,
-		Now: r.u.Now, Sleep: r.u.Sleep}
+		Now: r.u.Now, Sleep: r.u.Sleep, Handed: true}
+}
+
+func TestTheCommandHandsALaterBundleToItsOwn(t *testing.T) {
+	r, env := cmdRig(t)
+	env.Handed = false
+	var gotPath string
+	var gotArgv, gotEnv []string
+	env.Exec = func(path string, argv, envv []string) error {
+		gotPath, gotArgv, gotEnv = path, argv, envv
+		return os.ErrPermission
+	}
+	later := r.bundle(v11, 1, false)
+	code, _, stderr := main(env, "apply", "--restart-dataplane", later)
+	if code != 1 || !strings.Contains(stderr, "starting the bundle's own update command") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if !strings.HasSuffix(gotPath, "/handoff/root/usr/bin/osvbng") ||
+		strings.Join(gotArgv[1:], " ") != "update apply --restart-dataplane "+later ||
+		gotEnv[len(gotEnv)-1] != HandoffEnv+"=1" {
+		t.Fatalf("exec %s %v %v", gotPath, gotArgv, gotEnv[len(gotEnv)-1:])
+	}
+	// The command a handoff started applies the bundle itself.
+	env.Handed = true
+	if code, _, stderr := main(env, "plan", later); code != 0 {
+		t.Fatalf("handed plan %d: %s", code, stderr)
+	}
 }
 
 func encodeKey(key []byte) string { return base64.StdEncoding.EncodeToString(key) }

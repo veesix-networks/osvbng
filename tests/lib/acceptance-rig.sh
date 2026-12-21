@@ -225,7 +225,11 @@ EOF
   )
   # host-vm.sh runs as the user there, as on node A: it calls sudo for
   # QEMU and the taps itself, and keeps Debian's image in its cache.
+  # The Debian base host-vm.sh starts from, which it cannot read from
+  # the checkout there.
+  . "$here/../../deploy/deb/base.env"
   sudo -u "$user" ssh peer "$(printf '%q ' env \
+    DEBIAN_IMAGE_BUILD="$DEBIAN_IMAGE_BUILD" DEBIAN_IMAGE_SHA512="$DEBIAN_IMAGE_SHA512" \
     OSVBNG_VM_PASSTHROUGH="$devices" \
     OSVBNG_VM_BASE="${OSVBNG_VM_BASE:-}" \
     OSVBNG_VM_MGMT="${OSVBNG_VM_MGMT:-}" \
