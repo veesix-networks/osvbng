@@ -39,6 +39,15 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 	return nil, nil
 }
 
+func (h *host) called(call string) bool {
+	for _, c := range h.calls {
+		if c == call {
+			return true
+		}
+	}
+	return false
+}
+
 // prepared is a KVM host made ready by osvbng host prepare: eight CPUs
 // on two nodes, CPUs 2 and 3 kept from the host, sixteen free 1G pages
 // on node 1, two NICs of node 1 alone in their IOMMU groups, a bridge,
@@ -116,11 +125,19 @@ func TestAPreparedHostMakesTheVMWhereItsNICsAre(t *testing.T) {
 		"--numatune memory.nodeset=1,memory.mode=strict",
 		"--hostdev 0000:41:00.0", "--hostdev 0000:41:02.0",
 		"--machine q35", "--iommu model=intel,driver.intremap=on,driver.caching_mode=on",
-		"--cloud-init user-data=/var/lib/libvirt/images/bng1-seed/user-data,meta-data=/var/lib/libvirt/images/bng1-seed/meta-data",
+		"--disk path=/var/lib/libvirt/images/bng1-seed.iso,device=cdrom,readonly=on",
+		"--serial pty,log.file=/var/log/libvirt/qemu/bng1-console.log",
 	} {
 		if !strings.Contains(install, want) {
 			t.Fatalf("virt-install lacks %q: %s", want, install)
 		}
+	}
+	// No install phase: its first boot's reboot would end the VM.
+	if strings.Contains(install, "--cloud-init") {
+		t.Fatalf("virt-install's cloud-init install phase: %s", install)
+	}
+	if !h.called("xorriso -as mkisofs -quiet -o /var/lib/libvirt/images/bng1-seed.iso -V cidata -J -R /var/lib/libvirt/images/bng1-seed/user-data /var/lib/libvirt/images/bng1-seed/meta-data") {
+		t.Fatalf("the seed ISO: %v", h.calls)
 	}
 	if got, _ := os.ReadFile(filepath.Join(env.Root, "/var/lib/libvirt/images/bng1.qcow2")); string(got) != "image\n" {
 		t.Fatalf("disk %q", got)

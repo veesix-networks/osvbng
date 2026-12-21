@@ -79,7 +79,8 @@ osvbng vm create --name bng1 --image osvbng-<version>-debian13-amd64.qcow2 \
 `check` lists anything the host is missing and how to fix it. `create`
 pins one vCPU to each CPU given, puts the VM's memory on the NICs'
 NUMA node and prints the VM's MAC address. The VM takes its management
-address by DHCP.
+address by DHCP. Its console is logged to
+`/var/log/libvirt/qemu/<name>-console.log`.
 
 ## 3. Install osvbng in the VM
 

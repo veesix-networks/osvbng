@@ -218,8 +218,19 @@ runcmd:
 `, name, strings.TrimSpace(key))
 }
 
-// Args is the virt-install command line for the plan on the node.
-func Args(p Plan, node int, disk, userData, metaData string) ([]string, error) {
+// ConsoleLog is where the VM's serial console is kept, beside
+// libvirt's own log of the VM, so a boot that went wrong can be read
+// after the fact.
+func ConsoleLog(name string) string { return "/var/log/libvirt/qemu/" + name + "-console.log" }
+
+// Args is the virt-install command line for the plan on the node. The
+// cloud-init seed is a NoCloud ISO (volume cidata) of the VM's own, on
+// a CD-ROM, and not virt-install's --cloud-init: that one makes the
+// first boot an install phase, a reboot in which ends the VM (its
+// on_reboot is destroy until virt-install, which --noautoconsole has
+// already ended, restarts it), so the reboot `osvbng install` asks for
+// would leave the VM stopped (tests/80-host-kvm).
+func Args(p Plan, node int, disk, seed string) ([]string, error) {
 	cpus, err := hostprep.ParseCPUs(p.CPUs)
 	if err != nil {
 		return nil, err
@@ -234,6 +245,7 @@ func Args(p Plan, node int, disk, userData, metaData string) ([]string, error) {
 		"--import",
 		"--osinfo", "detect=on,require=off",
 		"--disk", "path=" + disk + ",format=qcow2,bus=virtio",
+		"--disk", "path=" + seed + ",device=cdrom,readonly=on",
 		"--memory", strconv.Itoa(p.MemoryGB * 1024),
 		"--memorybacking", "hugepages=on," + page,
 		"--vcpus", strconv.Itoa(len(cpus)),
@@ -241,9 +253,8 @@ func Args(p Plan, node int, disk, userData, metaData string) ([]string, error) {
 		"--cpu", "host-passthrough",
 		"--network", "bridge=" + p.Bridge + ",model=virtio",
 		"--graphics", "none",
-		"--console", "pty,target.type=serial",
+		"--serial", "pty,log.file=" + ConsoleLog(p.Name),
 		"--noautoconsole",
-		"--cloud-init", "user-data=" + userData + ",meta-data=" + metaData,
 	}
 	if node >= 0 {
 		args = append(args, "--numatune", fmt.Sprintf("memory.nodeset=%d,memory.mode=strict", node))
@@ -295,7 +306,14 @@ func (e Env) Create(ctx context.Context, p Plan, out io.Writer) error {
 	if err := os.WriteFile(e.path(md), []byte(meta), 0o600); err != nil {
 		return err
 	}
-	args, err := Args(p, node, disk, ud, md)
+	// The NoCloud seed (cloud-init's datasource NoCloud: a filesystem
+	// labelled cidata holding user-data and meta-data), made with the
+	// xorriso virt-install itself depends on.
+	iso := seed + ".iso"
+	if o, err := e.Sys.Run(ctx, time.Minute, "xorriso", "-as", "mkisofs", "-quiet", "-o", iso, "-V", "cidata", "-J", "-R", ud, md); err != nil {
+		return fmt.Errorf("xorriso: %w: %s", err, strings.TrimSpace(string(o)))
+	}
+	args, err := Args(p, node, disk, iso)
 	if err != nil {
 		return err
 	}

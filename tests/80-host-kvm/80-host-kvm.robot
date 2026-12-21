@@ -63,7 +63,9 @@ The Host Is Checked And The VM Made From The Release's Image
     Should Contain    ${out}    ${vm} is running
     ${xml} =    Host Should Succeed    virsh dumpxml ${vm}
     Should Contain    ${xml}    <vcpupin vcpu='0' cpuset='10'/>
-    Should Contain    ${xml}    <memnode cellid='0' mode='strict' nodeset='0'/>
+    Should Contain    ${xml}    <memory mode='strict' nodeset='0'/>
+    # An ordinary domain: a reboot in the VM restarts it.
+    Should Contain    ${xml}    <on_reboot>restart</on_reboot>
     Should Contain    ${xml}    <hugepages>
 
 The VM Is Reached On Its Management Network With The Operator's Key
@@ -178,6 +180,12 @@ Deploy Box
 
 Destroy Box
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    # The VM's console and libvirt's log of it, beside the containers'.
+    Create Directory    ${TEST_LOG_DIR}
+    Run And Return Rc And Output
+    ...    sudo cat /var/log/libvirt/qemu/${vm}-console.log > ${TEST_LOG_DIR}/${lab-name}-console.log
+    Run And Return Rc And Output
+    ...    sudo cat /var/log/libvirt/qemu/${vm}.log > ${TEST_LOG_DIR}/${lab-name}-qemu.log
     Run Keyword And Ignore Error    Host Should Succeed    virsh destroy ${vm}
     Run Keyword And Ignore Error    Host Should Succeed    virsh undefine ${vm}
     Run Keyword And Ignore Error    Host Should Succeed    virsh net-destroy default
