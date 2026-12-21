@@ -62,6 +62,22 @@ func (u *Updater) agentPID(ctx context.Context) string { return u.pid(ctx, "-x",
 // shell or pager that merely mentions vpp can match.
 func (u *Updater) vppPID(ctx context.Context) string { return u.pid(ctx, "-o", "-x", "vpp_main") }
 
+// resetFailed clears a unit's failed state and its start count before
+// the updater starts it on purpose. A release whose daemon exits at
+// once is restarted by systemd every RestartSec until the start limit
+// (five in ten seconds by default) is reached; the start a rollback
+// makes a moment later, with the earlier release's packages back in
+// place, fell in the same window and was refused as start-limit-hit,
+// leaving the unit failed on a host whose packages were right (#851,
+// tests/56's broken release). A start the update asks for after
+// changing packages is not part of that loop.
+func (u *Updater) resetFailed(ctx context.Context, unit string) error {
+	if out, err := u.Sys.Run(ctx, queryTimeout, "systemctl", "reset-failed", unit); err != nil {
+		return fmt.Errorf("systemctl reset-failed %s: %w: %s", unit, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // restartAndCheck performs an update's restarts and waits for each
 // daemon it touched to be healthy, the control plane first: a user
 // plane that returns finds its control plane there.
@@ -77,6 +93,9 @@ func (u *Updater) restartAndCheck(ctx context.Context, r Restart) error {
 		if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "stop", unitCP); err != nil {
 			return fmt.Errorf("stopping %s: %w: %s", unitCP, err, strings.TrimSpace(string(out)))
 		}
+		if err := u.resetFailed(ctx, unitCP); err != nil {
+			return err
+		}
 		if out, err := u.Sys.Run(ctx, queryTimeout, "systemctl", "start", "--no-block", unitCP); err != nil {
 			return fmt.Errorf("starting %s: %w: %s", unitCP, err, strings.TrimSpace(string(out)))
 		}
@@ -88,6 +107,9 @@ func (u *Updater) restartAndCheck(ctx context.Context, r Restart) error {
 	case r.Dataplane:
 		u.say("restarting the user plane")
 		since := u.Now()
+		if err := u.resetFailed(ctx, unitUP); err != nil {
+			return err
+		}
 		if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "restart", unitUP); err != nil {
 			return fmt.Errorf("restarting %s: %w: %s", unitUP, err, strings.TrimSpace(string(out)))
 		}

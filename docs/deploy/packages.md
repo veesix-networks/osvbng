@@ -405,10 +405,12 @@ until `rollback` has finished it.
 ## Remove the user plane
 
 ```
-apt-get remove osvbng-dataplane
+apt-get remove --allow-change-held-packages osvbng-dataplane
 ```
 
-This removes `osvbng-up` with it, stops and disables the user plane's
+The packages are held so that nothing but `osvbng update` changes
+them, so apt is told that removing them is meant. This removes
+`osvbng-up` with it, stops and disables the user plane's
 unit, and deletes the `dataplane` network namespace: the kernel
 devices that mirror VPP's interfaces, their addresses and the routes
 through them. Those devices are kept on purpose through a VPP

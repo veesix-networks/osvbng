@@ -56,6 +56,9 @@ type host struct {
 	// held is what apt-mark last held.
 	baseTooOld bool
 	held       []string
+	// cpStartLimited is the control plane's unit at systemd's start
+	// limit: a start is refused until reset-failed.
+	cpStartLimited bool
 }
 
 func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...string) ([]byte, error) {
@@ -146,8 +149,19 @@ func (h *host) Run(_ context.Context, _ time.Duration, name string, args ...stri
 		return nil, nil
 	case call == "systemctl mask vpp.service frr.service", call == "systemctl daemon-reload":
 		return nil, nil
+	case call == "systemctl reset-failed "+unitCP:
+		h.cpStartLimited = false
+		return nil, nil
+	case call == "systemctl reset-failed "+unitUP:
+		return nil, nil
 	case call == "systemctl start --no-block "+unitCP, call == "systemctl start "+unitCP:
+		if h.cpStartLimited {
+			return []byte("Job for osvbng-cp.service failed: start-limit-hit"), errors.New("exit status 1")
+		}
 		h.cpActive = h.installed[pkgCP] != h.unhealthyVersion
+		// A control plane that never becomes ready crash loops into
+		// systemd's start limit, as a release that exits at once does.
+		h.cpStartLimited = !h.cpActive
 		return nil, nil
 	case call == "systemctl stop "+unitCP:
 		h.cpActive = false
@@ -492,6 +506,8 @@ func TestEachFailingCommandIsReportedAndRolledBack(t *testing.T) {
 		{"apt-get install -y", v11, "apt-get install"},
 		{"systemctl daemon-reload", v11, "daemon-reload"},
 		{"systemctl stop " + unitCP, v11, "stopping " + unitCP},
+		{"systemctl reset-failed " + unitCP, v11, "reset-failed " + unitCP},
+		{"systemctl reset-failed " + unitUP, v12, "reset-failed " + unitUP},
 		{"systemctl start --no-block " + unitCP, v11, "starting " + unitCP},
 		{"pkill", v11, "stopping the agent"},
 		{"systemctl mask", v12, "masking"},
