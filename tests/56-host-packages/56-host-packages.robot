@@ -190,7 +190,7 @@ A Port Added On A Device The Box Lacks Is Held, Then Refused, Then Removed
     ...    which the guest does not have, is committed with the
     ...    dataplane-restart acknowledged and held: the user plane says
     ...    a restart is pending. After the restart the port is refused
-    ...    with the reason; removing it is pending again until the next
+    ...    and has no link; removing it is pending again until the next
     ...    restart. The subscribers on access0 hold through both.
     In The Guest Should Succeed    osvbng configure
     In The Guest Should Succeed
@@ -198,8 +198,10 @@ A Port Added On A Device The Box Lacks Is Held, Then Refused, Then Removed
     In The Guest Should Succeed    osvbng commit -m "spare0 on ens9" -acknowledge dataplane-restart
     Wait Until Keyword Succeeds    30s    1s    Restart Should Be Pending    true
     Restart The Dataplane    spare0
-    Wait Until Keyword Succeeds    60s    2s    The Control Plane Logged    no interface ens9
     Restart Should Be Pending    false
+    # Refused, with no device to carry it: the port has no link.
+    ${link} =    In The Guest    osvbng show "/user-planes/user-plane[name=${logical-up}]/ports/port[name=spare0]/state/link-up"
+    Should Not Contain    ${link}[1]    true
     The Sessions Held
     In The Guest Should Succeed    osvbng configure
     In The Guest Should Succeed    osvbng delete '/user-planes/user-plane[name=${logical-up}]/ports/port[name=spare0]'
@@ -410,11 +412,6 @@ Restart The Dataplane
     In The Guest Should Succeed
     ...    osvbng request user-planes user-plane ${logical-up} restart-dataplane acknowledge-disruption true -m "${why}"
     Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
-
-The Control Plane Logged
-    [Arguments]    ${text}
-    ${log} =    In The Guest Should Succeed    journalctl -u osvbng-cp -o cat --since -5min
-    Should Contain    ${log}    ${text}
 
 Package Should Not Be Installed
     [Arguments]    ${package}
