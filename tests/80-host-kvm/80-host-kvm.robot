@@ -150,7 +150,12 @@ Link Should Be Up
 
 Deploy Box
     Make Host Work Directory
-    Host Should Succeed    rm -rf ${kvm} && mkdir -p ${kvm}/disks
+    # Removed as root (a run's VM disks are libvirt's), made as the
+    # account running the suite: the image build writes into it as
+    # that account (deploy/image/build.sh's .sources).
+    Host Should Succeed    rm -rf ${kvm}
+    ${rc}    ${out} =    Run And Return Rc And Output    mkdir -p ${kvm}/disks
+    Should Be Equal As Integers    ${rc}    0    ${out}
     ${result} =    Run Process    ${HOST_BUNDLES}    ${bundles}    stderr=STDOUT    timeout=20min
     Should Be Equal As Integers    ${result.rc}    0    the releases did not build: ${result.stdout}
     ${result} =    Run Process    ${build}    ${bundles}/first.bundle    ${bundles}/osvbng    ${image}    ${bundles}/test.pub
