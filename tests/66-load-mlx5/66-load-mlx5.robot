@@ -121,6 +121,18 @@ IMIX Held Steady Loses Nothing
     Trial Should Lose Nothing    ${r}[phases][0]
     Workers Should Share The Load    ${r}
 
+QinQ IMIX Held Steady Loses Nothing And Every Worker Takes Its Share
+    [Documentation]    osvbng #726: the same mix behind two tags, on a
+    ...    circuit of one S-VLAN and any C-VLAN. A card that does not
+    ...    read past the second tag gives every upstream frame to one
+    ...    queue, and one worker then receives the port whatever the
+    ...    worker count, which nothing here showed while every profile
+    ...    had one tag.
+    [Tags]    slow
+    ${r} =    Load Run    qinq
+    Trial Should Lose Nothing    ${r}[phases][0]
+    Workers Should Share The Load    ${r}
+
 IMIX Stepped Up A Minute A Step
     [Documentation]    LOAD-2, LOAD-9: 10, 20, 30, 40 and 45 Gb/s each
     ...    way, a minute each. The first step loses nothing; what the

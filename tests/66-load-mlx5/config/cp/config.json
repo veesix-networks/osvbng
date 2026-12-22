@@ -617,6 +617,41 @@
         },
         {
           "config": {
+            "id": "ac-ipoe-qinq",
+            "punt-protocol": [
+              "DHCPV4",
+              "DHCPV6"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes-ipoe",
+            "ipoe-profile": "dual"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 203,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "any": true
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
             "id": "ac-ipoe-nat",
             "punt-protocol": [
               "DHCPV4",
