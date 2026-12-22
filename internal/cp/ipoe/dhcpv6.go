@@ -145,7 +145,7 @@ func (f *Frontend) handleDhcpv6(fctx *pipeline.FrameContext) {
 			// innermost level's Interface-Id and Remote-ID as the
 			// circuit id and remote id (ADR 0040 point 9; relay6.go).
 			var err error
-			adm, err = fctx.Admit(key, mac, relayEvidence(m), pipeline.Credentials{})
+			adm, err = fctx.Admit(key, mac, onSessionsLine(fctx, key, relayEvidence(m)), pipeline.Credentials{})
 			if err != nil {
 				f.drop("refused: authenticate")
 				f.sample.Warn("dhcpv6 admission refused", "ac", acID, "key", key, "err", err)

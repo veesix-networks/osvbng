@@ -249,6 +249,31 @@ Without Rapid Commit The Solicit Draws An Advertise With Preference 255
     Stop BNG Blaster    ${subscribers}
     Wait For Sessions Gone From VPP    ${up1}
 
+A Subscriber Back From A Power Cut Has Both Families Again
+    [Documentation]    ADR 0040 point 2: the blaster is killed, so no
+    ...    Release is sent and the control plane holds the session when
+    ...    the client starts again. Its DISCOVER carries the line id
+    ...    and its Solicit carries none (no LDRA): the Solicit is
+    ...    admitted on the line the session holds. Both families come
+    ...    back on the addresses they had and every flow verifies.
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    1
+    Wait For Traffic Flowing    ${subscribers}    1    flows=6
+    ${v4} =    Session Info Field    ${subscribers}    1    ipv4-address
+    ${na} =    Session Info Field    ${subscribers}    1    ipv6-prefix
+    ${pd} =    Session Info Field    ${subscribers}    1    ipv6-delegated-prefix
+    Docker Exec    ${subscribers}    kill -9 $(pidof bngblaster)
+    IPv6 Sessions In VPP Should Be    ${up1}    1
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    1
+    Wait For Traffic Flowing    ${subscribers}    1    flows=6
+    FOR    ${field}    ${had}    IN    ipv4-address    ${v4}    ipv6-prefix    ${na}    ipv6-delegated-prefix    ${pd}
+        ${has} =    Session Info Field    ${subscribers}    1    ${field}
+        Should Be Equal    ${has}    ${had}    ${field} changed across the power cut
+    END
+    Stop BNG Blaster    ${subscribers}
+    Wait For Sessions Gone From VPP    ${up1}
+
 A Client Without A Remote Id Is Refused
     [Documentation]    v0 suite 36: no access line, so $remote-id$
     ...    expands to nothing; the Authenticate stage refuses the

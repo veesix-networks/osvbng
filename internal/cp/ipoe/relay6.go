@@ -124,7 +124,7 @@ func (f *Frontend) relay6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d Deli
 				return
 			}
 			var err error
-			adm, err = fctx.Admit(key, mac, relayEvidence(m), pipeline.Credentials{})
+			adm, err = fctx.Admit(key, mac, onSessionsLine(fctx, key, relayEvidence(m)), pipeline.Credentials{})
 			if err != nil {
 				f.drop("refused: authenticate")
 				f.sample.Warn("dhcpv6 admission refused", "ac", acID, "key", key, "err", err)
