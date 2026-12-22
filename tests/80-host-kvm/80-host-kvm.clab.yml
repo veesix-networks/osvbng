@@ -1,0 +1,25 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# What stands around the VM of tests/80-host-kvm: bngblaster alone.
+# The VM is made by `osvbng vm create` and holds a VF of ens2f0;
+# ens2f1, which the peer node patches to the far end of ens2f0's
+# cable (tests/lib/peer.sh), is moved into blaster's namespace by the
+# suite after the deploy (tests/lib/hw-x520.sh access-in), as in
+# tests/57-host-packages-x520.
+
+name: osvbng-host-kvm
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro

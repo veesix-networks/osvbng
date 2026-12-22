@@ -19,6 +19,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/hostinstall"
 	"github.com/veesix-networks/osvbng/internal/hostprep"
 	"github.com/veesix-networks/osvbng/internal/hostupdate"
+	"github.com/veesix-networks/osvbng/internal/hostvm"
 )
 
 func main() {
@@ -28,8 +29,8 @@ func main() {
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	// update, install and host are not clients of the CP: they act on
-	// this host (ADR 0098 point 5, ADR 0113).
+	// update, install, host and vm are not clients of the CP: they act
+	// on this host (ADR 0098 point 5, ADR 0113, ADR 0126).
 	var code int
 	if len(os.Args) > 1 && os.Args[1] == "update" {
 		code = hostupdate.Main(ctx, hostupdate.Host(), os.Args[2:], os.Stdout, os.Stderr)
@@ -37,6 +38,8 @@ func main() {
 		code = hostinstall.Main(ctx, hostinstall.HostEnv(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
 	} else if len(os.Args) > 1 && os.Args[1] == "host" {
 		code = hostprep.Main(ctx, hostprep.Env{Sys: hostupdate.Exec{}}, os.Args[2:], os.Stdout, os.Stderr)
+	} else if len(os.Args) > 1 && os.Args[1] == "vm" {
+		code = hostvm.Main(ctx, hostvm.Env{Sys: hostupdate.Exec{}}, os.Args[2:], os.Stdout, os.Stderr)
 	} else {
 		code = cli.Run(ctx, s, os.Args[1:], os.Stdout, os.Stderr)
 	}

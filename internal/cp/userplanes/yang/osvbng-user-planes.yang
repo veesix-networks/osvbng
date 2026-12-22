@@ -515,7 +515,7 @@ module osvbng-user-planes {
     }
     leaf link-up {
       type boolean;
-      description "Its link as the kernel reports it; false while the kernel cannot see it (vfio-pci).";
+      description "Its link as the kernel reports it; absent while the kernel cannot see it (vfio-pci), where the port's own state says its link.";
     }
     leaf numa-node {
       type int32;

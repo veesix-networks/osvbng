@@ -109,11 +109,6 @@ func Ask(p *Prompter, a *Answers, h Host) error {
 	if err != nil {
 		return err
 	}
-	// The ports are not asked (ADR 0127 point 6): each is bound to its
-	// devices in the user plane's configuration, from the devices it
-	// reports, so the install says where to find them.
-	fmt.Fprintln(p.Out, "The ports are bound in the configuration, under /user-planes/user-plane/ports/port/config/device;")
-	fmt.Fprintln(p.Out, "`osvbng show user-planes` lists the devices this user plane could carry them on.")
 	def := ""
 	if h.CPUs > 2 {
 		def = fmt.Sprintf("1-%d", h.CPUs-1)

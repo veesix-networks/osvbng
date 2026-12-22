@@ -417,16 +417,20 @@ func TestAnIntelPortIsPreparedForVfio(t *testing.T) {
 		!strings.Contains(out, "Reboot this host") {
 		t.Fatalf("up.env %q, output %s", w.read("/etc/osvbng/up.env"), out)
 	}
+	// An install from an answers file says where the ports are bound,
+	// as the questions' does (#853).
+	if !strings.Contains(out, "ports/port/config/device") {
+		t.Fatalf("output %s", out)
+	}
 
-	// The questions ask for no port (ADR 0127 point 6), and say where
-	// the ports are bound.
+	// The questions ask for no port (ADR 0127 point 6).
 	h := Host{Hostname: "h", CPUs: 4, NICs: []NIC{{Name: "enp3s0", Driver: "ixgbe", PCI: "0000:03:00.0", State: "down"}}}
 	asked := &Answers{}
 	var qs bytes.Buffer
 	if err := Ask(&Prompter{In: bufio.NewReader(strings.NewReader("\n\n\n\n\n\n")), Out: &qs}, asked, h); err != nil {
 		t.Fatal(err)
 	}
-	if len(asked.Ports) != 0 || strings.Contains(qs.String(), "enp3s0") || !strings.Contains(qs.String(), "ports/port/config/device") {
+	if len(asked.Ports) != 0 || strings.Contains(qs.String(), "enp3s0") {
 		t.Fatalf("answers %+v\n%s", asked, qs.String())
 	}
 }

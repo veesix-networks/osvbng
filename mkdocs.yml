@@ -40,6 +40,7 @@ nav:
     - Intro: index.md
     - Concepts: start/concepts.md
   - Deploy:
+    - The VM on KVM: deploy/vm.md
     - Prepare the host: deploy/host.md
     - One box: deploy/one-box.md
     - A pair: deploy/pair.md
