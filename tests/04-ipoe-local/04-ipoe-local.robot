@@ -249,6 +249,40 @@ Without Rapid Commit The Solicit Draws An Advertise With Preference 255
     Stop BNG Blaster    ${subscribers}
     Wait For Sessions Gone From VPP    ${up1}
 
+A Subscriber Back From A Power Cut Has Both Families Again
+    [Documentation]    osvbng #864 (ADR 0040 point 2): the blaster is
+    ...    killed, so no Release is sent and the control plane holds the
+    ...    session when the client starts again. Its DISCOVER carries
+    ...    the line id and its Solicit carries none (no LDRA). A Solicit
+    ...    that arrives while the DISCOVER's admission is in flight
+    ...    shares its answer, a few milliseconds that hid the defect
+    ...    from a client that sends both at once, so IPv6 comes back
+    ...    alone first: it is admitted on the line the session holds, on
+    ...    the addresses it had. Then the whole client is back, on every
+    ...    address it had, and every flow verifies.
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    1
+    Wait For Traffic Flowing    ${subscribers}    1    flows=6
+    ${v4} =    Session Info Field    ${subscribers}    1    ipv4-address
+    ${na} =    Session Info Field    ${subscribers}    1    ipv6-prefix
+    ${pd} =    Session Info Field    ${subscribers}    1    ipv6-delegated-prefix
+    Docker Exec    ${subscribers}    kill -9 $(pidof bngblaster)
+    IPv6 Sessions In VPP Should Be    ${up1}    1
+    Start BNG Blaster In Background    ${subscribers}    /config/config-ipv6-alone.json
+    Wait Until Keyword Succeeds    30s    1s
+    ...    Session Info Field Should Match    ${subscribers}    1    dhcpv6-state    Bound
+    Session Info Field Should Match    ${subscribers}    1    ipv6-prefix    ${na}
+    Session Info Field Should Match    ${subscribers}    1    ipv6-delegated-prefix    ${pd}
+    Docker Exec    ${subscribers}    kill -9 $(pidof bngblaster)
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    1
+    Wait For Traffic Flowing    ${subscribers}    1    flows=6
+    Session Info Field Should Match    ${subscribers}    1    ipv4-address    ${v4}
+    Session Info Field Should Match    ${subscribers}    1    ipv6-prefix    ${na}
+    Session Info Field Should Match    ${subscribers}    1    ipv6-delegated-prefix    ${pd}
+    Stop BNG Blaster    ${subscribers}
+    Wait For Sessions Gone From VPP    ${up1}
+
 A Client Without A Remote Id Is Refused
     [Documentation]    v0 suite 36: no access line, so $remote-id$
     ...    expands to nothing; the Authenticate stage refuses the

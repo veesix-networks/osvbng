@@ -131,7 +131,7 @@ func (f *Frontend) relay(fctx *pipeline.FrameContext, m *dhcpv4.Message, d Deliv
 			}
 			ev := m.Evidence()
 			var err error
-			adm, err = fctx.Admit(key, mac, pipeline.Evidence{CircuitID: ev.AgentCircuitID, RemoteID: ev.AgentRemoteID, Hostname: ev.Hostname}, pipeline.Credentials{})
+			adm, err = fctx.Admit(key, mac, onSessionsLine(fctx, key, pipeline.Evidence{CircuitID: ev.AgentCircuitID, RemoteID: ev.AgentRemoteID, Hostname: ev.Hostname}), pipeline.Credentials{})
 			if err != nil {
 				f.drop("refused: authenticate")
 				f.sample.Warn("dhcpv4 admission refused", "ac", acID, "key", key, "err", err)
