@@ -95,13 +95,15 @@ nav:
     - Overview: design/overview.md
     - The CP and UP contract: design/contract.md
     - The admission pipeline: design/pipeline.md
-  - Reference:
-    - Hardware: hardware/index.md
-    - Measured scale: hardware/scale.md
+  - Hardware:
+    - Choose a card: hardware/index.md
+    - Lay out the CPUs: hardware/cpus.md
+    - Size a box: hardware/sizing.md
     - Measured throughput: hardware/throughput.md
-    - Testing: project/testing.md
+    - Measured scale: hardware/scale.md
   - Project:
     - Roadmap: project/roadmap.md
+    - Testing: project/testing.md
     - Contributing: project/contributing.md
     - Support: project/support.md
     - v0 documentation: https://docs.osvbng.v6n.io/v0/

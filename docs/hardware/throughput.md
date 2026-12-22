@@ -1,5 +1,8 @@
 # Measured throughput
 
+How the rates on [Size a box](sizing.md) were taken, and how to take
+your own.
+
 What one box forwards, measured by
 [tests/66-load-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/66-load-mlx5).
 Subscribers are brought up first and every packet belongs to one of

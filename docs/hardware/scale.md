@@ -1,9 +1,12 @@
 # Measured scale
 
+How the subscriber figures on [Size a box](sizing.md) were taken, and
+how to take your own.
+
 How many subscribers one box holds, how fast they come up, and what
 each costs in memory, measured by
 [tests/55-scale-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/55-scale-mlx5).
-These are the only load figures osvbng publishes. They cover IPoE and
+They cover IPoE and
 PPPoE, a CGNAT mapping a subscriber, PPPoE tunnelled to an L2TP LNS,
 subscribers inside a VXLAN tunnel, DHCP relay and proxy, and DHCPv6
 relayed or proxied from inside a PPPoE session, calls arriving from
