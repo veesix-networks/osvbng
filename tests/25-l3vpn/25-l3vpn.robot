@@ -566,13 +566,21 @@ A Router Id Change Takes Effect After The Driver Clears The Process
     ...    commit moving up1's OSPFv3 router id, acknowledged as
     ...    entity-disruptive, shows on the P as a Full neighbor with the
     ...    new id and nothing else of the tree changes; the id is then
-    ...    put back the same way.
+    ...    put back the same way. Cleared, the active member has no
+    ...    OSPFv3 neighbor for a moment, and VRF customer-a is fed by
+    ...    that instance, so the group moves to up2 (#775), and up1's
+    ...    routing is rendered again for a backup. Its file is compared
+    ...    once it reports the group BACKUP, which it does after that
+    ...    reload; read before, the comparison fell inside it (the 1.1.0
+    ...    cycle of 2026-12-22).
     Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/ospfv3-router-id.json    entity-disruptive
     Wait Until Keyword Succeeds    30s    1s
     ...    Core OSPFv3 Full Neighbor Ids Should Contain    ${p1}    ${lo-up1-alt}
     # The old id's neighbor stays Full on the P until its dead interval
     # runs out (rfc2328 10.3 by rfc5340 4.1.3).
     Wait For OSPFv3 Full Neighbors On Core    ${p1}    3
+    Wait For SRG State    ${cp}    up-lab-2    ACTIVE
+    Wait For SRG State    ${cp}    up-lab-1    BACKUP
     FRR Reload Delta Should Be Empty    ${up1}
     Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json    entity-disruptive
     Wait Until Keyword Succeeds    30s    1s
