@@ -165,6 +165,36 @@ VPP Kill With The CP Up
     Routing Recovers Without An FRR Restart    ${frr}
     Traffic Resumes After Recovery
 
+A Full Shared Memory Is A Named Refusal And Never A Crash
+    [Documentation]    osvbng #865: every page of the punt region is
+    ...    VPP's from its start, so a ring that reaches a new slot never
+    ...    asks the filesystem for one. With /dev/shm filled to the last
+    ...    page under a running VPP a subscriber still logs in and the
+    ...    process is the same. A VPP that ends then has no room for its
+    ...    next life: the agent says so, with what it needs, before it
+    ...    starts one, and recovers by itself once there is room.
+    ${region} =    Set Variable    /dev/shm/osvbng-punt
+    ${rc}    ${short} =    Docker Exec    ${up1}    echo $(( $(stat -c %s ${region}) - $(stat -c %b ${region}) * 512 ))
+    Should Be True    ${short} <= 0    ${short} bytes of the punt region are not held
+    ${pid} =    VPP PID    ${up1}
+    Docker Exec    ${up1}    dd if=/dev/zero of=/dev/shm/filler bs=4k
+    ${rc}    ${free} =    Docker Exec    ${up1}    df --output=avail /dev/shm | tail -1
+    Should Be Equal As Integers    ${free}    0    /dev/shm is not full
+    Stop BNG Blaster    ${subscribers}
+    Wait For Sessions Gone From VPP    ${up1}
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    ${session-count}
+    Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
+    ${same} =    VPP PID    ${up1}
+    Should Be Equal    ${same}    ${pid}    VPP restarted under a full /dev/shm
+    ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    Kill VPP    ${up1}
+    Wait For Log Line    ${up1}    punt region refused    30s    /dev/shm has room for
+    Docker Exec Should Succeed    ${up1}    rm /dev/shm/filler
+    Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
+    Wait For Sessions In VPP    ${up1}    ${session-count}
+    Traffic Resumes After Recovery
+
 A VPP Kill Keeps The Port's MAC For A Neighbour That Does Not Re-Resolve
     [Documentation]    vbng #608, ADR 0052's amendment of 2026-12-06: a
     ...    port on a kernel interface carries that interface's own MAC,

@@ -344,36 +344,44 @@ func puntRegionBytes(workers uint32) uint64 {
 	return rings*puntRingSlots*puntSlotBytes + puntRegionSpare
 }
 
-// filesystemBytes is the size of the filesystem holding a directory; a
-// variable so a test can say what it is.
-var filesystemBytes = func(dir string) (uint64, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
+// roomFor is what the filesystem under a file could give one put in
+// its place: what is free, and what the file there now holds, since
+// the region of a VPP that has ended goes when the next one makes its
+// own. A variable so a test can say what it is.
+var roomFor = func(path string) (uint64, error) {
+	var fs unix.Statfs_t
+	if err := unix.Statfs(filepath.Dir(path), &fs); err != nil {
 		return 0, err
 	}
-	return st.Blocks * uint64(st.Bsize), nil
+	room := fs.Bavail * uint64(fs.Bsize)
+	var old unix.Stat_t
+	if unix.Stat(path, &old) == nil {
+		room += uint64(old.Blocks) * 512
+	}
+	return room, nil
 }
 
 // errPuntRegion is checkPuntRegion's refusal.
 var errPuntRegion = errors.New("punt region refused")
 
-// checkPuntRegion refuses a launch whose punt region does not fit the
-// filesystem it is made on. The region is a sparse file that VPP's
-// workers write a slot at a time, so one larger than its filesystem
-// is created without complaint and kills VPP with a bus error when a
-// ring reaches the first slot the filesystem has no page for: a
-// container's /dev/shm is 64 MB unless it is given more, and eight
-// workers' rings are 84 MB (found on tests/67-load-steady, on the
-// eighth case of a run). A filesystem that cannot be read is not
-// refused: nothing is known against it.
+// checkPuntRegion refuses a launch whose punt region there is no room
+// for. bng_punt takes every page of it at its start and makes no
+// region when one is missing, and VPP runs on without it, forwarding
+// and punting nothing, so the reason is given here before there is a
+// VPP. Too little room is a container's /dev/shm, 64 MB unless it is
+// given more where eight workers' rings are 84 MB (found on
+// tests/67-load-steady, when a page was still taken as a ring first
+// reached it and VPP died of a bus error on the eighth case), or
+// anything else that has filled it. A filesystem that cannot be read
+// is not refused: nothing is known against it.
 func checkPuntRegion(shmPath string, workers uint32) error {
 	dir := filepath.Dir(shmPath)
-	have, err := filesystemBytes(dir)
+	have, err := roomFor(shmPath)
 	if err != nil {
 		return nil
 	}
 	if need := puntRegionBytes(workers); have < need {
-		return fmt.Errorf("%w: %s holds %d MB and the punt rings of %d workers need %d MB: give the user plane's container that much shared memory (shm_size under Docker, a memory-backed volume at /dev/shm under Kubernetes)",
+		return fmt.Errorf("%w: %s has room for %d MB and the punt rings of %d workers need %d MB: give the user plane's container that much shared memory (shm_size under Docker, a memory-backed volume at /dev/shm under Kubernetes), or clear what else is in it",
 			errPuntRegion, dir, have>>20, workers, (need+(1<<20)-1)>>20)
 	}
 	return nil
