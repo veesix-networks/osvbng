@@ -306,7 +306,7 @@ func (f *Frontend) HandleFrame(fctx *pipeline.FrameContext) {
 		return
 	}
 	// L2GW-3: the line is its circuit and tags, never its MAC.
-	key := fctx.Identify(fmt.Sprintf("%d.%d", t.outer, t.inner))
+	key := fctx.IdentifyLine()
 	if f.backingOff(key) {
 		return
 	}

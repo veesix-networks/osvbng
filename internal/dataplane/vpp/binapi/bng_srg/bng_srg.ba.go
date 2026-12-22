@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_srg"
-	APIVersion = "1.10.0"
-	VersionCrc = 0x11ab820e
+	APIVersion = "1.11.0"
+	VersionCrc = 0x70230e36
 )
 
 // BngSrgAnnounceEntry defines type 'bng_srg_announce_entry'.
@@ -369,28 +369,34 @@ func (m *BngSrgCapabilitiesGet) Unmarshal(b []byte) error {
 //   - nd_probe - (1.10) bng_srg_ra_config takes a neighbour probe
 //     for an Ethernet link, and bng_srg_unreachable_event reports
 //     a subscriber that stopped answering it
+//   - ra_link_inner_vlan - (1.11) the inner tag is part of what
+//     names a link of bng_srg_ra_config, so on a sub-interface that
+//     matches any inner tag one MAC on two C-VLANs is two links
+//     (osvbng ADR 0129); bng_srg_unreachable_event names it, and a
+//     Router Lifetime of zero set on a link is sent at once
 //
 // BngSrgCapabilitiesGetReply defines message 'bng_srg_capabilities_get_reply'.
 type BngSrgCapabilitiesGetReply struct {
-	Retval       int32  `binapi:"i32,name=retval" json:"retval,omitempty"`
-	APIVersion   uint32 `binapi:"u32,name=api_version" json:"api_version,omitempty"`
-	ArpResponder bool   `binapi:"bool,name=arp_responder" json:"arp_responder,omitempty"`
-	NaResponder  bool   `binapi:"bool,name=na_responder" json:"na_responder,omitempty"`
-	RaSender     bool   `binapi:"bool,name=ra_sender" json:"ra_sender,omitempty"`
-	MaxGroups    uint32 `binapi:"u32,name=max_groups" json:"max_groups,omitempty"`
-	Replace      bool   `binapi:"bool,name=replace" json:"replace,omitempty"`
-	MultiGroup   bool   `binapi:"bool,name=multi_group" json:"multi_group,omitempty"`
-	LocalAddress bool   `binapi:"bool,name=local_address" json:"local_address,omitempty"`
-	RaL2tpLink   bool   `binapi:"bool,name=ra_l2tp_link" json:"ra_l2tp_link,omitempty"`
-	RsL2tpLink   bool   `binapi:"bool,name=rs_l2tp_link" json:"rs_l2tp_link,omitempty"`
-	RaEtherLink  bool   `binapi:"bool,name=ra_ether_link" json:"ra_ether_link,omitempty"`
-	RsPunt       bool   `binapi:"bool,name=rs_punt" json:"rs_punt,omitempty"`
-	NdProbe      bool   `binapi:"bool,name=nd_probe" json:"nd_probe,omitempty"`
+	Retval          int32  `binapi:"i32,name=retval" json:"retval,omitempty"`
+	APIVersion      uint32 `binapi:"u32,name=api_version" json:"api_version,omitempty"`
+	ArpResponder    bool   `binapi:"bool,name=arp_responder" json:"arp_responder,omitempty"`
+	NaResponder     bool   `binapi:"bool,name=na_responder" json:"na_responder,omitempty"`
+	RaSender        bool   `binapi:"bool,name=ra_sender" json:"ra_sender,omitempty"`
+	MaxGroups       uint32 `binapi:"u32,name=max_groups" json:"max_groups,omitempty"`
+	Replace         bool   `binapi:"bool,name=replace" json:"replace,omitempty"`
+	MultiGroup      bool   `binapi:"bool,name=multi_group" json:"multi_group,omitempty"`
+	LocalAddress    bool   `binapi:"bool,name=local_address" json:"local_address,omitempty"`
+	RaL2tpLink      bool   `binapi:"bool,name=ra_l2tp_link" json:"ra_l2tp_link,omitempty"`
+	RsL2tpLink      bool   `binapi:"bool,name=rs_l2tp_link" json:"rs_l2tp_link,omitempty"`
+	RaEtherLink     bool   `binapi:"bool,name=ra_ether_link" json:"ra_ether_link,omitempty"`
+	RsPunt          bool   `binapi:"bool,name=rs_punt" json:"rs_punt,omitempty"`
+	NdProbe         bool   `binapi:"bool,name=nd_probe" json:"nd_probe,omitempty"`
+	RaLinkInnerVlan bool   `binapi:"bool,name=ra_link_inner_vlan" json:"ra_link_inner_vlan,omitempty"`
 }
 
 func (m *BngSrgCapabilitiesGetReply) Reset()               { *m = BngSrgCapabilitiesGetReply{} }
 func (*BngSrgCapabilitiesGetReply) GetMessageName() string { return "bng_srg_capabilities_get_reply" }
-func (*BngSrgCapabilitiesGetReply) GetCrcString() string   { return "dcabdc56" }
+func (*BngSrgCapabilitiesGetReply) GetCrcString() string   { return "a58ecf93" }
 func (*BngSrgCapabilitiesGetReply) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -413,6 +419,7 @@ func (m *BngSrgCapabilitiesGetReply) Size() (size int) {
 	size += 1 // m.RaEtherLink
 	size += 1 // m.RsPunt
 	size += 1 // m.NdProbe
+	size += 1 // m.RaLinkInnerVlan
 	return size
 }
 func (m *BngSrgCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
@@ -434,6 +441,7 @@ func (m *BngSrgCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeBool(m.RaEtherLink)
 	buf.EncodeBool(m.RsPunt)
 	buf.EncodeBool(m.NdProbe)
+	buf.EncodeBool(m.RaLinkInnerVlan)
 	return buf.Bytes(), nil
 }
 func (m *BngSrgCapabilitiesGetReply) Unmarshal(b []byte) error {
@@ -452,6 +460,7 @@ func (m *BngSrgCapabilitiesGetReply) Unmarshal(b []byte) error {
 	m.RaEtherLink = buf.DecodeBool()
 	m.RsPunt = buf.DecodeBool()
 	m.NdProbe = buf.DecodeBool()
+	m.RaLinkInnerVlan = buf.DecodeBool()
 	return nil
 }
 
@@ -1354,8 +1363,10 @@ func (m *BngSrgNdEnableDisableReply) Unmarshal(b []byte) error {
 //	       deleted here
 //	- probe_target - (1.10) the subscriber's link-local address
 //	- ether_link - (1.9) the link is one IPoE subscriber of the
-//	       circuit with a prefix of its own (rfc8273), named by
-//	       sw_if_index and client_mac with pppoe_session_id zero; a
+//	       circuit with a prefix of its own (rfc8273), or, without a
+//	       prefix, one line of a circuit that matches any inner tag
+//	       (1.11), named by sw_if_index, client_mac and inner_vlan with
+//	       pppoe_session_id zero; a
 //	       non-zero pppoe_session_id or l2tp_link beside it is refused
 //	       with INVALID_VALUE. Its RA is an Ethernet frame to client_mac
 //	       with the tags given, sent to the all-nodes address with the
@@ -1801,6 +1812,7 @@ func (m *BngSrgSetStateReply) Unmarshal(b []byte) error {
 //	- sw_if_index - the link's circuit
 //	- client_mac - the link's subscriber
 //	- missed - the misses in a row so far
+//	- inner_vlan - (1.11) the link's inner tag, 0 for a single tag
 //
 // BngSrgUnreachableEvent defines message 'bng_srg_unreachable_event'.
 type BngSrgUnreachableEvent struct {
@@ -1808,11 +1820,12 @@ type BngSrgUnreachableEvent struct {
 	SwIfIndex interface_types.InterfaceIndex `binapi:"interface_index,name=sw_if_index" json:"sw_if_index,omitempty"`
 	ClientMac ethernet_types.MacAddress      `binapi:"mac_address,name=client_mac" json:"client_mac,omitempty"`
 	Missed    uint32                         `binapi:"u32,name=missed" json:"missed,omitempty"`
+	InnerVlan uint16                         `binapi:"u16,name=inner_vlan" json:"inner_vlan,omitempty"`
 }
 
 func (m *BngSrgUnreachableEvent) Reset()               { *m = BngSrgUnreachableEvent{} }
 func (*BngSrgUnreachableEvent) GetMessageName() string { return "bng_srg_unreachable_event" }
-func (*BngSrgUnreachableEvent) GetCrcString() string   { return "904231c6" }
+func (*BngSrgUnreachableEvent) GetCrcString() string   { return "9812171f" }
 func (*BngSrgUnreachableEvent) GetMessageType() api.MessageType {
 	return api.EventMessage
 }
@@ -1825,6 +1838,7 @@ func (m *BngSrgUnreachableEvent) Size() (size int) {
 	size += 4     // m.SwIfIndex
 	size += 1 * 6 // m.ClientMac
 	size += 4     // m.Missed
+	size += 2     // m.InnerVlan
 	return size
 }
 func (m *BngSrgUnreachableEvent) Marshal(b []byte) ([]byte, error) {
@@ -1836,6 +1850,7 @@ func (m *BngSrgUnreachableEvent) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeUint32(uint32(m.SwIfIndex))
 	buf.EncodeBytes(m.ClientMac[:], 6)
 	buf.EncodeUint32(m.Missed)
+	buf.EncodeUint16(m.InnerVlan)
 	return buf.Bytes(), nil
 }
 func (m *BngSrgUnreachableEvent) Unmarshal(b []byte) error {
@@ -1844,6 +1859,7 @@ func (m *BngSrgUnreachableEvent) Unmarshal(b []byte) error {
 	m.SwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
 	copy(m.ClientMac[:], buf.DecodeBytes(6))
 	m.Missed = buf.DecodeUint32()
+	m.InnerVlan = buf.DecodeUint16()
 	return nil
 }
 
@@ -1930,7 +1946,7 @@ func file_bng_srg_binapi_init() {
 	api.RegisterMessage((*BngSrgAnnounce)(nil), "bng_srg_announce_93491000")
 	api.RegisterMessage((*BngSrgAnnounceReply)(nil), "bng_srg_announce_reply_e8d4e804")
 	api.RegisterMessage((*BngSrgCapabilitiesGet)(nil), "bng_srg_capabilities_get_51077d14")
-	api.RegisterMessage((*BngSrgCapabilitiesGetReply)(nil), "bng_srg_capabilities_get_reply_dcabdc56")
+	api.RegisterMessage((*BngSrgCapabilitiesGetReply)(nil), "bng_srg_capabilities_get_reply_a58ecf93")
 	api.RegisterMessage((*BngSrgDetails)(nil), "bng_srg_details_2c346e91")
 	api.RegisterMessage((*BngSrgDump)(nil), "bng_srg_dump_ebf79a66")
 	api.RegisterMessage((*BngSrgGatewayAddDel)(nil), "bng_srg_gateway_add_del_2256b893")
@@ -1953,7 +1969,7 @@ func file_bng_srg_binapi_init() {
 	api.RegisterMessage((*BngSrgRaListenerAddDelReply)(nil), "bng_srg_ra_listener_add_del_reply_e8d4e804")
 	api.RegisterMessage((*BngSrgSetState)(nil), "bng_srg_set_state_2e722d37")
 	api.RegisterMessage((*BngSrgSetStateReply)(nil), "bng_srg_set_state_reply_e8d4e804")
-	api.RegisterMessage((*BngSrgUnreachableEvent)(nil), "bng_srg_unreachable_event_904231c6")
+	api.RegisterMessage((*BngSrgUnreachableEvent)(nil), "bng_srg_unreachable_event_9812171f")
 	api.RegisterMessage((*WantBngSrgUnreachableEvents)(nil), "want_bng_srg_unreachable_events_c5e2af94")
 	api.RegisterMessage((*WantBngSrgUnreachableEventsReply)(nil), "want_bng_srg_unreachable_events_reply_e8d4e804")
 }

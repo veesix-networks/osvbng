@@ -232,12 +232,14 @@ func TestIpoeRsSessionIsProbedAndItsSilenceReported(t *testing.T) {
 		t.Fatalf("a new interval: %q", api.calls)
 	}
 
-	d.onUnreachable(srgUnreachable{SwIfIndex: 101, ClientMAC: "02:00:00:00:00:07", Missed: 3})
-	d.onUnreachable(srgUnreachable{SwIfIndex: 101, ClientMAC: "02:00:00:00:00:99", Missed: 3})
+	d.onUnreachable(srgUnreachable{SwIfIndex: 101, ClientMAC: "02:00:00:00:00:07", InnerVlan: 200, Missed: 3})
+	d.onUnreachable(srgUnreachable{SwIfIndex: 101, ClientMAC: "02:00:00:00:00:99", InnerVlan: 200, Missed: 3})
+	// The same MAC on another line is another subscriber (ADR 0129).
+	d.onUnreachable(srgUnreachable{SwIfIndex: 101, ClientMAC: "02:00:00:00:00:07", InnerVlan: 201, Missed: 3})
 	if len(got) != 1 || got[0].GetSessionId() != "sess-1" || got[0].GetType() != upv1.SessionEvent_TYPE_KEEPALIVE_TIMEOUT {
 		t.Fatalf("events %v", got)
 	}
-	if d.eventsUnknown.Load() != 1 {
+	if d.eventsUnknown.Load() != 2 {
 		t.Fatalf("%d events for unknown links", d.eventsUnknown.Load())
 	}
 

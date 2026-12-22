@@ -255,7 +255,7 @@ func TestTheReplyLeavesFromTheGroupsActiveAndTheOtherPuntIsDropped(t *testing.T)
 	if err := f3.Send(&cpriv1.CircuitRef{AcId: "ac-g"}, "02:00:00:00:00:01", []byte{2}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.p.Inject("ac-g", "srg-2", "02:00:00:00:00:02", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, []byte{3}); err != nil {
+	if err := r.p.Inject(Line{Circuit: "ac-g"}, "srg-2", "02:00:00:00:00:02", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, []byte{3}); err != nil {
 		t.Fatal(err)
 	}
 	n := len(inj.ups)

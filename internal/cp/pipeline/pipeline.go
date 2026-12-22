@@ -668,6 +668,10 @@ type EntityCommon struct {
 	// MAC, the echo gate and the announce from it. "" when the circuit
 	// is in no group.
 	SrgID string
+	// InnerVlan is the session's access line on a circuit that matches
+	// any inner tag (ADR 0129; contract v0.31), from the record. Zero on
+	// a circuit with exact tags, which are the session's.
+	InnerVlan uint32
 	// Bfd is set when the services stage resolved BFD enabled for the
 	// session (ADR 0109 point 5; bfd.go), with the profile's timers, and
 	// MemberCapabilities beside it is what each associated user plane
@@ -734,6 +738,9 @@ type Trigger struct {
 	Circuit           *cpriv1.CircuitRef
 	Protocol          cpriv1.Protocol
 	SubscriberProfile string
+	// AnyInner says the circuit matches any inner tag, so the arrival's
+	// is the subscriber's access line (line.go).
+	AnyInner bool
 }
 
 // Admission is what the core hands back from stages 2, 3 and 5: the
@@ -1194,6 +1201,9 @@ type profilesView struct {
 	// tree (ADR 0060 point 5): the hierarchy gate's inputs.
 	portOf map[string]string
 	trees  map[string]map[string]bool
+	// The circuits that match any inner tag, each C-VLAN of one an
+	// access line (line.go).
+	lines map[string]lineCircuit
 	// The cover rule's inputs (framed.go): each group's advertised
 	// prefixes, each pool's instance and each profile's pools.
 	advertised   map[string][]advertisedPrefix
@@ -1322,7 +1332,7 @@ func (p *Pipeline) view() *profilesView {
 	candidates, groups := access.candidates(p.store)
 	v := &profilesView{generation: gen, orders: orders, seq: p.viewSeq, byCircuit: map[string]string{}, service: map[string]string{}, services: map[string]serviceProfile{},
 		candidates: candidates, groups: groups, holders: map[string]placement{},
-		portOf: map[string]string{}, trees: map[string]map[string]bool{},
+		portOf: map[string]string{}, trees: map[string]map[string]bool{}, lines: map[string]lineCircuit{},
 		advertised: map[string][]advertisedPrefix{}, poolInstance: map[string]string{}, poolGroup: map[string]string{}, profilePools: map[string]profilePools{}, natPools: map[string]bool{},
 		subscriberRoutes: map[string]bool{}, instances: map[string]string{}, schedulers: map[string]bool{}}
 	for _, ni := range instances.NetworkInstance {
@@ -1366,6 +1376,9 @@ func (p *Pipeline) view() *profilesView {
 		v.byCircuit[c.Config.ID] = c.Config.SubscriberProfile
 		port := c.parent()
 		v.portOf[c.Config.ID] = port
+		if c.anyInner() {
+			v.lines[c.Config.ID] = lineCircuit{parent: port, terminator: c.Handover.Config.VxlanTerminator != ""}
+		}
 		if len(v.candidates[c.Config.ID]) > 0 {
 			continue
 		}
@@ -1416,6 +1429,8 @@ func (p *Pipeline) HandlePunt(logicalUP string, frame *cpriv1.UpFrame) {
 		p.sample.Warn("punt refused, up not associated", "logical_up", logicalUP, "ac", acID)
 		return
 	}
+	v := p.view()
+	_, anyInner := v.lines[acID]
 	fe.HandleFrame(&FrameContext{
 		p:  p,
 		fe: fe,
@@ -1424,7 +1439,8 @@ func (p *Pipeline) HandlePunt(logicalUP string, frame *cpriv1.UpFrame) {
 			ACID:              acID,
 			Circuit:           frame.GetCircuit(),
 			Protocol:          frame.GetProtocol(),
-			SubscriberProfile: p.view().byCircuit[acID],
+			SubscriberProfile: v.byCircuit[acID],
+			AnyInner:          anyInner,
 		},
 		payload: frame.GetPayload(),
 	})
@@ -2002,6 +2018,9 @@ func (p *Pipeline) entity(sc *journalv1.SessionContext, key, circuit string, bin
 		// circuit's one group here, so every member is told the same.
 		SrgID: pl.group,
 	}
+	if _, any := v.lines[circuit]; any {
+		common.InnerVlan = sc.GetInnerVlan()
+	}
 	// The BFD half of the services stage (bfd.go): resolved here for
 	// Commit, a re-assert and a CoA alike, so a CoA that turns BFD on or
 	// off changes the entity with no code of its own. The members'
@@ -2328,10 +2347,11 @@ func (p *Pipeline) entityTypes() []string {
 // (FrameContext.Group, or the record's), "" for a circuit in no group.
 // The UP it reaches builds the Ethernet header from the circuit it
 // holds; a circuit placed nowhere cannot be reached and the error says
-// so.
-func (p *Pipeline) Inject(acID, group, clientMAC string, protocol cpriv1.Protocol, payload []byte) error {
+// so. On a circuit that matches any inner tag the line says which tag
+// the header takes (line.go).
+func (p *Pipeline) Inject(to Line, group, clientMAC string, protocol cpriv1.Protocol, payload []byte) error {
 	v := p.view()
-	return p.inject(v.placementOf(acID, group), v.several(acID), &cpriv1.CircuitRef{AcId: acID}, clientMAC, protocol, payload)
+	return p.inject(v.placementOf(to.Circuit, group), v.several(to.Circuit), v.lineRef(to), clientMAC, protocol, payload)
 }
 
 // forwards reports whether a UP is the forwarding member of an
@@ -2664,6 +2684,18 @@ func (p *Pipeline) Restore() (sessions, withdrawn int, err error) {
 		p.sample.Warn("session without an entity withdrawn", "key", s.key)
 		withdrawn++
 	}
+	// A session whose key no frame of its subscriber finds any more: one
+	// an earlier release stored on a circuit that matches any inner tag,
+	// which no user plane ever forwarded for, or one of a circuit whose
+	// tag changed while the CP was down (ADR 0129 point 7).
+	for _, key := range p.movedKeys(p.view()) {
+		if err := p.terminate(key, journalv1.TerminateCause_TERMINATE_CAUSE_LOST_SERVICE); err != nil {
+			p.sample.Error("withdrawing a session kept under another key failed", "key", key, "err", err)
+			continue
+		}
+		p.sample.Warn("session withdrawn, its circuit names its subscribers another way now", "key", key)
+		withdrawn++
+	}
 	p.resumeAccounting()
 	reasserted := p.restoreNatMappings()
 	for _, s := range p.sessions {
@@ -2700,12 +2732,12 @@ func (p *Pipeline) lockKey(key string) (func(), error) {
 // (rule 5, DH4-28): a renewal that arrives at the other member of the
 // group after a switchover must find the same binding. Without a
 // matched circuit the raw arrival tuple stands in, in port names and
-// tags, which are the same on every member. The exact inner tag of a
-// wildcard circuit joins the key when the arrival context lands on the
-// session (design/subscriber-management.md).
+// tags, which are the same on every member. On a circuit that matches
+// any inner tag the C-VLAN joins the key: one MAC on two lines is two
+// subscribers (ADR 0129 point 1, line.go).
 func subscriberKey(t Trigger, clientIdentity string) string {
 	if t.ACID != "" {
-		return t.ACID + "/" + clientIdentity
+		return lineCircuitKey(t) + "/" + clientIdentity
 	}
 	if h := t.Circuit.GetHandover(); h != nil {
 		// The composed arrival (ADR 0028): parent plus tags.

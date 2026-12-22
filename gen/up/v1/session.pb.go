@@ -898,7 +898,17 @@ type IpoeSession struct {
 	// for this session and a BFD packet from its subscriber takes the
 	// path it took before this field. Set only toward a UP that
 	// advertises Capabilities.ipoe_bfd.
-	Bfd           *SubscriberBfd `protobuf:"bytes,10,opt,name=bfd,proto3" json:"bfd,omitempty"`
+	Bfd *SubscriberBfd `protobuf:"bytes,10,opt,name=bfd,proto3" json:"bfd,omitempty"`
+	// Contract v0.31 (ADR 0129): the inner tag of the frame the session
+	// was started by. On a circuit whose innermost tag matches any (Tag.
+	// any) it names the subscriber's access line (TR-101 2.5.1: with a
+	// VLAN a user port the S-Tag and C-Tag pair is the access loop's):
+	// every frame to the subscriber carries it, and a frame from the
+	// session's address and MAC on another inner tag is dropped and
+	// counted. Such a circuit refuses a session without one. On any other
+	// circuit the tags are the circuit's and this is not read. Set only
+	// toward a UP that advertises Capabilities.any_inner_vlan.
+	InnerVlan     uint32 `protobuf:"varint,11,opt,name=inner_vlan,json=innerVlan,proto3" json:"inner_vlan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -994,6 +1004,13 @@ func (x *IpoeSession) GetBfd() *SubscriberBfd {
 		return x.Bfd
 	}
 	return nil
+}
+
+func (x *IpoeSession) GetInnerVlan() uint32 {
+	if x != nil {
+		return x.InnerVlan
+	}
+	return 0
 }
 
 // SubscriberBfd is a single-hop BFD session (rfc5880, rfc5881) between
@@ -1179,7 +1196,12 @@ type PppoeSession struct {
 	// Types that are valid to be assigned to Handoff:
 	//
 	//	*PppoeSession_L2Tp
-	Handoff       isPppoeSession_Handoff `protobuf_oneof:"handoff"`
+	Handoff isPppoeSession_Handoff `protobuf_oneof:"handoff"`
+	// Contract v0.31 (ADR 0129): the session's access line on a circuit
+	// that matches any inner tag, as IpoeSession.inner_vlan. A frame with
+	// the session's MAC and SESSION_ID on another inner tag is another
+	// line's.
+	InnerVlan     uint32 `protobuf:"varint,14,opt,name=inner_vlan,json=innerVlan,proto3" json:"inner_vlan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1298,6 +1320,13 @@ func (x *PppoeSession) GetL2Tp() *L2TpBridge {
 		}
 	}
 	return nil
+}
+
+func (x *PppoeSession) GetInnerVlan() uint32 {
+	if x != nil {
+		return x.InnerVlan
+	}
+	return 0
 }
 
 type isPppoeSession_Handoff interface {
@@ -1787,7 +1816,7 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"\x11framed_route_tags\x18\b \x03(\v27.osvbng.up.v1.SubscriberAddressing.FramedRouteTagsEntryR\x0fframedRouteTags\x1aB\n" +
 	"\x14FramedRouteTagsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\x9b\x03\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xba\x03\n" +
 	"\vIpoeSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05ac_id\x18\x02 \x01(\tR\x04acId\x12\x1d\n" +
@@ -1801,7 +1830,9 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"\x05slaac\x18\b \x01(\v2\x1a.osvbng.up.v1.Ipv6RaPrefixR\x05slaac\x12B\n" +
 	"\x0eneighbor_probe\x18\t \x01(\v2\x1b.osvbng.up.v1.NeighborProbeR\rneighborProbe\x12-\n" +
 	"\x03bfd\x18\n" +
-	" \x01(\v2\x1b.osvbng.up.v1.SubscriberBfdR\x03bfdJ\x04\b\x04\x10\x05R\tlocal_mac\"\xea\x01\n" +
+	" \x01(\v2\x1b.osvbng.up.v1.SubscriberBfdR\x03bfd\x12\x1d\n" +
+	"\n" +
+	"inner_vlan\x18\v \x01(\rR\tinnerVlanJ\x04\b\x04\x10\x05R\tlocal_mac\"\xea\x01\n" +
 	"\rSubscriberBfd\x12/\n" +
 	"\x13local_discriminator\x18\x01 \x01(\rR\x12localDiscriminator\x12#\n" +
 	"\rlocal_address\x18\x02 \x01(\tR\flocalAddress\x12)\n" +
@@ -1811,7 +1842,7 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	"\rNeighborProbe\x12)\n" +
 	"\x10interval_seconds\x18\x01 \x01(\rR\x0fintervalSeconds\x12\x1d\n" +
 	"\n" +
-	"max_missed\x18\x02 \x01(\rR\tmaxMissed\"\x87\x04\n" +
+	"max_missed\x18\x02 \x01(\rR\tmaxMissed\"\xa6\x04\n" +
 	"\fPppoeSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x13\n" +
 	"\x05ac_id\x18\x02 \x01(\tR\x04acId\x12(\n" +
@@ -1827,7 +1858,9 @@ const file_osvbng_up_v1_session_proto_rawDesc = "" +
 	" \x01(\v2\x1c.osvbng.up.v1.LcpEchoOffloadR\x0elcpEchoOffload\x12-\n" +
 	"\aipv6_ra\x18\v \x01(\v2\x14.osvbng.up.v1.Ipv6RaR\x06ipv6Ra\x12\x15\n" +
 	"\x06srg_id\x18\f \x01(\tR\x05srgId\x12.\n" +
-	"\x04l2tp\x18\r \x01(\v2\x18.osvbng.up.v1.L2tpBridgeH\x00R\x04l2tpB\t\n" +
+	"\x04l2tp\x18\r \x01(\v2\x18.osvbng.up.v1.L2tpBridgeH\x00R\x04l2tp\x12\x1d\n" +
+	"\n" +
+	"inner_vlan\x18\x0e \x01(\rR\tinnerVlanB\t\n" +
 	"\ahandoffJ\x04\b\x05\x10\x06J\x04\b\t\x10\n" +
 	"R\tlocal_macR\x13lac_l2tp_session_id\"\xb4\x01\n" +
 	"\n" +

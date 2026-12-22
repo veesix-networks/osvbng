@@ -169,6 +169,10 @@ type SrgCapabilities struct {
 	// neighbour probe whose misses are reported as events;
 	// Capabilities.ipoe_rs_trigger follows both.
 	RsPunt, NdProbe bool
+	// RaLinkInnerVlan: the inner tag is part of what names a link (api
+	// 1.11; ADR 0129), so the lines of a circuit that matches any inner
+	// tag are told apart; Capabilities.any_inner_vlan follows it.
+	RaLinkInnerVlan bool
 }
 
 // PppoeCapabilities is bng_pppoe's own capability answer.
@@ -216,6 +220,11 @@ type PppoeCapabilities struct {
 	// bindings are 2.0's, so a plugin without it cannot be programmed
 	// at all; shown, never gated.
 	GroupGate bool
+	// AnyInnerVlan: a session on a circuit that matches any inner tag is
+	// held to the tag of its add (api 2.4; ADR 0129);
+	// Capabilities.any_inner_vlan follows it, and without it such a
+	// session is refused by name.
+	AnyInnerVlan bool
 }
 
 // QosCapabilities is bng_qos's own capability answer (ADR 0060).
@@ -267,6 +276,8 @@ type IpoeCapabilities struct {
 	// bfd is refused by name.
 	GroupGate bool
 	Bfd       bool
+	// AnyInnerVlan: as bng_pppoe's (api 1.12).
+	AnyInnerVlan bool
 }
 
 // Supports reports whether the plugin punts a protocol at all. A CP
@@ -361,6 +372,7 @@ func queryPppoeCapabilities(ctx context.Context, conn api.Connection) (*PppoeCap
 		OwnerByAddress: reply.OwnerByAddress,
 		Fragments:      reply.Fragments,
 		GroupGate:      reply.GroupGate,
+		AnyInnerVlan:   reply.AnyInnerVlan,
 	}, nil
 }
 
@@ -391,6 +403,7 @@ func queryIpoeCapabilities(ctx context.Context, conn api.Connection) (*IpoeCapab
 		OwnerByAddress: reply.OwnerByAddress,
 		GroupGate:      reply.GroupGate,
 		Bfd:            reply.Bfd,
+		AnyInnerVlan:   reply.AnyInnerVlan,
 	}, nil
 }
 
@@ -456,6 +469,8 @@ func querySrgCapabilities(ctx context.Context, conn api.Connection) (*SrgCapabil
 		RaEtherLink:  reply.RaEtherLink,
 		RsPunt:       reply.RsPunt,
 		NdProbe:      reply.NdProbe,
+
+		RaLinkInnerVlan: reply.RaLinkInnerVlan,
 	}, nil
 }
 

@@ -206,6 +206,7 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 		SrgId:         common.SrgID,
 		Slaac:         slaac,
 		NeighborProbe: probe,
+		InnerVlan:     common.InnerVlan,
 		// The session's BFD session, when BFD is enabled for it and the
 		// frontend's rule allows one (bfd.go, ADR 0109).
 		Bfd: f.bfdEntity(sc, common),

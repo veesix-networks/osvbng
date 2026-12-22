@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_ipoe"
-	APIVersion = "1.11.0"
-	VersionCrc = 0x2cbe0cfd
+	APIVersion = "1.12.0"
+	VersionCrc = 0x6da220ab
 )
 
 // A session's BFD state changed (1.10)
@@ -212,6 +212,11 @@ func (m *BngIpoeCapabilitiesGet) Unmarshal(b []byte) error {
 //     (the bfd_ fields of bng_ipoe_session_add), run by the plugin
 //     as the Passive end of rfc5880 6.1, with
 //     want_bng_ipoe_bfd_events and the bfd_ fields of the dump
+//   - any_inner_vlan - (1.12) a session on a sub-interface that
+//     matches any inner tag is held to the inner_vlan of its add:
+//     a frame from its address and MAC with another is dropped and
+//     counted. Such an add without both tags is refused with
+//     INVALID_VLAN
 //
 // BngIpoeCapabilitiesGetReply defines message 'bng_ipoe_capabilities_get_reply'.
 type BngIpoeCapabilitiesGetReply struct {
@@ -230,11 +235,12 @@ type BngIpoeCapabilitiesGetReply struct {
 	OwnerByAddress bool   `binapi:"bool,name=owner_by_address" json:"owner_by_address,omitempty"`
 	GroupGate      bool   `binapi:"bool,name=group_gate" json:"group_gate,omitempty"`
 	Bfd            bool   `binapi:"bool,name=bfd" json:"bfd,omitempty"`
+	AnyInnerVlan   bool   `binapi:"bool,name=any_inner_vlan" json:"any_inner_vlan,omitempty"`
 }
 
 func (m *BngIpoeCapabilitiesGetReply) Reset()               { *m = BngIpoeCapabilitiesGetReply{} }
 func (*BngIpoeCapabilitiesGetReply) GetMessageName() string { return "bng_ipoe_capabilities_get_reply" }
-func (*BngIpoeCapabilitiesGetReply) GetCrcString() string   { return "7d7e2188" }
+func (*BngIpoeCapabilitiesGetReply) GetCrcString() string   { return "36bdaaef" }
 func (*BngIpoeCapabilitiesGetReply) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -258,6 +264,7 @@ func (m *BngIpoeCapabilitiesGetReply) Size() (size int) {
 	size += 1 // m.OwnerByAddress
 	size += 1 // m.GroupGate
 	size += 1 // m.Bfd
+	size += 1 // m.AnyInnerVlan
 	return size
 }
 func (m *BngIpoeCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
@@ -280,6 +287,7 @@ func (m *BngIpoeCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeBool(m.OwnerByAddress)
 	buf.EncodeBool(m.GroupGate)
 	buf.EncodeBool(m.Bfd)
+	buf.EncodeBool(m.AnyInnerVlan)
 	return buf.Bytes(), nil
 }
 func (m *BngIpoeCapabilitiesGetReply) Unmarshal(b []byte) error {
@@ -299,6 +307,7 @@ func (m *BngIpoeCapabilitiesGetReply) Unmarshal(b []byte) error {
 	m.OwnerByAddress = buf.DecodeBool()
 	m.GroupGate = buf.DecodeBool()
 	m.Bfd = buf.DecodeBool()
+	m.AnyInnerVlan = buf.DecodeBool()
 	return nil
 }
 
@@ -640,7 +649,8 @@ func (m *BngIpoeInterfaceEnableDisableReply) Unmarshal(b []byte) error {
 //	- local_mac - the MAC downstream frames are sourced from
 //	- encap_sw_if_index - the interface the session was learnt on
 //	- outer_vlan - outer tag, 0 for untagged
-//	- inner_vlan - inner tag, 0 for a single tag
+//	- inner_vlan - inner tag, 0 for a single tag; required where
+//	       encap_sw_if_index matches any inner tag (1.12)
 //	- outer_tpid - outer TPID, 0 for 0x8100
 //	- client_ip4 - the IPv4 address the subscriber sends from and
 //	       is routed to; 0.0.0.0 for a session without IPv4
@@ -1805,7 +1815,7 @@ func init() { file_bng_ipoe_binapi_init() }
 func file_bng_ipoe_binapi_init() {
 	api.RegisterMessage((*BngIpoeBfdEvent)(nil), "bng_ipoe_bfd_event_610cbd3a")
 	api.RegisterMessage((*BngIpoeCapabilitiesGet)(nil), "bng_ipoe_capabilities_get_51077d14")
-	api.RegisterMessage((*BngIpoeCapabilitiesGetReply)(nil), "bng_ipoe_capabilities_get_reply_7d7e2188")
+	api.RegisterMessage((*BngIpoeCapabilitiesGetReply)(nil), "bng_ipoe_capabilities_get_reply_36bdaaef")
 	api.RegisterMessage((*BngIpoeGroupDetails)(nil), "bng_ipoe_group_details_85c28f81")
 	api.RegisterMessage((*BngIpoeGroupDump)(nil), "bng_ipoe_group_dump_51077d14")
 	api.RegisterMessage((*BngIpoeGroupSetBackup)(nil), "bng_ipoe_group_set_backup_b4d199c2")

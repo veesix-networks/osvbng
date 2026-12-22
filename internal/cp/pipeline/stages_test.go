@@ -222,7 +222,7 @@ func (c *captureFrontend) AccessProtocol() string      { return "IPOE" }
 func (c *captureFrontend) HandleFrame(f *FrameContext) { c.fctx = f }
 func (c *captureFrontend) Entity(_ *journalv1.SessionContext, common EntityCommon) *upv1.Entity {
 	return &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: &upv1.IpoeSession{
-		Id: common.ID, AcId: common.Circuit, ClientMac: common.ClientMAC, Addressing: common.Addressing, Services: common.Services}}}
+		Id: common.ID, AcId: common.Circuit, ClientMac: common.ClientMAC, Addressing: common.Addressing, Services: common.Services, InnerVlan: common.InnerVlan}}}
 }
 func (c *captureFrontend) Ending(sc *journalv1.SessionContext, cause journalv1.TerminateCause) {
 	c.endings = append(c.endings, ending{key: sc.GetSubscriberKey(), cause: cause})

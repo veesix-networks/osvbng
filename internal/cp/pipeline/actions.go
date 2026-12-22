@@ -124,8 +124,13 @@ func (p *Pipeline) ClearCircuit(ctx context.Context, acID string) (ended, releas
 // the circuit came back. Any access protocol's, since the core keeps
 // the circuit of every session. A record with no circuit (an attempt
 // restored from the journal) is nobody's to judge here.
+//
+// A circuit whose inner tag went from exact to any, or back, stays and
+// its subscribers are named another way (line.go): the sessions under
+// the old name end too (ADR 0129 point 7).
 func (p *Pipeline) OnCommitted(bus.Event) {
-	have := p.view().byCircuit
+	v := p.view()
+	have := v.byCircuit
 	gone := map[string]bool{}
 	p.mu.Lock()
 	for _, s := range p.sessions {
@@ -151,6 +156,17 @@ func (p *Pipeline) OnCommitted(bus.Event) {
 		// operator's clear-subscriber ends it meanwhile.
 		if _, _, err := p.ClearCircuit(context.Background(), c); err != nil {
 			p.sample.Error("ending the sessions of a removed circuit failed", "circuit", c, "err", err)
+		}
+	}
+	p.mu.Lock()
+	moved := p.movedKeys(v)
+	p.mu.Unlock()
+	if len(moved) > 0 {
+		p.log.Info("circuits changed between an exact inner tag and any, their sessions end", "sessions", len(moved))
+	}
+	for _, key := range moved {
+		if err := p.Terminate(key, adminReset); err != nil {
+			p.sample.Error("ending a session of a circuit whose inner tag changed failed", "key", key, "err", err)
 		}
 	}
 }

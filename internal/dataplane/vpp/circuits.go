@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface_types"
 	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
@@ -341,6 +342,13 @@ type circuit struct {
 	// circuit starts false and its re-assert makes the one idempotent
 	// enable while a pool is held (nat.go).
 	NatEnabled bool
+}
+
+// anyInner reports whether the circuit matches any inner tag of its
+// S-VLAN: each C-VLAN on it is then another access line, and a session
+// carries its own (ADR 0129).
+func (c *circuit) anyInner() bool {
+	return c.SubifFlags&uint32(interface_types.SUB_IF_API_FLAG_INNER_VLAN_ID_ANY) != 0
 }
 
 // newCircuitRegistry starts empty: ports arrive through addParent at

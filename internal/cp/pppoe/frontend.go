@@ -32,13 +32,16 @@ import (
 // Core is what the frontend needs of the pipeline beyond a frame: a
 // way to reach the peer when no frame is being answered (a
 // retransmit from the timer, the goodbye of ADR 0032 point 2,
-// injected by circuit, group and client MAC toward the active member
+// injected by access line, group and client MAC toward the active member
 // of the session's group, ADR 0065 point 3) and the one terminate
 // routine for the endings its timers decide. The pipeline implements
 // it.
 type Core interface {
-	Inject(acID, group, clientMAC string, protocol cpriv1.Protocol, payload []byte) error
+	Inject(to pipeline.Line, group, clientMAC string, protocol cpriv1.Protocol, payload []byte) error
 	Terminate(key string, cause journalv1.TerminateCause) error
+	// Sessions is the sessions on record, whose SESSION_IDs are taken
+	// (ids.go).
+	Sessions(accessProtocol string) []pipeline.SessionRef
 }
 
 const (
@@ -88,6 +91,7 @@ type Frontend struct {
 	mu         sync.Mutex
 	sessions   map[string]*pppSession // by subscriber key
 	quarantine map[string]time.Time   // circuit|mac|id -> until
+	ids        sessionIDs
 	view       *deliveryView
 
 	// The memory behind pppoe/statistics and pppoe/drops (ADR 0044
@@ -113,7 +117,8 @@ type Frontend struct {
 // at the Restart timer, then the PADT; or the PADT alone at its
 // instant.
 type closing struct {
-	acID, mac string
+	line pipeline.Line
+	mac  string
 	// group is the ended session's resilience group: its goodbye
 	// leaves through that group's active member (ADR 0065 point 3).
 	group    string
@@ -493,12 +498,12 @@ func (f *Frontend) padr(fctx *pipeline.FrameContext, fr *Frame) {
 				return
 			}
 		}
-		id, ok := f.allocID(acID, mac, now)
+		id, ok := f.allocID(key, acID, mac, now)
 		if !ok {
 			f.drop("refused: no session id")
 			return
 		}
-		s := &pppSession{fe: f, key: key, acID: acID, group: fctx.Group(), mac: fr.SrcMAC, macS: mac, id: id, d: d, trig: fctx.Trigger(), fctx: fctx, at: now,
+		s := &pppSession{fe: f, key: key, acID: acID, line: fctx.Trigger().Line(), group: fctx.Group(), mac: fr.SrcMAC, macS: mac, id: id, d: d, trig: fctx.Trigger(), fctx: fctx, at: now,
 			serviceName: string(name), hostUniq: append([]byte(nil), hostUniq...), cookie: append([]byte(nil), cookie...)}
 		if v, ok := fr.Tag(tagVendorSpecific); ok {
 			s.circuitID, s.remoteID = vendorEvidence(v)
@@ -517,6 +522,9 @@ func (f *Frontend) padr(fctx *pipeline.FrameContext, fr *Frame) {
 		if err := fctx.Reply(s.lastPADS, mac); err != nil {
 			f.count("inject-failures")
 			f.sample.Error("pads inject failed", "err", err)
+			f.mu.Lock()
+			f.releaseID(mac, id, key)
+			f.mu.Unlock()
 			return
 		}
 		f.count("pads-sent")
@@ -535,35 +543,6 @@ func (f *Frontend) padr(fctx *pipeline.FrameContext, fr *Frame) {
 		f.drop("refused: lock")
 		f.sample.Warn("pppoe padr refused", "ac", acID, "key", key, "err", err)
 	}
-}
-
-// allocID picks the session's SESSION_ID: random in 1 to 0xfffe,
-// unique per circuit identity and host MAC pair (rfc2516 sec 4, 5.4;
-// 0xffff reserved), outside the pair's quarantined ids: a random pick
-// first, then the first free id from a random start, so the space is
-// refused only when the pair has none left. The pair's one live id
-// was ended before this is called.
-func (f *Frontend) allocID(acID, mac string, now time.Time) (uint16, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	free := func(id uint16) bool {
-		until, held := f.quarantine[pair(acID, mac, id)]
-		return !held || !now.Before(until)
-	}
-	start := uint16(u32(randomBytes(4))%(sessionIDReserved-1)) + 1
-	if free(start) {
-		return start, true
-	}
-	for id := start%(sessionIDReserved-1) + 1; id != start; id = id%(sessionIDReserved-1) + 1 {
-		if free(id) {
-			return id, true
-		}
-	}
-	return 0, false
-}
-
-func pair(acID, mac string, id uint16) string {
-	return acID + "|" + mac + "|" + string(be16(id))
 }
 
 // padt ends the session a PADT names (rfc2516 5.5), validated against
@@ -733,7 +712,7 @@ func (f *Frontend) rebuild(fctx *pipeline.FrameContext, key string, id uint16) *
 	// The group is the frame's, which Place resolved from this record.
 	d = f.forGroup(d, fctx.Group())
 	mac, _ := net.ParseMAC(sc.GetMacAddress())
-	s := &pppSession{fe: f, key: key, acID: sc.GetCircuit(), group: fctx.Group(), mac: mac, macS: sc.GetMacAddress(), id: id, d: d, trig: fctx.Trigger(),
+	s := &pppSession{fe: f, key: key, acID: sc.GetCircuit(), line: pipeline.LineOf(sc), group: fctx.Group(), mac: mac, macS: sc.GetMacAddress(), id: id, d: d, trig: fctx.Trigger(),
 		serviceName: pe.GetServiceName(), circuitID: pe.GetAgentCircuitId(), remoteID: pe.GetAgentRemoteId(),
 		discoveryTags: pe.GetDiscoveryTags(), admitted: true, installed: true, v4Installed: pe.GetIpcpOpened()}
 	st := ppp.State{
@@ -955,6 +934,7 @@ func (f *Frontend) retire(s *pppSession, cause journalv1.TerminateCause, now tim
 	f.mu.Lock()
 	delete(f.sessions, s.key)
 	f.quarantine[pair(s.acID, s.macS, s.id)] = now.Add(idQuarantine)
+	f.releaseID(s.macS, s.id, s.key)
 	f.mu.Unlock()
 	var bye send
 	var sending bool
@@ -962,7 +942,7 @@ func (f *Frontend) retire(s *pppSession, cause journalv1.TerminateCause, now tim
 		restart, left := f.closingTimers(s.acID)
 		f.clmu.Lock()
 		f.silent[s.key], f.acked[s.key], f.done[s.key] = s.padtReceived, s.termReqReceived, s.pppDone
-		bye, sending = f.goodbye(s.key, s.acID, s.group, s.macS, s.id, cause, pppOurs, now, restart, left)
+		bye, sending = f.goodbye(s.key, s.line, s.group, s.macS, s.id, cause, pppOurs, now, restart, left)
 		f.clmu.Unlock()
 	} else {
 		f.clmu.Lock()
@@ -1060,6 +1040,7 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 		ClientMac:      common.ClientMAC,
 		PppMtu:         pe.GetPeerMru(),
 		SrgId:          common.SrgID,
+		InnerVlan:      common.InnerVlan,
 	}
 	if sc.GetHandoffTunnelType() != 0 {
 		sv := common.Services
@@ -1130,6 +1111,7 @@ func (f *Frontend) Ending(sc *journalv1.SessionContext, cause journalv1.Terminat
 	f.mu.Lock()
 	delete(f.sessions, key)
 	f.quarantine[pair(sc.GetCircuit(), sc.GetMacAddress(), id)] = now.Add(idQuarantine)
+	f.releaseID(sc.GetMacAddress(), id, key)
 	f.mu.Unlock()
 	restart, left := f.closingTimers(sc.GetCircuit())
 	whose := pppOurs
@@ -1140,7 +1122,7 @@ func (f *Frontend) Ending(sc *journalv1.SessionContext, cause journalv1.Terminat
 		}
 	}
 	f.clmu.Lock()
-	bye, sending := f.goodbye(key, sc.GetCircuit(), sc.GetResilienceGroup(), sc.GetMacAddress(), id, cause, whose, now, restart, left)
+	bye, sending := f.goodbye(key, pipeline.LineOf(sc), sc.GetResilienceGroup(), sc.GetMacAddress(), id, cause, whose, now, restart, left)
 	f.clmu.Unlock()
 	if sending {
 		if whose == pppFarEnd {
@@ -1207,7 +1189,7 @@ const (
 // goodbye starts the closing sequence for one session and returns the
 // first packet for the caller to send once clmu is released. Caller
 // holds clmu.
-func (f *Frontend) goodbye(key, acID, group, mac string, id uint16, cause journalv1.TerminateCause, whose pppOwner, now time.Time, restart time.Duration, left int) (send, bool) {
+func (f *Frontend) goodbye(key string, line pipeline.Line, group, mac string, id uint16, cause journalv1.TerminateCause, whose pppOwner, now time.Time, restart time.Duration, left int) (send, bool) {
 	silent, acked, done := f.silent[key], f.acked[key], f.done[key]
 	delete(f.silent, key)
 	delete(f.acked, key)
@@ -1217,7 +1199,7 @@ func (f *Frontend) goodbye(key, acID, group, mac string, id uint16, cause journa
 		f.count("goodbye-none")
 		return send{}, false
 	}
-	c := &closing{acID: acID, group: group, mac: mac, id: id, restart: restart, left: left}
+	c := &closing{line: line, group: group, mac: mac, id: id, restart: restart, left: left}
 	switch {
 	case acked:
 		c.padtOnly, c.nextAt = true, now.Add(c.restart)
@@ -1241,16 +1223,16 @@ func (f *Frontend) goodbye(key, acID, group, mac string, id uint16, cause journa
 
 func (f *Frontend) sendTerminateRequest(c *closing) {
 	payload := BuildSession(c.id, ppp.ProtoLCP, ppp.TerminateRequest(c.termID))
-	if err := f.core.Inject(c.acID, c.group, c.mac, cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, payload); err != nil {
+	if err := f.core.Inject(c.line, c.group, c.mac, cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, payload); err != nil {
 		f.count("inject-failures")
-		f.sample.Error("terminate-request inject failed", "ac", c.acID, "mac", c.mac, "err", err)
+		f.sample.Error("terminate-request inject failed", "ac", c.line.Circuit, "mac", c.mac, "err", err)
 	}
 }
 
 func (f *Frontend) sendPADT(c *closing) {
-	if err := f.core.Inject(c.acID, c.group, c.mac, cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY, BuildDiscovery(codePADT, c.id, nil)); err != nil {
+	if err := f.core.Inject(c.line, c.group, c.mac, cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY, BuildDiscovery(codePADT, c.id, nil)); err != nil {
 		f.count("inject-failures")
-		f.sample.Error("padt inject failed", "ac", c.acID, "mac", c.mac, "err", err)
+		f.sample.Error("padt inject failed", "ac", c.line.Circuit, "mac", c.mac, "err", err)
 		return
 	}
 	f.count("padt-sent")

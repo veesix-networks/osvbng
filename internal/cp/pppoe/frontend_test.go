@@ -196,7 +196,7 @@ func (f *fakeStore) Capabilities(up string) (*upv1.Capabilities, bool) {
 	if f.away[up] {
 		return nil, false
 	}
-	return &upv1.Capabilities{LcpEchoOffload: !f.noOffload[up], Ipv6: !f.noIPv6[up], NdOffload: !f.noIPv6[up]}, true
+	return &upv1.Capabilities{LcpEchoOffload: !f.noOffload[up], Ipv6: !f.noIPv6[up], NdOffload: !f.noIPv6[up], AnyInnerVlan: true}, true
 }
 
 func (f *fakeStore) QueryStats(string, []string) error { return nil }
@@ -374,6 +374,8 @@ type lab struct {
 	ds       *config.Datastore
 	comp     *config.Component
 	now      time.Time
+	// inner is the inner tag the next frames arrive with, 0 for none.
+	inner uint32
 	// The handoff's two ends as a test stages them (handoff_test.go):
 	// the tunnel sets an Accept carries and the provider they go to.
 	auth     *tunnelAuth
@@ -453,7 +455,7 @@ func (l *lab) puntFrom(up, acID string, proto cpriv1.Protocol, src net.HardwareA
 		et, dst = etherSession, acMAC
 	}
 	l.p.HandlePunt(up, &cpriv1.UpFrame{
-		Circuit:  &cpriv1.CircuitRef{AcId: acID, Arrival: &cpriv1.CircuitRef_Vlan{Vlan: &cpriv1.VlanArrival{Port: "access0", OuterVlan: 100}}},
+		Circuit:  &cpriv1.CircuitRef{AcId: acID, Arrival: &cpriv1.CircuitRef_Vlan{Vlan: &cpriv1.VlanArrival{Port: "access0", OuterVlan: 100, InnerVlan: l.inner}}},
 		Protocol: proto,
 		Payload:  ether(dst, src, et, payload),
 	})

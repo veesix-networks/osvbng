@@ -248,6 +248,7 @@ type raParams struct {
 type srgUnreachable struct {
 	SwIfIndex uint32
 	ClientMAC string
+	InnerVlan uint16
 	Missed    uint32
 }
 
@@ -392,7 +393,7 @@ func (c *govppClient) WatchSrgUnreachable(ctx context.Context) (<-chan srgUnreac
 			if !ok {
 				continue
 			}
-			out <- srgUnreachable{SwIfIndex: uint32(e.SwIfIndex), ClientMAC: e.ClientMac.String(), Missed: e.Missed}
+			out <- srgUnreachable{SwIfIndex: uint32(e.SwIfIndex), ClientMAC: e.ClientMac.String(), InnerVlan: e.InnerVlan, Missed: e.Missed}
 		}
 	}()
 	return out, nil
