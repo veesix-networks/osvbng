@@ -1,115 +1,81 @@
-# Hardware
+# Choose a card
 
-What the user plane runs on, which NICs are qualified, and what each
-does with subscriber traffic. The control plane has no hardware
-needs beyond a Linux x86-64 host; this page is about the user plane.
+The network card decides how fast a user plane can go. This page says
+which cards work, and how many workers each can feed.
 
-## The host
+Then: [lay out the CPUs](cpus.md), and [size the box](sizing.md).
 
-- Linux on x86-64.
-- Hugepages reserved at boot for VPP's buffers and DPDK, for example
-  `default_hugepagesz=2M hugepagesz=2M hugepages=1024` on the kernel
-  command line.
-- CPUs the host leaves to VPP, by [preparing the
-  host](../deploy/host.md). The first
-  is VPP's main thread, shared with FRR; each worker runs on one of
-  the others at 100 percent; the agent runs on what is left, so count
-  one CPU more than the main thread and the workers. With none left
-  the agent shares the main thread's and sessions install more
-  slowly.
-- The kernel modules `tun`, `vhost_net` and `mpls_router`. VPP's taps
-  to the kernel mirror FRR routes over need the first two; MPLS needs
-  the third.
+## Cards
 
-How these are set for each install is in
-[One box](../deploy/one-box.md) and [Kubernetes](../deploy/kubernetes.md).
-
-## Port types
-
-Every port has a role name the configuration uses (`access0`,
-`core0`), bound on each host to a device. Three kinds of device:
-
-| Port | How it reaches VPP | Needs |
-| --- | --- | --- |
-| Mellanox ConnectX (mlx5) | DPDK, the device stays on its kernel driver `mlx5_core` | `mlx5_core`, `mlx5_ib`, `ib_uverbs`; no IOMMU, no vfio |
-| Intel ixgbe, i40e, ice, PF or SR-IOV VF | DPDK on `vfio-pci` | the IOMMU on (`intel_iommu=on iommu=pt`), `vfio-pci` |
-| Any kernel interface | af_packet | nothing; slower than DPDK |
-
-Under the Helm charts all three are supported, and virtio-net in a VM.
-Under Docker Compose a ConnectX port, a kernel interface and an
-Intel X520 port on vfio-pci are proven.
-
-## Qualified NICs
-
-A NIC is qualified when a hardware suite proves every circuit shape,
-the virtual MAC filter, the link events and a switchover on it, every
-night. A NIC that is not in this table has not been measured, which
-is not the same as not working.
-
-| NIC | DPDK driver | Proven by | Queues a port | MACs for virtual MACs | Circuit shapes |
-| --- | --- | --- | --- | --- | --- |
-| Intel X520 (82599), PF | net_ixgbe | tests/23-hw-x520 | 128 offered | 127 | Every shape |
-| Intel X520 (82599), VF | net_ixgbe_vf | tests/23-hw-x520 | 4 | 48 across all VFs of the PF, with 63 VFs | Every shape; the VF filters on the outer 802.1Q VID, so an 802.1ad outer tag passes as untagged |
-| Mellanox ConnectX-5 Ex (MT28800), PF | mlx5_pci | tests/44-hw-mlx5 | 1024 offered | 128 | Every shape |
-
-Each resilience group on a port takes one MAC for its virtual MAC, so
-the MAC column bounds the groups a port can carry.
-
-An i40e or ice VF (iavf) carries core ports and single-tag circuits
-only until its hardware is qualified. Put an access port whose
-circuits are QinQ, 802.1ad or inner-any on a PF there.
-
-## What each NIC hashes
-
-How a NIC spreads received frames over its queues decides how many
-workers share the upstream. Measured with four queues, as VPP
-configures the port. "Spread" is hashed across the queues; "one
-queue" arrives on queue 0 only.
-
-| Frame | X520 PF | X520 VF | ConnectX-5 |
+| Card | Speed | State | Use it for |
 | --- | --- | --- | --- |
-| Untagged IPv4 or IPv6 | Spread | Spread | Spread |
-| One 0x8100 tag | Spread | Spread | Spread |
-| 0x8100, 0x8100 | One queue | One queue | Spread |
-| 0x88a8, 0x8100 | One queue | One queue | Spread |
-| PPPoE session, any tags | One queue | One queue | One queue |
+| Mellanox ConnectX-5 | 100G | Proven | Anything, and the one for QinQ at speed |
+| Intel X520, whole port | 10G | Proven | Anything up to 10G |
+| Intel X520, virtual function | 10G | Proven | A shared port, up to four workers |
+| Intel X710 | 10G | Partly: how it spreads traffic is measured, its circuits are not | Test it before you depend on it |
+| Other Intel ixgbe, i40e and ice cards | - | Not tested | Test it before you depend on it |
+| Any card, through its Linux driver | - | Works, slower | Labs, and small sites |
 
-What this means in service:
+*Proven* means a suite runs every circuit type, a switchover and a lost
+link on that card before each release. A card that is not proven may
+well work: nobody has measured it.
 
-- On an X520, QinQ and PPPoE upstream on an access port is carried by
-  one worker, whatever the worker count. Downstream arrives on the
-  core port as IP and spreads.
-- On a ConnectX-5, PPPoE upstream is carried by one worker; IPoE
-  spreads under every tag shape.
-- An X520 VF has four queues, so at most four workers a port.
+## How many workers a card can feed
 
-No plugin depends on what a NIC hashes. Every plugin acts on the
-worker a frame arrives on, or hands it to its owner worker; what
-differs between NICs is how far the load spreads, never the
-behaviour.
+Each worker reads a receive queue of its own, and the card decides
+which queue a packet goes to. When the card cannot read a packet it
+puts it in the first queue, and one worker has to receive all of that
+traffic however many workers the box has.
 
-## NIC notes
+This is **upload only**. Download arrives as plain IP and always uses
+every worker.
 
-**ConnectX.** The port stays visible to Linux (link state, ethtool,
-firmware) while DPDK reads and writes its queues; leave the Linux
-interface unconfigured. On Ubuntu `mlx5_ib` and `ib_uverbs` come with
-`linux-modules-extra`: install `linux-image-generic` so every kernel
-update brings them. A ConnectX port's rings hold packet buffers:
-8192 for each worker to receive and 1024 for each worker and one more
-to transmit. Left unset, `dataplane/config/packet-buffers` allows for
-them; a value you set must be more than they hold, and the user plane
-refuses a launch that is not, and says why. A full receive ring is counted
-nowhere on cards before ConnectX-7.
+| Upload | ConnectX-5 | X520 | X520 virtual function | X710 |
+| --- | --- | --- | --- | --- |
+| Untagged, or one VLAN tag | All workers | All workers | Up to 4 | All workers |
+| QinQ | All workers | **One worker** | **One worker** | **One worker** |
+| PPPoE | All workers | All workers, shared out in software | All workers, shared out in software | All workers, shared out in software |
 
-**Intel on vfio-pci.** The device is unbound from its kernel driver,
-so it disappears from Linux; read its state from VPP. vfio hands out
-whole IOMMU groups: every device in the port's group goes to vfio-pci
-with it. For X520 VFs, the PF stays on the kernel's ixgbe at its
-maximum MTU with all-multicast on, and the VFs' extra MACs share one
-pool of the PF's.
+- **QinQ on an Intel card:** one worker receives a port's whole upload.
+  On a 10G port that is about what one worker carries. A faster port
+  needs a card that spreads QinQ.
+- **PPPoE shared out in software:** the worker that receives a packet
+  passes it to the subscriber's worker. With eight workers a port held
+  15 Gb/s with nothing lost.
+- **One download or upload** stays on one worker, so its packets keep
+  their order. That is so on every card.
 
-## Scale
+## Before you buy
 
-How many subscribers one box holds and how fast they come up is on
-[Measured scale](scale.md). What it forwards is on
-[Measured throughput](throughput.md).
+- **Slot.** A dual port 100G card needs PCIe 4.0 to run both ports
+  hard. In a PCIe 3.0 slot the lab's carries about 41 Gb/s each way of
+  mixed traffic. `lspci -vv` says `downgraded` when the slot is slower
+  than the card.
+- **Resilience groups.** Each group takes one MAC address on the port:
+  an X520 holds 127, its virtual functions 48 between them, a
+  ConnectX-5 128.
+- **Virtual functions on X710 and newer Intel cards** take untagged and
+  single tag circuits only. Give the user plane the whole port for
+  QinQ.
+
+## What each card needs from the host
+
+| Card | Driver on the host | Also |
+| --- | --- | --- |
+| ConnectX | Stays on `mlx5_core`, and stays visible to Linux. Leave its interface unconfigured | `mlx5_ib` and `ib_uverbs` loaded. On Ubuntu install `linux-image-generic`, which keeps them across kernel updates |
+| Intel | Moves to `vfio-pci`, and disappears from Linux | The IOMMU on. Everything in the card's IOMMU group moves with it |
+| Through its Linux driver | Stays as it is | Nothing |
+
+`osvbng install` and [`osvbng host prepare`](../deploy/host.md) set
+these. Every host also needs the `tun`, `vhost_net` and `mpls_router`
+modules.
+
+## Where these come from
+
+The cards' suites are
+[tests/44-hw-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/44-hw-mlx5)
+and [tests/23-hw-x520](https://github.com/veesix-networks/osvbng/tree/main/tests/23-hw-x520).
+How each card spreads traffic was measured a frame at a time with
+DPDK's own test program, as
+[the research note](https://github.com/veesix-networks/osvbng-context/blob/main/research/nic-qualification-matrix.md)
+describes. The rates are on [Measured throughput](throughput.md).
