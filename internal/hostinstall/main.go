@@ -159,6 +159,14 @@ func install(ctx context.Context, env Env, bundlePath, answersPath string, packa
 	if a.hasCP() {
 		fmt.Fprintln(stdout, "The control plane is running. Commit a configuration: osvbng configure, osvbng set, osvbng commit.")
 	}
+	if a.hasUP() {
+		// The ports are not asked (ADR 0127 point 6): each is bound to
+		// its devices in the user plane's configuration, from the
+		// devices it reports. Said here, after every install, the
+		// answers file's as much as the wizard's.
+		fmt.Fprintln(stdout, "The ports are bound in the configuration, under /user-planes/user-plane/ports/port/config/device;")
+		fmt.Fprintln(stdout, "`osvbng show user-planes` lists the devices this user plane could carry them on.")
+	}
 	switch {
 	case a.hasUP() && in.RebootNeeded:
 		fmt.Fprintln(stdout, "Reboot this host: the user plane's CPUs and hugepages are on the kernel command line, and it starts at boot.")
