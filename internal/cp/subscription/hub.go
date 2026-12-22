@@ -87,19 +87,25 @@ func (h *Hub) fan(ev Event) {
 		streams = append(streams, st)
 	}
 	h.mu.Unlock()
+	// Telemetry must never block a commit or an owner (bus rule, ADR
+	// 0016; OS-35), and a trigger must never be lost: it names the one
+	// prefix the stream re-reads for it, so no later trigger makes good
+	// a missing one. A stream that cannot keep up holds one trigger a
+	// prefix, reads each once when it gets there, and nothing is
+	// missing from its records (rfc8641 3.11.1 needs no
+	// incomplete-update).
 	for _, st := range streams {
-		select {
-		case st.events <- ev:
-		default:
-			// A stream that cannot keep up loses this trigger; its next
-			// trigger, sample or heartbeat diffs the view against a
-			// fresh read and resends everything since. Telemetry must
-			// never block a commit or an owner (bus rule, ADR 0016;
-			// OS-35; rfc8641 3.11.1 needs no incomplete-update, nothing
-			// is missing from the next record).
-			h.log.Warn("subscriber slow, change batch dropped", "stream", st.Name)
-		}
+		st.events.Put(ev.subject(), ev)
 	}
+}
+
+// subject is what a trigger is about: a prefix, or, for a commit, the
+// whole tree, which no prefix names.
+func (ev Event) subject() string {
+	if ev.Commit {
+		return ""
+	}
+	return ev.Prefix.String()
 }
 
 func (h *Hub) register(st *Stream) {

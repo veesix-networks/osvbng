@@ -268,7 +268,7 @@ func (s *Server) serve(stream grpc.BidiStreamingServer[gpb.SubscribeRequest, gpb
 	// STREAM: ON_CHANGE from commits and state.changed, SAMPLE on a
 	// timer, with heartbeat and suppress_redundant (CFG-29, CFG-30,
 	// OS-11, OS-12), the terms resolved before anything is sent.
-	st := &subscription.Stream{Name: "gnmi", Paths: all, Assemble: assemble, Sink: sink}
+	st := &subscription.Stream{Paths: all, Assemble: assemble, Sink: sink}
 	for _, w := range wants {
 		if w.onChange {
 			st.OnChange = true

@@ -89,9 +89,9 @@ gNMI Subscribe and NETCONF YANG-push stream the same state:
   on-change. See [NETCONF](netconf.md#notifications).
 - `osvbng watch <path>` is an on-change subscription from the CLI.
 
-A subscriber that cannot keep up has change batches dropped rather
-than slowing the CP; the CP logs `subscriber slow, change batch
-dropped`.
+A subscriber that cannot keep up never slows the CP. An on-change
+subscriber that falls behind gets each entry's latest values once
+instead of every step between; no entry is left out.
 
 ## Logs
 

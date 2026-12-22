@@ -5,15 +5,17 @@
 package subscription
 
 import (
-	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
+	"github.com/veesix-networks/osvbng/internal/cp/latest"
 )
 
 const testModule = `module t {
@@ -144,30 +146,96 @@ func run(t *testing.T, h *Hub, st *Stream) (context.CancelFunc, chan error) {
 	return cancel, done
 }
 
-// The hub fans a trigger to every registered stream and drops it,
-// with the warning, on one whose queue is full (OS-35; the bus rule of
-// ADR 0016).
-func TestHubFansOutAndDropsSlowStreams(t *testing.T) {
-	var buf bytes.Buffer
-	h := NewHub(slog.New(slog.NewTextHandler(&buf, nil)), nil)
+// The hub fans a trigger to every registered stream, and one nobody
+// reads holds up neither the publisher nor the others (OS-35; the bus
+// rule of ADR 0016).
+func TestAStreamNobodyReadsCostsTheOthersNothing(t *testing.T) {
+	h := NewHub(slog.Default(), nil)
 	defer h.Close()
 	s := schema(t)
 	src := &source{tree: tree(t, s, `{"system":{"hostname":"a"}}`)}
-	st := &Stream{Name: "fast", Paths: []config.Path{config.MustParsePath("/system")}, OnChange: true, Assemble: src.assemble, Sink: src}
+	st := &Stream{Paths: []config.Path{config.MustParsePath("/system")}, OnChange: true, Assemble: src.assemble, Sink: src}
 	run(t, h, st)
 	src.wait(t, 1)
-	slow := &Stream{Name: "slow-one", events: make(chan Event)} // nobody reads
-	h.register(slow)
+	stuck := &Stream{events: latest.New[Event]()}
+	h.register(stuck)
+	defer h.unregister(stuck)
 	src.set(tree(t, s, `{"system":{"hostname":"b"}}`))
 	h.fan(Event{Commit: true})
 	calls := src.wait(t, 2)
 	if calls[1] != "changed:update /system/hostname=b" {
 		t.Fatalf("fan-out: %v", calls)
 	}
-	if !strings.Contains(buf.String(), "subscriber slow") || !strings.Contains(buf.String(), "slow-one") {
-		t.Fatalf("drop not logged with the stream's name: %s", buf.String())
+}
+
+// #866: every session's entry moves in one stats wave. Each notice
+// names one entry and the stream re-reads that entry alone, so each
+// must reach it, however far behind it is: with a queue of 256 on the
+// bus and 64 on the stream, the entries past them stayed as they were,
+// for good where an entry had gone.
+func TestEveryEntryOfAWaveReachesASlowStream(t *testing.T) {
+	const entries = 1000
+	b := bus.NewLocal(slog.Default(), 256)
+	defer b.Close()
+	h := NewHub(slog.Default(), b)
+	defer h.Close()
+	s := schema(t)
+	ports := func(vlan int, last int) *config.Tree {
+		var sb strings.Builder
+		for i := range last {
+			fmt.Fprintf(&sb, `,{"name":"p%d","vlan":%d}`, i, vlan)
+		}
+		return tree(t, s, `{"ports":{"port":[`+strings.TrimPrefix(sb.String(), ",")+`]}}`)
 	}
-	h.unregister(slow)
+	src := &source{tree: ports(1, entries)}
+	gate := &gatedSink{source: src, open: make(chan struct{}), seen: map[string]string{}}
+	run(t, h, &Stream{Paths: []config.Path{config.MustParsePath("/ports")}, OnChange: true, Assemble: func(_ context.Context, paths []config.Path) (*config.Tree, error) {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return src.tree, nil
+	}, Sink: gate})
+	src.wait(t, 1)
+	// The last hundred are gone, the rest moved.
+	src.set(ports(2, entries-100))
+	for i := range entries {
+		b.Publish(bus.StateChanged("t", fmt.Sprintf("/ports/port[name=p%d]", i)))
+	}
+	close(gate.open)
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		gate.mu2.Lock()
+		n := len(gate.seen)
+		gate.mu2.Unlock()
+		if n == entries {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d entries reached the stream, bus %+v", n, entries, b.Stats())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if d := b.Stats().Dropped; d != 0 {
+		t.Fatalf("%d notices dropped", d)
+	}
+}
+
+// gatedSink holds its first record until open closes, a client that
+// does not read, and records which entries changed.
+type gatedSink struct {
+	*source
+	open chan struct{}
+	mu2  sync.Mutex
+	seen map[string]string
+}
+
+func (g *gatedSink) Changed(changes []config.Change, _ *config.Tree) error {
+	<-g.open
+	g.mu2.Lock()
+	defer g.mu2.Unlock()
+	for _, c := range changes {
+		g.seen[c.Path[1].Keys["name"]] = c.Op.String()
+	}
+	return nil
 }
 
 // A stream diffs its view against a fresh read on a commit, re-reads
@@ -178,7 +246,7 @@ func TestStreamOnChangeSampleAndHeartbeat(t *testing.T) {
 	s := schema(t)
 	src := &source{tree: tree(t, s, `{"ports":{"port":[{"name":"a","vlan":1,"counters":{"pkts":1}}]}}`)}
 	ports := config.MustParsePath("/ports")
-	st := &Stream{Name: "t", Paths: []config.Path{ports, config.MustParsePath("/system")}, OnChange: true,
+	st := &Stream{Paths: []config.Path{ports, config.MustParsePath("/system")}, OnChange: true,
 		Sample: 30 * time.Millisecond, Heartbeat: 45 * time.Millisecond, Assemble: src.assemble, Sink: src}
 	run(t, h, st)
 	src.wait(t, 1)
@@ -224,7 +292,7 @@ func TestStreamEndsOnSinkError(t *testing.T) {
 	h := NewHub(slog.Default(), nil)
 	s := schema(t)
 	src := &source{tree: tree(t, s, `{"system":{"hostname":"a"}}`), errAt: "initial"}
-	st := &Stream{Name: "t", Paths: []config.Path{config.MustParsePath("/system")}, Assemble: src.assemble, Sink: src}
+	st := &Stream{Paths: []config.Path{config.MustParsePath("/system")}, Assemble: src.assemble, Sink: src}
 	_, done := run(t, h, st)
 	select {
 	case err := <-done:
@@ -245,7 +313,7 @@ func TestStreamDampeningCoalesces(t *testing.T) {
 	h := NewHub(slog.Default(), nil)
 	s := schema(t)
 	src := &source{tree: tree(t, s, `{"system":{"hostname":"a","mtu":1500}}`)}
-	st := &Stream{Name: "t", Paths: []config.Path{config.MustParsePath("/system")}, OnChange: true,
+	st := &Stream{Paths: []config.Path{config.MustParsePath("/system")}, OnChange: true,
 		Dampening: 80 * time.Millisecond, Assemble: src.assemble, Sink: src}
 	run(t, h, st)
 	src.wait(t, 1)
@@ -302,7 +370,7 @@ func TestStreamAnchorAndStopTime(t *testing.T) {
 	h := NewHub(slog.Default(), nil)
 	s := schema(t)
 	src := &source{tree: tree(t, s, `{"system":{"hostname":"a"}}`)}
-	st = &Stream{Name: "t", Paths: []config.Path{config.MustParsePath("/system")}, OnChange: true,
+	st = &Stream{Paths: []config.Path{config.MustParsePath("/system")}, OnChange: true,
 		Stop: time.Now().Add(50 * time.Millisecond), Assemble: src.assemble, Sink: src}
 	_, done := run(t, h, st)
 	select {
@@ -366,7 +434,7 @@ func TestStreamAssembleErrors(t *testing.T) {
 	// At the first view.
 	src := &failing{source: source{tree: tree(t, s, `{"system":{"hostname":"a"}}`)}}
 	src.arm()
-	_, done := run(t, h, &Stream{Name: "t", Paths: []config.Path{system}, Assemble: src.assemble, Sink: &src.source})
+	_, done := run(t, h, &Stream{Paths: []config.Path{system}, Assemble: src.assemble, Sink: &src.source})
 	expectErr(done)
 	// On a commit, a state change and a resync.
 	for i, trigger := range []func(st *Stream){
@@ -375,7 +443,7 @@ func TestStreamAssembleErrors(t *testing.T) {
 		func(st *Stream) { st.Resync() },
 	} {
 		src := &failing{source: source{tree: tree(t, s, `{"system":{"hostname":"a"}}`)}}
-		st := &Stream{Name: "t", Paths: []config.Path{system}, OnChange: true, Assemble: src.assemble, Sink: &src.source}
+		st := &Stream{Paths: []config.Path{system}, OnChange: true, Assemble: src.assemble, Sink: &src.source}
 		_, done := run(t, h, st)
 		src.source.wait(t, 1)
 		src.arm()
@@ -386,7 +454,7 @@ func TestStreamAssembleErrors(t *testing.T) {
 	// On a sample and on a heartbeat.
 	for _, st := range []*Stream{{Sample: 20 * time.Millisecond}, {Heartbeat: 20 * time.Millisecond}} {
 		src := &failing{source: source{tree: tree(t, s, `{"system":{"hostname":"a"}}`)}}
-		st.Name, st.Paths, st.Assemble, st.Sink = "t", []config.Path{system}, src.assemble, &src.source
+		st.Paths, st.Assemble, st.Sink = []config.Path{system}, src.assemble, &src.source
 		_, done := run(t, h, st)
 		src.source.wait(t, 1)
 		src.arm()
@@ -394,7 +462,7 @@ func TestStreamAssembleErrors(t *testing.T) {
 	}
 	// A sink that refuses the resync's snapshot ends the stream.
 	src3 := &source{tree: tree(t, s, `{"system":{"hostname":"a"}}`)}
-	st3 := &Stream{Name: "t", Paths: []config.Path{system}, OnChange: true, Assemble: src3.assemble, Sink: src3}
+	st3 := &Stream{Paths: []config.Path{system}, OnChange: true, Assemble: src3.assemble, Sink: src3}
 	_, done3 := run(t, h, st3)
 	src3.wait(t, 1)
 	src3.mu.Lock()
@@ -411,7 +479,7 @@ func TestStreamAssembleErrors(t *testing.T) {
 	}
 	// A sink that refuses the dampened record ends the stream too.
 	src2 := &source{tree: tree(t, s, `{"system":{"hostname":"a"}}`)}
-	st := &Stream{Name: "t", Paths: []config.Path{system}, OnChange: true, Dampening: 30 * time.Millisecond, Assemble: src2.assemble, Sink: src2}
+	st := &Stream{Paths: []config.Path{system}, OnChange: true, Dampening: 30 * time.Millisecond, Assemble: src2.assemble, Sink: src2}
 	_, done = run(t, h, st)
 	src2.wait(t, 1)
 	src2.set(tree(t, s, `{"system":{"hostname":"b"}}`))

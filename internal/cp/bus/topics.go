@@ -60,6 +60,33 @@ const (
 	TopicStateChanged = "osvbng:events:state:changed"
 )
 
+// subjects are the topics whose events say what is rather than what
+// happened, and what each is about: a newer event about a subject
+// replaces the one a subscription has not been handed yet, so none is
+// ever dropped and none is delivered superseded (package latest).
+//
+// state.changed says only that a prefix is to be read again. A stats
+// wave moves every session's entry at once, 3,795 notices in a few
+// milliseconds at that many subscribers, and a notice lost is not made
+// good by the next: each names one entry, and a stream re-reads that
+// entry alone (#866).
+//
+// A StatusReport is the whole of a UP's status, and the UP sends one
+// after every group of batches it applies. What a consumer decides (a
+// promotion on a port down) it decides on the state reported last, and
+// it must not wait for the reports before it to be worked through. A
+// port that is up again by the time its report is read is up.
+//
+// Every other topic is a sequence of facts, each of which counts, and
+// keeps the bounded FIFO.
+var subjects = map[string]func(Event) string{
+	TopicStateChanged: func(ev Event) string {
+		msg, _ := ev.Msg.(*eventsv1.StateChanged)
+		return msg.GetPath()
+	},
+	TopicUpStatus: func(ev Event) string { return ev.Key },
+}
+
 // StateChanged is the event an owner publishes after updating the
 // memory behind one state prefix (the tree's path form), so every
 // publisher builds the same message.

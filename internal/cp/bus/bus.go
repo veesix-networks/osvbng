@@ -18,7 +18,10 @@
 // bounded FIFO, so a subscriber sees events in publish order. That is
 // stronger than the per-key ordering the design asks for and costs
 // nothing extra; a broker transport must preserve at least per-key
-// order.
+// order. A topic whose events say what is, not what happened, keeps the
+// newest event of each subject instead and drops none (topics.go,
+// subjects): it preserves the order of one subject's events and may
+// leave out those a newer one replaced.
 //
 // Resilience contract (rule 10): the bus holds no durable state and
 // projects nothing; a CP replica that takes over starts with an empty
@@ -33,6 +36,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/veesix-networks/osvbng/internal/cp/latest"
 	"github.com/veesix-networks/osvbng/internal/logging"
 )
 
@@ -92,6 +96,7 @@ type sub struct {
 	topic   string // empty for SubscribeAll
 	h       Handler
 	ch      chan Event
+	latest  *latest.Queue[Event] // in ch's place for a topic of subjects
 	stop    chan struct{}
 	once    sync.Once
 	dropped atomic.Uint64
@@ -138,6 +143,10 @@ func (b *Local) Publish(ev Event) {
 	}
 	b.published.Add(1)
 	for _, s := range subs {
+		if s.latest != nil {
+			s.latest.Put(subjects[ev.Topic](ev), ev)
+			continue
+		}
 		select {
 		case s.ch <- ev:
 		default:
@@ -165,7 +174,12 @@ func (b *Local) subscribe(topic string, h Handler) *sub {
 	if d, ok := b.depths[topic]; ok {
 		depth = d
 	}
-	s := &sub{bus: b, topic: topic, h: h, ch: make(chan Event, depth), stop: make(chan struct{})}
+	s := &sub{bus: b, topic: topic, h: h, stop: make(chan struct{})}
+	if subjects[topic] != nil {
+		s.latest = latest.New[Event]()
+	} else {
+		s.ch = make(chan Event, depth)
+	}
 	if b.closed {
 		b.mu.Unlock()
 		// Through once, like every other stop, so a later Unsubscribe on
@@ -186,12 +200,21 @@ func (b *Local) subscribe(topic string, h Handler) *sub {
 
 func (s *sub) run() {
 	defer s.bus.wg.Done()
+	// One of the two is nil and never ready.
+	var ready <-chan struct{}
+	if s.latest != nil {
+		ready = s.latest.Ready()
+	}
 	for {
 		select {
 		case <-s.stop:
 			return
 		case ev := <-s.ch:
 			s.h(ev)
+		case <-ready:
+			if ev, ok := s.latest.Take(); ok {
+				s.h(ev)
+			}
 		}
 	}
 }

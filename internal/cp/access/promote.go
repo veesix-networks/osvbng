@@ -58,6 +58,7 @@ type Statuses interface {
 type Promoter struct {
 	log    *slog.Logger
 	ds     *config.Datastore
+	groups runningGroups
 	status StateSource
 	bus    bus.Bus
 	// reconcile asks the access reconciler for a run (SetReconcile):
@@ -95,7 +96,7 @@ type srgSeen struct {
 // NewPromoter builds the consumer; a nil bus publishes no state.changed
 // (the tests of the promotion alone).
 func NewPromoter(log *slog.Logger, ds *config.Datastore, status StateSource, b bus.Bus) *Promoter {
-	p := &Promoter{log: log, ds: ds, status: status, bus: b,
+	p := &Promoter{log: log, ds: ds, groups: runningGroups{ds: ds}, status: status, bus: b,
 		seen: map[string]map[string]srgSeen{}, owed: map[string]owedPromotion{}}
 	// A promotion the running lock refused is made when the lock goes
 	// (promote).
@@ -166,13 +167,12 @@ func (p *Promoter) retry() {
 		owed[g] = o
 	}
 	p.mu.Unlock()
-	tree, _ := p.ds.Running()
-	cfg, err := decode(tree)
+	running, err := p.groups.get()
 	if err != nil { // covskip: decode only fails in the two marked ways
 		return
 	}
 	groups := map[string]groupConfig{}
-	for _, g := range cfg.ResilienceGroups.ResilienceGroup {
+	for _, g := range running {
 		groups[g.Config.Name] = g
 	}
 	for name, o := range owed {
@@ -274,12 +274,11 @@ func (p *Promoter) publishChanges(up string, r *upv1.StatusReport) {
 // down counts: a report that carries no port (a dataplane without a
 // link source) says nothing about the link.
 func (p *Promoter) consider(up string, r *upv1.StatusReport) {
-	tree, _ := p.ds.Running()
-	cfg, err := decode(tree)
+	running, err := p.groups.get()
 	if err != nil { // covskip: decode only fails in the two marked ways
 		return
 	}
-	for _, g := range cfg.ResilienceGroups.ResilienceGroup {
+	for _, g := range running {
 		gc := g.Config
 		if !(gc.PromoteOnPortDown || gc.PromoteOnIsolation) || !p.triggers(g, up) {
 			continue
@@ -348,12 +347,11 @@ func (p *Promoter) OnUpLost(ev bus.Event) {
 		return
 	}
 	up := lost.GetLogicalUp()
-	tree, _ := p.ds.Running()
-	cfg, err := decode(tree)
+	running, err := p.groups.get()
 	if err != nil { // covskip: decode only fails in the two marked ways
 		return
 	}
-	for _, g := range cfg.ResilienceGroups.ResilienceGroup {
+	for _, g := range running {
 		gc := g.Config
 		if !p.triggers(g, up) {
 			continue

@@ -57,13 +57,27 @@ func newStateRig(t *testing.T) *stateRig {
 	}
 	b := bus.NewLocal(slog.Default(), 256)
 	t.Cleanup(b.Close)
-	b.Subscribe(bus.TopicStateChanged, func(ev bus.Event) {
-		sr.mu.Lock()
-		defer sr.mu.Unlock()
-		sr.seen = append(sr.seen, ev.Msg.(*eventsv1.StateChanged).GetPath())
-	})
-	r.p.SetBus(b)
+	r.p.SetBus(publishing{Bus: b, note: func(ev bus.Event) {
+		if msg, ok := ev.Msg.(*eventsv1.StateChanged); ok {
+			sr.mu.Lock()
+			defer sr.mu.Unlock()
+			sr.seen = append(sr.seen, msg.GetPath())
+		}
+	}})
 	return sr
+}
+
+// publishing notes every event as it is published: what the core says,
+// where a subscriber may be handed two notices of one entry as one
+// (bus/topics.go, subjects).
+type publishing struct {
+	bus.Bus
+	note func(bus.Event)
+}
+
+func (b publishing) Publish(ev bus.Event) {
+	b.note(ev)
+	b.Bus.Publish(ev)
 }
 
 // read assembles the tree under prefix and returns the leaf reader.
@@ -83,7 +97,7 @@ func (sr *stateRig) read(t *testing.T, prefix string) func(p string) string {
 }
 
 // events waits for n state.changed of the entry and returns how many
-// came in all (the bus delivers on its own goroutine).
+// were published in all.
 func (sr *stateRig) events(t *testing.T, id string, n int) int {
 	t.Helper()
 	want := SubscriberEntry(id).String()
