@@ -44,6 +44,16 @@ if [ -z "$ref" ]; then
     echo "the Release PR's branch was $behind commits behind main and now has them"
   fi
 fi
+# A release has its notes before it is tested, so what is tested is what
+# is released (CONTRIBUTING.md, Release notes). Read from the branch the
+# cycle runs on, not from this checkout.
+if [ -n "${number:-}" ] || number=$(gh pr list -R "$repo" --state open --head "$ref" --json number -q '.[0].number') && [ -n "$number" ]; then
+  version=$(gh pr view "$number" -R "$repo" --json title -q .title | sed -nE 's/^chore\(main\): release ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p')
+  if [ -n "$version" ] && ! gh api "repos/$repo/contents/release-notes/$version.md?ref=$ref" --silent 2>/dev/null; then
+    echo "release-notes/$version.md is not on $ref: write the notes first (CONTRIBUTING.md, Release notes)" >&2
+    exit 1
+  fi
+fi
 # The load leg (ADR 0116 point 2): a patch release holds each access
 # protocol steady under traffic; a minor or a major one, and any ref
 # named by hand, runs the limits and the soak as well. Which it is is

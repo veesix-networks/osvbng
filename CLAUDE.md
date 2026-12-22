@@ -450,9 +450,11 @@ PR body and a dispatch of release-please. Read the proposed version
 before merging (`Release-As: X.Y.Z` in a commit footer corrects it).
 A release is cut only when Brandon says so (feature lifecycle, point
 6). The session he asks to cut one first lands `release-notes/<version>.md`
-by a `docs` PR: one short line per change an operator can see; the
-docs site's Changelog page shows those notes in place of the generated
-entries (docs/hooks/changelog.py). Merging the release PR tags the version, announces it on
+by a `docs` PR: one short line per change an operator can see, as
+CONTRIBUTING.md's "Release notes" has it (`/release-notes` drafts them,
+`make notes-check` holds the form, and `make release-cycle` refuses a
+version without them); the docs site's Changelog page shows those notes
+in place of the generated entries (docs/hooks/changelog.py). Merging the release PR tags the version, announces it on
 Discord and starts `.github/workflows/release.yml` (ADR 0093), which
 publishes the images
 `veesixnetworks/osvbng-cp` and `veesixnetworks/osvbng-up` on Docker Hub
@@ -834,11 +836,12 @@ runs one issue from its note to the squash merge; `/implement-spec
 one integration branch; `/handoff` writes the stopping comment on the
 session's issue (and, for a maintainer, what cannot be public into
 osvbng-internal); `/tracker-review` prepares the weekly review of
-the tracker and applies what the maintainers decide. `/vpp-troubleshooting`
+the tracker and applies what the maintainers decide; `/release-notes`
+drafts a release's notes, as an agent on a smaller model. `/vpp-troubleshooting`
 is how to troubleshoot VPP on a user plane: how it is laid out, what
 each tool shows and costs, which counter decides where to look, and
 how to prove a cause (written after #810). A skill never relaxes a rule in this file:
-`/research` and `/implement-spec` start agents, so a session runs
+`/research`, `/implement-spec` and `/release-notes` start agents, so a session runs
 them only when Brandon invokes them or says to (rule 13), and writes
 a research note inline otherwise.
 

@@ -187,7 +187,10 @@ What was dropped is counted. `osvbng show
 `policed (new)`, `policed (continuing)`, `policed (ending)` and `punt
 ring full` counters per protocol, and `osvbng show
 /subscriber-management/drops` lists the control plane's `punt queue
-full` reasons, one per kind of message.
+full` reasons, one per kind of message. The other way, frames the
+control plane sends a user plane wait in a queue of 4,096, and one that
+finds it full is counted there as `frame to the user plane dropped: send
+queue full`.
 
 | Leaf | Type | Default | What it does |
 | --- | --- | --- | --- |
