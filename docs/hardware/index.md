@@ -48,8 +48,8 @@ every worker.
 ## Before you buy
 
 - **Slot.** A dual port 100G card needs PCIe 4.0 to run both ports
-  hard. In a PCIe 3.0 slot the lab's carries about 41 Gb/s each way of
-  mixed traffic. `lspci -vv` says `downgraded` when the slot is slower
+  hard. Our lab has PCIe 3.0 slots, and they stop its card at about
+  41 Gb/s each way of mixed traffic. `lspci -vv` says `downgraded` when the slot is slower
   than the card.
 - **Resilience groups.** Each group takes one MAC address on the port:
   an X520 holds 127, its virtual functions 48 between them, a

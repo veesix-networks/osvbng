@@ -3,6 +3,13 @@
 How the rates on [Size a box](sizing.md) were taken, and how to take
 your own.
 
+!!! note "These figures are our lab's limits, not osvbng's"
+    They come from two older servers in a poor setup for this work:
+    2.2 GHz CPUs from 2017, half of their memory channels empty, and
+    100G cards in slots too slow for them. We expect newer hardware,
+    set up well, to do a good deal better. A dedicated hardware lab is being
+    built, and every figure here will be measured again on it.
+
 What one box forwards, measured by
 [tests/66-load-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/66-load-mlx5).
 Subscribers are brought up first and every packet belongs to one of

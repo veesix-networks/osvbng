@@ -1,9 +1,14 @@
 # Size a box
 
 How many workers, how much memory, and how quickly subscribers come
-up. Every figure was measured on one box with two 2.2 GHz Xeon Gold
-5120 and a ConnectX-5. Yours will differ: treat these as a starting
-point.
+up. Treat these as a starting point.
+
+!!! note "These figures are our lab's limits, not osvbng's"
+    They come from two older servers in a poor setup for this work:
+    2.2 GHz CPUs from 2017, half of their memory channels empty, and
+    100G cards in slots too slow for them. We expect newer hardware,
+    set up well, to do a good deal better. A dedicated hardware lab is being
+    built, and every figure here will be measured again on it.
 
 ## Workers, by traffic
 
@@ -15,7 +20,7 @@ nothing lost:
 | 1 | 10.6 Gb/s |
 | 2 | 21.1 Gb/s |
 | 4 | 35.9 Gb/s |
-| 8 | 40.9 Gb/s, where the card's slot is the limit and not the workers |
+| 8 | 40.9 Gb/s, all the lab's card slot can carry. The workers had room to spare |
 
 - This is IPoE over IPv4 on one VLAN tag. PPPoE, IPv6 and QinQ have no
   such figures yet.
@@ -44,15 +49,16 @@ nothing lost:
 
 After a power cut, or a restart, everybody comes back at once:
 
-| 50,000 subscribers | All online in | Each second |
+| Subscribers | All online in | Each second |
 | --- | --- | --- |
-| IPoE | 24 to 26 s | about 2,400 |
-| PPPoE | 41 to 51 s | about 1,400 |
-| IPoE, a CGNAT mapping each | 27 to 31 s | about 2,200 |
-| PPPoE carried to an LNS over L2TP | 48 to 53 s | about 700 |
+| 50,000 IPoE | 17 s | 3,570 |
+| 50,000 IPoE, a CGNAT mapping each | 17 s | 3,790 |
+| 50,000 PPPoE | 31 s | 1,660 |
+| 50,000 PPPoE carried to an LNS over L2TP | 40 s | 830 |
+| 100,000, half IPoE and half PPPoE | 50 s | 2,530 |
 
-100,000 subscribers, half of each, were held on one box and came up in
-72 to 76 seconds.
+Every one of them was authenticated and accounted by RADIUS. This is one
+run.
 
 ## The detail
 
