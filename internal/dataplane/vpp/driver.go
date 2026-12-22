@@ -404,6 +404,10 @@ func (d *Driver) Run(ctx context.Context) error {
 			return fmt.Errorf("connect vpp api %s: %w", d.cfg.APISocket, err)
 		}
 		defer conn.Disconnect()
+		// Ends before the Disconnect above, and with it every call in
+		// flight (lifeconn.go).
+		life, endLife := context.WithCancel(context.Background())
+		defer endLife()
 
 		caps, err := queryBounded(ctx, conn, queryCapabilities)
 		if err != nil {
@@ -513,7 +517,7 @@ func (d *Driver) Run(ctx context.Context) error {
 			"punt_rings", caps.NPuntRings, "ring_size", caps.PuntRingSize,
 			"slot_size", caps.SlotSize, "protocols", caps.SupportedProtocols,
 			"already_attached", caps.Attached)
-		client = newGovppClient(conn)
+		client = newGovppClient(lifeConn{Connection: conn, life: life})
 		if d.cfg.LaunchVPP {
 			d.learnPID(ctx, conn)
 		}
