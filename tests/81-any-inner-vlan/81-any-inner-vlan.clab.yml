@@ -1,0 +1,121 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# One circuit for every C-VLAN of an S-VLAN (osvbng #867, ADR 0129): the
+# two-UP pair of 03-srg-switchover, whose access side here is an access
+# node with a C-VLAN a home on two S-VLANs. The suite creates the access
+# bridge before the deploy and removes it after.
+
+name: osvbng-any-inner-vlan
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    cp:
+      kind: linux
+      image: osvbng-dev:latest
+      image-pull-policy: Never
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      env:
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/vbng-lab/cp-data:/data
+        - /tmp/vbng-lab/cover/cp:/cover
+
+    # The shard's Redis (ADR 0031 point 3), as in the 01 topology.
+    redis:
+      kind: linux
+      image: redis:7-alpine
+      mgmt-ipv4: 172.31.100.250
+
+    up1:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-1
+        OSVBNG_LOGICAL_UP: up-lab-1
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/vbng-lab/cover/up1:/cover
+
+    up2:
+      kind: linux
+      image: osvbng-up:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE]
+      env:
+        OSVBNG_CP: cp:9500
+        OSVBNG_CPRI: cp:9501
+        OSVBNG_NODE_ID: node-lab-2
+        OSVBNG_LOGICAL_UP: up-lab-2
+        OSVBNG_LOG_LEVEL: debug
+        OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
+        OSVBNG_CP_FAULT_WINDOW: 20s
+        GOCOVERDIR: /cover
+      binds:
+        - /tmp/vbng-lab/cover/up2:/cover
+
+    # The core router: FRR at the release the UP image pins (pulled by
+    # tests/build-images.sh). OSPF point-to-point with MD5 toward each
+    # member (eth1 to up1, eth2 to up2), the blaster's network (eth3)
+    # and its loopback passive in area 0, iBGP from the loopback to the
+    # members' loopbacks; config/core/frr.conf.
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2 eth3
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+        # The scripted DHCP client and the line probe, for what blaster
+        # does not do: homes with one MAC, a home on another's C-VLAN.
+        - ../lib/dhcp-client.py:/lib/dhcp-client.py:ro
+        - ../lib/line-probe.py:/lib/line-probe.py:ro
+      exec:
+        - ip link set eth1 promisc on
+        - ip link add link eth1 name eth1.200 type vlan id 200
+        - ip link set eth1.200 up
+        - ip link add link eth1.200 name line40 type vlan id 40
+        - ip link add link eth1.200 name line41 type vlan id 41
+        - ip link set line40 up
+        - ip link set line41 up
+
+    osvbng-acc:
+      kind: bridge
+
+  links:
+    - endpoints: [up1:eth1, osvbng-acc:acc-up1]
+      mtu: 1500
+    - endpoints: [up2:eth1, osvbng-acc:acc-up2]
+      mtu: 1500
+    - endpoints: [subscribers:eth1, osvbng-acc:acc-sub]
+      mtu: 1500
+    - endpoints: [up1:eth2, core:eth1]
+      mtu: 1500
+    - endpoints: [up2:eth2, core:eth2]
+      mtu: 1500
+    - endpoints: [subscribers:eth2, core:eth3]
+      mtu: 1500
