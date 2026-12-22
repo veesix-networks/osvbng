@@ -111,7 +111,14 @@ An IPoE And A PPPoE Subscriber Come Online Through The VM
 
 *** Keywords ***
 The VM Has An Address
-    ${out} =    Host Should Succeed    virsh domifaddr ${vm} --source lease
+    [Documentation]    The lease libvirt's default network gave the VM's
+    ...    MAC. `domifaddr --source lease` reads leases only for an
+    ...    interface of type network, and the VM's is a bridge one on
+    ...    virbr0, as the guide makes it.
+    ${ifaces} =    Host Should Succeed    virsh domiflist ${vm}
+    ${mac} =    Get Regexp Matches    ${ifaces}    virbr0\\s+\\S+\\s+([0-9a-f:]{17})    1
+    Should Not Be Empty    ${mac}    no interface on virbr0: ${ifaces}
+    ${out} =    Host Should Succeed    virsh net-dhcp-leases default --mac ${mac}[0]
     ${addr} =    Get Regexp Matches    ${out}    ipv4\\s+([0-9.]+)/    1
     Should Not Be Empty    ${addr}    no lease yet
     Set Suite Variable    ${vm-address}    ${addr}[0]
