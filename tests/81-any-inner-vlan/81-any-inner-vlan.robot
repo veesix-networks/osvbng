@@ -147,11 +147,8 @@ One MAC On Two C-VLANs Is Two Homes
     [Documentation]    AIV-1, AIV-3: cloned routers, or a copied MAC. Each
     ...    gets an address of its own, holds it at once with the other,
     ...    and every echo reply comes back on its own C-VLAN.
-    ${a} =    Client Exchange    ${subscribers}    line40    ${clone-mac}
-    ${b} =    Client Exchange    ${subscribers}    line41    ${clone-mac}
-    Should Not Be Equal    ${a}[yiaddr]    ${b}[yiaddr]    two homes were given one address
-    Set Suite Variable    ${clone-a}    ${a}[yiaddr]
-    Set Suite Variable    ${clone-b}    ${b}[yiaddr]
+    The Clones Log In
+    Should Not Be Equal    ${clone-a}    ${clone-b}    two homes were given one address
     ${both} =    Evaluate    ${ipoe-homes} + 2
     Wait For Sessions In VPP    ${up1}    ${both}
     Wait For Sessions In VPP    ${up2}    ${both}
@@ -210,9 +207,10 @@ Every Home Is Advertised To For As Long As It Is Online
     END
     FOR    ${line}    IN    200.99    400    ${EMPTY}
         ${ras} =    Get From Dictionary    ${lines}    ${line}
-        ${to} =    Evaluate    sorted({r['dst_mac'] for r in $ras})
-        ${want} =    Create List    33:33:00:00:00:01
-        Should Be Equal    ${to}    ${want}    the RA of circuit "${line}" is ${to}
+        # Beside it the answer to a home that solicits is unicast, as it
+        # was (rfc4861 6.2.6).
+        ${multicast} =    Evaluate    sum(1 for r in $ras if r['dst_mac'] == '33:33:00:00:00:01')
+        Should Be True    ${multicast} >= 5    ${multicast} multicast RAs on circuit "${line}" in 40 s
     END
     ${busiest} =    Evaluate    max(collections.Counter(int(r['time'] * 10) for k, v in $lines.items() if k.startswith('200.') and k != '200.99' for r in v).values())    modules=collections
     Should Be True    ${busiest} <= 10    ${busiest} of the RAs left in one tenth of a second
@@ -224,12 +222,14 @@ A Switchover Carries Every Home To up2
     ...    group moves with every line on it. Each C-VLAN is announced,
     ...    no session flaps, no flow is out for more than a second, and
     ...    the two homes with one MAC are two homes there as well.
+    The Clones Log In
     Move The Group And Lose Less Than A Second    up-lab-2    up-lab-1    active-up2.json    ${lo-up2}
     Announced On Every Line    ${up2}
     Both Clones Reach The Core
 
 A Switchover Back Carries Every Home To up1
     [Documentation]    AIV-11 in the other direction (rule 10).
+    The Clones Log In
     Move The Group And Lose Less Than A Second    up-lab-1    up-lab-2    active-up1.json    ${lo-up1}
     Both Clones Reach The Core
 
@@ -237,6 +237,7 @@ A Killed VPP Puts Every Home Back On Its Line
     [Documentation]    The agent programs each session with its C-VLAN
     ...    from its own mirror, so every flow of every home moves again
     ...    and no session was renegotiated.
+    The Clones Log In
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
     Kill VPP    ${up1}
     Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
@@ -248,18 +249,26 @@ A Killed VPP Puts Every Home Back On Its Line
     Verify No Session Flaps    ${subscribers}
     Both Clones Reach The Core
 
-An Agent That Restarts Changes Nothing
+An Agent That Restarts Finds Every Home As It Left It
     [Documentation]    Rule 12: the new agent adopts what VPP holds, the
-    ...    sessions with their lines and each line's RA. No packet is
-    ...    lost and the audit is clean.
+    ...    sessions with their lines and each line's RA, and the audit is
+    ...    clean. The active member's agent going is a lost association,
+    ...    so the group moves to the other member at once (TR-459 4.4.5
+    ...    trigger 2) and no flow is out for a second. Then the same on
+    ...    the member that is backup, where nothing moves and nothing is
+    ...    lost.
     ${before} =    Loss Of Every Home
-    ${adoptions} =    Count Log Lines    ${up1}    "msg":"dataplane adopted"
-    ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
-    Kill Agent    ${up1}
-    Wait For New Log Line    ${up1}    "msg":"dataplane adopted"    ${adoptions}    30s
-    Wait For New Audit Clean    ${cp}    ${audits}    60s
+    Restart The Agent    ${up1}
+    Wait For SRG State    ${cp}    up-lab-2    ACTIVE
     ${after} =    Loss Of Every Home
-    Lists Should Be Equal    ${before}    ${after}    the agent's restart cost packets
+    ${worst} =    Evaluate    max(b - a for x, y in zip($before, $after) for a, b in zip(x, y))
+    Log    the worst flow lost ${worst} packets at 10 a second    console=yes
+    Should Be True    ${worst} <= 10    a flow was out for more than a second (${worst} packets)
+    Wait For SRG State    ${cp}    up-lab-1    BACKUP
+    ${before} =    Loss Of Every Home
+    Restart The Agent    ${up1}
+    ${after} =    Loss Of Every Home
+    Lists Should Be Equal    ${before}    ${after}    the backup's agent cost packets
     Verify No Session Flaps    ${subscribers}
 
 A Control Plane That Restarts Knows Every Home By Its Line
@@ -294,6 +303,7 @@ Every Home That Leaves Is Gone From Both User Planes
     [Documentation]    The releases, the PADTs and the scripted homes'
     ...    own: nothing is left on either member.
     ${gw} =    Set Variable    10.1.1.1
+    The Clones Log In
     DHCP Client    ${subscribers}    line40    ${clone-mac}    release --server ${gw} --ciaddr ${clone-a} --unicast ${virtual-mac},${gw}
     DHCP Client    ${subscribers}    line41    ${clone-mac}    release --server ${gw} --ciaddr ${clone-b} --unicast ${virtual-mac},${gw}
     Stop BNG Blaster    ${subscribers}
@@ -327,11 +337,28 @@ Line Ping
     ${result} =    Evaluate    json.loads($out)    modules=json
     RETURN    ${result}
 
+The Clones Log In
+    [Documentation]    The scripted client renews nothing and the lease is
+    ...    a minute, so a case that needs the two logs them in again: a
+    ...    client that comes back is given the address it holds.
+    ${a} =    Client Exchange    ${subscribers}    line40    ${clone-mac}
+    ${b} =    Client Exchange    ${subscribers}    line41    ${clone-mac}
+    Set Suite Variable    ${clone-a}    ${a}[yiaddr]
+    Set Suite Variable    ${clone-b}    ${b}[yiaddr]
+
 Both Clones Reach The Core
     FOR    ${line}    ${address}    IN    line40    ${clone-a}    line41    ${clone-b}
         ${r} =    Line Ping    ${line}    ${clone-mac}    ${address}
         Should Be Equal As Integers    ${r}[replies]    ${r}[sent]    ${line} at ${address}: ${r}
     END
+
+Restart The Agent
+    [Arguments]    ${up}
+    ${adoptions} =    Count Log Lines    ${up}    "msg":"dataplane adopted"
+    ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
+    Kill Agent    ${up}
+    Wait For New Log Line    ${up}    "msg":"dataplane adopted"    ${adoptions}    30s
+    Wait For New Audit Clean    ${cp}    ${audits}    60s
 
 Loss Of Every Home
     [Documentation]    Every home's sequence gaps, each family both ways.

@@ -376,7 +376,7 @@
         {
           "config": {
             "name": "home",
-            "stats-interval": 5
+            "stats-interval": 10
           },
           "qos": {
             "config": {

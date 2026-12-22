@@ -102,8 +102,37 @@ untagged circuit.
 | --- | --- | --- | --- |
 | `position` | 1 to 2 | - | 1 is the outer tag (the S-VLAN of a double-tagged circuit), 2 the inner (the C-VLAN). |
 | `vid` | 1 to 4094 | unset | The VLAN id matched at this position. Omitted when `any` is true. |
-| `any` | boolean | false | Match any VLAN id at this position. Allowed on the innermost tag only: an S-VLAN with any C-VLAN inside it is one circuit. |
+| `any` | boolean | false | Match any VLAN id at this position. Allowed on the innermost tag only: an S-VLAN with any C-VLAN inside it is one circuit. See [below](#a-c-vlan-per-home). |
 | `tpid` | `DOT1Q` (0x8100), `DOT1AD` (0x88a8) | see text | The tag protocol id. Unset, the outer of two tags is 802.1ad and any other tag 802.1Q (TR-459 R-139). Set `DOT1Q` on the outer tag for an access network that stacks 0x8100 twice. |
+
+### A C-VLAN per home
+
+Where the access network gives every home a C-VLAN of its own, one
+circuit with `any` on the inner tag holds the whole S-VLAN. No home is
+configured: its C-VLAN is learned from its first DHCP or PPPoE frame,
+and each home is a session with its own login, addresses, rates and
+accounting.
+
+```json
+"handover": {
+  "config": {"parent-type": "PORT", "port": "access0"},
+  "tags": {"tag": [
+    {"config": {"position": 1, "vid": 200}},
+    {"config": {"position": 2, "any": true}}
+  ]}
+}
+```
+
+- The C-VLAN is part of who the subscriber is. The same MAC on two
+  C-VLANs is two subscribers, and the session's id names the C-VLAN:
+  `sess-olt2-per-sub@17-020000000001`.
+- A home is held to its C-VLAN. Traffic from its address and MAC on
+  another one is dropped and counted as `wrong_line`.
+- A home that needs different settings gets a circuit with its exact
+  C-VLAN beside the one with `any`. The exact circuit wins.
+- Every user plane of the group must support it. One from before 1.1.0
+  does not, and the subscriber is refused with that user plane named in
+  the control plane's log.
 
 ## Example
 
