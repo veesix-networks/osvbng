@@ -165,17 +165,16 @@ VPP Kill With The CP Up
     Routing Recovers Without An FRR Restart    ${frr}
     Traffic Resumes After Recovery
 
-A Full Shared Memory Is A Named Refusal And Never A Crash
-    [Documentation]    osvbng #865: every page of the punt region is
-    ...    VPP's from its start, so a ring that reaches a new slot never
-    ...    asks the filesystem for one. With /dev/shm filled to the last
-    ...    page under a running VPP a subscriber still logs in and the
-    ...    process is the same. A VPP that ends then has no room for its
-    ...    next life: the agent says so, with what it needs, before it
-    ...    starts one, and recovers by itself once there is room.
-    ${region} =    Set Variable    /dev/shm/osvbng-punt
-    ${rc}    ${short} =    Docker Exec    ${up1}    echo $(( $(stat -c %s ${region}) - $(stat -c %b ${region}) * 512 ))
-    Should Be True    ${short} <= 0    ${short} bytes of the punt region are not held
+A Full Shared Memory Never Ends VPP Or Keeps It Down
+    [Documentation]    osvbng #865: every page of shared memory VPP writes
+    ...    is taken at its start, the punt region's and its API's, so a
+    ...    message that reaches a new one never asks the filesystem for
+    ...    it. With /dev/shm filled to the last page under a running VPP
+    ...    a subscriber still logs out and in and the process is the
+    ...    same. A VPP that ends then leaves the room its next life
+    ...    needs, and that one starts and forwards with nothing cleared.
+    Shared Memory File Is Held    ${up1}    /dev/shm/osvbng-punt
+    Shared Memory File Is Held    ${up1}    /dev/shm/vpe-api
     ${pid} =    VPP PID    ${up1}
     Docker Exec    ${up1}    dd if=/dev/zero of=/dev/shm/filler bs=4k
     ${rc}    ${free} =    Docker Exec    ${up1}    df --output=avail /dev/shm | tail -1
@@ -189,10 +188,9 @@ A Full Shared Memory Is A Named Refusal And Never A Crash
     Should Be Equal    ${same}    ${pid}    VPP restarted under a full /dev/shm
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
     Kill VPP    ${up1}
-    Wait For Log Line    ${up1}    punt region refused    30s    /dev/shm has room for
-    Docker Exec Should Succeed    ${up1}    rm /dev/shm/filler
     Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
     Wait For Sessions In VPP    ${up1}    ${session-count}
+    Docker Exec Should Succeed    ${up1}    test -s /dev/shm/filler
     Traffic Resumes After Recovery
 
 A VPP Kill Keeps The Port's MAC For A Neighbour That Does Not Re-Resolve
@@ -463,6 +461,13 @@ Deploy And Bring Subscriber Online
     Wait For Sessions In VPP    ${up1}    ${session-count}
     Wait For IPv6 Sessions In VPP    ${up1}    ${session-count}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
+
+Shared Memory File Is Held
+    [Documentation]    The file holds as many bytes of the filesystem as
+    ...    it is long.
+    [Arguments]    ${container}    ${file}
+    ${rc}    ${short} =    Docker Exec    ${container}    echo $(( $(stat -c %s ${file}) - $(stat -c %b ${file}) * 512 ))
+    Should Be True    ${short} <= 0    ${short} bytes of ${file} are not held
 
 Traffic Resumes After Recovery
     [Documentation]    The flows were verified before the event; a

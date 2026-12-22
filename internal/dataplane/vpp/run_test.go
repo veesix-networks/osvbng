@@ -508,16 +508,29 @@ func TestLaunchVPPFailures(t *testing.T) {
 	os.Remove(filepath.Join(dir, "startup.conf"))
 
 	// A punt region there is no room for is refused before any VPP: a
-	// container's 64 MB of shared memory holds four workers' rings and
-	// not eight's, and one that cannot be read refuses nothing.
+	// container's 64 MB of shared memory holds a VPP of three workers
+	// and not of four, its 512 MB in the compose file and the chart one
+	// of fifty-nine, and one that cannot be read refuses nothing.
 	realRoom := roomFor
 	t.Cleanup(func() { roomFor = realRoom })
-	roomFor = func(string) (uint64, error) { return 64 << 20, nil }
-	if err := checkPuntRegion("/dev/shm/osvbng-punt", 4); err != nil {
-		t.Errorf("four workers in 64 MB: %v", err)
+	for _, c := range []struct {
+		room    uint64
+		workers uint32
+		fits    bool
+	}{{64 << 20, 3, true}, {64 << 20, 4, false}, {512 << 20, 59, true}, {512 << 20, 60, false}} {
+		roomFor = func(string) (uint64, error) { return c.room, nil }
+		if err := checkPuntRegion("/dev/shm/osvbng-punt", c.workers); (err == nil) != c.fits {
+			t.Errorf("%d workers in %d MB: %v, want fits %v", c.workers, c.room>>20, err, c.fits)
+		}
 	}
+	// The files a VPP without workers was seen to hold, to the page: the
+	// next one fits in exactly what it leaves.
+	if got, want := puntRegionBytes(0), uint64(16957632+16916480+139264); got-want >= 4096 {
+		t.Errorf("a VPP without workers takes %d bytes, held %d", got, want)
+	}
+	roomFor = func(string) (uint64, error) { return 64 << 20, nil }
 	if err := checkPuntRegion("/dev/shm/osvbng-punt", 8); !errors.Is(err, errPuntRegion) ||
-		!strings.Contains(err.Error(), "/dev/shm has room for 64 MB and the punt rings of 8 workers need 88 MB") {
+		!strings.Contains(err.Error(), "/dev/shm has room for 64 MB and VPP with 8 workers needs 98 MB") {
 		t.Errorf("eight workers in 64 MB: %v, want the region's refusal", err)
 	}
 	d = New(slog.Default(), Config{Launch: lc}, nil)
@@ -527,22 +540,28 @@ func TestLaunchVPPFailures(t *testing.T) {
 	if err := checkPuntRegion("/nowhere/osvbng-punt", 8); err != nil {
 		t.Errorf("a filesystem that cannot be read: %v", err)
 	}
-	// What the ended VPP's region holds is room for the next one's.
-	region := filepath.Join(dir, "region")
-	if err := os.WriteFile(region, make([]byte, 32<<20), 0o600); err != nil {
+	// What the ended VPP's region and API files hold is room for the
+	// next one's.
+	old := filepath.Join(dir, "old")
+	if err := os.Mkdir(old, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	with, err := roomFor(region)
+	for _, name := range []string{"region", "vpe-api"} {
+		if err := os.WriteFile(filepath.Join(old, name), make([]byte, 32<<20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	with, err := roomFor(filepath.Join(old, "region"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	without, _ := roomFor(filepath.Join(dir, "no-region"))
 	// Others write to this filesystem too, so the two free figures are
 	// not quite one instant's.
-	if with < without+(24<<20) {
-		t.Errorf("room %d with a region of 32 MB in place, %d without", with, without)
+	if with < without+(48<<20) {
+		t.Errorf("room %d with 64 MB of an ended VPP's files in place, %d without", with, without)
 	}
-	os.Remove(region)
+	os.RemoveAll(old)
 
 	lc.Binary = filepath.Join(dir, "no-such-vpp")
 	d = New(slog.Default(), Config{Launch: lc}, nil)
