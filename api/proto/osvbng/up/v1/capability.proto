@@ -227,4 +227,9 @@ message Capabilities {
   // the field, and the CP shows that port's configured devices as not
   // taken by that UP.
   bool port_devices = 35;
+  // Contract v0.31 (ADR 0129): subscriber sessions on a circuit whose
+  // innermost tag matches any, each on the access line its inner_vlan
+  // names, for every session plugin the UP loaded. A subscriber on such
+  // a circuit is not admitted while a member of its group lacks it.
+  bool any_inner_vlan = 36;
 }

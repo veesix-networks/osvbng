@@ -568,7 +568,12 @@ type Capabilities struct {
 	// in StatusReport.devices. A UP that does not advertise it ignores
 	// the field, and the CP shows that port's configured devices as not
 	// taken by that UP.
-	PortDevices   bool `protobuf:"varint,35,opt,name=port_devices,json=portDevices,proto3" json:"port_devices,omitempty"`
+	PortDevices bool `protobuf:"varint,35,opt,name=port_devices,json=portDevices,proto3" json:"port_devices,omitempty"`
+	// Contract v0.31 (ADR 0129): subscriber sessions on a circuit whose
+	// innermost tag matches any, each on the access line its inner_vlan
+	// names, for every session plugin the UP loaded. A subscriber on such
+	// a circuit is not admitted while a member of its group lacks it.
+	AnyInnerVlan  bool `protobuf:"varint,36,opt,name=any_inner_vlan,json=anyInnerVlan,proto3" json:"any_inner_vlan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -848,6 +853,13 @@ func (x *Capabilities) GetPortDevices() bool {
 	return false
 }
 
+func (x *Capabilities) GetAnyInnerVlan() bool {
+	if x != nil {
+		return x.AnyInnerVlan
+	}
+	return false
+}
+
 var File_osvbng_up_v1_capability_proto protoreflect.FileDescriptor
 
 const file_osvbng_up_v1_capability_proto_rawDesc = "" +
@@ -871,7 +883,7 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"\vtotal_cores\x18\x02 \x01(\rR\n" +
 	"totalCores\x12%\n" +
 	"\x0eisolated_cores\x18\x03 \x03(\rR\risolatedCores\x12.\n" +
-	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xcc\f\n" +
+	"\x13hugepage_bytes_free\x18\x04 \x01(\x04R\x11hugepageBytesFree\"\xf2\f\n" +
 	"\fCapabilities\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12#\n" +
 	"\ragent_version\x18\x02 \x01(\tR\fagentVersion\x12\x1c\n" +
@@ -916,7 +928,8 @@ const file_osvbng_up_v1_capability_proto_rawDesc = "" +
 	"\bipoe_bfd\x18  \x01(\bR\aipoeBfd\x12)\n" +
 	"\x10port_aggregation\x18! \x01(\bR\x0fportAggregation\x12+\n" +
 	"\x11subscriber_routes\x18\" \x01(\bR\x10subscriberRoutes\x12!\n" +
-	"\fport_devices\x18# \x01(\bR\vportDevices\x1aA\n" +
+	"\fport_devices\x18# \x01(\bR\vportDevices\x12$\n" +
+	"\x0eany_inner_vlan\x18$ \x01(\bR\fanyInnerVlan\x1aA\n" +
 	"\x13PluginVersionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01*\xca\x01\n" +

@@ -47,6 +47,9 @@ type pppSession struct {
 
 	key  string
 	acID string
+	// line is where the peer is reached when no frame of its is being
+	// answered: the circuit and the tags its PADR came with.
+	line pipeline.Line
 	// group is the resilience group the link was placed in at its
 	// PADR (ADR 0065 point 3), fixed for the session's life: the
 	// frontend's memory of it until the core's record holds it, what a
@@ -122,8 +125,8 @@ func (s *pppSession) inputs() ppp.Inputs {
 }
 
 // Send injects one PPP packet of the session toward the peer: through
-// the frame's own UP while a frame is being handled, else by circuit
-// and client MAC toward the circuit's active member (ADR 0029), which
+// the frame's own UP while a frame is being handled, else by line and
+// client MAC toward the circuit's active member (ADR 0029), which
 // is what a timer-driven retransmit has, and what a frame that did not
 // come from the session has: a server's reply redirected from the core
 // side (ADR 0106 point 3), whose own arrival is an uplink.
@@ -133,7 +136,7 @@ func (s *pppSession) Send(protocol uint16, info []byte) {
 	if s.fctx != nil && s.fctx.Trigger().Circuit.GetCoreInterface() == "" {
 		err = s.fctx.ReplyAs(cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, payload, s.macS)
 	} else {
-		err = s.fe.core.Inject(s.acID, s.group, s.macS, cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, payload)
+		err = s.fe.core.Inject(s.line, s.group, s.macS, cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, payload)
 	}
 	if err != nil {
 		s.fe.count("inject-failures")

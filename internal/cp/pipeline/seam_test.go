@@ -334,13 +334,13 @@ func TestSessionEventsFromNonActiveMembersAreDropped(t *testing.T) {
 	// A circuit in one group names no group on the frame (the port's
 	// one group is what an empty srg_id means, contract v0.14), whether
 	// the caller knows the group or not.
-	if err := r.p.Inject("ac-g", "srg-1", "aa", cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY, []byte{1}); err != nil || inj.ups[0] != "up1" || inj.frames[0].GetCircuit().GetAcId() != "ac-g" || inj.frames[0].GetProtocol() != cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY || inj.frames[0].GetSrgId() != "" {
+	if err := r.p.Inject(Line{Circuit: "ac-g"}, "srg-1", "aa", cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY, []byte{1}); err != nil || inj.ups[0] != "up1" || inj.frames[0].GetCircuit().GetAcId() != "ac-g" || inj.frames[0].GetProtocol() != cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY || inj.frames[0].GetSrgId() != "" {
 		t.Fatalf("inject to the group: %v %+v", err, inj)
 	}
-	if err := r.p.Inject("ac-1", "", "bb", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, []byte{1}); err != nil || inj.ups[1] != "up1" {
+	if err := r.p.Inject(Line{Circuit: "ac-1"}, "", "bb", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, []byte{1}); err != nil || inj.ups[1] != "up1" {
 		t.Fatalf("inject to the holder: %v %+v", err, inj)
 	}
-	if err := r.p.Inject("ac-none", "", "cc", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, []byte{1}); err == nil || !strings.Contains(err.Error(), "placed on no user plane") {
+	if err := r.p.Inject(Line{Circuit: "ac-none"}, "", "cc", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, []byte{1}); err == nil || !strings.Contains(err.Error(), "placed on no user plane") {
 		t.Fatalf("inject to nowhere: %v", err)
 	}
 	// ReplyAs names the payload's protocol; Reply the frame's.

@@ -238,6 +238,16 @@ message IpoeSession {
   // path it took before this field. Set only toward a UP that
   // advertises Capabilities.ipoe_bfd.
   SubscriberBfd bfd = 10;
+  // Contract v0.31 (ADR 0129): the inner tag of the frame the session
+  // was started by. On a circuit whose innermost tag matches any (Tag.
+  // any) it names the subscriber's access line (TR-101 2.5.1: with a
+  // VLAN a user port the S-Tag and C-Tag pair is the access loop's):
+  // every frame to the subscriber carries it, and a frame from the
+  // session's address and MAC on another inner tag is dropped and
+  // counted. Such a circuit refuses a session without one. On any other
+  // circuit the tags are the circuit's and this is not read. Set only
+  // toward a UP that advertises Capabilities.any_inner_vlan.
+  uint32 inner_vlan = 11;
 }
 
 // SubscriberBfd is a single-hop BFD session (rfc5880, rfc5881) between
@@ -314,6 +324,11 @@ message PppoeSession {
   oneof handoff {
     L2tpBridge l2tp = 13;
   }
+  // Contract v0.31 (ADR 0129): the session's access line on a circuit
+  // that matches any inner tag, as IpoeSession.inner_vlan. A frame with
+  // the session's MAC and SESSION_ID on another inner tag is another
+  // line's.
+  uint32 inner_vlan = 14;
 }
 
 // L2tpBridge is the LAC half of a session (rfc2661 section 1.2: the

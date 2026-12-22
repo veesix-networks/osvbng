@@ -96,17 +96,38 @@ The Reconnect Wave Establishes Every Session With Profiles Captured
         Log    ${name}:\n${top}    console=yes
     END
 
+The Same Wave On One Circuit With A C-VLAN A Home
+    [Documentation]    osvbng #867 (ADR 0129): an S-VLAN full of homes,
+    ...    each on a C-VLAN of its own, on one circuit that matches any.
+    ...    The wave is the one above and passes the same checks, and the
+    ...    user plane has what is each home's: a session on its line and
+    ...    a Router Advertisement of its own.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/any-inner-vlan.json
+    Wait For Component Converged    ${cp}    access    3
+    ${rate} =    Run Wave    /config/lines.json    Every Home Has Its Line
+    Log    a c-vlan a home: ${sessions} sessions at ${rate} CPS    console=yes
+
 *** Keywords ***
+Every Home Has Its Line
+    ${out} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
+    ${lines} =    Evaluate    len(set(re.findall(r' c-vlan (\\d+)', $out)))    modules=re
+    Should Be Equal As Integers    ${lines}    ${sessions}    ${lines} C-VLANs with a session
+    ${out} =    Execute VPP Command    ${up1}    show bng srg ra
+    ${links} =    Evaluate    $out.count(' ether ')
+    Should Be Equal As Integers    ${links}    ${sessions}    ${links} homes with an RA of their own
+
 Run Wave
     [Documentation]    One wave: bngblaster up at its start rate, every
     ...    session established, then its clean stop releases them all
     ...    and writes the report whose setup rate is the wave's CPS.
     ...    The blaster is stopped whether or not the wave completed, so
     ...    the next wave never shares the access port with this one, and
-    ...    its counters are logged either way.
+    ...    its counters are logged either way. A check named runs with
+    ...    every session up.
+    [Arguments]    ${config}=${BLASTER_CONFIG}    ${check}=No Operation
     ${released-before} =    DHCPv4 Releases Counted    ${cp}
     ${dropped-before} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    no_session
-    Start BNG Blaster In Background    ${subscribers}
+    Start BNG Blaster In Background    ${subscribers}    ${config}
     ${complete} =    Run Keyword And Return Status
     ...    Wait For Sessions Established    ${subscribers}    ${sessions}    timeout=300s
     ${rc}    ${counters} =    BNG Blaster CLI Command    ${subscribers}    session-counters
@@ -114,6 +135,8 @@ Run Wave
     IF    not ${complete}
         ${rc}    ${pending} =    BNG Blaster CLI Command    ${subscribers}    sessions-pending
         Log    ${pending}    console=yes
+    ELSE
+        Run Keyword    ${check}
     END
     # Where a session that did not come up stopped: the CP's own
     # counters and drops lists, and the dataplane's punt errors.

@@ -77,6 +77,13 @@ type circuitView struct {
 			Port            string `json:"port"`
 			VxlanTerminator string `json:"vxlan-terminator"`
 		} `json:"config"`
+		Tags struct {
+			Tag []struct {
+				Config struct {
+					Any bool `json:"any"`
+				} `json:"config"`
+			} `json:"tag"`
+		} `json:"tags"`
 	} `json:"handover"`
 }
 
@@ -345,6 +352,15 @@ func (f *FrameContext) Place(key, carried string) error {
 		var err error
 		if pl, err = p.chooseAndHold(v, key, acID, cands, now); err != nil {
 			p.count("place-refused")
+			return err
+		}
+	}
+	if !installed {
+		if err := f.refuseLine(key, acID, pl.members); err != nil {
+			p.count("place-refused")
+			p.mu.Lock()
+			p.dropPending(key)
+			p.mu.Unlock()
 			return err
 		}
 	}

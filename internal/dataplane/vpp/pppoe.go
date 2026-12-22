@@ -103,17 +103,25 @@ func mssValues(c *upv1.MssClamp, supported bool, plugin string) (uint16, uint16,
 
 // circuitTags derives the exact encapsulation of a session's frames
 // from the circuit it was learnt on, for both session plugins. A
-// circuit matching any inner tag has none to give: the arrival context
-// is not on the session yet, so the session is refused with the reason
-// rather than tagged wrongly (ADR 0034 point 5, ADR 0036 point 4).
-func circuitTags(c *circuit) (outer, inner, tpid uint16, err error) {
+// circuit matching any inner tag has no inner tag to give, so the
+// session names its line (contract v0.31 inner_vlan, ADR 0129 point 2);
+// one that names none is refused rather than tagged wrongly. On a
+// circuit with exact tags the session's is not read: the circuit's are
+// the frame's.
+func circuitTags(c *circuit, line uint32, capable bool, plugin string) (outer, inner, tpid uint16, err error) {
 	if !c.OwnsSubif {
 		return 0, 0, 0, nil
 	}
-	if c.SubifFlags&uint32(interface_types.SUB_IF_API_FLAG_INNER_VLAN_ID_ANY) != 0 {
-		return 0, 0, 0, fmt.Errorf("circuit %q matches any inner tag: a session needs its arrival context (not on the session yet)", c.ACID)
-	}
 	outer, inner = uint16(c.SubID>>12), uint16(c.SubID&0xfff)
+	if c.anyInner() {
+		switch {
+		case !capable:
+			return 0, 0, 0, fmt.Errorf("circuit %q matches any inner tag on a %s that holds no session to one", c.ACID, plugin)
+		case line == 0 || line > 4094:
+			return 0, 0, 0, fmt.Errorf("circuit %q matches any inner tag and the session's inner_vlan is %d", c.ACID, line)
+		}
+		inner = uint16(line)
+	}
 	tpid = tpidDot1q
 	if c.SubifFlags&uint32(interface_types.SUB_IF_API_FLAG_DOT1AD) != 0 {
 		tpid = tpidDot1ad
@@ -194,7 +202,7 @@ func (d *Driver) applyPppoeSession(id string, sess *upv1.PppoeSession) error {
 	if !ok {
 		return fmt.Errorf("pppoe_session %s: attachment_circuit %q not programmed", id, sess.GetAcId())
 	}
-	outer, inner, tpid, err := circuitTags(circuit)
+	outer, inner, tpid, err := circuitTags(circuit, sess.GetInnerVlan(), d.PuntCapabilities().Pppoe.AnyInnerVlan, "bng_pppoe")
 	if err != nil {
 		return fmt.Errorf("pppoe_session %s: %w", id, err)
 	}

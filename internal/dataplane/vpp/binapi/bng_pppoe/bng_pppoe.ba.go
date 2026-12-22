@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "bng_pppoe"
-	APIVersion = "2.3.0"
-	VersionCrc = 0x7e3cc28a
+	APIVersion = "2.4.0"
+	VersionCrc = 0x3f98a42c
 )
 
 // What this plugin implements. Asked before a control plane
@@ -126,6 +126,11 @@ func (m *BngPppoeCapabilitiesGet) Unmarshal(b []byte) error {
 //     scheduler applied to the IP it carries. False when bng_l2tp
 //     is not loaded, and then such an add is refused with
 //     VNET_API_ERROR_FEATURE_DISABLED
+//   - any_inner_vlan - (2.4) a session on a sub-interface that
+//     matches any inner tag is held to the inner_vlan of its add:
+//     a frame with its MAC and session id on another is dropped
+//     and counted. Such an add without both tags is refused with
+//     INVALID_VLAN
 //
 // BngPppoeCapabilitiesGetReply defines message 'bng_pppoe_capabilities_get_reply'.
 type BngPppoeCapabilitiesGetReply struct {
@@ -145,13 +150,14 @@ type BngPppoeCapabilitiesGetReply struct {
 	Fragments      bool   `binapi:"bool,name=fragments" json:"fragments,omitempty"`
 	GroupGate      bool   `binapi:"bool,name=group_gate" json:"group_gate,omitempty"`
 	L2tpBridge     bool   `binapi:"bool,name=l2tp_bridge" json:"l2tp_bridge,omitempty"`
+	AnyInnerVlan   bool   `binapi:"bool,name=any_inner_vlan" json:"any_inner_vlan,omitempty"`
 }
 
 func (m *BngPppoeCapabilitiesGetReply) Reset() { *m = BngPppoeCapabilitiesGetReply{} }
 func (*BngPppoeCapabilitiesGetReply) GetMessageName() string {
 	return "bng_pppoe_capabilities_get_reply"
 }
-func (*BngPppoeCapabilitiesGetReply) GetCrcString() string { return "cfeb4ec1" }
+func (*BngPppoeCapabilitiesGetReply) GetCrcString() string { return "b9ae4883" }
 func (*BngPppoeCapabilitiesGetReply) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -176,6 +182,7 @@ func (m *BngPppoeCapabilitiesGetReply) Size() (size int) {
 	size += 1 // m.Fragments
 	size += 1 // m.GroupGate
 	size += 1 // m.L2tpBridge
+	size += 1 // m.AnyInnerVlan
 	return size
 }
 func (m *BngPppoeCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
@@ -199,6 +206,7 @@ func (m *BngPppoeCapabilitiesGetReply) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeBool(m.Fragments)
 	buf.EncodeBool(m.GroupGate)
 	buf.EncodeBool(m.L2tpBridge)
+	buf.EncodeBool(m.AnyInnerVlan)
 	return buf.Bytes(), nil
 }
 func (m *BngPppoeCapabilitiesGetReply) Unmarshal(b []byte) error {
@@ -219,6 +227,7 @@ func (m *BngPppoeCapabilitiesGetReply) Unmarshal(b []byte) error {
 	m.Fragments = buf.DecodeBool()
 	m.GroupGate = buf.DecodeBool()
 	m.L2tpBridge = buf.DecodeBool()
+	m.AnyInnerVlan = buf.DecodeBool()
 	return nil
 }
 
@@ -1662,7 +1671,7 @@ func (m *WantBngPppoeKeepaliveEventsReply) Unmarshal(b []byte) error {
 func init() { file_bng_pppoe_binapi_init() }
 func file_bng_pppoe_binapi_init() {
 	api.RegisterMessage((*BngPppoeCapabilitiesGet)(nil), "bng_pppoe_capabilities_get_51077d14")
-	api.RegisterMessage((*BngPppoeCapabilitiesGetReply)(nil), "bng_pppoe_capabilities_get_reply_cfeb4ec1")
+	api.RegisterMessage((*BngPppoeCapabilitiesGetReply)(nil), "bng_pppoe_capabilities_get_reply_b9ae4883")
 	api.RegisterMessage((*BngPppoeGroupAnnounce)(nil), "bng_pppoe_group_announce_698cd255")
 	api.RegisterMessage((*BngPppoeGroupAnnounceReply)(nil), "bng_pppoe_group_announce_reply_e8d4e804")
 	api.RegisterMessage((*BngPppoeGroupDetails)(nil), "bng_pppoe_group_details_85c28f81")

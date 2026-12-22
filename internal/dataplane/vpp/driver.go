@@ -873,6 +873,12 @@ func (d *Driver) Capabilities() *upv1.Capabilities {
 	// Contract v0.23 (ADR 0109): a BFD session per IPoE subscriber is
 	// bng_ipoe's own, with the per-group gate it is held by.
 	caps.IpoeBfd = d.caps.Ipoe != nil && d.caps.Ipoe.Bfd && d.caps.Ipoe.GroupGate
+	// Contract v0.31 (ADR 0129): one bit, true when every loaded session
+	// plugin holds a session to its access line and bng_srg advertises
+	// to each line.
+	caps.AnyInnerVlan = (d.caps.Ipoe != nil || d.caps.Pppoe != nil) &&
+		(d.caps.Ipoe == nil || d.caps.Ipoe.AnyInnerVlan) && (d.caps.Pppoe == nil || d.caps.Pppoe.AnyInnerVlan) &&
+		d.caps.Srg != nil && d.caps.Srg.RaLinkInnerVlan
 	// Contract v0.24 (ADR 0111): a port of several devices is VPP's
 	// bond with its lacp plugin.
 	caps.PortAggregation = d.caps.Aggregation

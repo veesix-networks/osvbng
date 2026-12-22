@@ -550,6 +550,9 @@ func (d *Driver) teardownCircuit(ctx context.Context, api apiClient, c *circuit)
 	// (osvbng #659). The session's delete finds no link and goes on.
 	for _, id := range d.circuits.slaacLinksOn(c.ACID) {
 		link, _ := d.circuits.slaacLinkOf(id)
+		if err := finalRA(ctx, api, link); err != nil {
+			return fmt.Errorf("attachment_circuit %s: slaac link of %s: %w", c.ACID, id, err)
+		}
 		if err := api.SrgRaConfig(ctx, link.target, nil, false); err != nil {
 			return fmt.Errorf("attachment_circuit %s: slaac link of %s: %w", c.ACID, id, err)
 		}
@@ -1220,7 +1223,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 		return fmt.Errorf("ipoe_session %s: attachment_circuit %q not programmed",
 			id, sess.GetAcId())
 	}
-	outer, inner, tpid, err := circuitTags(circuit)
+	outer, inner, tpid, err := circuitTags(circuit, sess.GetInnerVlan(), d.PuntCapabilities().Ipoe.AnyInnerVlan, "bng_ipoe")
 	if err != nil {
 		return fmt.Errorf("ipoe_session %s: %w", id, err)
 	}
@@ -1300,10 +1303,12 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 			// BFD gate goes by, and that is compared.
 			orphan.ID, orphan.ACID, orphan.SchedulerProfile = id, want.ACID, want.SchedulerProfile
 			want.Index = orphan.Index
-			if sess.GetSlaac() == nil || !sameIpoeIdentity(orphan, want) {
+			if sess.GetSlaac() == nil && !circuit.anyInner() || !sameIpoeIdentity(orphan, want) {
 				// The link an earlier life of this agent programmed is
 				// not in the plugin's dump; an entity that names no
-				// prefix, or another session, leaves none behind.
+				// prefix, or another session, leaves none behind. On a
+				// circuit that matches any inner tag the session has one
+				// either way, and what follows sets it in place.
 				d.dropUnheldSlaacLink(ctx, api, orphan)
 			}
 			if *orphan == *want {
@@ -1408,13 +1413,15 @@ func sameIpoeIdentity(prev, want *ipoeSess) bool {
 }
 
 // raListenerOf is the RA listener a session is on its circuit, false
-// when it is none: no IPv6, no link-local to unicast to, or a circuit
-// without the ND node.
+// when it is none: no IPv6, no link-local to unicast to, a circuit
+// without the ND node, or one that matches any inner tag, whose
+// multicast RA has no tag to leave with: its sessions have a link each
+// (slaac.go).
 func (d *Driver) raListenerOf(s *ipoeSess) (raListener, bool) {
 	if !s.hasIPv6() || s.LinkLocal == "" {
 		return raListener{}, false
 	}
-	if c, ok := d.circuits.circuitByAC(s.ACID); !ok || !c.NdEnabled {
+	if c, ok := d.circuits.circuitByAC(s.ACID); !ok || !c.NdEnabled || c.anyInner() {
 		return raListener{}, false
 	}
 	return raListener{swIfIndex: s.SwIfIndex, clientMAC: s.MAC, linkLocal: s.LinkLocal,
@@ -1446,7 +1453,7 @@ func (d *Driver) teardownSession(ctx context.Context, api apiClient, s *ipoeSess
 	}
 	// The SLAAC link leaves before the session too: its last RA
 	// deprecates the prefix while the session still forwards (slaac.go).
-	if err := d.reconcileSlaacLink(ctx, api, s, nil, nil); err != nil {
+	if err := d.setSlaacLink(ctx, api, s, slaacLink{}, false); err != nil {
 		return err
 	}
 	if err := api.IpoeSessionDel(ctx, s.key()); err != nil {
