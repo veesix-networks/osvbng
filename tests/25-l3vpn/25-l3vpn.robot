@@ -573,6 +573,9 @@ A Router Id Change Takes Effect After The Driver Clears The Process
     ...    once it reports the group BACKUP, which it does after that
     ...    reload; read before, the comparison fell inside it (the 1.1.0
     ...    cycle of 2026-12-22).
+    ...    The id is put back alone, not with the whole
+    ...    configuration, which would ask for the group on up1 again
+    ...    while its process is being cleared.
     Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/ospfv3-router-id.json    entity-disruptive
     Wait Until Keyword Succeeds    30s    1s
     ...    Core OSPFv3 Full Neighbor Ids Should Contain    ${p1}    ${lo-up1-alt}
@@ -582,7 +585,7 @@ A Router Id Change Takes Effect After The Driver Clears The Process
     Wait For SRG State    ${cp}    up-lab-2    ACTIVE
     Wait For SRG State    ${cp}    up-lab-1    BACKUP
     FRR Reload Delta Should Be Empty    ${up1}
-    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json    entity-disruptive
+    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/ospfv3-router-id-back.json    entity-disruptive
     Wait Until Keyword Succeeds    30s    1s
     ...    Core OSPFv3 Full Neighbor Ids Should Contain    ${p1}    ${lo-up1}
     Wait For OSPFv3 Full Neighbors On Core    ${p1}    3

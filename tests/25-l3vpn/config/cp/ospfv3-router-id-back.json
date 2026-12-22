@@ -1,0 +1,33 @@
+{
+  "network-instances": {
+    "network-instance": [
+      {
+        "config": {
+          "name": "default"
+        },
+        "protocols": {
+          "protocol": [
+            {
+              "config": {
+                "identifier": "OSPFV3",
+                "name": "ospfv3"
+              },
+              "ospfv3": {
+                "user-planes": {
+                  "user-plane": [
+                    {
+                      "config": {
+                        "user-plane": "up-lab-1",
+                        "router-id": "10.254.0.1"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
