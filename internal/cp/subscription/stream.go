@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/veesix-networks/osvbng/internal/cp/config"
+	"github.com/veesix-networks/osvbng/internal/cp/latest"
 )
 
 // Sink is the frontend's side of a stream: it encodes what the stream
@@ -31,8 +32,6 @@ type Sink interface {
 
 // Stream is one subscriber's terms and loop.
 type Stream struct {
-	// Name identifies the stream in the slow-subscriber warning.
-	Name string
 	// Paths are the subscribed prefixes: what the view assembles and
 	// what a state.changed prefix is matched against.
 	Paths []config.Path
@@ -61,7 +60,7 @@ type Stream struct {
 	Assemble func(ctx context.Context, paths []config.Path) (*config.Tree, error)
 	Sink     Sink
 
-	events chan Event
+	events *latest.Queue[Event]
 	resync chan struct{}
 }
 
@@ -84,8 +83,10 @@ func (st *Stream) Resync() {
 // change after the snapshot).
 func (st *Stream) Run(ctx context.Context, h *Hub) error {
 	st.resync = make(chan struct{}, 1)
+	var triggered <-chan struct{}
 	if st.OnChange {
-		st.events = make(chan Event, 64)
+		st.events = latest.New[Event]()
+		triggered = st.events.Ready()
 		h.register(st)
 		defer h.unregister(st)
 	}
@@ -159,11 +160,17 @@ func (st *Stream) Run(ctx context.Context, h *Hub) error {
 			return nil
 		case <-stopTick:
 			return nil
-		case ev := <-st.events:
+		case <-triggered:
+			ev, ok := st.events.Take()
+			if !ok {
+				continue
+			}
 			var changes []config.Change
 			if ev.Commit {
 				// A commit is an operator's act and rare: the whole
-				// view is rebuilt and diffed.
+				// view is rebuilt and diffed, which answers every
+				// prefix that waits behind it as well.
+				st.events.Clear()
 				fresh, err := st.Assemble(ctx, st.Paths)
 				if err != nil {
 					return err

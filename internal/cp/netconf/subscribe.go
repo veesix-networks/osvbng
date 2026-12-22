@@ -197,8 +197,7 @@ func (sb *sub) terms() *subscription.Stream {
 		}
 		return tree, nil
 	}
-	st := &subscription.Stream{Name: fmt.Sprintf("netconf session %d subscription %d", sb.sess.id, sb.id),
-		Paths: paths, Assemble: assemble, Sink: &pushSink{sb: sb}, Stop: sb.stop}
+	st := &subscription.Stream{Paths: paths, Assemble: assemble, Sink: &pushSink{sb: sb}, Stop: sb.stop}
 	if sb.periodic {
 		st.Sample, st.Anchor = sb.period, sb.anchor
 	}

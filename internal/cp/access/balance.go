@@ -69,6 +69,7 @@ type Load interface {
 type Balancer struct {
 	log     *slog.Logger
 	ds      *config.Datastore
+	groups  runningGroups
 	members Members
 	load    Load
 
@@ -80,7 +81,7 @@ type Balancer struct {
 
 // NewBalancer builds the writer.
 func NewBalancer(log *slog.Logger, ds *config.Datastore, members Members, load Load) *Balancer {
-	b := &Balancer{log: log, ds: ds, members: members, load: load}
+	b := &Balancer{log: log, ds: ds, groups: runningGroups{ds: ds}, members: members, load: load}
 	// A fill the running lock refused has no committed event to run
 	// again on: it runs when the lock goes.
 	ds.OnUnlock(b.fill)
@@ -124,12 +125,10 @@ func isMember(g groupConfig, up string) bool {
 func (b *Balancer) fill() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	tree, _ := b.ds.Running()
-	cfg, err := decode(tree)
+	groups, err := b.groups.get()
 	if err != nil { // covskip: decode only fails in the two marked ways
 		return
 	}
-	groups := cfg.ResilienceGroups.ResilienceGroup
 	need := map[string]bool{}
 	for _, g := range groups {
 		if isBalanced(g) && !isMember(g, g.Config.ActiveMember) {
@@ -160,12 +159,10 @@ func (b *Balancer) fill() {
 func (b *Balancer) Rebalance(principal, message string) ([]string, uint64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	tree, _ := b.ds.Running()
-	cfg, err := decode(tree)
+	groups, err := b.groups.get()
 	if err != nil { // covskip: decode only fails in the two marked ways
 		return nil, 0, err
 	}
-	groups := cfg.ResilienceGroups.ResilienceGroup
 	all := map[string]bool{}
 	for _, g := range groups {
 		if isBalanced(g) {
