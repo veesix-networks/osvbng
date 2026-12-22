@@ -165,6 +165,39 @@ VPP Kill With The CP Up
     Routing Recovers Without An FRR Restart    ${frr}
     Traffic Resumes After Recovery
 
+A Full Shared Memory Never Ends VPP Or Keeps It Down
+    [Documentation]    osvbng #865: every page of shared memory VPP writes
+    ...    is taken at its start, the punt region's and its API's, so a
+    ...    message that reaches a new one never asks the filesystem for
+    ...    it. With /dev/shm filled to the last page under a running VPP
+    ...    a subscriber still logs out and in and the process is the
+    ...    same. A VPP that ends then leaves the room its next life
+    ...    needs, and that one starts and forwards with nothing cleared.
+    ...    That VPP had not run for two minutes, so its links went down
+    ...    with it (ADR 0120) and routing re-forms before the flows are
+    ...    asked for.
+    Shared Memory File Is Held    ${up1}    /dev/shm/osvbng-punt
+    Shared Memory File Is Held    ${up1}    /dev/shm/vpe-api
+    ${pid} =    VPP PID    ${up1}
+    Docker Exec    ${up1}    dd if=/dev/zero of=/dev/shm/filler bs=4k
+    ${rc}    ${free} =    Docker Exec    ${up1}    df --output=avail /dev/shm | tail -1
+    Should Be Equal As Integers    ${free}    0    /dev/shm is not full
+    Stop BNG Blaster    ${subscribers}
+    Wait For Sessions Gone From VPP    ${up1}
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    ${session-count}
+    Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
+    ${same} =    VPP PID    ${up1}
+    Should Be Equal    ${same}    ${pid}    VPP restarted under a full /dev/shm
+    ${frr} =    FRR Daemon PIDs    ${up1}
+    ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    Kill VPP    ${up1}
+    Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
+    Wait For Sessions In VPP    ${up1}    ${session-count}
+    Docker Exec Should Succeed    ${up1}    test -s /dev/shm/filler
+    Routing Recovers Without An FRR Restart    ${frr}
+    Traffic Resumes After Recovery
+
 A VPP Kill Keeps The Port's MAC For A Neighbour That Does Not Re-Resolve
     [Documentation]    vbng #608, ADR 0052's amendment of 2026-12-06: a
     ...    port on a kernel interface carries that interface's own MAC,
@@ -433,6 +466,13 @@ Deploy And Bring Subscriber Online
     Wait For Sessions In VPP    ${up1}    ${session-count}
     Wait For IPv6 Sessions In VPP    ${up1}    ${session-count}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
+
+Shared Memory File Is Held
+    [Documentation]    The file holds as many bytes of the filesystem as
+    ...    it is long.
+    [Arguments]    ${container}    ${file}
+    ${rc}    ${short} =    Docker Exec    ${container}    echo $(( $(stat -c %s ${file}) - $(stat -c %b ${file}) * 512 ))
+    Should Be True    ${short} <= 0    ${short} bytes of ${file} are not held
 
 Traffic Resumes After Recovery
     [Documentation]    The flows were verified before the event; a

@@ -44,10 +44,10 @@ hugepages:
   amount: ""
 
 # The shared memory at /dev/shm, a memory-backed volume: VPP's threads
-# and the agent pass control frames through a region there, 8.4 MB a
-# VPP thread and as much again for the agent's way back, and the agent
-# refuses a launch whose region does not fit. The default holds
-# fifty-eight workers'. What is written there counts against `memory`.
+# and the agent pass control frames through a region there. VPP takes
+# 33 MB when it starts and 8.1 MB more a worker, which counts against
+# `memory`, and the agent refuses a launch that does not fit. The
+# default has room for fifty-nine workers.
 sharedMemory: 512Mi
 
 # The dataplane ports, each named by its role, the port name the CP's

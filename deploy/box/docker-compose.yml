@@ -79,10 +79,10 @@ services:
     ulimits:
       memlock: -1
     # VPP's threads and the agent pass control frames through a region
-    # of shared memory, 8.4 MB a thread and as much again for the
-    # agent's way back. Docker's 64 MB holds four workers' and the
-    # agent refuses a launch whose region does not fit; this holds
-    # fifty-eight's. Only what is written is taken from the host.
+    # of shared memory. VPP takes 33 MB when it starts and 8.1 MB more a
+    # worker, and the agent refuses a launch that does not fit: Docker's
+    # 64 MB has room for three workers, this for fifty-nine. Only what
+    # VPP takes comes from the host.
     shm_size: 512m
     environment:
       OSVBNG_CP: 127.0.0.1:9500

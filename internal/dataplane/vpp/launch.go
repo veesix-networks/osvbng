@@ -327,53 +327,74 @@ var errRingsFill = errors.New("launch settings refused")
 // The punt region as bng_punt lays it out with its defaults, which
 // this driver never overrides (osvbng-vpp plugins/bng_punt/docs/API.md,
 // "Shared memory protocol"): a ring of puntRingSlots slots a VPP thread
-// and one more for egress, puntSlotBytes a slot. puntRegionSpare is
-// the ring headers and descriptors and VPP's own two API segments
-// beside the region, which held 1 MB between them on a running box.
+// and one more for egress, puntSlotBytes a slot. vppAPIBytes is the
+// two files VPP keeps beside the region for its binary API,
+// vppAPIFiles, at their default sizes: the root region's header and
+// private heap, 132 KB, and the API's 16 MB with its own, each with the
+// page VPP writes past the end to give the file its length. All of it
+// is taken when VPP starts (osvbng-vpp patch 0017).
 const (
-	puntRingSlots   = 4096
-	puntSlotBytes   = 2048
-	puntRegionSpare = 8 << 20
+	puntRingSlots = 4096
+	puntSlotBytes = 2048
+	vppAPIBytes   = (33+1)*shmPage + (4096+33+1)*shmPage
+	shmPage       = 4096
 )
 
-// puntRegionBytes is what the punt region and its neighbours come to
-// hold of the filesystem under the region, for a VPP of that many
-// workers.
+var vppAPIFiles = []string{"global_vm", "vpe-api"}
+
+// puntRegionBytes is what a VPP of that many workers takes of the
+// filesystem under the punt region. It is exact, with no margin: under
+// a filesystem something else has filled, a VPP that ended leaves room
+// for one like it and no more, and that one is to be started.
 func puntRegionBytes(workers uint32) uint64 {
-	rings := uint64(workers) + 2 // the main thread's, a worker's each, egress
-	return rings*puntRingSlots*puntSlotBytes + puntRegionSpare
+	threads := uint64(workers) + 1
+	region := headerSize + threads*(ringHeaderSize+puntRingSlots*puntDescSize) +
+		ringHeaderSize + puntRingSlots*egressDescSize +
+		(threads+1)*puntRingSlots*puntSlotBytes
+	return (region+shmPage-1)/shmPage*shmPage + vppAPIBytes
 }
 
-// filesystemBytes is the size of the filesystem holding a directory; a
-// variable so a test can say what it is.
-var filesystemBytes = func(dir string) (uint64, error) {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
+// roomFor is what the filesystem under the punt region could give the
+// next VPP: what is free, and what the files of the one before still
+// hold, since each goes when the next VPP makes its own. A variable so
+// a test can say what it is.
+var roomFor = func(path string) (uint64, error) {
+	dir := filepath.Dir(path)
+	var fs unix.Statfs_t
+	if err := unix.Statfs(dir, &fs); err != nil {
 		return 0, err
 	}
-	return st.Blocks * uint64(st.Bsize), nil
+	room := fs.Bavail * uint64(fs.Bsize)
+	for _, name := range append([]string{filepath.Base(path)}, vppAPIFiles...) {
+		var old unix.Stat_t
+		if unix.Stat(filepath.Join(dir, name), &old) == nil {
+			room += uint64(old.Blocks) * 512
+		}
+	}
+	return room, nil
 }
 
 // errPuntRegion is checkPuntRegion's refusal.
 var errPuntRegion = errors.New("punt region refused")
 
-// checkPuntRegion refuses a launch whose punt region does not fit the
-// filesystem it is made on. The region is a sparse file that VPP's
-// workers write a slot at a time, so one larger than its filesystem
-// is created without complaint and kills VPP with a bus error when a
-// ring reaches the first slot the filesystem has no page for: a
-// container's /dev/shm is 64 MB unless it is given more, and eight
-// workers' rings are 84 MB (found on tests/67-load-steady, on the
-// eighth case of a run). A filesystem that cannot be read is not
-// refused: nothing is known against it.
+// checkPuntRegion refuses a launch whose shared memory there is no
+// room for: the punt region and VPP's API files beside it. Each is
+// taken whole at VPP's start, never as it is first reached, where a
+// page the filesystem does not have is a bus error (osvbng #865).
+// Without its API files VPP does not start, and without the region it
+// runs on, forwarding and punting nothing, so the reason is given here
+// before there is a VPP. Too little room is a container's /dev/shm, 64
+// MB unless it is given more where eight workers need 98 MB, or
+// anything else that has filled it. A filesystem that cannot be read
+// is not refused: nothing is known against it.
 func checkPuntRegion(shmPath string, workers uint32) error {
 	dir := filepath.Dir(shmPath)
-	have, err := filesystemBytes(dir)
+	have, err := roomFor(shmPath)
 	if err != nil {
 		return nil
 	}
 	if need := puntRegionBytes(workers); have < need {
-		return fmt.Errorf("%w: %s holds %d MB and the punt rings of %d workers need %d MB: give the user plane's container that much shared memory (shm_size under Docker, a memory-backed volume at /dev/shm under Kubernetes)",
+		return fmt.Errorf("%w: %s has room for %d MB and VPP with %d workers needs %d MB: give the user plane's container that much shared memory (shm_size under Docker, a memory-backed volume at /dev/shm under Kubernetes), or clear what else is in it",
 			errPuntRegion, dir, have>>20, workers, (need+(1<<20)-1)>>20)
 	}
 	return nil

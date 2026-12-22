@@ -328,7 +328,7 @@ func queryCapabilities(ctx context.Context, conn api.Connection) (Capabilities, 
 				"plugin and agent were built apart", caps.ShmVersion, shmVersion)
 	}
 	if !caps.Ready {
-		return caps, fmt.Errorf("bng_punt is not ready to be attached to")
+		return caps, fmt.Errorf("bng_punt is not ready to be attached to: VPP's log says why (vppctl show logging)")
 	}
 	return caps, nil
 }

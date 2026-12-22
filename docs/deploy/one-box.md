@@ -185,10 +185,11 @@ build complete configurations, [IPoE and PPPoE together](../guides/ipoe-pppoe.md
 among them; the one tests/49-box-compose commits is
 [config/cp/config.json](https://github.com/veesix-networks/osvbng/blob/main/tests/49-box-compose/config/cp/config.json)
 in the suite. The compose file gives the UP 512 MB of shared memory,
-which VPP's threads and the agent pass control frames through, 8.4 MB
-a thread: enough for fifty-eight workers. A UP started some other way
-with Docker's 64 MB holds four workers', and the agent refuses a
-launch that needs more, naming the size. Then start the UP:
+which VPP's threads and the agent pass control frames through. VPP
+takes 33 MB of it when it starts, and 8.1 MB more a worker, so it is
+enough for fifty-nine workers. A UP started some other way with
+Docker's 64 MB has room for three, and the agent refuses a launch that
+needs more, naming the size. Then start the UP:
 
 ```
 docker compose up -d up
