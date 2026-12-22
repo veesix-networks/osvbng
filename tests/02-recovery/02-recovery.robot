@@ -173,6 +173,9 @@ A Full Shared Memory Never Ends VPP Or Keeps It Down
     ...    a subscriber still logs out and in and the process is the
     ...    same. A VPP that ends then leaves the room its next life
     ...    needs, and that one starts and forwards with nothing cleared.
+    ...    That VPP had not run for two minutes, so its links went down
+    ...    with it (ADR 0120) and routing re-forms before the flows are
+    ...    asked for.
     Shared Memory File Is Held    ${up1}    /dev/shm/osvbng-punt
     Shared Memory File Is Held    ${up1}    /dev/shm/vpe-api
     ${pid} =    VPP PID    ${up1}
@@ -186,11 +189,13 @@ A Full Shared Memory Never Ends VPP Or Keeps It Down
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
     ${same} =    VPP PID    ${up1}
     Should Be Equal    ${same}    ${pid}    VPP restarted under a full /dev/shm
+    ${frr} =    FRR Daemon PIDs    ${up1}
     ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
     Kill VPP    ${up1}
     Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
     Wait For Sessions In VPP    ${up1}    ${session-count}
     Docker Exec Should Succeed    ${up1}    test -s /dev/shm/filler
+    Routing Recovers Without An FRR Restart    ${frr}
     Traffic Resumes After Recovery
 
 A VPP Kill Keeps The Port's MAC For A Neighbour That Does Not Re-Resolve
