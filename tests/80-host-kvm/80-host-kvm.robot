@@ -82,9 +82,12 @@ osvbng Installs In The VM And Asks For No Port
     ${out} =    In The VM Should Succeed    osvbng install --answers /home/osvbng/answers.json
     Should Contain    ${out}    [5/5] start the services ok
     Should Contain    ${out}    ports/port/config/device
+    ${boot} =    In The VM Should Succeed    cat /proc/sys/kernel/random/boot_id
     In The VM    systemctl reboot
-    Sleep    5s    the VM goes down before SSH is asked again
-    Wait Until Keyword Succeeds    300s    5s    In The VM Should Succeed    true
+    # Rebooted when the VM answers with another boot, then the control
+    # plane its units start answers too.
+    Wait Until Keyword Succeeds    300s    5s    The VM Has Booted Again    ${boot}
+    Wait Until Keyword Succeeds    120s    2s    In The VM Should Succeed    osvbng show /system/state/converged
     In The VM Should Succeed    osvbng configure && osvbng set / "$(cat /home/osvbng/config.json)" && osvbng commit -m lab
 
 The Ports Are Bound From The Devices The User Plane Lists
@@ -131,6 +134,11 @@ In The VM
     ...    -o    UserKnownHostsFile\=/dev/null    -o    LogLevel\=ERROR    -o    ConnectTimeout\=5    -o    BatchMode\=yes
     ...    osvbng@${vm-address}    sudo sh -c ${{ __import__('shlex').quote($command) }}    stderr=STDOUT    timeout=10min
     RETURN    ${result.rc}    ${result.stdout.strip()}
+
+The VM Has Booted Again
+    [Arguments]    ${before}
+    ${boot} =    In The VM Should Succeed    cat /proc/sys/kernel/random/boot_id
+    Should Not Be Equal    ${boot}    ${before}    the VM has not rebooted yet
 
 In The VM Should Succeed
     [Arguments]    ${command}

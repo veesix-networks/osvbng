@@ -139,7 +139,14 @@ func hostDevices(devs []*upv1.HostDevice) []map[string]any {
 		if name == "" {
 			name = d.GetKernelName()
 		}
-		st := map[string]any{"name": name, "link-up": d.GetLinkUp(), "numa-node": d.GetNumaNode()}
+		st := map[string]any{"name": name, "numa-node": d.GetNumaNode()}
+		// The kernel's view of the link: a device it cannot see (on
+		// vfio-pci) has none, and false there would read as a port
+		// down that the dataplane has up (#853). The port's own state
+		// says its link.
+		if d.GetKernelName() != "" {
+			st["link-up"] = d.GetLinkUp()
+		}
 		for leaf, v := range map[string]string{"pci-address": d.GetPciAddress(), "kernel-name": d.GetKernelName(),
 			"driver": d.GetDriver(), "mac": d.GetMac(), "port": d.GetPort()} {
 			if v != "" {

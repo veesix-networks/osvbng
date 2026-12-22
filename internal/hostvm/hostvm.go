@@ -201,7 +201,10 @@ func (e Env) checkUnused(dev string, add func(string, ...any)) {
 // UserData is the cloud-init seed's user-data: the hostname, and the
 // key on the image's osvbng user, which may sudo with it. The image's
 // console password, expired until changed (ADR 0100), is not needed
-// to log in over SSH with the key.
+// to log in over SSH with the key, so its expiry is lifted, in
+// bootcmd and on the first boot only: runcmd runs last, and a login in
+// the seconds before it was asked to change a password nobody was
+// given (#853).
 func UserData(name, key string) string {
 	return fmt.Sprintf(`#cloud-config
 hostname: %s
@@ -213,8 +216,8 @@ users:
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     ssh_authorized_keys:
       - %s
-runcmd:
-  - [chage, -d, "-1", osvbng]
+bootcmd:
+  - [cloud-init-per, instance, osvbng-console-password, chage, -d, "-1", osvbng]
 `, name, strings.TrimSpace(key))
 }
 
