@@ -127,6 +127,7 @@ func TestAPreparedHostMakesTheVMWhereItsNICsAre(t *testing.T) {
 		"--machine q35", "--iommu model=intel,driver.intremap=on,driver.caching_mode=on",
 		"--disk path=/var/lib/libvirt/images/bng1-seed.iso,device=cdrom,readonly=on",
 		"--serial pty,log.file=/var/log/libvirt/qemu/bng1-console.log",
+		"--graphics none --video vga",
 	} {
 		if !strings.Contains(install, want) {
 			t.Fatalf("virt-install lacks %q: %s", want, install)

@@ -252,7 +252,13 @@ func Args(p Plan, node int, disk, seed string) ([]string, error) {
 		"--cputune", strings.Join(pins, ","),
 		"--cpu", "host-passthrough",
 		"--network", "bridge=" + p.Bridge + ",model=virtio",
+		// No graphical console, but a VGA adapter all the same: with
+		// none, the kernel's real-mode setup resets the guest the
+		// moment GRUB hands over (its BIOS video call has no video
+		// BIOS behind it), every boot (#853, proven on the lab's
+		// libvirt with and without it).
 		"--graphics", "none",
+		"--video", "vga",
 		"--serial", "pty,log.file=" + ConsoleLog(p.Name),
 		"--noautoconsole",
 	}
