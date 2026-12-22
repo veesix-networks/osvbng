@@ -56,6 +56,7 @@ topology:
         - config/subscribers/config-ipoe.json:/config/config.json:ro
         - config/subscribers/config-no-rapid-commit.json:/config/config-no-rapid-commit.json:ro
         - config/subscribers/config-no-access-line.json:/config/config-no-access-line.json:ro
+        - config/subscribers/config-ipv6-alone.json:/config/config-ipv6-alone.json:ro
         - ../lib/tcp-syn.py:/lib/tcp-syn.py:ro
 
   links:
