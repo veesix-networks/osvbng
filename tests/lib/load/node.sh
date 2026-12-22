@@ -21,6 +21,8 @@
 set -euo pipefail
 
 state=/run/osvbng-load-node
+# The card under load, by its address without the function (run.sh).
+card=${LOAD_CARD:-0000:12:00}
 
 expand() { # a kernel CPU list as one number a line
   echo "$1" | tr ',' '\n' | while IFS=- read -r a b; do seq "$a" "${b:-$a}"; done
@@ -181,7 +183,7 @@ flow-control-off)
   # under load what the host had room for (ADR 0115's amendment,
   # osvbng #842). The user plane gives its own ports the whole buffer
   # back; this does for the ports it runs on, the generator's.
-  for pci in 0000:12:00.0 0000:12:00.1; do
+  for pci in $card.0 $card.1; do
     for dev in /sys/bus/pci/devices/$pci/net/*; do
       [ -e "$dev" ] || continue
       name=$(basename "$dev")
@@ -195,10 +197,10 @@ pause)
   # The pause frames each port has sent and received, whether it
   # would send or obey one, and how much of its receive buffer its
   # frames are held in.
-  python3 - <<'PY'
-import glob, json, os, re, subprocess
+  python3 - "$card" <<'PY'
+import glob, json, os, re, subprocess, sys
 out = {}
-for pci in ('0000:12:00.0', '0000:12:00.1'):
+for pci in (sys.argv[1] + '.0', sys.argv[1] + '.1'):
     for dev in glob.glob('/sys/bus/pci/devices/%s/net/*' % pci):
         name = os.path.basename(dev)
         stats = subprocess.run(['ethtool', '-S', name], capture_output=True, text=True).stdout
@@ -216,8 +218,46 @@ for pci in ('0000:12:00.0', '0000:12:00.1'):
 print(json.dumps(out))
 PY
   ;;
+take-card)
+  # An Intel card's two ports to vfio-pci, as DPDK wants them, with what
+  # they were written down first; a ConnectX stays on its driver. The
+  # virtual functions the node keeps are gone while the ports are taken.
+  for pci in $card.0 $card.1; do
+    dev=/sys/bus/pci/devices/$pci keep=/run/osvbng-load-$pci
+    [ "$(basename "$(readlink "$dev/driver")")" = mlx5_core ] && continue
+    [ -e "$keep" ] && continue
+    net=$(ls "$dev/net")
+    echo "$(basename "$(readlink "$dev/driver")") $net $(cat "$dev/sriov_numvfs") $(cat "$dev/net/$net/mtu") $(cat "$dev/net/$net/address")" > "$keep"
+    echo 0 > "$dev/sriov_numvfs"
+    echo "$pci" > "$dev/driver/unbind"
+    echo vfio-pci > "$dev/driver_override"
+    echo "$pci" > /sys/bus/pci/drivers_probe
+  done
+  ;;
+give-card)
+  # The reverse, held to what was written down.
+  for pci in $card.0 $card.1; do
+    dev=/sys/bus/pci/devices/$pci keep=/run/osvbng-load-$pci
+    [ -e "$keep" ] || continue
+    read -r driver net vfs mtu mac < "$keep"
+    [ -e "$dev/driver" ] && echo "$pci" > "$dev/driver/unbind"
+    echo > "$dev/driver_override"
+    echo "$pci" > "/sys/bus/pci/drivers/$driver/bind"
+    for _ in $(seq 50); do [ -d "$dev/net/$net" ] && break; sleep 0.2; done
+    ip link set "$net" mtu "$mtu" up
+    [ "$vfs" -gt 0 ] && echo "$vfs" > "$dev/sriov_numvfs"
+    [ "$(cat "$dev/net/$net/address") $(cat "$dev/sriov_numvfs")" = "$mac $vfs" ] || { echo "$pci is not as it was: $(cat "$keep")" >&2; exit 1; }
+    rm "$keep"
+  done
+  ;;
+card-macs)
+  # The two ports' own addresses, whichever driver holds them.
+  for pci in $card.0 $card.1; do
+    if [ -e "/run/osvbng-load-$pci" ]; then awk '{print $5}' "/run/osvbng-load-$pci"; else cat /sys/bus/pci/devices/$pci/net/*/address; fi
+  done
+  ;;
 context)
-  python3 - "$state" <<'PY'
+  python3 - "$state" "$card" <<'PY'
 import json, os, re, subprocess, sys
 def sh(c):
     return subprocess.run(c, shell=True, capture_output=True, text=True).stdout.strip()
@@ -239,7 +279,7 @@ out = {
     'isolation': ('runtime, cpus ' + ', '.join(open(sys.argv[1]).read().split())) if os.path.exists(sys.argv[1]) else 'none',
     'nics': [],
 }
-for pci in ('0000:12:00.0', '0000:12:00.1'):
+for pci in (sys.argv[2] + '.0', sys.argv[2] + '.1'):
     if not os.path.exists('/sys/bus/pci/devices/' + pci):
         continue
     lnk = sh("lspci -vv -s %s 2>/dev/null | grep -E 'LnkCap:|LnkSta:'" % pci)
@@ -253,7 +293,7 @@ print(json.dumps(out))
 PY
   ;;
 *)
-  echo "usage: $0 isolate <cpulist> [siblings-off] | memory-away <cpulist> | restore | context | flow-control-off | pause" >&2
+  echo "usage: $0 isolate <cpulist> [siblings-off] | memory-away <cpulist> | restore | take-card | give-card | card-macs | context | flow-control-off | pause" >&2
   exit 1
   ;;
 esac

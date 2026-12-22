@@ -23,6 +23,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 PEER=${PEER:-peer}
 TREX_VERSION=${TREX_VERSION:-v3.08}
 TREX_CORES=${TREX_CORES:-20}
+# The card at both ends, by its address without the function: the like
+# cards sit in like slots on the lab's two nodes. 0000:37:00 is the
+# box's X520 and the generator's X710.
+export LOAD_CARD=${LOAD_CARD:-0000:12:00}
 
 # Whose `ssh peer` it is: the user who ran sudo. A suite started under
 # sudo runs its keywords' own sudo as root, so SUDO_USER is root there,
@@ -50,8 +54,9 @@ generator-up)
     [ -d $TREX_VERSION ] || curl -fsS https://trex-tgn.cisco.com/trex/release/$TREX_VERSION.tar.gz | sudo tar xzf -
     sudo docker image inspect osvbng-trex:$TREX_VERSION >/dev/null 2>&1 || sudo docker build -q -t osvbng-trex:$TREX_VERSION -f load/trex.Dockerfile load
     # The ports' own MACs: the card delivers nothing addressed to another.
-    m0=\$(cat /sys/bus/pci/devices/0000:12:00.0/net/*/address); m1=\$(cat /sys/bus/pci/devices/0000:12:00.1/net/*/address)
-    sed -e \"s/@MAC0@/\$m0/\" -e \"s/@MAC1@/\$m1/\" load/trex_cfg.yaml | sudo tee trex_cfg.yaml > /dev/null
+    sudo LOAD_CARD=$LOAD_CARD bash load/node.sh take-card
+    set -- \$(sudo LOAD_CARD=$LOAD_CARD bash load/node.sh card-macs); m0=\$1; m1=\$2
+    sed -e \"s/12:00/${LOAD_CARD#0000:}/g\" -e \"s/@MAC0@/\$m0/\" -e \"s/@MAC1@/\$m1/\" load/trex_cfg.yaml | sudo tee trex_cfg.yaml > /dev/null
     sudo docker rm -f trex >/dev/null 2>&1 || true
     # The generator's ports discard as the box's do when something
     # else uses the memory of the node TRex receives on (node.sh
@@ -63,11 +68,11 @@ generator-up)
       -v /dev/hugepages:/dev/hugepages -v /sys:/sys -v /lib/modules:/lib/modules:ro -v /dev/infiniband:/dev/infiniband \
       osvbng-trex:$TREX_VERSION ./t-rex-64 -i -c $TREX_CORES --no-ofed-check --no-scapy-server ${TREX_FLAGS:-} >/dev/null
     for i in \$(seq 1 60); do sudo docker logs trex 2>&1 | grep -q 'Link Up' && break; sleep 2; done
-    sudo docker logs trex 2>&1 | grep -c 'Link Up - speed 100000' | grep -qx 2"
+    sudo docker logs trex 2>&1 | grep -c 'Link Up - speed' | grep -qx 2"
   echo "generator up"
   ;;
 generator-down)
-  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true; [ -f /srv/trex/load/node.sh ] && sudo bash /srv/trex/load/node.sh restore >/dev/null || true'
+  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true; [ -f /srv/trex/load/node.sh ] && sudo bash /srv/trex/load/node.sh restore >/dev/null || true; [ -f /srv/trex/load/node.sh ] && sudo LOAD_CARD='"$LOAD_CARD"' bash /srv/trex/load/node.sh give-card'
   echo "generator down"
   ;;
 run)
@@ -82,9 +87,9 @@ run)
   # No pause frames either way: the generator's ports are turned off
   # here, the box's by the user plane itself (ADR 0115), which
   # merge.py then holds the run to with each port's count before it.
-  peer 'sudo bash /srv/trex/load/node.sh flow-control-off'
+  peer 'sudo LOAD_CARD='"$LOAD_CARD"' bash /srv/trex/load/node.sh flow-control-off'
   "$here/node.sh" pause > "$out/pause-box-before.json"
-  peer 'sudo bash /srv/trex/load/node.sh pause' > "$out/pause-generator-before.json"
+  peer 'sudo LOAD_CARD='"$LOAD_CARD"' bash /srv/trex/load/node.sh pause' > "$out/pause-generator-before.json"
   rm -f "$out/sampler.jsonl"
   python3 "$here/vpp_sampler.py" "$up" "$out/sampler.jsonl" 1 &
   sampler=$!
@@ -107,9 +112,9 @@ run)
     exit 1
   fi
   "$here/node.sh" context > "$out/node.json"
-  peer 'bash /srv/trex/load/node.sh context' > "$out/generator-node.json"
+  peer 'LOAD_CARD='"$LOAD_CARD"' bash /srv/trex/load/node.sh context' > "$out/generator-node.json"
   "$here/node.sh" pause > "$out/pause-box-after.json"
-  peer 'sudo bash /srv/trex/load/node.sh pause' > "$out/pause-generator-after.json"
+  peer 'sudo LOAD_CARD='"$LOAD_CARD"' bash /srv/trex/load/node.sh pause' > "$out/pause-generator-after.json"
   # As the checkout's owner: git refuses a tree another user owns.
   commit=$(as_user git -C "$here" describe --always --dirty 2>/dev/null || echo unknown)
   python3 "$here/merge.py" "$out/generator.json" "$out/sampler.jsonl" "$out/node.json" "$out/generator-node.json" "$commit" "$offset" "$out/result.json"

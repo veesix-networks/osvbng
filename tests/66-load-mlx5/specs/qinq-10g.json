@@ -1,0 +1,2 @@
+{"name": "QinQ IMIX held steady on 10G ports, 8 Gb/s each way", "profile": "steady", "subscribers": 1000, "vlans": [210, 7], "mix": "imix",
+ "phases": [{"name": "steady", "gbps": 8, "seconds": 60}]}
