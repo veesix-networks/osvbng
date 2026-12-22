@@ -548,19 +548,6 @@ The Release Running Should Be
         Should Be Equal    ${exe}    /usr/bin/${program}    ${program} runs a replaced file
     END
 
-Restart Should Be Pending
-    [Arguments]    ${pending}
-    ${out} =    State Leaf In The Guest    /user-planes/user-plane[name=${logical-up}]/state/pending-dataplane-restart
-    Should Contain    ${out}    ${pending}
-
-Restart The Dataplane
-    [Documentation]    The operator's restart (ADR 0049), answered once
-    ...    the user plane reports its new dataplane life.
-    [Arguments]    ${why}
-    In The Guest Should Succeed
-    ...    osvbng request user-planes user-plane ${logical-up} restart-dataplane acknowledge-disruption true -m "${why}"
-    Wait Until Keyword Succeeds    120s    2s    The User Plane Is Converged
-
 VPP Log Level Should Be
     [Documentation]    The log level the running VPP read from its
     ...    startup.conf (src/vlib/log.c, show logging configuration):
