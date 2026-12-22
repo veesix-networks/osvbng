@@ -1,7 +1,8 @@
 # Measured scale
 
-How the subscriber figures on [Size a box](sizing.md) were taken, and
-how to take your own.
+Every run behind the subscriber figures of the
+[HPE DL360 Gen10](results/hpe-dl360-gen10.md), and how to take your own.
+They are that box's, not what osvbng can do on a better one.
 
 How many subscribers one box holds, how fast they come up, and what
 each costs in memory, measured by

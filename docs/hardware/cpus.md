@@ -60,7 +60,7 @@ osvbng set '/user-planes/user-plane[name=up-1]/dataplane/config/workers' 4
 
 ### Two sockets, 14 cores each
 
-This is the lab's box. The card is on socket 0, whose cores are CPUs 0
+The card is on socket 0, whose cores are CPUs 0
 to 13. Socket 1 is the host's and the control plane's.
 
 | CPUs | For |

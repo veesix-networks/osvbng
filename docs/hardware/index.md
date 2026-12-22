@@ -3,7 +3,8 @@
 The network card decides how fast a user plane can go. This page says
 which cards work, and how many workers each can feed.
 
-Then: [lay out the CPUs](cpus.md), and [size the box](sizing.md).
+Then: [lay out the CPUs](cpus.md), [size the box](sizing.md), and see
+[tested hardware](results/index.md).
 
 ## Cards
 
@@ -40,17 +41,16 @@ every worker.
   On a 10G port that is about what one worker carries. A faster port
   needs a card that spreads QinQ.
 - **PPPoE shared out in software:** the worker that receives a packet
-  passes it to the subscriber's worker. With eight workers a port held
-  15 Gb/s with nothing lost.
+  passes it to the subscriber's worker, so one port is bounded by what
+  one worker can receive.
 - **One download or upload** stays on one worker, so its packets keep
   their order. That is so on every card.
 
 ## Before you buy
 
 - **Slot.** A dual port 100G card needs PCIe 4.0 to run both ports
-  hard. In a PCIe 3.0 slot the lab's carries about 41 Gb/s each way of
-  mixed traffic. `lspci -vv` says `downgraded` when the slot is slower
-  than the card.
+  hard. `lspci -vv` says `downgraded` when the slot is slower than the
+  card.
 - **Resilience groups.** Each group takes one MAC address on the port:
   an X520 holds 127, its virtual functions 48 between them, a
   ConnectX-5 128.
@@ -78,4 +78,5 @@ and [tests/23-hw-x520](https://github.com/veesix-networks/osvbng/tree/main/tests
 How each card spreads traffic was measured a frame at a time with
 DPDK's own test program, as
 [the research note](https://github.com/veesix-networks/osvbng-context/blob/main/research/nic-qualification-matrix.md)
-describes. The rates are on [Measured throughput](throughput.md).
+describes. What boxes with these cards carried is in
+[Tested hardware](results/index.md).

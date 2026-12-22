@@ -1,7 +1,8 @@
 # Measured throughput
 
-How the rates on [Size a box](sizing.md) were taken, and how to take
-your own.
+Every run behind the rates of the
+[HPE DL360 Gen10](results/hpe-dl360-gen10.md), and how to take your own.
+They are that box's, not what osvbng can do on a better one.
 
 What one box forwards, measured by
 [tests/66-load-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/66-load-mlx5).

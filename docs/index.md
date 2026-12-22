@@ -48,27 +48,12 @@ sites.
   Kubernetes
 - Free software under the AGPL-3.0-or-later, with optional paid support
 
-## Measured scale
+## Hardware
 
-One box, a ConnectX-5 port through DPDK, the user plane on three CPUs
-(VPP's main thread and two workers), the product's defaults,
-bngblaster offering 1,000 dual-stack setups a second
-([tests/55-scale-mlx5](https://github.com/veesix-networks/osvbng/tree/main/tests/55-scale-mlx5)):
-
-Each protocol alone, one wave after another:
-
-| Subscribers | IPoE: time to full, setups a second | PPPoE: time to full, setups a second |
-| --- | --- | --- |
-| 5,000 | 10 s, 828 | 13 s, 478 |
-| 10,000 | 17 s, 806 | 27 s, 378 |
-| 20,000 | 29 s, 801 | 49 s, 500 |
-| 50,000 | 67 s, 779 | 92 s, 533 |
-
-Then both together: 50,000 IPoE and 50,000 PPPoE subscribers, 100,000
-in all, came up at once in 171 s (788 a second) and were held. At
-100,000 subscribers the control plane held 1.5 GB, the user plane's
-agent 500 MB and VPP 790 MB. The setup and the memory per subscriber
-are on [Measured scale](https://docs.osvbng.v6n.io/hardware/scale/).
+osvbng runs on ordinary x86-64 servers.
+[Choose a card](https://docs.osvbng.v6n.io/hardware/),
+[size a box](https://docs.osvbng.v6n.io/hardware/sizing/), and see
+[tested hardware](https://docs.osvbng.v6n.io/hardware/results/).
 
 ## Get Started
 
