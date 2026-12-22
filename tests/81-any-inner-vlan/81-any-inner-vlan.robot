@@ -392,9 +392,11 @@ Move The Group And Lose Less Than A Second
 
 Announced On Every Line
     [Documentation]    The announce entries are the group's three gateway
-    ...    addresses on each encapsulation its sessions use (ADR 0037,
-    ...    ADR 0041 point 6): 22 C-VLANs of S-VLAN 200, the clones'
-    ...    included, 20 of S-VLAN 300, and the three other circuits.
+    ...    addresses on each encapsulation its IPoE sessions use (ADR
+    ...    0037, ADR 0041 point 6): the twenty homes' and the clones'
+    ...    C-VLANs and the three other circuits. A PPPoE home is reached
+    ...    by an LCP echo in its session instead (ADR 0035), which that
+    ...    line of the log says.
     [Arguments]    ${up}
-    ${lines} =    Evaluate    (22 + ${ppp-homes} + 3) * 3
-    Wait For Log Line    ${up}    "msg":"srg announced"    10s    "entries":${lines}
+    ${lines} =    Evaluate    (${ipoe-homes} + 2) * 3
+    Wait For Log Line    ${up}    "msg":"srg announced"    10s    "entries":${lines},"pppoe":true
