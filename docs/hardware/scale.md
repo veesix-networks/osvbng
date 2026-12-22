@@ -220,6 +220,11 @@ A tunnelled PPPoE subscriber is bounded by the same PPPoE rate once
 the tunnel profile's `receive-window` is 16, the default: at 4 the
 same wave took 68 s ([L2TP](../config/l2tp.md)).
 
+Showing the whole subscriber list reads every row before it prints the
+first. With 50,000 IPoE subscribers online `osvbng show subscribers`
+took 12.5 s and 20 CPU seconds of the control plane, and 17.5 s with
+CGNAT on. Name the subscriber wanted instead.
+
 Do not poll `show bng_ipoe sessions` or `show bng_pppoe sessions` on a
 loaded user plane: they print every session with VPP's workers
 stopped, and beside 50,000 sessions that dropped frames at the access

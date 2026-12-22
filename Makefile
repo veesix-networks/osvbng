@@ -68,6 +68,11 @@ adr-check:
 ledger-check:
 	./scripts/check-ledger.sh
 
+# The release notes an operator reads (CONTRIBUTING.md, Release notes):
+# one short line a change.
+notes-check:
+	./scripts/check-release-notes.sh
+
 # -count=1 is load-bearing: the boundary test's real input is `go list`
 # over the whole tree, which the test cache cannot see, so a cached
 # pass would mask a new violation.
@@ -90,7 +95,7 @@ helm-push: helm-package
 	@test -n "$(registry)" || { echo "usage: make helm-push registry=oci://<host>/<path>" >&2; exit 1; }
 	for chart in dist/charts/*.tgz; do helm push $(HELM_PUSH_FLAGS) "$$chart" "$(registry)" || exit 1; done
 
-ci: runner-check pin-check fmt-check proto-lint proto-breaking proto-drift build test dead-check arch-check adr-check ledger-check helm-check
+ci: runner-check pin-check fmt-check proto-lint proto-breaking proto-drift build test dead-check arch-check adr-check ledger-check notes-check helm-check
 
 # Every tracked Go file is gofmt clean, the generated ones included
 # (vbng #526). The offending files are printed; `gofmt -w` on them is

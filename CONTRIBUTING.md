@@ -137,6 +137,40 @@ there, under Apache-2.0.
   implements; packet path code is measured (rule 4).
 - Name the suites you ran and their result in the pull request.
 
+## Release notes
+
+The changelog has two parts, and only one of them writes itself.
+
+- **The record** is `CHANGELOG.md`. release-please writes it from the
+  pull request titles, every `feat`, `fix`, `perf` and `revert`, so a
+  title says what an operator gets.
+- **The notes** are `release-notes/<version>.md`, what an operator reads
+  on the docs site's Changelog page in place of the record. A person
+  answers for them; the `/release-notes` skill writes the first draft
+  from the pull requests.
+
+How a line is written:
+
+- One change, one line, at most fifteen words, no full stop, readable in
+  two or three seconds.
+- What the operator can now do, or what no longer goes wrong. Not how it
+  works inside: no queue, timer or library they never see.
+- "A failed port moves its subscribers at once, however many are
+  online", not "two topics hold the newest event of each subject".
+- What must be acted on comes first, under `### Before you update`:
+  `Action:` for something to do, `Changed:` for a default that moved.
+- Then short `###` headings by area, the change that matters most first.
+  Five to twelve lines for most releases, up to about fifty for one that
+  gathers months of work.
+- A change nobody running osvbng can notice is left out. The record has
+  it.
+- What the release does not do, where somebody would expect it to, is
+  said at the end.
+
+Detail goes in the docs page of the feature, and a line may link there.
+`make notes-check` holds the form, and a release cycle does not start
+for a version without notes.
+
 ## Working with an agent
 
 CLAUDE.md and the skills under `.claude/skills` are the same rules and
