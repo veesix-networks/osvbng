@@ -56,6 +56,7 @@ topology:
       image-pull-policy: Never
       binds:
         - config/subscribers/config-ipoe.json:/config/config.json:ro
+        - config/subscribers/config-lines.json:/config/lines.json:ro
 
   links:
     - endpoints: [up1:eth1, subscribers:eth1]
