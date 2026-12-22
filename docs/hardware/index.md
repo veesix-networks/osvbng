@@ -23,13 +23,34 @@ well work: nobody has measured it.
 
 ## How many workers a card can feed
 
-Each worker reads a receive queue of its own, and the card decides
-which queue a packet goes to. When the card cannot read a packet it
-puts it in the first queue, and one worker has to receive all of that
-traffic however many workers the box has.
+!!! warning "More cores do not always mean more speed"
+    Each worker reads one receive queue of the card. A card can only
+    spread a port's traffic over so many queues, and **workers past that
+    number receive nothing from the port**. With a card that feeds 16
+    workers, a 32 core server receives no more on a port than a 16 core
+    one.
 
-This is **upload only**. Download arrives as plain IP and always uses
-every worker.
+The most a port can receive is the number of queues the card spreads
+over, times what one worker can carry:
+
+| Card | Queues a port spreads over | So, workers worth having |
+| --- | --- | --- |
+| ConnectX-5 | More than a server has cores | As many as you have |
+| Intel X710 | 64 by its driver, tested to 20 | Up to 64 |
+| Intel X520 | 16 | Up to 16. **Do not set more:** the traffic turns uneven and packets are lost |
+| Intel X520, virtual function | 4 | Up to 4 |
+
+A card's data sheet gives the queues it *has*, which can be far more. The
+X520 has 128 and spreads over 16.
+
+### Some traffic uses one queue
+
+The card has to read the addresses inside a packet to choose a queue.
+When it cannot, every such packet goes to the first queue, and one
+worker receives them all however many the box has.
+
+This is **upload only**. Download arrives on the core port as plain IP,
+which every card spreads over all the queues in the table above.
 
 | Upload | ConnectX-5 | X520 | X520 virtual function | X710 |
 | --- | --- | --- | --- | --- |
