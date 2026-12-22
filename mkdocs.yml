@@ -99,8 +99,11 @@ nav:
     - Choose a card: hardware/index.md
     - Lay out the CPUs: hardware/cpus.md
     - Size a box: hardware/sizing.md
-    - Measured throughput: hardware/throughput.md
-    - Measured scale: hardware/scale.md
+    - Tested hardware:
+      - The list: hardware/results/index.md
+      - HPE DL360 Gen10: hardware/results/hpe-dl360-gen10.md
+      - DL360 Gen10, throughput in full: hardware/throughput.md
+      - DL360 Gen10, scale in full: hardware/scale.md
   - Project:
     - Roadmap: project/roadmap.md
     - Testing: project/testing.md

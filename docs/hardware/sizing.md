@@ -1,68 +1,48 @@
 # Size a box
 
-How many workers, how much memory, and how quickly subscribers come
-up. Treat these as a starting point.
+Three questions, in this order.
 
-!!! note "These figures are our lab's limits, not osvbng's"
-    They come from two older servers in a poor setup for this work:
-    2.2 GHz CPUs from 2017, half of their memory channels empty, and
-    100G cards in slots too slow for them. We expect newer hardware,
-    set up well, to do a good deal better. A dedicated hardware lab is being
-    built, and every figure here will be measured again on it.
+## 1. How many workers?
 
-## Workers, by traffic
+One worker is one core. Find the box nearest to yours in
+[Tested hardware](results/index.md) and take what one of its workers
+carried. Then:
 
-Mixed packet sizes, 362 bytes on average, both directions at once, with
-nothing lost:
+- **Scale by clock speed.** The same kind of core at 3 GHz does more
+  than at 2 GHz, about in proportion.
+- **Count packets, not only gigabits.** Small packets cost as much as
+  large ones, so voice and gaming traffic needs more workers than video
+  at the same rate.
+- **Leave room.** Plan for the busiest hour, and in a pair for the other
+  box's subscribers as well.
+- **Check the card can feed them.** Some cards give all of one kind of
+  traffic to one worker: see
+  [Choose a card](index.md#how-many-workers-a-card-can-feed).
 
-| Workers | Each way |
+## 2. How much memory?
+
+| For each subscriber | Memory |
 | --- | --- |
-| 1 | 10.6 Gb/s |
-| 2 | 21.1 Gb/s |
-| 4 | 35.9 Gb/s |
-| 8 | 40.9 Gb/s, all the lab's card slot can carry. The workers had room to spare |
+| Control plane, IPoE | 8 KB |
+| Control plane, PPPoE | 15 KB |
+| User plane's agent | 5 KB |
+| VPP | 1 to 3 KB |
 
-- This is IPoE over IPv4 on one VLAN tag. PPPoE, IPv6 and QinQ have no
-  such figures yet.
-- A faster CPU does more, about in line with its clock.
-- Check that [your card can feed them](index.md#how-many-workers-a-card-can-feed):
-  extra workers do not help upload the card puts in one queue.
-- Leave room. A box at its limit has none for a burst, or for the other
-  box's subscribers after a switchover.
+100,000 subscribers of both kinds need under 3 GB between them. Memory
+for packets comes on top, and sizes itself from the ports and workers.
 
-## Memory, by subscribers
+- **`stats-size`** is the one setting to raise by hand. Its default, 256
+  MB, holds about 300,000 subscribers.
+- **Fill every memory channel.** It matters more than the amount: the
+  card writes each packet to memory, and loses packets when it cannot.
 
-| | Nobody online | 100,000 subscribers |
-| --- | --- | --- |
-| Control plane | 62 MB | 1.5 GB |
-| User plane's agent | 30 MB | 500 MB |
-| VPP | 370 MB | 790 MB |
+## 3. Which slot?
 
-- **`stats-size`** has to grow with subscribers. The default, 256 MB,
-  holds about 300,000.
-- **Packet buffers** size themselves from the ports and the workers.
-  Leave `packet-buffers` unset unless you have a reason.
-- **Memory channels.** Fill them all. The card writes every packet to
-  memory, and loses packets when it cannot.
+The slot has to carry both ports at once. A dual port 100G card needs
+PCIe 4.0 with 16 lanes. When `lspci -vv` says `downgraded`, the slot is
+slower than the card.
 
-## How fast subscribers come up
+## Then measure it
 
-After a power cut, or a restart, everybody comes back at once:
-
-| Subscribers | All online in | Each second |
-| --- | --- | --- |
-| 50,000 IPoE | 17 s | 3,570 |
-| 50,000 IPoE, a CGNAT mapping each | 17 s | 3,790 |
-| 50,000 PPPoE | 31 s | 1,660 |
-| 50,000 PPPoE carried to an LNS over L2TP | 40 s | 830 |
-| 100,000, half IPoE and half PPPoE | 50 s | 2,530 |
-
-Every one of them was authenticated and accounted by RADIUS. This is one
-run.
-
-## The detail
-
-- [Measured throughput](throughput.md): how the rates were taken, what
-  bounds them, and how to run the same test on your box.
-- [Measured scale](scale.md): every wave of subscribers, with RADIUS,
-  L2TP, VXLAN and DHCP relay, and two hours of churn.
+Nothing replaces a test on the box you will run. When you have one,
+[add it to the list](results/index.md#add-yours).
