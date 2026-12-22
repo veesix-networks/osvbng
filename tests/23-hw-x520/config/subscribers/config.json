@@ -9,12 +9,23 @@
       {"interface": "ens2f1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
        "outer-vlan-min": 200, "outer-vlan-max": 200},
       {"interface": "ens2f1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1", "qinq": true,
-       "outer-vlan-min": 300, "outer-vlan-max": 300, "inner-vlan-min": 400, "inner-vlan-max": 400}
+       "outer-vlan-min": 300, "outer-vlan-max": 300, "inner-vlan-min": 400, "inner-vlan-max": 400},
+      {"interface": "ens2f1", "network-interface": "eth2", "type": "ipoe", "vlan-mode": "1:1",
+       "outer-vlan-min": 103, "outer-vlan-max": 103, "inner-vlan-min": 11, "inner-vlan-max": 12},
+      {"interface": "ens2f1", "network-interface": "eth2", "type": "pppoe", "vlan-mode": "1:1", "authentication-protocol": "CHAP",
+       "outer-vlan-min": 104, "outer-vlan-max": 104, "inner-vlan-min": 11, "inner-vlan-max": 12}
     ]
   },
-  "sessions": {"count": 3},
+  "sessions": {"count": 7},
   "session-traffic": {"ipv4-pps": 10, "ipv6-pps": 10, "ipv6pd-pps": 10},
   "dhcp": {"enable": true, "retry": 30},
   "dhcpv6": {"enable": true, "ia-na": true, "ia-pd": true, "rapid-commit": true, "retry": 30},
-  "ipoe": {"ipv6": true}
+  "ipoe": {"ipv6": true},
+  "pppoe": {"reconnect": false, "discovery-timeout": 5, "discovery-retry": 10, "host-uniq": true},
+  "ppp": {
+    "authentication": {"username": "user1", "password": "test", "timeout": 10, "retry": 10},
+    "lcp": {"conf-request-timeout": 5, "conf-request-retry": 10, "keepalive-interval": 5, "keepalive-retry": 3},
+    "ipcp": {"enable": true},
+    "ip6cp": {"enable": true}
+  }
 }

@@ -422,6 +422,16 @@
             "active-policy": "pref-high",
             "backup-policy": "pref-low"
           }
+        },
+        {
+          "config": {
+            "name": "homes-slaac",
+            "prefix": "2001:db8:3::/48",
+            "delegated-length": 64,
+            "resilience-group": "srg-1",
+            "active-policy": "pref-high",
+            "backup-policy": "pref-low"
+          }
         }
       ]
     },
@@ -434,7 +444,19 @@
               "authentication-provider": "ACCEPT_ALL",
               "username-format": "$mac-address$"
             }
+          },
+          {
+            "config": {
+              "name": "local",
+              "authentication-provider": "LOCAL",
+              "username-format": "$peer-id$"
+            }
           }
+        ]
+      },
+      "users": {
+        "user": [
+          {"config": {"username": "user1", "enabled": true, "password": "test"}}
         ]
       }
     },
@@ -449,8 +471,45 @@
             "ipv6-pool": ["homes6"],
             "pd-pool": ["homes-pd"]
           }
+        },
+        {
+          "config": {
+            "name": "ppp-homes",
+            "aaa-policy": "local",
+            "service-profile": "basic",
+            "ipv4-pool": ["homes"],
+            "ipv6-pool": ["homes6"],
+            "slaac-pool": ["homes-slaac"],
+            "pd-pool": ["homes-pd"]
+          }
         }
       ]
+    },
+    "pppoe": {
+      "profiles": {
+        "profile": [
+          {
+            "config": {
+              "name": "ppp-std",
+              "ac-name": "vbng-lab",
+              "echo-interval": 5,
+              "echo-misses": 3
+            },
+            "ipv6": {
+              "config": {
+                "enabled": true,
+                "server-duid": "lab-bng",
+                "preferred-lifetime": 60,
+                "valid-lifetime": 120,
+                "renewal-time": 15,
+                "rebinding-time": 45,
+                "ra-interval": 6,
+                "dns-server": ["2001:db8::53"]
+              }
+            }
+          }
+        ]
+      }
     },
     "ipoe": {
       "profiles": {
@@ -587,6 +646,70 @@
                   "config": {
                     "position": 2,
                     "vid": 400
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-homes",
+            "punt-protocol": ["DHCPV4", "DHCPV6"],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "homes",
+            "ipoe-profile": "dhcp-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 103,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "any": true
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "ac-ppp-homes",
+            "punt-protocol": ["PPPOE_DISCOVERY", "PPPOE_SESSION"],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "ppp-homes",
+            "pppoe-profile": "ppp-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 104,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "any": true
                   }
                 }
               ]

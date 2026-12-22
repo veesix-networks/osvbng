@@ -21,8 +21,10 @@ circuits are a QinQ (100.7), a dot1ad (300.400 on 0x88a8), a single
 tag (200) and an inner-any (101.any), which the VF carries only behind
 osvbng-vpp's patch 0003: the 82599 VF filters a frame by its outer
 802.1Q VID, so the patch programs that VID for every tagged
-sub-interface and none for a dot1ad one. Dual-stack subscribers on the
-first three, a switchover to up2 and back on the VFs' MAC filters, the
+sub-interface and none for a dot1ad one. Two more match any inner tag
+and hold homes, a C-VLAN each: 103 for IPoE and 104 for PPPoE (ADR
+0129); 101 holds none, since cases count its frames. Dual-stack
+subscribers on all but 101, a switchover to up2 and back on the VFs' MAC filters, the
 filter pool exhausted and the loss measured while groups leave. The PF
 phase: the node rebinds the whole of ens2f0, up1 forwards on it, and a
 carrier loss on the wire is the port's link down.
@@ -68,7 +70,10 @@ ${pf0}              0000:37:00.0
 ${vf0}              0000:37:10.0
 ${vf1}              0000:37:10.2
 ${cover-nodes}      cp up2
-${session-count}    3
+${session-count}    7
+# Of them, by protocol: VPP holds IPoE and PPPoE sessions apart.
+${ipoe-count}       5
+${ppp-count}        2
 ${flows}            6
 @{families}         ipv4    ipv6    ipv6pd
 ${virtual-mac}      02:00:5e:00:01:01
@@ -80,6 +85,8 @@ ${sub-qinq}         access0.409607
 ${sub-dot1q}        access0.819200
 ${sub-dot1ad}       access0.1229200
 ${sub-inner-any}    access0.413696
+${sub-homes}        access0.421888
+${sub-ppp-homes}    access0.425984
 # The PF's MAC filter pool for its VFs with 63 of them, as measured on
 # the X520 with nothing else holding an entry: 48 fit, the 49th is
 # refused. ixgbe_sriov.c ixgbe_alloc_vf_macvlans sizes its list at 49
@@ -216,7 +223,7 @@ Every Circuit Shape Is Programmed On Both VFs
     ...    the agent's ordinary retry, ADR 0052 second amendment.)
     FOR    ${up}    IN    ${up1}    ${up2}
         ${ifs} =    Execute VPP Command    ${up}    show interface
-        FOR    ${sub}    IN    ${sub-qinq}    ${sub-dot1q}    ${sub-dot1ad}    ${sub-inner-any}
+        FOR    ${sub}    IN    ${sub-qinq}    ${sub-dot1q}    ${sub-dot1ad}    ${sub-inner-any}    ${sub-homes}    ${sub-ppp-homes}
             Should Contain    ${ifs}    ${sub}    ${sub} missing on ${up}
         END
         ${log} =    Execute VPP Command    ${up}    show logging
@@ -225,15 +232,18 @@ Every Circuit Shape Is Programmed On Both VFs
     ${refused} =    Count Log Lines    ${cp}    "msg":"entity status"    create_subif
     Should Be Equal As Integers    ${refused}    0    a circuit's sub-interface was refused
 
-Subscribers Come Online Through up1 On QinQ, Dot1ad And A Single Tag
+Subscribers Come Online Through up1 On QinQ, Dot1ad, A Single Tag And Any C-VLAN
     [Documentation]    DPP-21, DPP-22: one dual-stack session per
-    ...    encapsulation through up1's VF, IPv4, IA_NA and IA_PD, six
+    ...    encapsulation and per home of the two any C-VLAN circuits
+    ...    through up1's VF, IPv4, IA_NA and IA_PD, six
     ...    flows each verified both ways: DHCP, ND and the traffic all
     ...    pass the VF's MAC and VLAN filters.
     Start BNG Blaster In Background    ${subscribers}
     Wait For Sessions Established    ${subscribers}    ${session-count}
-    Wait For Sessions In VPP    ${up1}    ${session-count}
-    Wait For IPv6 Sessions In VPP    ${up1}    ${session-count}
+    Wait For Sessions In VPP    ${up1}    ${ipoe-count}
+    Wait For IPv6 Sessions In VPP    ${up1}    ${ipoe-count}
+    Wait For PPPoE Sessions In VPP    ${up1}    ${ppp-count}
+    Wait For PPPoE Sessions In VPP    ${up2}    ${ppp-count}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
 
 The VF Transmits From The Virtual MAC With Each Circuit's Tags
@@ -247,6 +257,27 @@ The VF Transmits From The Virtual MAC With Each Circuit's Tags
     Should Match Regexp    ${frames}    ethertype 802\\.1Q \\(0x8100\\).*vlan 100,.*ethertype 802\\.1Q \\(0x8100\\), vlan 7,
     Should Match Regexp    ${frames}    ethertype 802\\.1Q \\(0x8100\\).*vlan 200,
     Should Match Regexp    ${frames}    ethertype 802\\.1Q-QinQ \\(0x88a8\\).*vlan 300,.*vlan 400,
+
+A Circuit With Any C-VLAN Holds A Home On Each, And The Port Carries Their Tags
+    [Documentation]    osvbng #867, ADR 0129 on this card: two circuits,
+    ...    S-VLAN 103 for IPoE and 104 for PPPoE, each with any C-VLAN
+    ...    and two homes on C-VLANs 11 and 12. Every home is a session
+    ...    named by the C-VLAN it was learned on, and the card sends
+    ...    each home's downstream with both of its tags. Their flows
+    ...    are among those verified above and followed through every
+    ...    move below.
+    ${entries} =    Subscribers Over gNMI    ${cp}
+    FOR    ${circuit}    IN    ac-homes    ac-ppp-homes
+        ${lines} =    Evaluate    sorted(int(e['id'].split('@')[1].split('-')[0]) for e in $entries if e['id'].startswith('sess-${circuit}@'))
+        ${want} =    Evaluate    [11, 12]
+        Should Be Equal    ${lines}    ${want}    the C-VLANs learned on ${circuit}
+    END
+    ${frames} =    Capture On The Far Port    ether src ${virtual-mac}    400
+    FOR    ${outer}    IN    103    104
+        FOR    ${inner}    IN    11    12
+            Should Match Regexp    ${frames}    ethertype 802\\.1Q \\(0x8100\\).*vlan ${outer},.*ethertype 802\\.1Q \\(0x8100\\), vlan ${inner},
+        END
+    END
 
 An Inner-Any Circuit Receives Every Inner Tag Under Its Outer VID
     [Documentation]    DPP-22: frames to the virtual MAC on 101.5 and
@@ -597,13 +628,14 @@ VPP Drives The PF As access0
 
 Subscribers Come Online Through The PF
     [Documentation]    DPP-22's other half: a PF has no VF filter, so the
-    ...    same three encapsulations forward through it unpatched.
+    ...    same encapsulations forward through it unpatched, the homes of
+    ...    the any C-VLAN circuits among them.
     Wait For SRG State    ${cp}    up-lab-1    ACTIVE
     ${active} =    Group Active Member    ${cp}
     Should Be Equal    ${active}    up-lab-1
     Start BNG Blaster In Background    ${subscribers}
     Wait For Sessions Established    ${subscribers}    ${session-count}
-    Wait For Sessions In VPP    ${up1}    ${session-count}
+    Wait For Sessions In VPP    ${up1}    ${ipoe-count}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
     Stop BNG Blaster    ${subscribers}
 
