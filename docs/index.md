@@ -18,7 +18,7 @@ speaking gRPC to each other, so they run together on one box, as a pair
 of boxes, or apart with one control plane serving user planes at many
 sites.
 
-**[Documentation](https://docs.osvbng.v6n.io/)** | **[Discord Community](https://dsc.gg/osvbng)**
+**[Documentation](https://docs.osvbng.v6n.io/)** | **[Changelog](https://docs.osvbng.v6n.io/changelog/)** | **[Discord Community](https://dsc.gg/osvbng)**
 
 > v1.0.0 is a new code base. The previous one, its releases v0.1 to
 > v0.16.0 are on the

@@ -104,8 +104,8 @@ nav:
     - Roadmap: project/roadmap.md
     - Contributing: project/contributing.md
     - Support: project/support.md
-    - Changelog: changelog.md
     - v0 documentation: https://docs.osvbng.v6n.io/v0/
+  - Changelog: changelog.md
 hooks:
   - docs/hooks/packet_diagram.py
   - docs/hooks/v0_docs.py
