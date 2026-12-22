@@ -252,21 +252,21 @@ A Killed VPP Puts Every Home Back On Its Line
 An Agent That Restarts Finds Every Home As It Left It
     [Documentation]    Rule 12: the new agent adopts what VPP holds, the
     ...    sessions with their lines and each line's RA, and the audit is
-    ...    clean. The active member's agent going is a lost association,
-    ...    so the group moves to the other member at once (TR-459 4.4.5
-    ...    trigger 2) and no flow is out for a second. Then the same on
-    ...    the member that is backup, where nothing moves and nothing is
+    ...    clean. The active member first: back within the declaration
+    ...    time it keeps the group and past it the group moves (ADR 0046
+    ...    point 2), and either way no flow is out for a second. Then the
+    ...    member that is backup, where nothing moves and nothing is
     ...    lost.
     ${before} =    Loss Of Every Home
     Restart The Agent    ${up1}
-    Wait For SRG State    ${cp}    up-lab-2    ACTIVE
     ${after} =    Loss Of Every Home
     ${worst} =    Evaluate    max(b - a for x, y in zip($before, $after) for a, b in zip(x, y))
     Log    the worst flow lost ${worst} packets at 10 a second    console=yes
     Should Be True    ${worst} <= 10    a flow was out for more than a second (${worst} packets)
-    Wait For SRG State    ${cp}    up-lab-1    BACKUP
+    ${active} =    Group Active Member    ${cp}
+    ${backup} =    Set Variable If    '${active}' == 'up-lab-1'    ${up2}    ${up1}
     ${before} =    Loss Of Every Home
-    Restart The Agent    ${up1}
+    Restart The Agent    ${backup}
     ${after} =    Loss Of Every Home
     Lists Should Be Equal    ${before}    ${after}    the backup's agent cost packets
     Verify No Session Flaps    ${subscribers}
