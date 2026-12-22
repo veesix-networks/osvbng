@@ -76,7 +76,7 @@ session to a tunnel instead of addressing it
 - Storm work is bounded by the CP's fixed CPU budget: no goroutine per
   packet or session, every queue bounded, storm-shaped logging sampled
   ([cp-performance-and-logging.md](https://github.com/veesix-networks/osvbng/blob/main/context/design/cp-performance-and-logging.md)).
-  The scale this reaches on one box is on the [Intro](../hardware/scale.md).
+  The scale this reaches on one box is on [Measured scale](../hardware/scale.md).
 
 ## Resilience
 

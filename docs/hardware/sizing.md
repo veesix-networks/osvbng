@@ -15,9 +15,11 @@ carried. Then:
   at the same rate.
 - **Leave room.** Plan for the busiest hour, and in a pair for the other
   box's subscribers as well.
-- **Check the card can feed them.** Some cards give all of one kind of
-  traffic to one worker: see
-  [Choose a card](index.md#how-many-workers-a-card-can-feed).
+- **Check the card can feed them.** Workers past the number of queues a
+  card spreads over receive nothing, and some traffic uses one queue
+  only: see
+  [Choose a card](index.md#how-many-workers-a-card-can-feed). Settle this
+  before you pay for cores.
 
 ## 2. How much memory?
 

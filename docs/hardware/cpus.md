@@ -12,7 +12,7 @@ Count in cores, not hyperthreads.
 | --- | --- | --- |
 | The host, and the control plane if it is on this box | 2 or more | Must include CPU 0 |
 | VPP's main thread | 1 | FRR shares it |
-| Workers | 1 each | Set by `workers` in the configuration |
+| Workers | 1 each | Set by `workers` in the configuration. No more than [the card can feed](index.md#how-many-workers-a-card-can-feed) |
 | The agent | 1 | Without one it shares the main thread's, and sessions come up more slowly |
 
 1. **Use the socket the card is in.** A card on one socket and workers
