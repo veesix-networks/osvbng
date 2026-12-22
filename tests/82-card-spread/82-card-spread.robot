@@ -124,6 +124,10 @@ Frames Of Every Kind Arrive On Every Worker
     ${mac} =    Access Port MAC
     # An L2 line's frames back to subscribers are for their MAC
     # addresses, not the port's.
+    # The far end's port may have been down: frames sent while the
+    # link trains are lost, so the box has to report its link first.
+    Host Should Succeed    ${peer} link ${card}.0 up
+    Wait For Port Link    ${cp}    ${logical-up}    access0    up
     Execute VPP Command    ${up}    set interface promiscuous on access0
     Execute VPP Command    ${up}    clear trace
     Execute VPP Command    ${up}    trace add dpdk-input 9000
