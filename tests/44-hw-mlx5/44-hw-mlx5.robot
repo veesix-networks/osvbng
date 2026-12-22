@@ -25,7 +25,9 @@ capabilities. up2 is a containerlab UP.
 
 The circuits are tests/23's: a QinQ (100.7), a dot1ad (300.400 on
 0x88a8), a single tag (200) and an inner-any (101.any), dual-stack
-subscribers on the first three. The inner-any circuit holds no
+subscribers on the first three, and on two more circuits that match any
+inner tag, a C-VLAN a home (103 for IPoE, 104 for PPPoE; ADR 0129). The
+circuit on 101 holds no
 subscriber, so its sub-interface counts the suite's own probe frames
 and nothing else: the virtual MAC's filter entry is proven on it, sent
 on the wire past the bridge, with promiscuous mode off. The group moves
@@ -87,7 +89,10 @@ ${capabilities}     ["NET_ADMIN","SYS_ADMIN","IPC_LOCK","SYS_NICE","NET_RAW"]
 @{capability-bits}  12    21    14    23    13
 ${port-link-down}   "msg":"port link","port":"access0","up":false
 ${port-link-up}     "msg":"port link","port":"access0","up":true
-${session-count}    3
+${session-count}    7
+# Of them, by protocol: VPP holds IPoE and PPPoE sessions apart.
+${ipoe-count}       5
+${ppp-count}        2
 ${flows}            6
 @{families}         ipv4    ipv6    ipv6pd
 ${virtual-mac}      02:00:5e:00:01:01
@@ -98,7 +103,7 @@ ${stranger-mac}     02:00:00:00:44:99
 # The circuits' sub-interfaces, outer << 12 | inner (handover.go
 # subifSpec; an inner-any circuit takes the outer alone), on up1's
 # access0 and on up2's af_packet port.
-@{subs}             409607    819200    1229200    413696
+@{subs}             409607    819200    1229200    413696    421888    425984
 ${sub-inner-any}    access0.413696
 # The probe's tags: a frame on 101.5 lands on the inner-any circuit.
 ${probe-tags}       8100:101,8100:5
@@ -268,15 +273,18 @@ Every Circuit Shape Is Programmed On Both Members
     ${refused} =    Count Log Lines    ${cp}    "msg":"entity status"    create_subif
     Should Be Equal As Integers    ${refused}    0    a circuit's sub-interface was refused
 
-Subscribers Come Online Through The mlx5 Port On QinQ, Dot1ad And A Single Tag
+Subscribers Come Online Through The mlx5 Port On QinQ, Dot1ad, A Single Tag And Any C-VLAN
     [Documentation]    MLX-9: one dual-stack session per encapsulation
+    ...    and per home of the two any C-VLAN circuits
     ...    through up1's port, IPv4, IA_NA and IA_PD, six flows each
     ...    verified both ways: DHCP, ND and the traffic are received
     ...    and sent with their tag stacks, no VLAN offload configured.
     Start BNG Blaster In Background    ${subscribers}
     Wait For Sessions Established    ${subscribers}    ${session-count}
-    Wait For Sessions In VPP    ${up1}    ${session-count}
-    Wait For IPv6 Sessions In VPP    ${up1}    ${session-count}
+    Wait For Sessions In VPP    ${up1}    ${ipoe-count}
+    Wait For IPv6 Sessions In VPP    ${up1}    ${ipoe-count}
+    Wait For PPPoE Sessions In VPP    ${up1}    ${ppp-count}
+    Wait For PPPoE Sessions In VPP    ${up2}    ${ppp-count}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=${flows}
 
 The Port Transmits From The Virtual MAC With Each Circuit's Tags
@@ -288,6 +296,27 @@ The Port Transmits From The Virtual MAC With Each Circuit's Tags
     Should Match Regexp    ${frames}    ethertype 802\\.1Q \\(0x8100\\).*vlan 100,.*ethertype 802\\.1Q \\(0x8100\\), vlan 7,
     Should Match Regexp    ${frames}    ethertype 802\\.1Q \\(0x8100\\).*vlan 200,
     Should Match Regexp    ${frames}    ethertype 802\\.1Q-QinQ \\(0x88a8\\).*vlan 300,.*vlan 400,
+
+A Circuit With Any C-VLAN Holds A Home On Each, And The Port Carries Their Tags
+    [Documentation]    osvbng #867, ADR 0129 on this card: two circuits,
+    ...    S-VLAN 103 for IPoE and 104 for PPPoE, each with any C-VLAN
+    ...    and two homes on C-VLANs 11 and 12. Every home is a session
+    ...    named by the C-VLAN it was learned on, and the card sends
+    ...    each home's downstream with both of its tags. Their flows
+    ...    are among those verified above and followed through every
+    ...    move below.
+    ${entries} =    Subscribers Over gNMI    ${cp}
+    FOR    ${circuit}    IN    ac-homes    ac-ppp-homes
+        ${lines} =    Evaluate    sorted(int(e['id'].split('@')[1].split('-')[0]) for e in $entries if e['id'].startswith('sess-${circuit}@'))
+        ${want} =    Evaluate    [11, 12]
+        Should Be Equal    ${lines}    ${want}    the C-VLANs learned on ${circuit}
+    END
+    ${frames} =    Capture From The Trunk    ether src ${virtual-mac}    400
+    FOR    ${outer}    IN    103    104
+        FOR    ${inner}    IN    11    12
+            Should Match Regexp    ${frames}    ethertype 802\\.1Q \\(0x8100\\).*vlan ${outer},.*ethertype 802\\.1Q \\(0x8100\\), vlan ${inner},
+        END
+    END
 
 An Inner-Any Circuit Receives Every Inner Tag Under Its Outer VID
     [Documentation]    MLX-9: frames to the virtual MAC on 101.5 and
@@ -436,7 +465,7 @@ A Carrier Loss Is The Port's Link Down Within The Poll
 
 No Session Flapped Across The Moves And The Link Event
     [Documentation]    ADR 0021: one bngblaster run spans the suite;
-    ...    the three sessions never renegotiated, and the port still
+    ...    the sessions never renegotiated, and the port still
     ...    holds the virtual MAC's entry after its link came back.
     Verify No Session Flaps    ${subscribers}
     ${received} =    Probe Frames Received    ${virtual-mac}
