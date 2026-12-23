@@ -33,9 +33,17 @@ wget https://raw.githubusercontent.com/veesix-networks/osvbng/v<version>/deploy/
 bash debian.sh
 ```
 
-It installs KVM and libvirt, lists the host's NICs for you to choose
-the VM's from, proposes the CPUs beside them, sets the host's kernel
-up, and makes the VM. It asks for what it needs:
+It first prints what the host is: whether virtualisation and the
+IOMMU are on, hyperthreading, each NUMA node's CPUs and free memory.
+It then installs KVM and libvirt, lists the host's NICs for you to
+choose the VM's from, proposes the CPUs beside them, sets the host
+up, and makes the VM. Setting the host up is: the VM's CPUs kept from
+the host, its memory reserved as hugepages on the NICs' NUMA node,
+the IOMMU on, and the kernel's memory housekeeping (transparent
+hugepages, KSM, NUMA balancing) off. `osvbng host report` prints the
+first part by itself and changes nothing.
+
+It asks for what it needs:
 
 | It asks | Default |
 | --- | --- |

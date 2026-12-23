@@ -110,6 +110,14 @@ confirm() {
 osvbng=${OSVBNG:-osvbng}
 command -v "$osvbng" > /dev/null || die "no osvbng command: install the release's osvbng-<version>-linux-amd64 as /usr/local/bin/osvbng"
 
+say "This host"
+"$osvbng" host report
+if systemctl is-active --quiet irqbalance 2> /dev/null; then
+  echo "irqbalance: running: it is told to leave the VM's CPUs alone"
+else
+  echo "irqbalance: not running"
+fi
+
 say "Packages"
 packages=(qemu-system-x86 libvirt-daemon-system virtinst)
 missing=()
@@ -176,11 +184,11 @@ device_flags=()
 for device in "${devices[@]}"; do device_flags+=(--device "$device"); done
 
 say "CPUs and memory"
+proposal=$("$osvbng" vm cpus "${device_flags[@]}" ${vcpus:+--count "$vcpus"})
+node=${proposal%% *} node=${node#node=}
 if [ -z "$cpus" ]; then
-  proposal=$("$osvbng" vm cpus "${device_flags[@]}" ${vcpus:+--count "$vcpus"})
   echo "beside those devices: $proposal"
-  proposed=${proposal#*cpus=}
-  ask cpus "The host CPUs the VM is pinned to" "$proposed"
+  ask cpus "The host CPUs the VM is pinned to" "${proposal#*cpus=}"
 fi
 ask memory "The VM's memory in GB" 16
 
@@ -232,7 +240,42 @@ case $pagesize in
 esac
 if [ "$prepare" = 1 ]; then
   say "The host's kernel settings"
-  "$osvbng" host prepare --cpus "$cpus" --hugepage-size "$pagesize" --hugepages "$pages" --iommu
+  # The pages are reserved on the devices' node: the VM's memory is
+  # taken from there, and pages shared out over every node leave it
+  # short.
+  "$osvbng" host prepare --cpus "$cpus" --hugepage-size "$pagesize" --hugepages "$pages" --hugepage-node "$node" --iommu
+
+  # What the kernel does to memory behind a guest's back, turned off
+  # now and at each boot: transparent hugepages compact it, KSM scans
+  # it to merge it, NUMA balancing moves it between nodes. Each stalls
+  # a dataplane that polls.
+  echo "kernel.numa_balancing = 0" > /etc/sysctl.d/90-osvbng-host.conf
+  sysctl -q -p /etc/sysctl.d/90-osvbng-host.conf
+  cat > /etc/systemd/system/osvbng-host-memory.service <<'EOF'
+[Unit]
+Description=Memory housekeeping kept off an osvbng VM (deploy/host/debian.sh)
+Before=libvirtd.service libvirt-guests.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled; echo never > /sys/kernel/mm/transparent_hugepage/defrag; [ ! -e /sys/kernel/mm/ksm/run ] || echo 0 > /sys/kernel/mm/ksm/run'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable --now osvbng-host-memory.service > /dev/null 2>&1
+  echo "transparent hugepages, KSM and NUMA balancing are off, now and at boot"
+
+  # irqbalance moves interrupts at run time, whatever the kernel was
+  # booted with, so it is told the VM's CPUs are not its to use.
+  if systemctl is-active --quiet irqbalance 2> /dev/null && [ -e /etc/default/irqbalance ]; then
+    sed -i '/^IRQBALANCE_BANNED_CPULIST=/d' /etc/default/irqbalance
+    echo "IRQBALANCE_BANNED_CPULIST=$cpus" >> /etc/default/irqbalance
+    systemctl restart irqbalance
+    echo "irqbalance leaves CPUs $cpus alone"
+  fi
   if ! "$osvbng" host check --cpus "$cpus" > /dev/null 2>&1 || [ ! -e /sys/kernel/iommu_groups/0 ]; then
     need_reboot=${need_reboot:-"the kernel's settings take a reboot"}
   fi
