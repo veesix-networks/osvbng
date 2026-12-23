@@ -275,7 +275,8 @@ if [ "$prepare" = 1 ]; then
   if grep -rqsE '^\s*vm\.nr_hugepages' /etc/sysctl.conf /etc/sysctl.d/; then
     echo "debian.sh: this host also reserves hugepages by sysctl (vm.nr_hugepages): they come out of the same memory" >&2
   fi
-  "$osvbng" host prepare --cpus "$cpus" --hugepage-size "$pagesize" --hugepages "$pages" --hugepage-node "$node" --iommu
+  prepared=$("$osvbng" host prepare --cpus "$cpus" --hugepage-size "$pagesize" --hugepages "$pages" --hugepage-node "$node" --iommu)
+  echo "$prepared"
 
   # What the kernel does to memory behind a guest's back, turned off
   # now and at each boot: transparent hugepages compact it, KSM scans
@@ -308,9 +309,12 @@ EOF
     systemctl restart irqbalance
     echo "irqbalance leaves CPUs $cpus alone"
   fi
-  if ! "$osvbng" host check --cpus "$cpus" > /dev/null 2>&1 || [ ! -e /sys/kernel/iommu_groups/0 ]; then
-    need_reboot=${need_reboot:-"the kernel's settings take a reboot"}
-  fi
+  # The command says when the running kernel was started without what
+  # it wrote: CPUs that were kept from the host already say nothing of
+  # the hugepages.
+  case $prepared in
+    *"Reboot this host"*) need_reboot=${need_reboot:-"the kernel's settings take a reboot"} ;;
+  esac
 fi
 
 # The VM's own answers are asked before a reboot, so the run after it
