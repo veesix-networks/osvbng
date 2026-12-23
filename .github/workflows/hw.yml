@@ -64,7 +64,7 @@ on:
 # node as well (tests/lib/peer.sh) and the legs run one at a time.
 env:
   HW_SUITES_X520: 22-dpdk-vdev 23-hw-x520 57-host-packages-x520 62-hw-lag 80-host-kvm
-  HW_SUITES_CX5: 44-hw-mlx5 49-box-compose
+  HW_SUITES_CX5: 44-hw-mlx5 49-box-compose 82-card-spread
 
 concurrency:
   group: hw-${{ github.ref }}
