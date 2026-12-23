@@ -278,6 +278,32 @@ if [ "$prepare" = 1 ]; then
   prepared=$("$osvbng" host prepare --cpus "$cpus" --hugepage-size "$pagesize" --hugepages "$pages" --hugepage-node "$node" --iommu)
   echo "$prepared"
 
+  # libvirt gives a guest pages of a size from a hugetlbfs mounted for
+  # that size, and a host has one for its default size alone. The
+  # host's default is left as it is, so pages of 1G get a mount of
+  # their own, and libvirt, which reads the mounts when it starts, is
+  # started again.
+  if [ "$pagesize" = 1G ] && ! findmnt -t hugetlbfs -O pagesize=1G > /dev/null 2>&1; then
+    cat > '/etc/systemd/system/dev-hugepages1G.mount' <<'EOF'
+[Unit]
+Description=1G hugepages for an osvbng VM (deploy/host/debian.sh)
+Before=libvirtd.service virtqemud.service libvirt-guests.service
+
+[Mount]
+What=hugetlbfs
+Where=/dev/hugepages1G
+Type=hugetlbfs
+Options=pagesize=1G
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now dev-hugepages1G.mount > /dev/null 2>&1
+    systemctl try-restart libvirtd.service virtqemud.service 2> /dev/null || true
+    echo "1G hugepages are mounted at /dev/hugepages1G"
+  fi
+
   # What the kernel does to memory behind a guest's back, turned off
   # now and at each boot: transparent hugepages compact it, KSM scans
   # it to merge it, NUMA balancing moves it between nodes. Each stalls

@@ -328,6 +328,14 @@ func (e Env) Create(ctx context.Context, p Plan, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "creating %s on NUMA node %d\n", p.Name, node)
 	if o, err := e.Sys.Run(ctx, 5*time.Minute, "virt-install", args...); err != nil {
+		// A VM that was not made leaves nothing of its own: the disk
+		// left behind refused the next attempt as a VM made before
+		// (osvbng #890). virt-install may have defined the domain
+		// before it failed to start it.
+		_, _ = e.Sys.Run(ctx, 30*time.Second, "virsh", "undefine", p.Name)
+		os.Remove(e.path(disk))
+		os.Remove(e.path(iso))
+		os.RemoveAll(e.path(seed))
 		return fmt.Errorf("virt-install: %w: %s", err, strings.TrimSpace(string(o)))
 	}
 	mac := ""
