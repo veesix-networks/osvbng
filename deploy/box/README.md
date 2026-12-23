@@ -171,7 +171,8 @@ What to know:
 
 ## What to know
 
-- The UP runs with five capabilities and without Docker's AppArmor
+- The UP runs with five capabilities, six with a ConnectX port
+  (`SYS_RAWIO`, for the card's rule tables), and without Docker's AppArmor
   profile, which denies the mount a network namespace needs. It is not
   a privileged container.
 - The SCi and the CPRi between the two programs carry no TLS yet, so

@@ -141,10 +141,20 @@ fi
 # through main: deferred closes run and an instrumented lab binary
 # writes its coverage (ADR 0027). Bash only delivers a trap while it
 # is waiting, hence the background runs.
+#
+# VPP outlives an agent (ADR 0022) but not the container, whose stop
+# kills whatever is left in it. So it is asked to end first, through
+# its main loop (src/vlib/unix/main.c, unix_signal_handler), and gets
+# to close its devices: an 82599 it put in double VLAN mode keeps the
+# mode through every reset short of a power cycle otherwise, and the
+# port's virtual functions then receive no frame with two tags
+# (osvbng #726). It is not this shell's child, so its end is polled.
 agent_pid=
 stop() {
   [ -n "$agent_pid" ] && kill -TERM "$agent_pid" 2>/dev/null
   wait "$agent_pid" 2>/dev/null
+  pkill -TERM -x vpp_main 2>/dev/null || true
+  while pkill -0 -x vpp_main 2>/dev/null; do sleep 0.1; done
   exit 0
 }
 trap stop TERM INT

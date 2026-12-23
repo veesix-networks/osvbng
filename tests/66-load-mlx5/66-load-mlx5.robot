@@ -45,7 +45,15 @@ Suite Teardown      Destroy Box
 *** Variables ***
 ${lab-name}         osvbng-load-mlx5
 ${box}              ${CURDIR}/../../deploy/box
-${compose}          docker compose --env-file ${CURDIR}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml
+# The card at both ends (tests/lib/load/run.sh) and what goes with it.
+# The node's X520, with the generator on the peer's X710 (osvbng #726):
+# -v card:0000:37:00 -v box-env:$PWD/tests/67-load-steady/box-x520.env
+# -v overlay:nic-vfio.yml -v qinq:qinq-10g
+${card}             0000:12:00
+${box-env}          ${CURDIR}/box.env
+${overlay}          nic-mlx5.yml
+${qinq}             qinq
+${compose}          docker compose --env-file ${box-env} -f ${box}/docker-compose.yml -f ${box}/${overlay}
 ${cp}               osvbng-cp-1
 ${up}               osvbng-up-1
 ${redis}            osvbng-redis-1
@@ -90,6 +98,7 @@ The Box Comes Up On Both Ports With Nothing Set For Its Buffers
     # Whatever isolated the CPUs, nothing else's memory shares the
     # user plane's node while a run lasts (node.sh memory-away).
     Host Should Succeed    ${load}/node.sh memory-away ${cpus}
+    Host Should Succeed    LOAD_CARD=${card} ${load}/node.sh take-card
     Compose Should Succeed    up -d up
     Wait For UP Attached    ${up}    120s
     Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
@@ -107,7 +116,7 @@ The Generator Takes Both Links At 100G
     [Documentation]    LOAD-13's ground: TRex on the peer node with both
     ...    ports of its ConnectX-5 up at 100G.
     Host Should Succeed    ${peer} take load-mlx5
-    Host Should Succeed    ${load}/run.sh generator-up
+    Host Should Succeed    LOAD_CARD=${card} ${load}/run.sh generator-up
 
 IMIX Held Steady Loses Nothing
     [Documentation]    LOAD-1, LOAD-7, LOAD-8, LOAD-11, LOAD-18: a
@@ -118,6 +127,18 @@ IMIX Held Steady Loses Nothing
     ...    tenth of the mean.
     [Tags]    slow
     ${r} =    Load Run    steady
+    Trial Should Lose Nothing    ${r}[phases][0]
+    Workers Should Share The Load    ${r}
+
+QinQ IMIX Held Steady Loses Nothing And Every Worker Takes Its Share
+    [Documentation]    osvbng #726: the same mix behind two tags, on a
+    ...    circuit of one S-VLAN and any C-VLAN. A card that does not
+    ...    read past the second tag gives every upstream frame to one
+    ...    queue, and one worker then receives the port whatever the
+    ...    worker count, which nothing here showed while every profile
+    ...    had one tag.
+    [Tags]    slow
+    ${r} =    Load Run    ${qinq}
     Trial Should Lose Nothing    ${r}[phases][0]
     Workers Should Share The Load    ${r}
 
@@ -186,8 +207,8 @@ IMIX Held While Subscribers Come And Go
     ...    its services beside the load only in its software mode, so
     ...    the generator is restarted in it for this case.
     [Tags]    slow
-    [Setup]    Host Should Succeed    TREX_FLAGS=--software ${load}/run.sh generator-up
-    [Teardown]    Host Should Succeed    ${load}/run.sh generator-up
+    [Setup]    Host Should Succeed    TREX_FLAGS=--software LOAD_CARD=${card} ${load}/run.sh generator-up
+    [Teardown]    Host Should Succeed    LOAD_CARD=${card} ${load}/run.sh generator-up
     ${r} =    Load Run    churn
     ${churned} =    Set Variable    ${r}[phases][1][churn]
     Should Be True    ${churned}[cycles] > 0    no subscriber was churned: ${churned}
@@ -260,7 +281,7 @@ Load Run
     ...    what it can offer).
     [Arguments]    ${profile}    ${spec}=${CURDIR}/specs/${profile}.json
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load", $profile)    modules=os
-    ${rc}    ${log} =    Run And Return Rc And Output    sudo ${load}/run.sh run ${spec} ${out} ${up} 2>&1
+    ${rc}    ${log} =    Run And Return Rc And Output    sudo LOAD_CARD=${card} ${load}/run.sh run ${spec} ${out} ${up} 2>&1
     Should Be Equal As Integers    ${rc}    0    the ${profile} run failed: ${log}
     ${text} =    Get File    ${out}/result.json
     ${r} =    Evaluate    json.loads($text)    modules=json
@@ -312,7 +333,8 @@ Destroy Box
         Run And Return Rc And Output    docker logs ${container} > ${TEST_LOG_DIR}/${lab-name}-${container}.log 2>&1
     END
     IF    ${keep}    RETURN
-    Run And Return Rc And Output    sudo ${load}/run.sh generator-down
+    Run And Return Rc And Output    sudo LOAD_CARD=${card} ${load}/run.sh generator-down
     Run And Return Rc And Output    sudo ${peer} release
     Run And Return Rc And Output    ${compose} down -v
+    Host Should Succeed    LOAD_CARD=${card} ${load}/node.sh give-card
     Run And Return Rc And Output    sudo ${load}/node.sh restore

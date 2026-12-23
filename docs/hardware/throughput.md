@@ -158,17 +158,20 @@ generator's kernel path offers there: every flow verified, none
 lost. That run found the default buffer pool too small for an Intel
 box with four workers, fixed since.
 
-No card measured hashes inside a PPPoE frame, so everything a port
-receives from PPPoE subscribers arrives on one of its queues. The
-box brings each session's frames to one worker all the same, the
-sessions shared between the workers, in one of two ways it finds for
-itself. A card that takes a rule on a source MAC, as the ConnectX-5
-does, is given one a session and delivers the session to its
-worker's queue. A card that refuses, as the X520 does, leaves the
-worker that polls the queue to read each frame's session and hand it
-on, which bounds the port by what that one worker can receive: with
-eight workers the mix held at 15 Gb/s each way with nothing lost and
-lost 14 % of the upstream at 20, where the card's rules lost none of
+No card measured hashes inside a PPPoE frame. The box brings each
+session's frames to one worker all the same, the sessions shared
+between the workers, in a way it finds for itself. A card that takes
+a rule on a source MAC, as the ConnectX-5 does, is given one a
+session and delivers the session to its worker's queue. A ConnectX
+and an X710 are also told to spread whatever they read no IP in by
+MAC address, so a session with no rule still arrives spread over the
+workers, and the worker it lands on hands it to the session's own.
+An X520 can do neither: the worker that polls its first queue reads
+each frame's session and hands it on, which bounds the port by what
+that one worker can receive. With eight workers on the ConnectX-5 the
+mix held at 15 Gb/s each way with nothing lost by either path; before
+the card spread by MAC address the hand-off alone lost 14 % of the
+upstream at 20, where the card's rules lost none of
 it. Before either, 18 % of the upstream was lost at 15. IPv6 of
 PPPoE is held at 10 Gb/s because the generator loses count of its
 twelve thousand flows above that, with nothing missed on the box's

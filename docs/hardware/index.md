@@ -10,10 +10,10 @@ Then: [lay out the CPUs](cpus.md), [size the box](sizing.md), and see
 
 | Card | Speed | State | Use it for |
 | --- | --- | --- | --- |
-| Mellanox ConnectX-5 | 100G | Proven | Anything, and the one for QinQ at speed |
+| Mellanox ConnectX-5 | 100G | Proven | Anything |
 | Intel X520, whole port | 10G | Proven | Anything up to 10G |
 | Intel X520, virtual function | 10G | Proven | A shared port, up to four workers |
-| Intel X710 | 10G | Partly: how it spreads traffic is measured, its circuits are not | Test it before you depend on it |
+| Intel X710 | 10G | Partly: how it spreads every kind of traffic is proven, its circuits under load are not | Test it before you depend on it |
 | Other Intel ixgbe, i40e and ice cards | - | Not tested | Test it before you depend on it |
 | Any card, through its Linux driver | - | Works, slower | Labs, and small sites |
 
@@ -43,27 +43,38 @@ over, times what one worker can carry:
 A card's data sheet gives the queues it *has*, which can be far more. The
 X520 has 128 and spreads over 16.
 
-### Some traffic uses one queue
+### What each card spreads
 
-The card has to read the addresses inside a packet to choose a queue.
-When it cannot, every such packet goes to the first queue, and one
-worker receives them all however many the box has.
+The card has to read something in a packet that differs between
+subscribers to choose a queue. Where it reads no IP address, the user
+plane tells a ConnectX and an X710 to use the MAC addresses, in the
+card itself. Traffic then arrives on every worker straight from the
+card. No worker receives it first and shares it out.
 
-This is **upload only**. Download arrives on the core port as plain IP,
-which every card spreads over all the queues in the table above.
-
-| Upload | ConnectX-5 | X520 | X520 virtual function | X710 |
+| Traffic arriving | ConnectX-5 | X710 | X520 | X520 virtual function |
 | --- | --- | --- | --- | --- |
-| Untagged, or one VLAN tag | All workers | All workers | Up to 4 | All workers |
-| QinQ | All workers | **One worker** | **One worker** | **One worker** |
-| PPPoE | All workers | All workers, shared out in software | All workers, shared out in software | All workers, shared out in software |
+| IPoE, untagged or one VLAN tag | All workers | All workers | All workers | Up to 4 |
+| IPoE, QinQ | All workers | All workers | All workers, with `0x8100` as the outer tag | **One worker** |
+| PPPoE, any tags | All workers | All workers | **One worker**, then shared out in software | **One worker**, then shared out in software |
+| L2 gateway line, from subscribers | All workers | All workers | **One worker** | Not measured |
+| L2 gateway line, back from one router | All workers | All workers | **One worker** | Not measured |
+| IP from the core, untagged or one VLAN tag | All workers | All workers | All workers | Up to 4 |
+| MPLS from the core | All workers | All workers | **One worker** | Not measured |
+| L2TP, from several peers | All workers | All workers | All workers | Up to 4 |
 
-- **QinQ on an Intel card:** one worker receives a port's whole upload.
-  On a 10G port that is about what one worker carries. A faster port
-  needs a card that spreads QinQ.
-- **PPPoE shared out in software:** the worker that receives a packet
-  passes it to the subscriber's worker, so one port is bounded by what
-  one worker can receive.
+- **An X520 cannot hash PPPoE, MPLS or an L2 line.** One worker
+  receives all of it on a port, which is about what a 10G port carries.
+  A faster port, or a busy L2 gateway, needs a ConnectX or an X710.
+- **An X520 spreads QinQ for one outer tag type a port.** It reads
+  behind an outer `0x8100` tag. Behind `0x88a8` one worker receives the
+  port.
+- **A ConnectX needs the `SYS_RAWIO` capability to spread by both MAC
+  addresses.** The compose file and the chart give it. Without it the
+  card spreads by the sender's address alone, and what an L2 gateway
+  line hands back from a single router arrives on one worker.
+- **One L2TP peer is one flow.** Every tunnel and call between two
+  addresses arrives on one worker, on every card. Peers are spread
+  between workers.
 - **One download or upload** stays on one worker, so its packets keep
   their order. That is so on every card.
 

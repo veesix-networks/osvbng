@@ -239,9 +239,11 @@ ports:
    It stops receiving the port's unicast while the UP holds it;
    configure nothing on it.
 
-4. **NET_RAW.** The chart adds this capability to the pod when a port
-   carries both keys, and only then: the driver's probe fails without
-   it. The chart drops no capability, so under a runtime whose default
+4. **NET_RAW and SYS_RAWIO.** The chart adds these capabilities to
+   the pod when a port carries both keys, and only then: the driver's
+   probe fails without the first, and without the second the card
+   spreads PPPoE and L2 line traffic over the workers by the sender's
+   MAC address alone. The chart drops no capability, so under a runtime whose default
    set already holds NET_RAW (containerd's does) the pod has it
    either way; the line matters where the defaults are dropped.
 
@@ -273,7 +275,8 @@ context design/qualified-hardware.md.
   kubectl label namespace osvbng-up pod-security.kubernetes.io/enforce=privileged
   ```
 
-  The UP pod is not privileged: it adds four capabilities and runs
+  The UP pod is not privileged: it adds four capabilities, six with a
+  ConnectX port, and runs
   AppArmor unconfined, which only the Privileged standard admits.
 - **A default StorageClass** for the CP's journal claim (k3s ships
   local-path), or `journal.storageClass` set.

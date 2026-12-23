@@ -180,7 +180,8 @@ in the chart README's "DPDK ports" and "Mellanox ConnectX ports".
     kubectl label namespace osvbng-up pod-security.kubernetes.io/enforce=privileged
     ```
 
-    The UP pod is not privileged: it adds four capabilities and runs
+    The UP pod is not privileged: it adds four capabilities, six with
+    a ConnectX port, and runs
     AppArmor unconfined, which only the Privileged standard admits.
 
 - **A default StorageClass** for the CP's journal claim (k3s ships

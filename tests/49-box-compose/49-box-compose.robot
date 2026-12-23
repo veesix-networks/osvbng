@@ -11,8 +11,8 @@ Nothing of the
 product is a containerlab node here: the topology beside this file is
 what stands around the box: bngblaster and a core router.
 
-The UP is on the host's network namespace with the five capabilities
-of the compose file and no privilege. Its access0 is the card's port 0
+The UP is on the host's network namespace with the capabilities of
+the compose file and its ConnectX overlay and no privilege. Its access0 is the card's port 0
 (0000:12:00.0) through DPDK's mlx5_pci, named in the box's settings by
 its PCI address with no device plugin, the device left on mlx5_core;
 its cable goes to the peer node, which patches it to the 10G link
@@ -67,8 +67,9 @@ ${port-pci}         0000:12:00.0
 # box.env's OSVBNG_CPUS, 4-6: the main thread's, then the two workers'.
 @{cpus}             4    5    6
 # The compose file's capabilities and their bits in CapEff: NET_ADMIN
-# 12, NET_RAW 13, IPC_LOCK 14, SYS_ADMIN 21, SYS_NICE 23.
-@{capability-bits}  12    13    14    21    23
+# 12, NET_RAW 13, IPC_LOCK 14, SYS_ADMIN 21, SYS_NICE 23, and the
+# ConnectX overlay's SYS_RAWIO 17 (ADR 0130 point 5).
+@{capability-bits}  12    13    14    21    23    17
 # Paired with config/subscribers/config.json: one IPoE (session 1) and
 # one PPPoE (session 2), six flows each.
 ${sessions}         2
@@ -120,9 +121,9 @@ The UP Is On The Host's Network With The Compose File's Capabilities And No Priv
     FOR    ${bit}    IN    @{capability-bits}
         Should Be True    ${held} >> ${bit} & 1    capability bit ${bit} is not held: ${eff}
     END
-    # CAP_SYS_MODULE 16, CAP_SYS_RAWIO 17, CAP_SYS_BOOT 22: what a
-    # privileged container holds and this one does not.
-    FOR    ${bit}    IN    16    17    22
+    # CAP_SYS_MODULE 16, CAP_SYS_BOOT 22: what a privileged container
+    # holds and this one does not.
+    FOR    ${bit}    IN    16    22
         Should Be True    not (${held} >> ${bit} & 1)    capability bit ${bit} is held: ${eff}
     END
 

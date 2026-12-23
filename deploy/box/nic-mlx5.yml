@@ -5,11 +5,15 @@
 # Added to docker-compose.yml for a box whose DPDK ports are Mellanox
 # ConnectX ports (README.md, "A ConnectX port"): DPDK's mlx5 driver
 # works beside the kernel's through the verbs devices, so the UP is
-# given them.
+# given them. It also holds SYS_RAWIO: a ConnectX gives rule tables
+# past its own only to a process with it, and they are how the card
+# spreads what it reads no IP in by both MAC addresses (osvbng-context
+# ADR 0130 point 5).
 #
 #   docker compose -f docker-compose.yml -f nic-mlx5.yml up -d
 
 services:
   up:
+    cap_add: [SYS_RAWIO]
     devices:
       - /dev/infiniband

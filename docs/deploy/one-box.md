@@ -22,7 +22,8 @@ restart stops forwarding until its VPP is back, a few seconds, and the
 CP gives it its sessions again.
 
 The UP runs on the host's network, with five capabilities
-(`NET_ADMIN`, `SYS_ADMIN`, `IPC_LOCK`, `SYS_NICE`, `NET_RAW`),
+(`NET_ADMIN`, `SYS_ADMIN`, `IPC_LOCK`, `SYS_NICE`, `NET_RAW`), and
+`SYS_RAWIO` as well with a ConnectX port,
 `/dev/net/tun` and `/dev/vhost-net`, and without Docker's AppArmor
 profile, which denies the mount a network namespace needs. It is not
 a privileged container. VPP's kernel mirror and FRR run in a network

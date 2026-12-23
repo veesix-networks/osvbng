@@ -110,13 +110,16 @@ address the kubelet puts in PCIDEVICE_<RESOURCE> (ADR 0052 point 2). */}}
 {{- end -}}
 
 {{/* The container's capabilities: the four of ADR 0050 point 10, and
-NET_RAW when a link is mlx5 (a resource and a device): without it the
-PMD's probe fails at its first transmit object (MLX-6). */}}
+NET_RAW and SYS_RAWIO when a link is mlx5 (a resource and a device):
+without the first the PMD's probe fails at its first transmit object
+(MLX-6), and the card gives rule tables past its own only to a
+process with the second, which is how it spreads what it reads no IP
+in by both MAC addresses (ADR 0130 point 5). */}}
 {{- define "osvbng-up.capabilities" -}}
 {{- $caps := list "NET_ADMIN" "SYS_ADMIN" "IPC_LOCK" "SYS_NICE" -}}
 {{- range (include "osvbng-up.links" . | fromJsonArray) -}}
 {{- if and .device .resource -}}
-{{- $caps = append $caps "NET_RAW" | uniq -}}
+{{- $caps = concat $caps (list "NET_RAW" "SYS_RAWIO") | uniq -}}
 {{- end -}}
 {{- end -}}
 {{- toJson $caps -}}

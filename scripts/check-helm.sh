@@ -156,7 +156,7 @@ expect 'value: "access0:veesix.net/access0"'
 expect 'value: "core0:core0"'
 expect 'networks: "[{\"interface\":\"access0\",'
 expect '\"device\":\"ens2f0np0\"'
-expect 'add: ["NET_ADMIN","SYS_ADMIN","IPC_LOCK","SYS_NICE","NET_RAW"]'
+expect 'add: ["NET_ADMIN","SYS_ADMIN","IPC_LOCK","SYS_NICE","NET_RAW","SYS_RAWIO"]'
 [ "$(grep -c '^kind: NetworkAttachmentDefinition' <<<"$render")" = 2 ] || {
   echo "the mlx5 render lacks the attachment of its mlx5 port or of its af_packet port" >&2
   exit 1
