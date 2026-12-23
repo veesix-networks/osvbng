@@ -289,7 +289,14 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
    it means to take whether that one is next. A contributor's session
    never moves an item on the board; it comments on the issue and a
    maintainer moves it. Taking one moves it to In progress and leaves
-   the rest where they are; finishing moves it to Done. Only Brandon
+   the rest where they are; finishing moves it to Done. **Closing an
+   issue does not move its card** (Brandon, 2026-12-23, after #726 was
+   closed by its pull request and sat In progress, and #585, finished
+   and waiting only on the release, sat Blocked, on the day 1.1.0 was
+   being tested): the session that merges the pull request moves the
+   card in the same turn and reads the board back, and a session asked
+   whether a release is ready reads the milestone's cards before it
+   answers. Only Brandon
    reorders inside a release milestone: a session that thinks the
    order is wrong says so on the issue and takes the top one all the
    same. An issue is never a substitute for fixing a defect found in
@@ -453,7 +460,8 @@ A release is cut only when Brandon says so (feature lifecycle, point
 by a `docs` PR: one short line per change an operator can see, as
 CONTRIBUTING.md's "Release notes" has it (`/release-notes` drafts them,
 `make notes-check` holds the form, and `make release-cycle` refuses a
-version without them); the docs site's Changelog page shows those notes
+version without them, or with a card of its milestone that is not Done
+on the board); the docs site's Changelog page shows those notes
 in place of the generated entries (docs/hooks/changelog.py). Merging the release PR tags the version, announces it on
 Discord and starts `.github/workflows/release.yml` (ADR 0093), which
 publishes the images
