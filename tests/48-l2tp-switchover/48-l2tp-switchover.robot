@@ -576,7 +576,7 @@ Deploy Switchover Lab
     EXCEPT    AS    ${error}
         # tests/29: a deploy left running holds the deploy lock while
         # the CPs wait for a token that never comes.
-        Terminate Process    ${deploy}    kill=True
+        Stop A Background Deploy    ${deploy}    ${lab-file}
         Fail    ${error}
     END
     ${result} =    Wait For Process    ${deploy}    timeout=300s    on_timeout=kill
