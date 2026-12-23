@@ -50,6 +50,10 @@ Confirmed:
 - **A standing audit.** The kernel, the dataplane and the intended
   configuration checked against each other continuously, with what is
   still polled started by events.
+- **A faster port where DPDK cannot run.** AF_XDP for virtual machines
+  and for NICs osvbng does not support under DPDK, where `af_packet`
+  is the only choice today. It is measured first, and built if it is
+  clearly faster.
 
 ## Later
 
