@@ -11,12 +11,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
-const usage = `usage: osvbng host prepare --cpus <list> [--hugepages <n> --hugepage-size 2M|1G] [--iommu] [--guest] [--print]
+const usage = `usage: osvbng host prepare --cpus <list> [--hugepages <n> --hugepage-size 2M|1G [--hugepage-node <n>]] [--iommu] [--guest] [--print]
        osvbng host check --cpus <list>
+       osvbng host report
   prepare (as root) keeps the kernel's own work off the CPUs a user plane polls on and reserves
   its hugepages, on the kernel command line through GRUB. It serves every way of deploying:
   a box under compose, a Kubernetes node, the hypervisor under a guest (--guest, which also
@@ -27,6 +29,10 @@ const usage = `usage: osvbng host prepare --cpus <list> [--hugepages <n> --hugep
   their cores are isolated with them. --iommu is for a port bound to vfio-pci.
   check reads the running kernel and prints what it does not meet for those CPUs. It exits 0
   on a prepared host and 1 with findings.
+  --hugepage-node reserves the pages on one NUMA node, the one a guest's NICs are on.
+  report prints what this host is, a line a fact, and changes nothing: virtualisation and the
+  IOMMU, hyperthreading, each NUMA node's CPUs, free memory and free hugepages, and the kernel's
+  memory housekeeping that stalls a dataplane (transparent hugepages, KSM, NUMA balancing).
 `
 
 // DropIn is where the parameters are written and what GRUB reads
@@ -74,6 +80,12 @@ func (e Env) Write(ctx context.Context, params []string) (changed bool, err erro
 
 // Main is `osvbng host`.
 func Main(ctx context.Context, env Env, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && args[0] == "report" {
+		for _, line := range (Host{Root: env.Root}).Report() {
+			fmt.Fprintln(stdout, line)
+		}
+		return 0
+	}
 	if len(args) == 0 || (args[0] != "prepare" && args[0] != "check") {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -87,6 +99,14 @@ func Main(ctx context.Context, env Env, args []string, stdout, stderr io.Writer)
 	if args[0] == "prepare" {
 		fs.IntVar(&plan.Hugepages, "hugepages", 0, "")
 		fs.StringVar(&plan.HugepageSize, "hugepage-size", "2M", "")
+		fs.Func("hugepage-node", "", func(v string) error {
+			node, err := strconv.Atoi(v)
+			if err != nil || node < 0 {
+				return fmt.Errorf("not a NUMA node: %q", v)
+			}
+			plan.HugepageNode = &node
+			return nil
+		})
 		fs.BoolVar(&plan.IOMMU, "iommu", false, "")
 		fs.BoolVar(&guest, "guest", false, "")
 		fs.BoolVar(&print, "print", false, "")

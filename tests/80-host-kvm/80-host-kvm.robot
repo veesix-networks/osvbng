@@ -59,8 +59,14 @@ The Host Is Checked And The VM Made From The Release's Image
     ${args} =    Set Variable    --name ${vm} --image ${image} --cpus ${cpus} --memory 4 --hugepage-size 2M --bridge virbr0 --device ${x520-vf} --device ${cx5-vf}
     ${out} =    Host Should Succeed    ${bundles}/osvbng vm check ${args}
     Should Contain    ${out}    can run ${vm} on NUMA node 0
-    ${out} =    Host Should Succeed    ${bundles}/osvbng vm create ${args} --ssh-key ${kvm}/key.pub --disk-dir ${kvm}/disks
+    # The VM is made as the guide's reader makes it, by the host's
+    # script with every answer a flag (deploy/host/debian.sh, #890).
+    # osvbng-dut prepared this node's kernel, so the script leaves it.
+    ${out} =    Host Should Succeed    OSVBNG=${bundles}/osvbng ${CURDIR}/../../deploy/host/debian.sh --yes --no-reboot --no-host-prepare ${args} --ssh-key ${kvm}/key.pub --disk-dir ${kvm}/disks
     Should Contain    ${out}    ${vm} is running
+    # A second run finds the VM and makes nothing.
+    ${out} =    Host Should Succeed    OSVBNG=${bundles}/osvbng ${CURDIR}/../../deploy/host/debian.sh --yes --no-reboot --no-host-prepare ${args} --ssh-key ${kvm}/key.pub --disk-dir ${kvm}/disks
+    Should Contain    ${out}    the VM ${vm} is there
     ${xml} =    Host Should Succeed    virsh dumpxml ${vm}
     Should Contain    ${xml}    <vcpupin vcpu='0' cpuset='10'/>
     Should Contain    ${xml}    <memory mode='strict' nodeset='0'/>
@@ -170,7 +176,7 @@ Deploy Box
     # Removed as root (a run's VM disks are libvirt's), made as the
     # account running the suite: the image build writes into it as
     # that account (deploy/image/build.sh's .sources).
-    Host Should Succeed    rm -rf ${kvm}
+    Host Should Succeed    rm -rf ${kvm} /etc/osvbng/host-setup.conf
     ${rc}    ${out} =    Run And Return Rc And Output    mkdir -p ${kvm}/disks
     Should Be Equal As Integers    ${rc}    0    ${out}
     ${result} =    Run Process    ${HOST_BUNDLES}    ${bundles}    stderr=STDOUT    timeout=20min
@@ -205,5 +211,7 @@ Destroy Box
     Run Keyword And Ignore Error    Host Should Succeed    virsh undefine ${vm}
     Run Keyword And Ignore Error    Host Should Succeed    virsh net-destroy default
     Run Keyword And Ignore Error    Host Should Succeed    rm -rf ${kvm}
+    # What the host's script was told, which it keeps for its next run.
+    Run Keyword And Ignore Error    Host Should Succeed    rm -f /etc/osvbng/host-setup.conf
     Destroy Topology    ${lab-file}
     Run Keyword And Ignore Error    Host Should Succeed    ${hw} reset

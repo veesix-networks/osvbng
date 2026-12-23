@@ -223,4 +223,12 @@ func TestTheCommand(t *testing.T) {
 	if code, _, errw := run(append([]string{"create", "--ssh-key", p.SSHKey, "--name", "bng2"}, base[2:]...)...); code != 1 || !strings.Contains(errw, "virt-install") {
 		t.Fatalf("a failed virt-install: %d %s", code, errw)
 	}
+	// What the failed attempt made is gone, so the next one is not
+	// refused as a VM made before.
+	if _, err := os.Stat(filepath.Join(env.Root, p.DiskDir, "bng2.qcow2")); !os.IsNotExist(err) {
+		t.Errorf("the failed VM's disk is left: %v", err)
+	}
+	if !h.called("virsh undefine bng2") {
+		t.Errorf("the failed VM was not undefined: %v", h.calls)
+	}
 }
