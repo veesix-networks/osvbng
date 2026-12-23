@@ -64,17 +64,12 @@ ${workers}          6
 # - every call of one L2TP tunnel is one UDP flow to any card (#882);
 # - one pair of MAC addresses whose frames differ in the C-VLAN alone
 #   has nothing a card here hashes;
-# - a ConnectX adds the destination MAC only through rule tables it
-#   gives a process with CAP_SYS_RAWIO, which the box's user plane
-#   does not hold, so what an L2 line hands back from one MAC address
-#   has one queue;
 # - the X710 family does not read IP behind two tags, so IP from one
 #   MAC pair behind two tags has the pair's hash;
 # - the 82599 hashes IP alone, behind two tags only in its double VLAN
 #   mode and then for one outer TPID (0x8100 here, the circuits'), and
 #   has no hash for PPPoE, MPLS or an unknown ethertype (#883).
 @{one-queue-all}    L2TP, one tunnel*    One MAC pair*
-@{one-queue-mlx5}    L2 line back*
 @{one-queue-i40e}    L2TP, a tunnel a flow, two tags*
 @{one-queue-ixgbe}    PPPoE*    L2 line*    MPLS*    *two tags 0x88a8
 
@@ -109,6 +104,9 @@ The Card Is Told To Spread What It Does Not Hash
         Should Contain    ${log}    double VLAN mode on, outer TPID 0x8100
     ELSE
         Should Contain    ${log}    frames the device does not hash are spread over its ${workers} receive queues
+        # With its rule tables a ConnectX spreads by both addresses,
+        # which the box's SYS_RAWIO is for (ADR 0130 point 5).
+        IF    '${driver}' == 'mlx5'    Should Contain    ${log}    receive queues by MAC address
     END
 
 Frames Of Every Kind Arrive On Every Worker
@@ -120,7 +118,6 @@ Frames Of Every Kind Arrive On Every Worker
     ...    the kinds this card is known not to spread.
     ${driver} =    Card Driver
     ${known} =    Create List    @{one-queue-all}
-    IF    '${driver}' == 'mlx5'    Append To List    ${known}    @{one-queue-mlx5}
     IF    '${driver}' == 'i40e'    Append To List    ${known}    @{one-queue-i40e}
     IF    '${driver}' == 'ixgbe'    Append To List    ${known}    @{one-queue-ixgbe}
     ${mac} =    Access Port MAC

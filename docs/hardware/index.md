@@ -57,7 +57,7 @@ card. No worker receives it first and shares it out.
 | IPoE, QinQ | All workers | All workers | All workers, with `0x8100` as the outer tag | **One worker** |
 | PPPoE, any tags | All workers | All workers | **One worker**, then shared out in software | **One worker**, then shared out in software |
 | L2 gateway line, from subscribers | All workers | All workers | **One worker** | Not measured |
-| L2 gateway line, back from one router | **One worker** in a container, all on a host install | All workers | **One worker** | Not measured |
+| L2 gateway line, back from one router | All workers | All workers | **One worker** | Not measured |
 | IP from the core, untagged or one VLAN tag | All workers | All workers | All workers | Up to 4 |
 | MPLS from the core | All workers | All workers | **One worker** | Not measured |
 | L2TP, from several peers | All workers | All workers | All workers | Up to 4 |
@@ -68,11 +68,10 @@ card. No worker receives it first and shares it out.
 - **An X520 spreads QinQ for one outer tag type a port.** It reads
   behind an outer `0x8100` tag. Behind `0x88a8` one worker receives the
   port.
-- **A ConnectX in a container spreads by the sender's MAC address
-  alone.** Spreading by the receiver's as well needs the `SYS_RAWIO`
-  capability, which the container is not given. It only matters where
-  an L2 gateway line hands traffic back from a single router's MAC
-  address.
+- **A ConnectX needs the `SYS_RAWIO` capability to spread by both MAC
+  addresses.** The compose file and the chart give it. Without it the
+  card spreads by the sender's address alone, and what an L2 gateway
+  line hands back from a single router arrives on one worker.
 - **One L2TP peer is one flow.** Every tunnel and call between two
   addresses arrives on one worker, on every card. Peers are spread
   between workers.

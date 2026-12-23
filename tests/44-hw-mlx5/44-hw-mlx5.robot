@@ -37,7 +37,7 @@ and a carrier loss on the trunk is the port's link down.
 The k3s node is a container with a network namespace of its own, so
 the suite puts port 0's netdev into it after the deploy; from there
 everything is the chart's and the node prerequisites'. Of MLX-6 the
-suite proves that the pod attaches with the five capabilities and no
+suite proves that the pod attaches with the six capabilities and no
 privilege, not that NET_RAW is the one that matters: the chart adds
 capabilities and drops none, and containerd's default set already
 holds NET_RAW (the research note's measurement 5 is what shows the
@@ -84,9 +84,9 @@ ${port-netdev}      ens1f0np0
 ${cover-nodes}      cp up2
 # The capabilities the chart gives a pod with an mlx5 port, and their
 # bits in CapEff: NET_ADMIN 12, SYS_ADMIN 21, IPC_LOCK 14, SYS_NICE 23,
-# NET_RAW 13.
-${capabilities}     ["NET_ADMIN","SYS_ADMIN","IPC_LOCK","SYS_NICE","NET_RAW"]
-@{capability-bits}  12    21    14    23    13
+# NET_RAW 13, SYS_RAWIO 17 (the card's rule tables, ADR 0130 point 5).
+${capabilities}     ["NET_ADMIN","SYS_ADMIN","IPC_LOCK","SYS_NICE","NET_RAW","SYS_RAWIO"]
+@{capability-bits}  12    21    14    23    13    17
 ${port-link-down}   "msg":"port link","port":"access0","up":false
 ${port-link-up}     "msg":"port link","port":"access0","up":true
 ${session-count}    7
@@ -135,12 +135,12 @@ The Device Plugin Advertises The Port On mlx5_core And Hands The Pod One Device
     ${addr} =    Docker Exec Should Succeed    ${up1}    printenv PCIDEVICE_VEESIX_NET_ACCESS0
     Should Be Equal    ${addr}    ${port-pci}
 
-The Pod Is Unprivileged With The Chart's Five Capabilities And Its Port's Verbs Device Alone
+The Pod Is Unprivileged With The Chart's Six Capabilities And Its Port's Verbs Device Alone
     [Documentation]    MLX-4, MLX-6 (ADR 0052 amendment of 2026-11-30
     ...    points 3 and 4, ADR 0050 point 10): the pod's security
-    ...    context adds exactly NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE
-    ...    and NET_RAW and sets no privilege; the container holds those
-    ...    five and not SYS_MODULE, SYS_RAWIO or SYS_PTRACE, which a
+    ...    context adds exactly NET_ADMIN, SYS_ADMIN, IPC_LOCK, SYS_NICE,
+    ...    NET_RAW and SYS_RAWIO and sets no privilege; the container
+    ...    holds those six and not SYS_MODULE or SYS_PTRACE, which a
     ...    privileged one would. Of /dev/infiniband it sees uverbs0,
     ...    which is 0000:12:00.0's on the host, and not uverbs1, port
     ...    1's, or a virtual function's, and of the rest only the port's
@@ -157,7 +157,7 @@ The Pod Is Unprivileged With The Chart's Five Capabilities And Its Port's Verbs 
     FOR    ${bit}    IN    @{capability-bits}
         Should Be True    ${eff} >> ${bit} & 1    the pod lacks capability bit ${bit}: ${caps}
     END
-    FOR    ${bit}    IN    16    17    19
+    FOR    ${bit}    IN    16    19
         Should Be True    not (${eff} >> ${bit} & 1)    the pod holds capability bit ${bit}, a privileged container's: ${caps}
     END
     ${ibdev} =    Host Should Succeed    cat /sys/class/infiniband_verbs/uverbs0/ibdev
