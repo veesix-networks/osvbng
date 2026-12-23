@@ -7,10 +7,11 @@ holds everything osvbng runs, so the host only needs KVM.
 You need:
 
 - an x86-64 server with VT-d or AMD-Vi on in the firmware;
-- a ConnectX (mlx5) or Intel (ixgbe, i40e, ice) NIC for the dataplane,
-  whole or as virtual functions;
-- Debian 13 on the host. Other Linux distributions work if they run
-  KVM and libvirt; the commands below are Debian's.
+- a NIC for the dataplane that VPP's DPDK drives, whole or as virtual
+  functions. [Choose a card](../hardware/index.md) lists the ones
+  tested;
+- Debian 13 on the host. It is the only distribution this is tested
+  on.
 
 ## 1. Prepare the host
 
@@ -23,20 +24,23 @@ install -m 0755 osvbng-<version>-linux-amd64 /usr/local/bin/osvbng
 ```
 
 Make a bridge for the VM's management interface, here `br0` on the
-host's `eno1` (`/etc/network/interfaces`, needs `bridge-utils`):
+host's `eno1` with the host's own address moved onto it
+(`/etc/network/interfaces`, needs `bridge-utils`):
 
 ```text
 auto br0
-iface br0 inet dhcp
+iface br0 inet static
+    address 192.0.2.10/24
+    gateway 192.0.2.1
     bridge_ports eno1
 ```
 
-To give the VM virtual functions rather than whole NICs, create them
-at boot, for example with a udev rule
-(`/etc/udev/rules.d/70-osvbng-vfs.rules`):
+The VM can take whole NICs or virtual functions. To use virtual
+functions, make them on the host first, here four on `ens1f0`. They
+are gone after a reboot, so have the host make them at boot:
 
-```text
-ACTION=="add", SUBSYSTEM=="net", KERNEL=="ens1f0", ATTR{device/sriov_numvfs}="4"
+```bash
+echo 4 > /sys/class/net/ens1f0/device/sriov_numvfs
 ```
 
 Find the NICs' NUMA node and pick CPUs on that node for the VM:
@@ -63,22 +67,28 @@ wget https://github.com/veesix-networks/osvbng/releases/download/v<version>/osvb
 sha256sum -c osvbng-<version>-debian13-amd64.qcow2.sha256
 ```
 
-Check the host, then create the VM with the NICs (or VFs) it takes:
+Check the host for the VM you want, naming the NICs (or VFs) it
+takes:
 
 ```bash
 osvbng vm check --name bng1 --image osvbng-<version>-debian13-amd64.qcow2 \
   --cpus 8-15 --memory 16 --bridge br0 \
   --device 0000:41:00.0 --device 0000:41:00.1
+```
 
+`check` changes nothing. It lists anything the host is missing and
+how to fix it. When it lists nothing, create the VM with the same
+arguments and the public key you will log in with:
+
+```bash
 osvbng vm create --name bng1 --image osvbng-<version>-debian13-amd64.qcow2 \
   --cpus 8-15 --memory 16 --bridge br0 \
   --device 0000:41:00.0 --device 0000:41:00.1 \
   --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
-`check` lists anything the host is missing and how to fix it. `create`
-pins one vCPU to each CPU given, puts the VM's memory on the NICs'
-NUMA node and prints the VM's MAC address. The VM takes its management
+`create` pins one vCPU to each CPU given, puts the VM's memory on the
+NICs' NUMA node and prints the VM's MAC address. The VM takes its management
 address by DHCP. Its console is logged to
 `/var/log/libvirt/qemu/<name>-console.log`.
 
