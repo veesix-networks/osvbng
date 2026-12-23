@@ -829,9 +829,16 @@ Deploy Hardware Lab
 Destroy Hardware Lab
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
     Save UP Pod Logs    end
+    ${keep} =    Lab Is Kept
+    # The pod's VPP holds the PF, in its double VLAN mode for the
+    # circuits with two tags. Destroying the node kills it there, and
+    # the 82599 keeps the mode through every reset: the next suite's
+    # virtual functions would receive no frame with two tags. A pod
+    # that is deleted ends its VPP through its main loop, which takes
+    # the port out of the mode (ADR 0130 point 6).
+    IF    not ${keep}    Run Keyword And Ignore Error    Kubectl Should Succeed    delete    namespace    ${up-ns}    --wait\=true    --timeout\=90s
     Destroy Topology    ${lab-file}    ${cp}    ${up2}
     # A kept lab keeps its VFs: the reset removes them under the UPs
     # that hold them and waits for VPP to let go.
-    ${keep} =    Lab Is Kept
     IF    not ${keep}    Run Keyword And Ignore Error    Host Should Succeed    ${hw} reset
     Harvest Coverage    23-hw-x520    ${cover-nodes}
