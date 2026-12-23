@@ -176,7 +176,7 @@ Deploy Box
     # Removed as root (a run's VM disks are libvirt's), made as the
     # account running the suite: the image build writes into it as
     # that account (deploy/image/build.sh's .sources).
-    Host Should Succeed    rm -rf ${kvm}
+    Host Should Succeed    rm -rf ${kvm} /etc/osvbng/host-setup.conf
     ${rc}    ${out} =    Run And Return Rc And Output    mkdir -p ${kvm}/disks
     Should Be Equal As Integers    ${rc}    0    ${out}
     ${result} =    Run Process    ${HOST_BUNDLES}    ${bundles}    stderr=STDOUT    timeout=20min
@@ -211,5 +211,7 @@ Destroy Box
     Run Keyword And Ignore Error    Host Should Succeed    virsh undefine ${vm}
     Run Keyword And Ignore Error    Host Should Succeed    virsh net-destroy default
     Run Keyword And Ignore Error    Host Should Succeed    rm -rf ${kvm}
+    # What the host's script was told, which it keeps for its next run.
+    Run Keyword And Ignore Error    Host Should Succeed    rm -f /etc/osvbng/host-setup.conf
     Destroy Topology    ${lab-file}
     Run Keyword And Ignore Error    Host Should Succeed    ${hw} reset

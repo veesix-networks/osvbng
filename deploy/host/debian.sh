@@ -20,7 +20,9 @@
 #
 # It is run again after the reboot it asks for, with the same flags or
 # none: what is done is found done and left, so a second run on a
-# ready host only makes the VM, and a third says the VM is there.
+# ready host only makes the VM, and a third says the VM is there. The
+# answers of a run are kept in /etc/osvbng/host-setup.conf and are the
+# next run's, so nothing is asked twice; a flag still overrides one.
 
 set -euo pipefail
 
@@ -77,6 +79,23 @@ while [ $# -gt 0 ]; do
   esac
   shift 2
 done
+
+# What an earlier run was told. Each line is one answer, read as text
+# and never run.
+answers=/etc/osvbng/host-setup.conf
+saved() { [ -r "$answers" ] && sed -n "s/^$1=//p" "$answers" | tail -1; }
+keep() {
+  mkdir -p /etc/osvbng
+  touch "$answers"
+  sed -i "/^$1=/d" "$answers"
+  echo "$1=$2" >> "$answers"
+}
+for var in image name key cpus memory bridge port address gateway; do
+  [ -n "${!var}" ] || printf -v "$var" %s "$(saved "$var")"
+done
+if [ ${#devices[@]} -eq 0 ] && [ -n "$(saved devices)" ]; then
+  read -r -a devices <<< "$(saved devices)"
+fi
 
 say() { printf '\n== %s\n' "$*"; }
 die() { echo "debian.sh: $*" >&2; exit 1; }
@@ -180,6 +199,7 @@ if [ ${#devices[@]} -eq 0 ]; then
   ask chosen "The devices for the VM, by address, separated by spaces"
   read -r -a devices <<< "$chosen"
 fi
+keep devices "${devices[*]}"
 device_flags=()
 for device in "${devices[@]}"; do device_flags+=(--device "$device"); done
 
@@ -191,9 +211,12 @@ if [ -z "$cpus" ]; then
   ask cpus "The host CPUs the VM is pinned to" "${proposal#*cpus=}"
 fi
 ask memory "The VM's memory in GB" 16
+keep cpus "$cpus"
+keep memory "$memory"
 
 say "Management bridge"
 ask bridge "The bridge the VM's management interface joins" br0
+keep bridge "$bridge"
 if [ -e "/sys/class/net/$bridge/bridge" ]; then
   echo "$bridge exists"
 else
@@ -201,6 +224,9 @@ else
   [ -e "/sys/class/net/$port" ] || die "no interface $port"
   ask address "The host's own address on $bridge, as address/prefix, or dhcp" dhcp
   [ "$address" = dhcp ] || ask gateway "Its default gateway"
+  keep port "$port"
+  keep address "$address"
+  keep gateway "$gateway"
   if systemctl is-active --quiet systemd-networkd; then
     printf '[NetDev]\nName=%s\nKind=bridge\n' "$bridge" > "/etc/systemd/network/05-$bridge.netdev"
     printf '[Match]\nName=%s\n\n[Network]\nBridge=%s\n' "$port" "$bridge" > "/etc/systemd/network/05-$bridge-port.network"
@@ -281,6 +307,18 @@ EOF
   fi
 fi
 
+# The VM's own answers are asked before a reboot, so the run after it
+# asks nothing.
+say "The VM"
+ask name "The VM's name" bng1
+ask image "The release's VM image, a qcow2 file"
+ask key "The public key for the VM's osvbng user" "$(ls /root/.ssh/*.pub 2> /dev/null | head -1)"
+[ -r "$image" ] || die "no image $image"
+[ -r "$key" ] || die "no public key $key"
+keep name "$name"
+keep image "$(readlink -f "$image")"
+keep key "$(readlink -f "$key")"
+
 if [ -n "${need_reboot:-}" ]; then
   say "Reboot"
   echo "$need_reboot. Run this script again afterwards, and it makes the VM."
@@ -290,14 +328,10 @@ if [ -n "${need_reboot:-}" ]; then
   exit 0
 fi
 
-say "The VM"
-ask name "The VM's name" bng1
 if virsh dominfo "$name" > /dev/null 2>&1; then
   echo "the VM $name is there: virsh list --all"
   exit 0
 fi
-ask image "The release's VM image, a qcow2 file"
-ask key "The public key for the VM's osvbng user" "$(ls /root/.ssh/*.pub 2> /dev/null | head -1)"
 args=(--name "$name" --image "$image" --cpus "$cpus" --memory "$memory" --hugepage-size "$pagesize" --bridge "$bridge" "${device_flags[@]}")
 [ -z "$diskdir" ] || args+=(--disk-dir "$diskdir")
 "$osvbng" vm check "${args[@]}"
