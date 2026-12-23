@@ -329,6 +329,19 @@ Create Host Bridge
     ${rc}    ${out} =    Run And Return Rc And Output    sudo ip link add ${name} type bridge && sudo ip link set ${name} up
     Should Be Equal As Integers    ${rc}    0    ${out}
 
+Stop A Background Deploy
+    [Documentation]    Ends a containerlab deploy a suite started in the
+    ...    background and no longer wants. The deploy runs under sudo,
+    ...    so the process Robot holds is not the suite's user's to
+    ...    signal: Terminate Process ended nothing, and a failed
+    ...    tests/48 left its deploy holding the host's deploy lock for
+    ...    its fifteen minutes, which the next two suites waited out and
+    ...    failed on (the release cycle of 2026-12-23). containerlab
+    ...    cancels its work on SIGTERM and the lock goes with it.
+    [Arguments]    ${process}    ${topology}
+    Run And Return Rc And Output    sudo pkill -TERM -f "containerlab deploy -t ${topology}"
+    Wait For Process    ${process}    timeout=60s    on_timeout=kill
+
 Delete Host Bridge
     [Arguments]    ${name}
     ${keep} =    Lab Is Kept

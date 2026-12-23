@@ -550,7 +550,7 @@ Deploy Takeover Lab
         # first nightly (2026-11-25) a failed service account left it
         # holding the lock and every later suite's deploy waited out
         # the lock's 300 s and failed.
-        Terminate Process    ${deploy}    kill=True
+        Stop A Background Deploy    ${deploy}    ${lab-file}
         Fail    ${error}
     END
     ${result} =    Wait For Process    ${deploy}    timeout=300s    on_timeout=kill
