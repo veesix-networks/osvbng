@@ -46,6 +46,8 @@ Suite Teardown      Destroy Box
 ${lab-name}         osvbng-card-spread
 ${box}              ${CURDIR}/../../deploy/box
 ${card}             0000:12:00
+# The function of the card the box's env file gives access0.
+${port}             0
 ${box-env}          ${CURDIR}/../66-load-mlx5/box.env
 ${overlay}          nic-mlx5.yml
 ${compose}          docker compose --env-file ${box-env} -f ${box}/docker-compose.yml -f ${box}/${overlay}
@@ -126,12 +128,12 @@ Frames Of Every Kind Arrive On Every Worker
     # addresses, not the port's.
     # The far end's port may have been down: frames sent while the
     # link trains are lost, so the box has to report its link first.
-    Host Should Succeed    ${peer} link ${card}.0 up
+    Host Should Succeed    ${peer} link ${card}.${port} up
     Wait For Port Link    ${cp}    ${logical-up}    access0    up
     Execute VPP Command    ${up}    set interface promiscuous on access0
     Execute VPP Command    ${up}    clear trace
     Execute VPP Command    ${up}    trace add dpdk-input 9000
-    Host Should Succeed    ${peer} probe ${card}.0 ${mac}
+    Host Should Succeed    ${peer} probe ${card}.${port} ${mac}
     ${trace} =    Set Variable    ${TEST_LOG_DIR}/${lab-name}-trace.txt
     Host Should Succeed    docker exec ${up} vppctl -s ${VPPCTL_SOCK} show trace max 9000 > ${trace}
     Execute VPP Command    ${up}    set interface promiscuous off access0
