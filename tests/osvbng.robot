@@ -1260,7 +1260,7 @@ CLI Table
     ...    this does not read a table of one column.
     [Arguments]    ${cp}    ${what}
     ${out} =    Run CLI    ${cp}    show    ${what}
-    ${first} =    Evaluate    [l for l in re.split(r'\n\s*\n', $out.strip())[0].splitlines() if l.strip()]    modules=re
+    ${first} =    Evaluate    list(itertools.takewhile(lambda l: l.strip(), $out.strip().splitlines()))    modules=itertools
     ${named} =    Evaluate    len($first) > 1 and len(re.split(r' {2,}', $first[0].strip())) == 1    modules=re
     ${table} =    Set Variable If    ${named}    ${first}[1:]    ${first}
     ${rows} =    Evaluate    [dict(zip(re.split(r' {2,}', $table[0].strip()), re.split(r' {2,}', l.strip()))) for l in $table[1:]]    modules=re
