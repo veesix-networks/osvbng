@@ -53,6 +53,26 @@ if [ -n "${number:-}" ] || number=$(gh pr list -R "$repo" --state open --head "$
     echo "release-notes/$version.md is not on $ref: write the notes first (CONTRIBUTING.md, Release notes)" >&2
     exit 1
   fi
+  # A release is its milestone, and the board says where each issue of
+  # it stands (ADR 0122). A card of the milestone that is not Done is
+  # work somebody believes is unfinished or a card nobody moved, and
+  # either is settled before hours of suites are spent: 1.1.0's cycle
+  # was started with two such cards, one finished and one waiting only
+  # on the release. Reading the board needs gh's read:project scope.
+  if [ -n "$version" ]; then
+    owner=${repo%%/*}
+    board=$(gh project item-list 6 --owner "$owner" --format json --limit 500 \
+      -q ".items[] | select(.milestone.title == \"$version\" and .status != \"Done\") | \"#\(.content.number) \(.status): \(.content.title)\"") || {
+      echo "the project board could not be read (gh auth refresh -h github.com -s read:project)" >&2
+      exit 1
+    }
+    if [ -n "$board" ]; then
+      echo "cards of milestone $version that are not Done on the board:" >&2
+      echo "$board" >&2
+      echo "move each to Done or out of the milestone, then start the cycle" >&2
+      exit 1
+    fi
+  fi
 fi
 # The load leg (ADR 0116 point 2): a patch release holds each access
 # protocol steady under traffic; a minor or a major one, and any ref
