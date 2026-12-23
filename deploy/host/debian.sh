@@ -283,7 +283,7 @@ if [ "$prepare" = 1 ]; then
   # host's default is left as it is, so pages of 1G get a mount of
   # their own, and libvirt, which reads the mounts when it starts, is
   # started again.
-  if [ "$pagesize" = 1G ] && ! findmnt -t hugetlbfs -O pagesize=1G > /dev/null 2>&1; then
+  if [ "$pagesize" = 1G ] && ! grep -qE '^\S+ \S+ hugetlbfs \S*pagesize=1(G|024M)' /proc/mounts; then
     cat > '/etc/systemd/system/dev-hugepages1G.mount' <<'EOF'
 [Unit]
 Description=1G hugepages for an osvbng VM (deploy/host/debian.sh)
