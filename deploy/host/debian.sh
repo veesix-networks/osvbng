@@ -269,6 +269,12 @@ if [ "$prepare" = 1 ]; then
   # The pages are reserved on the devices' node: the VM's memory is
   # taken from there, and pages shared out over every node leave it
   # short.
+  # A count the host already asks for by sysctl is in pages of the
+  # host's default size, which this leaves as it is; it is said, since
+  # those pages are memory the VM cannot have.
+  if grep -rqsE '^\s*vm\.nr_hugepages' /etc/sysctl.conf /etc/sysctl.d/; then
+    echo "debian.sh: this host also reserves hugepages by sysctl (vm.nr_hugepages): they come out of the same memory" >&2
+  fi
   "$osvbng" host prepare --cpus "$cpus" --hugepage-size "$pagesize" --hugepages "$pages" --hugepage-node "$node" --iommu
 
   # What the kernel does to memory behind a guest's back, turned off

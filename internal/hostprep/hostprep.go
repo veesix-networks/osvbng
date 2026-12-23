@@ -192,11 +192,17 @@ func (h Host) Params(p Plan) ([]string, error) {
 	if p.Hugepages > 0 {
 		// The kernel takes a node's count as <node>:<count>
 		// (Documentation/admin-guide/kernel-parameters.txt, hugepages=).
-		count := strconv.Itoa(p.Hugepages)
+		//
+		// A node's pages are a guest's, and libvirt names their size
+		// to it, so the host's default size is left as it is: made
+		// 1G, a vm.nr_hugepages the host already set for 2M pages
+		// asks for that many gigabytes, and a lab node with 4096 of
+		// them reserved 181 GB at its next boot (osvbng #890).
 		if p.HugepageNode != nil {
-			count = fmt.Sprintf("%d:%d", *p.HugepageNode, p.Hugepages)
+			out = append(out, "hugepagesz="+p.HugepageSize, fmt.Sprintf("hugepages=%d:%d", *p.HugepageNode, p.Hugepages))
+		} else {
+			out = append(out, "default_hugepagesz="+p.HugepageSize, "hugepagesz="+p.HugepageSize, fmt.Sprintf("hugepages=%d", p.Hugepages))
 		}
-		out = append(out, "default_hugepagesz="+p.HugepageSize, "hugepagesz="+p.HugepageSize, "hugepages="+count)
 	}
 	if p.IOMMU {
 		// Passthrough, so the host's own drivers keep their speed;

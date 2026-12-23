@@ -78,7 +78,8 @@ func TestTheReportCommandAndTheHugepagesOfOneNode(t *testing.T) {
 	}
 	node := 1
 	got, err := h.Params(Plan{CPUs: "1", HugepageSize: "1G", Hugepages: 16, HugepageNode: &node})
-	if err != nil || !strings.Contains(strings.Join(got, " "), "hugepagesz=1G hugepages=1:16") {
+	// A node's pages leave the host's default size alone.
+	if err != nil || !strings.Contains(strings.Join(got, " "), " hugepagesz=1G hugepages=1:16") || strings.Contains(strings.Join(got, " "), "default_hugepagesz") {
 		t.Fatalf("params %v err %v", got, err)
 	}
 	out, _, code, _ = host(t, h, "prepare", "--cpus", "1", "--hugepages", "16", "--hugepage-size", "1G", "--hugepage-node", "1", "--print")
