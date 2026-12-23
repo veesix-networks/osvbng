@@ -1252,10 +1252,18 @@ Run CLI
 CLI Table
     [Documentation]    `osvbng show <view|path>` read back as one dict per
     ...    row keyed by the header; the CLI pads columns with at least
-    ...    two spaces, so a run of two or more splits cells.
+    ...    two spaces, so a run of two or more splits cells. A view of
+    ...    several tables prints each under a line that names it, a
+    ...    blank line between them (user-planes since ADR 0127, pools):
+    ...    the rows are the first table's, read past its name. A name is
+    ...    told from a header by being one cell with a line under it, so
+    ...    this does not read a table of one column.
     [Arguments]    ${cp}    ${what}
     ${out} =    Run CLI    ${cp}    show    ${what}
-    ${rows} =    Evaluate    (lambda ls: [dict(zip(re.split(r' {2,}', ls[0].strip()), re.split(r' {2,}', l.strip()))) for l in ls[1:] if l.strip()])($out.splitlines())    modules=re
+    ${first} =    Evaluate    [l for l in re.split(r'\n\s*\n', $out.strip())[0].splitlines() if l.strip()]    modules=re
+    ${named} =    Evaluate    len($first) > 1 and len(re.split(r' {2,}', $first[0].strip())) == 1    modules=re
+    ${table} =    Set Variable If    ${named}    ${first}[1:]    ${first}
+    ${rows} =    Evaluate    [dict(zip(re.split(r' {2,}', $table[0].strip()), re.split(r' {2,}', l.strip()))) for l in $table[1:]]    modules=re
     RETURN    ${rows}
 
 CLI Members Should Match The Tree
