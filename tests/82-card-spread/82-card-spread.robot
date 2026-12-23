@@ -142,6 +142,22 @@ Frames Of Every Kind Arrive On Every Worker
     Log    ${out}    console=yes
     Should Be Equal As Integers    ${rc}    0    a kind of frame arrived on one queue or lost frames:\n${out}
 
+The Card Goes Back As It Was Found
+    [Documentation]    A stopped user plane ends its VPP through its
+    ...    main loop, so the devices are closed: an 82599 is out of
+    ...    its double VLAN mode (CTRL_EXT bit 26), which it would keep
+    ...    through every reset short of a power cycle and which stops
+    ...    the port's virtual functions receiving two tags.
+    ${keep} =    Lab Is Kept
+    Skip If    ${keep}    the box is kept standing
+    Compose Should Succeed    stop up
+    Host Should Succeed    LOAD_CARD=${card} ${load}/node.sh give-card
+    ${driver} =    Card Driver
+    Skip If    '${driver}' != 'ixgbe'    only the 82599 has the mode
+    ${dev} =    Host Should Succeed    ls /sys/bus/pci/devices/${card}.${port}/net
+    ${reg} =    Host Should Succeed    ethtool -d ${dev} | awk '/CTRL_EXT/ {print $NF}'
+    Should Be True    (int('${reg}', 16) & 0x04000000) == 0    ${dev} is still in double VLAN mode: CTRL_EXT ${reg}
+
 *** Keywords ***
 Card Driver
     [Documentation]    The card's family, as the kernel driver for its
