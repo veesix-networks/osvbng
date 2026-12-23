@@ -155,7 +155,7 @@ The Card Goes Back As It Was Found
     ${driver} =    Card Driver
     Skip If    '${driver}' != 'ixgbe'    only the 82599 has the mode
     ${dev} =    Host Should Succeed    ls /sys/bus/pci/devices/${card}.${port}/net
-    ${reg} =    Host Should Succeed    ethtool -d ${dev} | awk '/CTRL_EXT/ {print $NF}'
+    ${reg} =    Host Should Succeed    ethtool -d ${dev} | grep CTRL_EXT | grep -oE '0x[0-9a-fA-F]+$'
     Should Be True    (int('${reg}', 16) & 0x04000000) == 0    ${dev} is still in double VLAN mode: CTRL_EXT ${reg}
 
 *** Keywords ***
