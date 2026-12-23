@@ -47,19 +47,19 @@ It asks for what it needs:
 
 | It asks | Default |
 | --- | --- |
-| The devices for the VM, by PCI address | none: choose from the list it prints |
+| The devices for the VM, by PCI address | none: choose from the list it prints. The host's own NIC is marked `host-uses-it` |
 | The host CPUs the VM is pinned to | the CPUs on the NICs' NUMA node |
 | The VM's memory in GB | 16 |
 | The bridge the VM's management interface joins | `br0` |
-| If there is no such bridge: the host interface to make it on, and the host's own address there | `dhcp`; give `address/prefix` and a gateway for a static address |
+| If there is no such bridge: the host interface to make it on, and the host's own address there | `dhcp`; give `address/prefix` and a gateway for a static address. Give a gateway only when the bridge is on the interface the host's default route uses |
 | The VM's name | `bng1` |
 | The VM image | none |
 | The public key for the VM's `osvbng` user | the first key in `/root/.ssh` |
 
 The first run usually ends by asking to reboot: the kernel's settings
 and a new bridge take one. **Run the script again after the reboot**
-and it makes the VM. A run on a host that is ready changes nothing
-but that.
+and it makes the VM. It kept your answers, so it asks nothing the
+second time. A run on a host that is ready changes nothing but that.
 
 Every question is also a flag, and `--yes` asks nothing:
 
@@ -178,19 +178,40 @@ are gone after a reboot, so have the host make them at boot:
 echo 4 > /sys/class/net/ens1f0/device/sriov_numvfs
 ```
 
-Find the NICs' NUMA node and pick CPUs on that node for the VM:
+See what the host has, and which CPUs are beside the NICs you will
+give the VM:
 
 ```bash
-cat /sys/bus/pci/devices/0000:41:00.0/numa_node    # e.g. 1
-lscpu | grep "NUMA node1"                          # e.g. 8-15
+osvbng host report
+osvbng vm devices
+osvbng vm cpus --device 0000:41:00.0 --device 0000:41:00.1    # e.g. node=1 cpus=8-15
 ```
 
 Keep those CPUs from the host, reserve the VM's memory as 1G
-hugepages, turn the IOMMU on, and reboot:
+hugepages on that NUMA node, turn the IOMMU on, and reboot:
 
 ```bash
-osvbng host prepare --cpus 8-15 --hugepage-size 1G --hugepages 16 --iommu
+osvbng host prepare --cpus 8-15 --hugepage-size 1G --hugepages 16 --hugepage-node 1 --iommu
 reboot
+```
+
+libvirt takes 1G pages from a hugetlbfs mounted for that size, which a
+host does not have by default. Mount one, at boot as well, and restart
+libvirt:
+
+```bash
+mkdir -p /dev/hugepages1G
+echo "hugetlbfs /dev/hugepages1G hugetlbfs pagesize=1G 0 0" >> /etc/fstab
+mount /dev/hugepages1G
+systemctl restart libvirtd
+```
+
+Turn off the kernel's memory housekeeping, which stalls a dataplane
+that polls. `osvbng host report` says which of these are on:
+
+```bash
+echo never > /sys/kernel/mm/transparent_hugepage/enabled
+echo "kernel.numa_balancing = 0" > /etc/sysctl.d/90-osvbng-host.conf && sysctl --system
 ```
 
 ### Create the VM
