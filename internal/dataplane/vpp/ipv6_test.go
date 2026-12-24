@@ -415,11 +415,11 @@ func TestIPv6RegistryEdges(t *testing.T) {
 	v6 := make([]byte, 48)
 	v6[0] = 0x60
 	copy(v6[24:40], net.ParseIP("ff02::1:2"))
-	f, err := buildEthernet(cpriv1.Protocol_PROTOCOL_DHCPV6, "02:00:00:00:00:02", src, 100, 0, v6)
+	f, err := buildEthernet(cpriv1.Protocol_PROTOCOL_DHCPV6, "02:00:00:00:00:02", src, tpidDot1q, 100, 0, v6)
 	if err != nil || !bytes.Equal(f[:6], []byte{0x33, 0x33, 0, 1, 0, 2}) {
 		t.Fatalf("multicast frame %x, %v", f[:14], err)
 	}
-	if _, err := buildEthernet(cpriv1.Protocol_PROTOCOL_DHCPV6, "02:00:00:00:00:02", src, 0, 0, append([]byte{0x60}, make([]byte, 30)...)); err == nil || !strings.Contains(err.Error(), "too short for ipv6") {
+	if _, err := buildEthernet(cpriv1.Protocol_PROTOCOL_DHCPV6, "02:00:00:00:00:02", src, tpidDot1q, 0, 0, append([]byte{0x60}, make([]byte, 30)...)); err == nil || !strings.Contains(err.Error(), "too short for ipv6") {
 		t.Fatalf("short ipv6 inject: %v", err)
 	}
 }

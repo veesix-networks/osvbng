@@ -5,6 +5,7 @@
 package vpp
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"net"
@@ -14,6 +15,7 @@ import (
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface_types"
 )
 
 // The unary calls whose only reply is success.
@@ -112,6 +114,35 @@ func TestInjectPrefersTheArrivalTags(t *testing.T) {
 	out := f.readEgress()
 	if outer, inner := vlanTags(out[0].Payload); outer != 100 || inner != 7 {
 		t.Fatalf("tags %d/%d, want the arrival's 100/7", outer, inner)
+	}
+}
+
+// What the CP sends on a circuit is behind the outer tag type the circuit
+// has, as its sessions' packets are: 0x88a8 is the default of two tags
+// (TR-459 R-139), and an arrival on a port does not say the type.
+func TestInjectIsBehindTheCircuitsOuterTagType(t *testing.T) {
+	f := newFakePlugin(t, 1, 8, 8, 512)
+	d := startDriver(t, f, map[uint32]string{1: "access0"})
+	d.circuits.addParent(1, "access0", net.HardwareAddr{2, 0xfe, 0, 0, 0, 1})
+	d.circuits.put(&circuit{ACID: "ac-ad", PortName: "access0", SwIfIndex: 101, OwnsSubif: true, SubID: 100<<12 | 7,
+		SubifFlags: uint32(interface_types.SUB_IF_API_FLAG_TWO_TAGS | interface_types.SUB_IF_API_FLAG_DOT1AD)})
+	d.circuits.put(&circuit{ACID: "ac-q", PortName: "access0", SwIfIndex: 102, OwnsSubif: true, SubID: 200<<12 | 7,
+		SubifFlags: uint32(interface_types.SUB_IF_API_FLAG_TWO_TAGS)})
+	for id, want := range map[string][]byte{
+		"ac-ad": {0x88, 0xa8, 0, 100, 0x81, 0, 0, 7, 0x08, 0},
+		"ac-q":  {0x81, 0, 0, 200, 0x81, 0, 0, 7, 0x08, 0},
+	} {
+		answer := &cpriv1.CircuitRef{AcId: id, Arrival: &cpriv1.CircuitRef_Vlan{Vlan: &cpriv1.VlanArrival{
+			Port: "access0", OuterVlan: uint32(want[3]), InnerVlan: 7}}}
+		for _, ref := range []*cpriv1.CircuitRef{answer, {AcId: id}} {
+			if err := d.Inject(&cpriv1.CpFrame{Target: &cpriv1.CpFrame_Circuit{Circuit: ref},
+				ClientMac: "02:00:00:00:00:42", Payload: ipv4Payload()}); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.readEgress()[0].Payload[12:22]; !bytes.Equal(got, want) {
+				t.Fatalf("%s: tags % x, want % x", id, got, want)
+			}
+		}
 	}
 }
 

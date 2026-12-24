@@ -122,11 +122,16 @@ func circuitTags(c *circuit, line uint32, capable bool, plugin string) (outer, i
 		}
 		inner = uint16(line)
 	}
-	tpid = tpidDot1q
+	return outer, inner, c.outerTPID(), nil
+}
+
+// outerTPID is the type of the circuit's outer tag, on every frame that
+// leaves on it, whoever built the frame.
+func (c *circuit) outerTPID() uint16 {
 	if c.SubifFlags&uint32(interface_types.SUB_IF_API_FLAG_DOT1AD) != 0 {
-		tpid = tpidDot1ad
+		return tpidDot1ad
 	}
-	return outer, inner, tpid, nil
+	return tpidDot1q
 }
 
 func (d *Driver) applyPppoeSession(id string, sess *upv1.PppoeSession) error {

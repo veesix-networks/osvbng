@@ -59,15 +59,15 @@ func TestVlanTagsReadFromTheFrameItself(t *testing.T) {
 func TestBuildEthernetRefusalsAndIPv6(t *testing.T) {
 	src := net.HardwareAddr{2, 0, 0, 0, 0, 1}
 	ip := cpriv1.Protocol_PROTOCOL_UNSPECIFIED
-	if _, err := buildEthernet(ip, "02:00:00:00:00:02", src, 0, 0, make([]byte, 10)); err == nil || !strings.Contains(err.Error(), "too short") {
+	if _, err := buildEthernet(ip, "02:00:00:00:00:02", src, tpidDot1q, 0, 0, make([]byte, 10)); err == nil || !strings.Contains(err.Error(), "too short") {
 		t.Fatalf("short payload: %v", err)
 	}
-	if _, err := buildEthernet(ip, "02:00:00:00:00:02", src, 0, 0, make([]byte, 40)); err == nil || !strings.Contains(err.Error(), "not IPv4 or IPv6") {
+	if _, err := buildEthernet(ip, "02:00:00:00:00:02", src, tpidDot1q, 0, 0, make([]byte, 40)); err == nil || !strings.Contains(err.Error(), "not IPv4 or IPv6") {
 		t.Fatalf("version nibble zero: %v", err)
 	}
 	v6 := make([]byte, 40)
 	v6[0] = 0x60
-	f, err := buildEthernet(ip, "02:00:00:00:00:02", src, 0, 0, v6)
+	f, err := buildEthernet(ip, "02:00:00:00:00:02", src, tpidDot1q, 0, 0, v6)
 	if err != nil || binary.BigEndian.Uint16(f[12:14]) != 0x86dd {
 		t.Fatalf("ipv6 frame: %v %x", err, f[:14])
 	}
@@ -80,7 +80,7 @@ func TestBuildEthernetRefusalsAndIPv6(t *testing.T) {
 func TestBuildEthernetFramesPppoeByProtocol(t *testing.T) {
 	src := net.HardwareAddr{2, 0, 0, 0, 0, 1}
 	pado := []byte{0x11, 0x07, 0x00, 0x00, 0x00, 0x04, 0x01, 0x01, 0x00, 0x00}
-	f, err := buildEthernet(cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY, "02:00:00:00:00:02", src, 100, 7, pado)
+	f, err := buildEthernet(cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY, "02:00:00:00:00:02", src, tpidDot1q, 100, 7, pado)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,11 +88,11 @@ func TestBuildEthernetFramesPppoeByProtocol(t *testing.T) {
 		t.Fatalf("discovery frame % x", f)
 	}
 	lcp := []byte{0x11, 0x00, 0x00, 0x2a, 0x00, 0x06, 0xc0, 0x21, 0x01, 0x01, 0x00, 0x04}
-	f, err = buildEthernet(cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, "02:00:00:00:00:02", src, 0, 0, lcp)
+	f, err = buildEthernet(cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, "02:00:00:00:00:02", src, tpidDot1q, 0, 0, lcp)
 	if err != nil || binary.BigEndian.Uint16(f[12:14]) != 0x8864 || !bytes.Equal(f[14:], lcp) {
 		t.Fatalf("session frame: %v % x", err, f)
 	}
-	if _, err := buildEthernet(cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, "02:00:00:00:00:02", src, 0, 0, lcp[:5]); err == nil || !strings.Contains(err.Error(), "pppoe payload too short") {
+	if _, err := buildEthernet(cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, "02:00:00:00:00:02", src, tpidDot1q, 0, 0, lcp[:5]); err == nil || !strings.Contains(err.Error(), "pppoe payload too short") {
 		t.Fatalf("short pppoe payload: %v", err)
 	}
 }

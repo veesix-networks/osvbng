@@ -644,8 +644,7 @@
                 {
                   "config": {
                     "position": 1,
-                    "vid": 300,
-                    "tpid": "DOT1Q"
+                    "vid": 300
                   }
                 },
                 {
