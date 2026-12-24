@@ -81,6 +81,9 @@ ${gbps-pppoe}       15
 # the box's ports; at 10 it does not.
 ${gbps-pppoe6}      10
 ${gbps-l2tp}        5
+# One tunnel's calls are spread by their session ids (ADR 0131), so a
+# single tunnel is run at IPoE's rate.
+${gbps-l2tp-one}    15
 # What brings a PPPoE session's frames to its owner on this box's
 # card: `card` where it takes a rule on a source MAC (the ConnectX-5),
 # `software` where it refuses one (the 82599).
@@ -187,6 +190,30 @@ The Box As LNS Holds The Mix With Nothing Lost
     [Tags]    slow
     Protocol Should Hold Steady    l2tp-lns    ${gbps-l2tp}
 
+One Tunnel's Calls Reach Every Worker With The Box As LNS
+    [Documentation]    osvbng #882: one LAC, so every call is in one
+    ...    tunnel and the tunnel is one flow of UDP. Its thousand calls
+    ...    are worked by every worker, each on the one its session id
+    ...    names, at a rate one worker does not carry.
+    [Tags]    slow
+    Every Worker Should Work One Tunnel    l2tp-lns-one
+
+One Tunnel's Calls Reach Every Worker With The Box As LAC
+    [Documentation]    The same for what one LNS sends back: the
+    ...    downstream of every subscriber behind it.
+    [Tags]    slow
+    # The LNSs the generator is not would each be tried and found dead.
+    ${config} =    Config With Workers    lns=1
+    Configure CP Should Succeed    ${cp}    ${config}
+    Every Worker Should Work One Tunnel    l2tp-lac-one
+
+Every Protocol Holds The Mix At Once On The Same Ports
+    [Documentation]    IPoE, PPPoE, a LAC's tunnel and an LNS's, a
+    ...    quarter of the subscribers and the rate each, on one pair
+    ...    of ports: no rule or hand-off of one costs another a frame.
+    [Tags]    slow
+    Every Worker Should Work One Tunnel    together    ${gbps}
+
 PPPoE's Whole Packet Passes Behind Two Tags
     [Documentation]    osvbng #712: 1492 octets of IP inside PPPoE
     ...    behind two tags is a frame of 1526, four more than a port
@@ -232,6 +259,22 @@ Protocol Should Hold Steady
     Should Be True    ${sent} >= 0.98 * 2 * ${asked} * ${seconds}    the generator sent ${sent} packets, ${asked} a second each way were asked for ${seconds} seconds
     Should Be Equal As Integers    ${missed-after}    ${missed-before}    the box's ports missed frames
 
+Every Worker Should Work One Tunnel
+    [Documentation]    The case held steady, and what the L2TP input
+    ...    node worked was shared: with a thousand random ids over 240
+    ...    slots no worker has less than half an even share. A worker
+    ...    that receives a tunnel for the others may work none of it,
+    ...    one of the eight.
+    [Arguments]    ${access}    ${gbps}=${gbps-l2tp-one}
+    Execute VPP Command    ${up}    clear runtime
+    Protocol Should Hold Steady    ${access}    ${gbps}
+    ${runtime} =    Execute VPP Command    ${up}    show runtime
+    ${worked} =    Evaluate    [int(m) for m in re.findall(r"bng-l2tp-input4\\s+\\S+\\s+\\d+\\s+(\\d+)", $runtime)]    modules=re
+    Log    a worker's L2TP packets: ${worked}    console=yes
+    ${even} =    Evaluate    sum($worked) / ${workers}
+    ${busy} =    Evaluate    len([w for w in $worked if w >= $even / 2])
+    Should Be True    ${busy} >= ${workers} - 1    ${busy} of ${workers} workers worked their share of the tunnel: ${worked}
+
 Box Ports Missed
     [Documentation]    Frames the box's ports had no buffer for, both
     ...    ports together. Read between runs, never during one.
@@ -247,11 +290,15 @@ Discarded
     RETURN    ${sum}
 
 Config With Workers
+    [Arguments]    ${lns}=4
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load-steady")    modules=os
     Create Directory    ${out}
     ${text} =    Get File    ${of-66}/config/cp/config.json
     ${doc} =    Evaluate    json.loads($text)    modules=json
     Set To Dictionary    ${doc}[user-planes][user-plane][0][dataplane][config]    workers=${${workers}}
+    ${set} =    Set Variable    ${doc}[subscriber-management][l2tp][tunnel-sets][tunnel-set][0][tunnels]
+    ${tunnels} =    Evaluate    $set["tunnel"][:${lns}]
+    Set To Dictionary    ${set}    tunnel=${tunnels}
     ${path} =    Set Variable    ${out}/config.json
     ${dump} =    Evaluate    json.dumps($doc)    modules=json
     Create File    ${path}    ${dump}
