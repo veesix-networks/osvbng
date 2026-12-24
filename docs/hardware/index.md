@@ -3,7 +3,8 @@
 The network card decides how fast a user plane can go. This page says
 which cards work, and how many workers each can feed.
 
-Then: [lay out the CPUs](cpus.md), [size the box](sizing.md), and see
+Then: see [who spreads the traffic](spreading.md), card or software,
+[lay out the CPUs](cpus.md), [size the box](sizing.md), and see
 [tested hardware](results/index.md).
 
 ## Cards
