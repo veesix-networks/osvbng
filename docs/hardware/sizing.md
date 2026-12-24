@@ -21,6 +21,59 @@ carried. Then:
   [Choose a card](index.md#how-many-workers-a-card-can-feed). Settle this
   before you pay for cores.
 
+## Work out a target
+
+Packets decide it, so turn gigabits into packets first:
+
+`packets a second = gigabits x 1,000,000,000 / (8 x (average packet + 20))`
+
+| 100 Gb/s of | Packets a second |
+| --- | --- |
+| 362 byte packets, our test mix, the hard case | 32.7 million |
+| 1,000 byte packets | 12.3 million |
+
+Then divide by what a worker carries. On our 2.2 GHz test box one worker
+carried 6.8 million a second of IPoE, and 4 million of L2TP as an LNS.
+Plan on half: a worker does less when many run, and the busiest hour needs
+room.
+
+### An example: 400 Gb/s
+
+!!! warning "Calculated, not measured"
+    The most we have put through one box is about 90 Gb/s. This is how to
+    plan a larger one, and what to test before you buy it.
+
+400 Gb/s of subscriber traffic, both directions added together, 350 down
+and 50 up:
+
+| | 1,000 byte average | 362 byte average |
+| --- | --- | --- |
+| Packets a second | 49 million | 131 million |
+| Workers for IPoE, 3.4 million each | 15 | 39 |
+| Workers for an LNS, 2 million each | 25 | 66 |
+
+Your own average is the figure to find first: read the bytes and the
+packets of your present BNG's ports at the busiest hour and divide.
+
+- **Ports.** Everything enters by one side and leaves by the other, so the
+  subscriber side and the core side each need 350 Gb/s: four 100G ports
+  a side, eight in all.
+- **Slots.** Four dual port 100G cards, each in its own PCIe 4.0 slot with
+  16 lanes. A PCIe 3.0 slot carried about 90 Gb/s each way in our tests,
+  so eight ports in those would not do.
+- **Sockets.** On a server with two, give each its own cards and workers. A
+  packet that crosses between them costs more, and we have not measured
+  how much.
+- **Cards.** All of the traffic has to be spread by the card. One kind left
+  to software is held to 10 to 12 million packets a second a port.
+- **Failure.** In a pair each box carries everything when the other is
+  down, so each is sized for all of it. Two boxes sized for half are not a
+  pair.
+
+Several boxes with a share of the subscribers each are the safer way to
+400 Gb/s today. A box of up to 80 Gb/s, both directions added together, is a
+size we have measured, and one that fails takes fewer subscribers with it.
+
 ## 2. How much memory?
 
 | For each subscriber | Memory |

@@ -45,7 +45,36 @@ Each needs the one before it. Stop at the first that surprises.
 6. **Does it hold when it is uneven?** One subscriber sending more than a
    worker carries, beside the others: only its own worker may lose.
    Then the change while running: a rule added, the software taking over
-   and leaving, a port that goes away.
+   and leaving, a port that goes away, a port that joins an aggregate
+   late. Ask the CLI ten times a second throughout: a main thread that
+   does not answer for seconds is a finding (an X710 takes 10 ms a rule).
+7. **Where does each limit lie, and what happens past it?** Rules,
+   queues, addresses, sizes of frame. For each: the number, what uses one
+   up (a subscriber, a tunnel address, nothing), and whether what is past
+   it is spread in software, on one worker, or lost. Fill it and look.
+
+## What a run has to leave behind
+
+An operator reads the result to buy a card and size a box, for 10 Gb/s or
+for 400. A run that cannot answer these is not finished:
+
+- **Which speeds is this card good for, and for which traffic?** The row
+  in docs/hardware/index.md, "Which card for which speed". The policy is
+  ADR 0132: hardware that spreads it, full speed; software, 10G and a
+  stated rate.
+- **Is any number a limit on subscribers?** Never write "255 rules" by
+  itself: it reads as 255 subscribers, and it spreads 60,000. Say what one
+  rule covers, then how many subscribers that is, then what the next one
+  gets. An 82599's 2,047 are calls, and call 2,048 is spread in software.
+- **What does one worker carry**, in packets a second, for each protocol,
+  at the clock speed of that CPU, and what does the eighth add? These are
+  the inputs of docs/hardware/sizing.md, "Work out a target".
+- **What stops it first:** the workers, the card, the slot or the
+  generator. Say which and how it was told apart. A box is planned from
+  the first one it meets.
+- **How each figure is known:** measured here, calculated from a measured
+  one with the sum shown, or read in a document. A calculated figure is
+  never in a table beside measured ones without saying so.
 
 ## What good looks like
 
@@ -79,6 +108,28 @@ side where runs differ (vpp-troubleshooting, step 3).
   Always send the frame.
 - A wrong build. Check the checksum of the plugin inside the running
   container, not of the file you built.
+
+- A feature turned on by VPP's CLI and not read back. The CLI refuses in
+  text and with success: MPLS stays off until its default table exists,
+  and a test of "MPLS off this card's path" then passed with MPLS off
+  everywhere. The product makes such things itself from the
+  configuration, or refuses the commit by name; a rig has to ask.
+- `show runtime` read straight after a burst holds part of it, and the
+  rest is in the next reading. Wait a second, or read `show interface`.
+
+**The card was not as it should have been.**
+
+- A card keeps what another program wrote to it. An X710 that had been a
+  TRex port missed the rules for untagged L2TP, on an image that had
+  passed that morning. Reset the card before a run (`echo globr` to
+  /sys/kernel/debug/i40e/<pci>/command, which resets both ports), and
+  after a generator has had it.
+- A generator that ended can leave its hugepages in /dev/hugepages. The
+  next VPP says it cannot allocate memory. Check that no process maps
+  them, then remove them.
+- A virtual function whose frame size is over its port's MTU receives
+  nothing. The kernel's log on the host says `max_frame out of range`.
+- A virtual function receives only the VLANs it has sub-interfaces for.
 
 **The generator was not doing what it said.**
 

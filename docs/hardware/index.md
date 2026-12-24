@@ -22,6 +22,24 @@ Then: see [who spreads the traffic](spreading.md), card or software,
 link on that card before each release. A card that is not proven may
 well work: nobody has measured it.
 
+## Which card for which speed
+
+Pick by the speed of the port, then by what your subscribers use.
+
+| You need | Buy | Why |
+| --- | --- | --- |
+| Up to 10G a port | ConnectX-5, or an X520 you already own | An X710 spreads all of it too, and its circuits are not yet proven under load. An X520 leaves PPPoE, MPLS and some other traffic to software, which carries 10 million packets a second or more: a full 10G port unless the packets are very small, under about 105 bytes on average |
+| 25G to 100G a port | A card that spreads all of your traffic itself: ConnectX-5 today | At these speeds small packets pass what software can hand out |
+| Several hundred gigabits | Several of those cards, each in its own full speed slot | See [work out a target](sizing.md#work-out-a-target) |
+| A virtual machine or a container | Any | Software or the kernel spreads it, so plan by the software rate |
+
+**The rule we support by:** a card that spreads your traffic in hardware is
+supported at its full speed. A card that cannot is supported at 10G, at the
+software rate, and not above.
+
+The Intel E810 should spread PPPoE, MPLS and L2TP itself, by its
+documents. We have not tested one, so it is not in the table.
+
 ## How many workers a card can feed
 
 !!! warning "More cores do not always mean more speed"

@@ -48,8 +48,16 @@ follows is who can read it. It is the same as a LAC and as an LNS.
 | IPv4, QinQ `0x88a8` | Card | Software, or card if the port has no `0x8100` QinQ | Software | Software | Kernel |
 | IPv6, no tag or one | Card | Card | Software | Software | Kernel |
 | IPv6, QinQ | Card | Software, or card if the tunnels are all IPv6 | Software | Software | Kernel |
-| Rules it takes in the card | 499 a tunnel address | 255 a tunnel address, twice that with QinQ | One a call | None | None |
-| Runs out at | - | About 16 tunnel addresses, then software | 2,047 calls, then software for the rest | - | - |
+| Subscribers the card spreads | All | All | The first 2,047; software spreads the rest | None; software spreads all | All, by the kernel |
+| Card rules used | 499 for each of the box's tunnel addresses, however many subscribers | 255 for each tunnel address, 510 with QinQ, however many subscribers | One for each call | None | None |
+| Tunnel addresses before software takes over | Not found yet | About 16 | - | - | - |
+
+**A rule is not a subscriber.** On a ConnectX and an X710 a rule says
+"calls in this group go to this queue", and every call falls in a group.
+255 rules spread ten subscribers or 60,000. Only the X520 needs a rule for
+each call, and past its last one the calls are still spread, in software.
+No card and no path here has a number of subscribers after which the rest
+go to one worker. What software has is a rate, below.
 
 A dash is not measured. The virtual function's column is what its card
 gives it, and its software path is the one measured elsewhere.
