@@ -23,9 +23,10 @@ type fakeAPI struct {
 	calls   []string
 	nextIdx uint32
 	// hostMAC is the address the last af_packet port was created with.
-	hostMAC  net.HardwareAddr
-	failNext string // substring; the matching call fails once
-	failDump string // the dump that fails, see dump
+	hostMAC      net.HardwareAddr
+	hostRxQueues uint16
+	failNext     string // substring; the matching call fails once
+	failDump     string // the dump that fails, see dump
 	// failDumpSkip is how many times failDump still answers first.
 	failDumpSkip int
 
@@ -551,7 +552,8 @@ func (f *fakeAPI) SetUnnumbered(_ context.Context, numbered, borrower uint32, is
 	return f.record("unnumbered %d borrows-from %d add=%v", borrower, numbered, isAdd)
 }
 
-func (f *fakeAPI) CreateHostInterface(_ context.Context, hostIfName string, mac net.HardwareAddr) (uint32, error) {
+func (f *fakeAPI) CreateHostInterface(_ context.Context, hostIfName string, mac net.HardwareAddr, rxQueues uint16) (uint32, error) {
+	f.hostRxQueues = rxQueues
 	f.nextIdx++
 	idx := 100 + f.nextIdx
 	f.hostMAC = mac

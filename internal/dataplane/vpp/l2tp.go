@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -128,15 +129,34 @@ func newL2tpState() *l2tpState {
 // kernel.
 var registerL2TPPort = kernelnet.RegisterL2TPPort
 
+// tunnelPortOffloadOff is the kernel's side of a card that must not take
+// it, a variable for the same reason.
+var tunnelPortOffloadOff = kernelnet.TunnelPortOffloadOff
+
+// cardNetdevs is the kernel interfaces of every function of the card a
+// PCI address is on: its other ports, which one card's tables serve.
+func cardNetdevs(pci string) []string {
+	card, _, ok := strings.Cut(pci, ".")
+	if !ok {
+		return nil
+	}
+	dirs, _ := filepath.Glob(filepath.Join(sysRoot, "sys/bus/pci/devices", card+".*", "net", "*"))
+	names := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		names = append(names, filepath.Base(dir))
+	}
+	return names
+}
+
 // cardsReadL2TP has a ConnectX port deliver each call of a tunnel to
 // its bucket's worker (ADR 0131): the dataplane's rules for it match
 // only once UDP port 1701 is the card's as a VXLAN port, which the
 // kernel does for a vxlan device this makes
 // (kernelnet.RegisterL2TPPort). Asked once a life, at the first tunnel
 // or circuit, and only where a port is a ConnectX: no other card
-// needs it, and an Intel card with a port left on its kernel driver
-// would take the port for a tunnel's too and stop matching its own
-// rules. A refusal costs the card's part alone: the dataplane then
+// needs it. An Intel card with one port here and another on its kernel
+// driver would take the port for a tunnel's too and stop matching its
+// own rules, so the kernel is told to give such a card none first. A refusal costs the card's part alone: the dataplane then
 // hands each call to its worker itself, and the log says so. Callers
 // hold l2tpMu.
 func (d *Driver) cardsReadL2TP() {
@@ -151,6 +171,16 @@ func (d *Driver) cardsReadL2TP() {
 	}
 	if !connectx {
 		return
+	}
+	for _, p := range d.cfg.Launch.DPDK {
+		if p.PCI == "" || p.mlx5() {
+			continue
+		}
+		for _, ifname := range cardNetdevs(p.PCI) {
+			if err := tunnelPortOffloadOff(ifname); err != nil {
+				d.log.Warn("a card keeps L2TP's port as a tunnel's: a tunnel on its other port arrives on one receive queue and is spread by a worker", "port", p.Role, "interface", ifname, "err", err)
+			}
+		}
 	}
 	if err := registerL2TPPort(); err != nil {
 		d.log.Warn("the cards were not given L2TP's port: a tunnel arrives on one receive queue and its calls are handed to their workers", "err", err)

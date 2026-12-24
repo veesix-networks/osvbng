@@ -449,6 +449,18 @@ func (d *Driver) adopt(ctx context.Context, api apiClient) (adoptReport, error) 
 	return rep, nil
 }
 
+// hostRxQueues is a kernel interface's receive queues: one a worker, as a
+// DPDK port has, or every frame of the port is one worker's to receive
+// (osvbng #882). The dataplane counts them in an octet.
+func (d *Driver) hostRxQueues() uint16 {
+	d.launchMu.Lock()
+	defer d.launchMu.Unlock()
+	if d.launched == nil {
+		return 1
+	}
+	return uint16(min(max(d.launched.Workers, 1), 255))
+}
+
 // createHostPort is one epoch's port creation, shared by adoption and
 // the no-dump path.
 func (d *Driver) createHostPort(ctx context.Context, api apiClient, ifname, role string) error {
@@ -462,7 +474,7 @@ func (d *Driver) createHostPort(ctx context.Context, api apiClient, ifname, role
 	if err != nil {
 		return fmt.Errorf("host port %s (%s): %w", ifname, role, err)
 	}
-	idx, err := api.CreateHostInterface(ctx, ifname, mac)
+	idx, err := api.CreateHostInterface(ctx, ifname, mac, d.hostRxQueues())
 	if err != nil {
 		return fmt.Errorf("host port %s (%s): %w", ifname, role, err)
 	}

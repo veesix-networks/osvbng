@@ -270,3 +270,18 @@ func TestTagHelpers(t *testing.T) {
 		t.Fatalf("vrf table name %q %v", id, ok)
 	}
 }
+
+// osvbng #882: a kernel interface has a receive queue a worker, as a DPDK
+// port has, and one where the worker count is not known or is none.
+func TestAHostPortHasAReceiveQueueAWorker(t *testing.T) {
+	d := New(slog.Default(), Config{Launch: defaultLaunchConfig()}, nil)
+	if got := d.hostRxQueues(); got != 1 {
+		t.Errorf("%d queues with no launch known, want 1", got)
+	}
+	for workers, want := range map[uint32]uint16{0: 1, 1: 1, 8: 8, 300: 255} {
+		d.launched = &launchSettings{Workers: workers}
+		if got := d.hostRxQueues(); got != want {
+			t.Errorf("%d queues with %d workers, want %d", got, workers, want)
+		}
+	}
+}

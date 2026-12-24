@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -225,6 +227,35 @@ func TestTheCardsAreGivenL2tpsPortOnceWhereAPortIsAConnectX(t *testing.T) {
 		t.Errorf("asked %d times with no ConnectX port, want never", asked)
 	}
 
+	// Its Intel card's other port, on the kernel's driver, is told to
+	// take no tunnel port before the port is given.
+	root := t.TempDir()
+	wasRoot, wasOff := sysRoot, tunnelPortOffloadOff
+	t.Cleanup(func() { sysRoot, tunnelPortOffloadOff = wasRoot, wasOff })
+	sysRoot = root
+	for _, dir := range []string{"0000:37:00.0", "0000:37:00.1/net/ens2f1np1", "0000:12:00.1/net/ens1f1np1"} {
+		if err := os.MkdirAll(filepath.Join(root, "sys/bus/pci/devices", dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var off []string
+	tunnelPortOffloadOff = func(ifname string) error {
+		if asked != 0 {
+			t.Error("the port was given before the other card was told")
+		}
+		off = append(off, ifname)
+		return nil
+	}
+	asked = 0
+	d = with(intel, connectx)
+	d.l2tpMu.Lock()
+	d.cardsReadL2TP()
+	d.l2tpMu.Unlock()
+	if len(off) != 1 || off[0] != "ens2f1np1" {
+		t.Errorf("told %v to take no tunnel port, want the Intel card's other port alone", off)
+	}
+
+	asked = 0
 	refuse = errors.New("something else has UDP 1701")
 	d = with(connectx)
 	d.l2tpMu.Lock()
