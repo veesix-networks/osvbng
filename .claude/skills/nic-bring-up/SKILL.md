@@ -53,6 +53,12 @@ Each needs the one before it. Stop at the first that surprises.
    up (a subscriber, a tunnel address, nothing), and whether what is past
    it is spread in software, on one worker, or lost. Fill it and look.
 
+8. **What does a virtual function of it have?** Not the port's figures.
+   tests/83-vf-queues gives the queues one gets with 8 functions on the
+   port and with 32, since a card may share a fixed number out, and the
+   kinds that reach them. Then its rate alone against the whole port's.
+   The page is docs/hardware/virtual-functions.md.
+
 ## What a run has to leave behind
 
 An operator reads the result to buy a card and size a box, for 10 Gb/s or

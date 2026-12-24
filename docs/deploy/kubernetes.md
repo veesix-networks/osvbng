@@ -151,6 +151,10 @@ an i40e or ice VF carries core roles and single-tagged circuits only
 until its hardware is qualified, so put an access role with QinQ,
 802.1ad or inner-any circuits on a PF there.
 
+How many queues and what speed a VF has is in
+[Virtual functions](../hardware/virtual-functions.md): make fewer than 32
+on an X520 port.
+
 For vfio-pci the node needs the IOMMU on (`intel_iommu=on iommu=pt`
 for Intel), each function in an IOMMU group of its own, and the node
 unit in `prerequisites/`, which creates the VFs, sets them trusted with

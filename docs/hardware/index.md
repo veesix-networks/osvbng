@@ -13,7 +13,7 @@ Then: see [who spreads the traffic](spreading.md), card or software,
 | --- | --- | --- | --- |
 | Mellanox ConnectX-5 | 100G | Proven | Anything |
 | Intel X520, whole port | 10G | Proven | Anything up to 10G |
-| Intel X520, virtual function | 10G | Proven | A shared port, up to four workers |
+| Intel X520, virtual function | 10G | Proven | A shared port, up to four workers. See [virtual functions](virtual-functions.md) for this and the other cards' |
 | Intel X710 | 10G | Partly: how it spreads every kind of traffic is proven, its circuits under load are not | Test it before you depend on it |
 | Other Intel ixgbe, i40e and ice cards | - | Not tested | Test it before you depend on it |
 | Any card, through its Linux driver | - | Works, slower | Labs, and small sites |
@@ -57,7 +57,9 @@ over, times what one worker can carry:
 | ConnectX-5 | More than a server has cores | As many as you have |
 | Intel X710 | 64 by its driver, tested to 20 | Up to 64 |
 | Intel X520 | 16 | Up to 16. **Do not set more:** the traffic turns uneven and packets are lost |
-| Intel X520, virtual function | 4 | Up to 4 |
+| Intel X520, virtual function | 4, or 2 on a port with 32 functions or more | Up to 4, or 2 |
+| Intel X710, virtual function | 16 | Up to 16 |
+| ConnectX-5, virtual function | 1,024 | As many as you have |
 
 A card's data sheet gives the queues it *has*, which can be far more. The
 X520 has 128 and spreads over 16.
@@ -130,9 +132,10 @@ card. No worker receives it first and shares it out.
 - **Resilience groups.** Each group takes one MAC address on the port:
   an X520 holds 127, its virtual functions 48 between them, a
   ConnectX-5 128.
-- **Virtual functions on X710 and newer Intel cards** take untagged and
-  single tag circuits only. Give the user plane the whole port for
-  QinQ.
+- **Virtual functions** have fewer queues than the port and spread less.
+  On an X710 and newer Intel cards they take untagged and single tag
+  circuits only: give the user plane the whole port for QinQ. See
+  [virtual functions](virtual-functions.md).
 
 ## What each card needs from the host
 
