@@ -18,7 +18,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-skip=" 23-hw-x520 44-hw-mlx5 49-box-compose 55-scale-mlx5 57-host-packages-x520 60-acceptance 62-hw-lag 66-load-mlx5 67-load-steady 82-card-spread $* "
+skip=" 23-hw-x520 44-hw-mlx5 49-box-compose 55-scale-mlx5 57-host-packages-x520 60-acceptance 62-hw-lag 66-load-mlx5 67-load-steady 82-card-spread 83-vf-queues $* "
 failed=()
 for dir in tests/[0-9][0-9]-*/; do
   suite=$(basename "$dir")

@@ -110,7 +110,8 @@ with a ConnectX-5. No packet lost at the rates given:
   line. The dataplane shares MPLS out in software while MPLS is on for the
   port.
 - **A virtual function** can only use what its whole port was given, so it
-  has the plain hash and no rules.
+  has the plain hash and no rules. [Virtual functions](virtual-functions.md)
+  has the queues, the speed and the other cards.
 
 ## See which it is on your box
 

@@ -98,6 +98,7 @@ nav:
   - Hardware:
     - Choose a card: hardware/index.md
     - Who spreads the traffic: hardware/spreading.md
+    - Virtual functions: hardware/virtual-functions.md
     - Lay out the CPUs: hardware/cpus.md
     - Size a box: hardware/sizing.md
     - Tested hardware:
