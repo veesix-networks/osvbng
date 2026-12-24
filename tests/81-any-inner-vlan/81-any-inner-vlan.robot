@@ -231,7 +231,11 @@ Every Home Is Advertised To For As Long As It Is Online
         Should Be True    ${multicast} >= 5    ${multicast} multicast RAs on circuit "${line}" in 40 s
     END
     ${busiest} =    Evaluate    max(collections.Counter(int(r['time'] * 10) for k, v in $lines.items() if k.startswith('200.') and k != '200.99' for r in v).values())    modules=collections
-    Should Be True    ${busiest} <= 10    ${busiest} of the RAs left in one tenth of a second
+    # An interval under 9 s has no random part (rfc4861 6.2.1), so the
+    # homes keep the spacing of their logins: twenty a second and every
+    # other one IPoE, so about ten share each second's pass, one more or
+    # less by where the passes fall. A burst is all twenty.
+    Should Be True    ${busiest} <= 15    ${busiest} of the RAs left in one tenth of a second
 
 # --- Resilience ---
 
