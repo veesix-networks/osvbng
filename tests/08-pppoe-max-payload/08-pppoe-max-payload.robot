@@ -163,6 +163,31 @@ An Oversized Downstream Packet Draws ICMP Instead Of Forwarding
     Stop BNG Blaster    ${subscribers}
     Wait For PPPoE Sessions Gone From VPP    ${up1}
 
+A Packet Over One Buffer Forwards Both Ways
+    [Documentation]    osvbng #910: max-payload goes to 9000, and a frame
+    ...    over 2,048 octets is in more than one of VPP's buffers. The
+    ...    decap held its PPPoE LENGTH against the first one's and
+    ...    dropped every upload over some 2,020 octets, while the
+    ...    downloads passed. 3,000 octets here, over links that carry
+    ...    them, and nothing counted as a bad LENGTH.
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/jumbo.json
+    FOR    ${link}    IN    eth1    eth2
+        Docker Exec Should Succeed    ${subscribers}    ip link set ${link} mtu 3100
+    END
+    Wait For Audit Clean    ${cp}    up-lab-1
+    ${installed} =    Count Log Lines    ${cp}    "msg":"pppoe session installed"
+    Start BNG Blaster In Background    ${subscribers}    /config/config-3000.json
+    Wait For Sessions Established    ${subscribers}    1
+    Wait For New Log Line    ${cp}    "msg":"pppoe session installed"    ${installed}    30s
+    Wait For PPPoE Sessions In VPP    ${up1}    1
+    ${sessions} =    Execute VPP Command    ${up1}    show bng_pppoe sessions
+    Should Match Regexp    ${sessions}    10\\.1\\.1\\.\\d+ vrf 0 mtu 3000    the negotiated MRU is not 3000
+    Wait For Stream Flows Verified    ${subscribers}    2
+    ${errors} =    Execute VPP Command    ${up1}    show errors
+    Should Not Contain    ${errors}    LENGTH exceeds    an upload was dropped for its length
+    Stop BNG Blaster    ${subscribers}
+    Wait For PPPoE Sessions Gone From VPP    ${up1}
+
 *** Keywords ***
 Deploy Max-Payload Lab
     Reset Coverage    ${cover-nodes}
