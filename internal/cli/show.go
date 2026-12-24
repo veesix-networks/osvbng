@@ -10,8 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	gpb "github.com/openconfig/gnmi/proto/gnmi"
 	"google.golang.org/grpc/codes"
@@ -26,9 +29,28 @@ const showOrigin = "osvbng-show"
 
 // show prints a view by name or a path: a table when the path ends at
 // a list read whole, else a tree (context/design/operational-state.md
-// "The CLI", show).
-func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, w io.Writer) error {
+// "The CLI", show). With over, a view is read twice that far apart and its
+// counters are what they rose by between.
+func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, over time.Duration, w io.Writer) error {
 	if tables, ok := views[arg]; ok {
+		before := make([][]row, len(tables))
+		if over > 0 {
+			for i, t := range tables {
+				p, _ := config.ParsePath(t.path) // TestViewsAgainstTheSchema parses every view
+				plan, _, err := planList(s, p)
+				if err != nil { // covskip: TestViewsAgainstTheSchema resolves every view
+					return err
+				}
+				if before[i], err = read(ctx, c, plan); err != nil {
+					return err
+				}
+			}
+			select {
+			case <-time.After(over):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		for i, t := range tables {
 			p, _ := config.ParsePath(t.path) // TestViewsAgainstTheSchema parses every view
 			if t.columns == nil {
@@ -48,7 +70,14 @@ func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, w
 				}
 				fmt.Fprintln(w, plan.lists[len(plan.lists)-1].Name)
 			}
-			if err := table(ctx, c, plan, cols, w); err != nil {
+			now, err := read(ctx, c, plan)
+			if err != nil {
+				return err
+			}
+			if over > 0 {
+				rise(plan, cols, before[i], now)
+			}
+			if err := writeTable(w, cols, now); err != nil {
 				return err
 			}
 		}
@@ -108,17 +137,71 @@ func keyed(p config.Path) bool {
 	return false
 }
 
-// table reads plan.get once and prints its rows; NotFound is a list
-// with no entries (an empty list is an absent node, OS-19).
+// table reads plan.get once and prints its rows.
 func table(ctx context.Context, c gpb.GNMIClient, plan listPlan, cols []column, w io.Writer) error {
+	rs, err := read(ctx, c, plan)
+	if err != nil {
+		return err
+	}
+	return writeTable(w, cols, rs)
+}
+
+// read is a table's rows; NotFound is a list with no entries (an empty list
+// is an absent node, OS-19).
+func read(ctx context.Context, c gpb.GNMIClient, plan listPlan) ([]row, error) {
 	v, err := get(ctx, c, plan.get, "")
 	if status.Code(err) == codes.NotFound {
 		v, err = nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writeTable(w, cols, rows(plan, v))
+	return rows(plan, v), nil
+}
+
+// rise puts in place of each counter in now what it rose by since before. An
+// entry that was not there, or a counter that fell because what counts it
+// started again, has none.
+func rise(plan listPlan, cols []column, before, now []row) {
+	keys := strings.Fields(plan.lists[len(plan.lists)-1].Key)
+	name := func(r row) string {
+		parts := append([]string(nil), r.parents...)
+		for _, k := range keys {
+			parts = append(parts, text(r.entry[k]))
+		}
+		return strings.Join(parts, "\x00")
+	}
+	was := map[string]row{}
+	for _, r := range before {
+		was[name(r)] = r
+	}
+	for _, r := range now {
+		for _, c := range cols {
+			n := slices.Index(c.path, "counters")
+			if n < 0 || n+1 >= len(c.path) {
+				continue
+			}
+			held := func(r row) (map[string]any, uint64, bool) {
+				var v any = r.entry
+				for _, part := range c.path[:n+1] {
+					m, _ := v.(map[string]any)
+					v = m[part]
+				}
+				m, _ := v.(map[string]any)
+				count, err := strconv.ParseUint(text(m[c.path[n+1]]), 10, 64)
+				return m, count, err == nil
+			}
+			m, count, ok := held(r)
+			if !ok {
+				continue
+			}
+			if _, old, known := held(was[name(r)]); known && old <= count {
+				m[c.path[n+1]] = json.Number(strconv.FormatUint(count-old, 10))
+			} else {
+				delete(m, c.path[n+1])
+			}
+		}
+	}
 }
 
 // showPassthrough prints a UP show's JSON indented.
@@ -142,7 +225,16 @@ func showPassthrough(ctx context.Context, c gpb.GNMIClient, path string, w io.Wr
 func get(ctx context.Context, c gpb.GNMIClient, p config.Path, origin string) (any, error) {
 	gp := toGNMI(p)
 	gp.Origin = origin
-	resp, err := c.Get(ctx, &gpb.GetRequest{Path: []*gpb.Path{gp}, Type: gpb.GetRequest_STATE, Encoding: gpb.Encoding_JSON})
+	return getPath(ctx, c, gp, gpb.GetRequest_STATE)
+}
+
+// getType is get in our own model, of the configuration or the state.
+func getType(ctx context.Context, c gpb.GNMIClient, p config.Path, kind gpb.GetRequest_DataType) (any, error) {
+	return getPath(ctx, c, toGNMI(p), kind)
+}
+
+func getPath(ctx context.Context, c gpb.GNMIClient, p *gpb.Path, kind gpb.GetRequest_DataType) (any, error) {
+	resp, err := c.Get(ctx, &gpb.GetRequest{Path: []*gpb.Path{p}, Type: kind, Encoding: gpb.Encoding_JSON})
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +243,7 @@ func get(ctx context.Context, c gpb.GNMIClient, p config.Path, origin string) (a
 			return decode(u.GetVal())
 		}
 	}
-	return nil, status.Errorf(codes.NotFound, "%s has no value", p)
+	return nil, status.Errorf(codes.NotFound, "%s has no value", fromGNMI(nil, p))
 }
 
 func decode(tv *gpb.TypedValue) (any, error) {

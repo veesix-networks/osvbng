@@ -184,6 +184,11 @@ type Driver struct {
 
 	punts chan *cpriv1.UpFrame
 
+	// loadHeld is the workers and queue placement as last asked for
+	// (load.go).
+	loadMu   sync.Mutex
+	loadHeld *loadLayout
+
 	// evpn is the remote each VXLAN terminator learned by EVPN was
 	// given (vxlan.go SetVxlanRemote), under its own lock: it is set on
 	// the routing stack's callback beside the apply path.

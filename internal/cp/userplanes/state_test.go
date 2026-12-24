@@ -22,6 +22,9 @@ type fakeSource struct {
 	status  *upv1.StatusReport
 	auditAt time.Time
 	auditOK bool
+	load    *upv1.DataplaneLoad
+	loadErr error
+	asked   int
 }
 
 func (f *fakeSource) Associated(up string) bool { return up == "up1" }
@@ -44,6 +47,10 @@ func (f *fakeSource) LastAudit(up string) (time.Time, []string) {
 	return f.auditAt, []string{"vrf"}
 }
 func (f *fakeSource) DesiredGeneration() uint64 { return 9 }
+func (f *fakeSource) Load(context.Context, string) (*upv1.DataplaneLoad, error) {
+	f.asked++
+	return f.load, f.loadErr
+}
 
 func leaf(t *testing.T, tree *config.Tree, p string) string {
 	t.Helper()

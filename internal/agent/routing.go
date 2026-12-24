@@ -511,6 +511,8 @@ func (a *Agent) answerShow(q *upv1.RoutingShowQuery) {
 		var out string
 		var err error
 		switch {
+		case q.GetKind() == upv1.RoutingShowQuery_KIND_LOAD:
+			reply.Load, err = a.dp.Load(context.Background())
 		case DataplaneShow(q.GetKind()):
 			out, err = a.dp.Show(context.Background(), q.GetKind())
 		case r == nil:

@@ -75,6 +75,29 @@ are the `osvbng-show` shows, `errors` and `punt` among them (see
 [The osvbng CLI](cli.md#a-user-planes-shows)); the counters it reports
 to the CP (per session, per port) are in the CP's state.
 
+## How a user plane shares its work
+
+`osvbng show workers` says whether a user plane is near its limit, and which
+part of it is. Reading it costs no packet: the user plane answers from what
+its dataplane counts already.
+
+```
+$ osvbng show workers -over 10s
+```
+
+| Table | What to look at |
+| --- | --- |
+| `worker` | `packets-per-poll`: a few when the worker has room, towards 256 when it is full. The CPU's own load says nothing, since a worker that polls is always at 100 percent. `handed-over`: packets it received and gave to the worker they belong to, because the card did not |
+| `receive-queue` | Which worker reads each queue, and what came in by it. One queue with everything is traffic the card does not spread: see [Spreading](../hardware/spreading.md) |
+| `port-loss` | `queue-full-drops`: a worker fell behind. `no-buffer-drops`: the packet memory ran out. `in-errors`: frames arrived damaged or too long, so look at the cable, the optics and the other end's MTU |
+| `buffer-pool` | The packet memory of each NUMA node |
+
+The state is `/user-planes/user-plane[name=...]/load`, over gNMI and NETCONF
+as well, and the metrics are `osvbng_user_plane_worker_*`,
+`osvbng_user_plane_receive_queue_*`, `osvbng_user_plane_port_*_total` and
+`osvbng_user_plane_buffers_*`. The reason for each packet the dataplane itself
+dropped is in the `errors` show.
+
 ## Streaming telemetry
 
 gNMI Subscribe and NETCONF YANG-push stream the same state:

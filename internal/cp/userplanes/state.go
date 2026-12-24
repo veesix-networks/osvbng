@@ -29,6 +29,8 @@ type Source interface {
 	// UP is driven towards (design/operational-state.md "The
 	// user-plane state and the port's link").
 	DesiredGeneration() uint64
+	// Load asks the UP how its dataplane's work is shared (load.go).
+	Load(ctx context.Context, logicalUP string) (*upv1.DataplaneLoad, error)
 }
 
 var listPath = config.MustParsePath("/user-planes/user-plane")
@@ -41,8 +43,8 @@ type provider struct{ src Source }
 
 func (provider) Prefix() config.Path { return root }
 
-func (p provider) Provide(_ context.Context, prefix config.Path, v *config.View) error {
-	var errs []error
+func (p provider) Provide(ctx context.Context, prefix config.Path, v *config.View) error {
+	errs := []error{p.provideLoad(ctx, prefix, v)}
 	for _, entry := range v.Entries(listPath) {
 		name := entry[len(entry)-1].Keys["name"]
 		if len(prefix) > 1 && prefix[1].Keys["name"] != "" && prefix[1].Keys["name"] != name {

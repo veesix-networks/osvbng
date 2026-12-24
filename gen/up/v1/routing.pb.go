@@ -676,6 +676,15 @@ const (
 	// session state (rfc5036 2.5.4). LDP runs in the default VRF
 	// only, so an instance other than the default is refused.
 	RoutingShowQuery_KIND_LDP_NEIGHBORS RoutingShowQuery_Kind = 11
+	// Contract v0.32 (ADR 0134): how the dataplane's load is shared
+	// over its workers and receive queues. The one kind answered in a
+	// message, RoutingShowReply.load, and not in JSON: it is state in
+	// the CP's model, read when the model is.
+	RoutingShowQuery_KIND_LOAD RoutingShowQuery_Kind = 12
+	// Contract v0.32: what someone who helps an operator has to know of
+	// the node, its host, its devices, the dataplane's settings and log
+	// and its counters, for a support capture (ADR 0134).
+	RoutingShowQuery_KIND_SUPPORT RoutingShowQuery_Kind = 13
 )
 
 // Enum value maps for RoutingShowQuery_Kind.
@@ -693,6 +702,8 @@ var (
 		9:  "KIND_OSPFV3_NEIGHBORS",
 		10: "KIND_PPPOE_GROUPS",
 		11: "KIND_LDP_NEIGHBORS",
+		12: "KIND_LOAD",
+		13: "KIND_SUPPORT",
 	}
 	RoutingShowQuery_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED":      0,
@@ -707,6 +718,8 @@ var (
 		"KIND_OSPFV3_NEIGHBORS": 9,
 		"KIND_PPPOE_GROUPS":     10,
 		"KIND_LDP_NEIGHBORS":    11,
+		"KIND_LOAD":             12,
+		"KIND_SUPPORT":          13,
 	}
 )
 
@@ -3287,7 +3300,9 @@ type RoutingShowReply struct {
 	Json string `protobuf:"bytes,2,opt,name=json,proto3" json:"json,omitempty"`
 	// Why there is no answer: no routing stack, an unknown kind, the
 	// stack's own refusal.
-	Error         string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	Error string `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	// Contract v0.32: KIND_LOAD's answer.
+	Load          *DataplaneLoad `protobuf:"bytes,4,opt,name=load,proto3" json:"load,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3341,6 +3356,415 @@ func (x *RoutingShowReply) GetError() string {
 		return x.Error
 	}
 	return ""
+}
+
+func (x *RoutingShowReply) GetLoad() *DataplaneLoad {
+	if x != nil {
+		return x.Load
+	}
+	return nil
+}
+
+// DataplaneLoad is how a dataplane shares its work (ADR 0134): read from
+// what it already counts, with nothing on a packet's path for it. A
+// dataplane with no workers reports none. Counters are since the
+// dataplane's start; an interval's are the difference of two reads.
+type DataplaneLoad struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Workers       []*WorkerLoad          `protobuf:"bytes,1,rep,name=workers,proto3" json:"workers,omitempty"`
+	ReceiveQueues []*ReceiveQueue        `protobuf:"bytes,2,rep,name=receive_queues,json=receiveQueues,proto3" json:"receive_queues,omitempty"`
+	PortLosses    []*PortLoss            `protobuf:"bytes,3,rep,name=port_losses,json=portLosses,proto3" json:"port_losses,omitempty"`
+	BufferPools   []*BufferPool          `protobuf:"bytes,4,rep,name=buffer_pools,json=bufferPools,proto3" json:"buffer_pools,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DataplaneLoad) Reset() {
+	*x = DataplaneLoad{}
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DataplaneLoad) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DataplaneLoad) ProtoMessage() {}
+
+func (x *DataplaneLoad) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DataplaneLoad.ProtoReflect.Descriptor instead.
+func (*DataplaneLoad) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *DataplaneLoad) GetWorkers() []*WorkerLoad {
+	if x != nil {
+		return x.Workers
+	}
+	return nil
+}
+
+func (x *DataplaneLoad) GetReceiveQueues() []*ReceiveQueue {
+	if x != nil {
+		return x.ReceiveQueues
+	}
+	return nil
+}
+
+func (x *DataplaneLoad) GetPortLosses() []*PortLoss {
+	if x != nil {
+		return x.PortLosses
+	}
+	return nil
+}
+
+func (x *DataplaneLoad) GetBufferPools() []*BufferPool {
+	if x != nil {
+		return x.BufferPools
+	}
+	return nil
+}
+
+// WorkerLoad is one CPU that forwards.
+type WorkerLoad struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// From 0, in the order the dataplane numbers them.
+	Index uint32 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+	Cpu   uint32 `protobuf:"varint,2,opt,name=cpu,proto3" json:"cpu,omitempty"`
+	// Packets taken at a time, over the dataplane's last sampling: a few
+	// when it has room, towards the dataplane's most (256) when it is
+	// full.
+	PacketsPerPoll uint32 `protobuf:"varint,3,opt,name=packets_per_poll,json=packetsPerPoll,proto3" json:"packets_per_poll,omitempty"`
+	// Rounds of its queues a second. It falls as the worker fills.
+	PollsPerSecond uint64 `protobuf:"varint,4,opt,name=polls_per_second,json=pollsPerSecond,proto3" json:"polls_per_second,omitempty"`
+	// Packets this worker received and gave to another, whose they are,
+	// and those dropped because that one's queue was full.
+	HandedOver    uint64 `protobuf:"varint,5,opt,name=handed_over,json=handedOver,proto3" json:"handed_over,omitempty"`
+	HandOverDrops uint64 `protobuf:"varint,6,opt,name=hand_over_drops,json=handOverDrops,proto3" json:"hand_over_drops,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkerLoad) Reset() {
+	*x = WorkerLoad{}
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkerLoad) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkerLoad) ProtoMessage() {}
+
+func (x *WorkerLoad) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkerLoad.ProtoReflect.Descriptor instead.
+func (*WorkerLoad) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *WorkerLoad) GetIndex() uint32 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *WorkerLoad) GetCpu() uint32 {
+	if x != nil {
+		return x.Cpu
+	}
+	return 0
+}
+
+func (x *WorkerLoad) GetPacketsPerPoll() uint32 {
+	if x != nil {
+		return x.PacketsPerPoll
+	}
+	return 0
+}
+
+func (x *WorkerLoad) GetPollsPerSecond() uint64 {
+	if x != nil {
+		return x.PollsPerSecond
+	}
+	return 0
+}
+
+func (x *WorkerLoad) GetHandedOver() uint64 {
+	if x != nil {
+		return x.HandedOver
+	}
+	return 0
+}
+
+func (x *WorkerLoad) GetHandOverDrops() uint64 {
+	if x != nil {
+		return x.HandOverDrops
+	}
+	return 0
+}
+
+// ReceiveQueue is one queue of a port and the worker that reads it.
+type ReceiveQueue struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// DataplanePort.name, and the device of an aggregated port by its
+	// position in the node's binding, from 0; 0 for a port of one device.
+	Port   string `protobuf:"bytes,1,opt,name=port,proto3" json:"port,omitempty"`
+	Member uint32 `protobuf:"varint,2,opt,name=member,proto3" json:"member,omitempty"`
+	Queue  uint32 `protobuf:"varint,3,opt,name=queue,proto3" json:"queue,omitempty"`
+	Worker uint32 `protobuf:"varint,4,opt,name=worker,proto3" json:"worker,omitempty"`
+	// What the worker received there; absent when it reads several queues
+	// of the device, which are not counted apart.
+	RxPackets     *uint64 `protobuf:"varint,5,opt,name=rx_packets,json=rxPackets,proto3,oneof" json:"rx_packets,omitempty"`
+	RxOctets      *uint64 `protobuf:"varint,6,opt,name=rx_octets,json=rxOctets,proto3,oneof" json:"rx_octets,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReceiveQueue) Reset() {
+	*x = ReceiveQueue{}
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReceiveQueue) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReceiveQueue) ProtoMessage() {}
+
+func (x *ReceiveQueue) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReceiveQueue.ProtoReflect.Descriptor instead.
+func (*ReceiveQueue) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ReceiveQueue) GetPort() string {
+	if x != nil {
+		return x.Port
+	}
+	return ""
+}
+
+func (x *ReceiveQueue) GetMember() uint32 {
+	if x != nil {
+		return x.Member
+	}
+	return 0
+}
+
+func (x *ReceiveQueue) GetQueue() uint32 {
+	if x != nil {
+		return x.Queue
+	}
+	return 0
+}
+
+func (x *ReceiveQueue) GetWorker() uint32 {
+	if x != nil {
+		return x.Worker
+	}
+	return 0
+}
+
+func (x *ReceiveQueue) GetRxPackets() uint64 {
+	if x != nil && x.RxPackets != nil {
+		return *x.RxPackets
+	}
+	return 0
+}
+
+func (x *ReceiveQueue) GetRxOctets() uint64 {
+	if x != nil && x.RxOctets != nil {
+		return *x.RxOctets
+	}
+	return 0
+}
+
+// PortLoss is what a port's device lost or refused.
+type PortLoss struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Port   string                 `protobuf:"bytes,1,opt,name=port,proto3" json:"port,omitempty"`
+	Member uint32                 `protobuf:"varint,2,opt,name=member,proto3" json:"member,omitempty"`
+	// Arrived with its queue full: a worker fell behind.
+	RxMissed uint64 `protobuf:"varint,3,opt,name=rx_missed,json=rxMissed,proto3" json:"rx_missed,omitempty"`
+	// Arrived with no buffer to put it in.
+	RxNoBuffer uint64 `protobuf:"varint,4,opt,name=rx_no_buffer,json=rxNoBuffer,proto3" json:"rx_no_buffer,omitempty"`
+	// Refused as damaged: the cable, the optics or the frame's size.
+	RxErrors      uint64 `protobuf:"varint,5,opt,name=rx_errors,json=rxErrors,proto3" json:"rx_errors,omitempty"`
+	TxErrors      uint64 `protobuf:"varint,6,opt,name=tx_errors,json=txErrors,proto3" json:"tx_errors,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PortLoss) Reset() {
+	*x = PortLoss{}
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PortLoss) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PortLoss) ProtoMessage() {}
+
+func (x *PortLoss) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PortLoss.ProtoReflect.Descriptor instead.
+func (*PortLoss) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *PortLoss) GetPort() string {
+	if x != nil {
+		return x.Port
+	}
+	return ""
+}
+
+func (x *PortLoss) GetMember() uint32 {
+	if x != nil {
+		return x.Member
+	}
+	return 0
+}
+
+func (x *PortLoss) GetRxMissed() uint64 {
+	if x != nil {
+		return x.RxMissed
+	}
+	return 0
+}
+
+func (x *PortLoss) GetRxNoBuffer() uint64 {
+	if x != nil {
+		return x.RxNoBuffer
+	}
+	return 0
+}
+
+func (x *PortLoss) GetRxErrors() uint64 {
+	if x != nil {
+		return x.RxErrors
+	}
+	return 0
+}
+
+func (x *PortLoss) GetTxErrors() uint64 {
+	if x != nil {
+		return x.TxErrors
+	}
+	return 0
+}
+
+// BufferPool is a NUMA node's packet memory.
+type BufferPool struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NumaNode      uint32                 `protobuf:"varint,1,opt,name=numa_node,json=numaNode,proto3" json:"numa_node,omitempty"`
+	Used          uint64                 `protobuf:"varint,2,opt,name=used,proto3" json:"used,omitempty"`
+	Available     uint64                 `protobuf:"varint,3,opt,name=available,proto3" json:"available,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BufferPool) Reset() {
+	*x = BufferPool{}
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BufferPool) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BufferPool) ProtoMessage() {}
+
+func (x *BufferPool) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BufferPool.ProtoReflect.Descriptor instead.
+func (*BufferPool) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *BufferPool) GetNumaNode() uint32 {
+	if x != nil {
+		return x.NumaNode
+	}
+	return 0
+}
+
+func (x *BufferPool) GetUsed() uint64 {
+	if x != nil {
+		return x.Used
+	}
+	return 0
+}
+
+func (x *BufferPool) GetAvailable() uint64 {
+	if x != nil {
+		return x.Available
+	}
+	return 0
 }
 
 var File_osvbng_up_v1_routing_proto protoreflect.FileDescriptor
@@ -3610,12 +4034,12 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\vLdpNeighbor\x12\x18\n" +
 	"\aaddress\x18\x01 \x01(\tR\aaddress\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\x128\n" +
-	"\x18session_holdtime_seconds\x18\x03 \x01(\rR\x16sessionHoldtimeSeconds\"\x8e\x03\n" +
+	"\x18session_holdtime_seconds\x18\x03 \x01(\rR\x16sessionHoldtimeSeconds\"\xaf\x03\n" +
 	"\x10RoutingShowQuery\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x127\n" +
 	"\x04kind\x18\x02 \x01(\x0e2#.osvbng.up.v1.RoutingShowQuery.KindR\x04kind\x12\x1f\n" +
 	"\vinstance_id\x18\x03 \x01(\tR\n" +
-	"instanceId\"\x8f\x02\n" +
+	"instanceId\"\xb0\x02\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10KIND_BGP_SUMMARY\x10\x01\x12\x16\n" +
@@ -3629,11 +4053,53 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\x15KIND_OSPFV3_NEIGHBORS\x10\t\x12\x15\n" +
 	"\x11KIND_PPPOE_GROUPS\x10\n" +
 	"\x12\x16\n" +
-	"\x12KIND_LDP_NEIGHBORS\x10\v\"L\n" +
+	"\x12KIND_LDP_NEIGHBORS\x10\v\x12\r\n" +
+	"\tKIND_LOAD\x10\f\x12\x10\n" +
+	"\fKIND_SUPPORT\x10\r\"}\n" +
 	"\x10RoutingShowReply\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04json\x18\x02 \x01(\tR\x04json\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error*\xd7\x01\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\x12/\n" +
+	"\x04load\x18\x04 \x01(\v2\x1b.osvbng.up.v1.DataplaneLoadR\x04load\"\xfc\x01\n" +
+	"\rDataplaneLoad\x122\n" +
+	"\aworkers\x18\x01 \x03(\v2\x18.osvbng.up.v1.WorkerLoadR\aworkers\x12A\n" +
+	"\x0ereceive_queues\x18\x02 \x03(\v2\x1a.osvbng.up.v1.ReceiveQueueR\rreceiveQueues\x127\n" +
+	"\vport_losses\x18\x03 \x03(\v2\x16.osvbng.up.v1.PortLossR\n" +
+	"portLosses\x12;\n" +
+	"\fbuffer_pools\x18\x04 \x03(\v2\x18.osvbng.up.v1.BufferPoolR\vbufferPools\"\xd1\x01\n" +
+	"\n" +
+	"WorkerLoad\x12\x14\n" +
+	"\x05index\x18\x01 \x01(\rR\x05index\x12\x10\n" +
+	"\x03cpu\x18\x02 \x01(\rR\x03cpu\x12(\n" +
+	"\x10packets_per_poll\x18\x03 \x01(\rR\x0epacketsPerPoll\x12(\n" +
+	"\x10polls_per_second\x18\x04 \x01(\x04R\x0epollsPerSecond\x12\x1f\n" +
+	"\vhanded_over\x18\x05 \x01(\x04R\n" +
+	"handedOver\x12&\n" +
+	"\x0fhand_over_drops\x18\x06 \x01(\x04R\rhandOverDrops\"\xcb\x01\n" +
+	"\fReceiveQueue\x12\x12\n" +
+	"\x04port\x18\x01 \x01(\tR\x04port\x12\x16\n" +
+	"\x06member\x18\x02 \x01(\rR\x06member\x12\x14\n" +
+	"\x05queue\x18\x03 \x01(\rR\x05queue\x12\x16\n" +
+	"\x06worker\x18\x04 \x01(\rR\x06worker\x12\"\n" +
+	"\n" +
+	"rx_packets\x18\x05 \x01(\x04H\x00R\trxPackets\x88\x01\x01\x12 \n" +
+	"\trx_octets\x18\x06 \x01(\x04H\x01R\brxOctets\x88\x01\x01B\r\n" +
+	"\v_rx_packetsB\f\n" +
+	"\n" +
+	"_rx_octets\"\xaf\x01\n" +
+	"\bPortLoss\x12\x12\n" +
+	"\x04port\x18\x01 \x01(\tR\x04port\x12\x16\n" +
+	"\x06member\x18\x02 \x01(\rR\x06member\x12\x1b\n" +
+	"\trx_missed\x18\x03 \x01(\x04R\brxMissed\x12 \n" +
+	"\frx_no_buffer\x18\x04 \x01(\x04R\n" +
+	"rxNoBuffer\x12\x1b\n" +
+	"\trx_errors\x18\x05 \x01(\x04R\brxErrors\x12\x1b\n" +
+	"\ttx_errors\x18\x06 \x01(\x04R\btxErrors\"[\n" +
+	"\n" +
+	"BufferPool\x12\x1b\n" +
+	"\tnuma_node\x18\x01 \x01(\rR\bnumaNode\x12\x12\n" +
+	"\x04used\x18\x02 \x01(\x04R\x04used\x12\x1c\n" +
+	"\tavailable\x18\x03 \x01(\x04R\tavailable*\xd7\x01\n" +
 	"\x0fRoutingProtocol\x12 \n" +
 	"\x1cROUTING_PROTOCOL_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17ROUTING_PROTOCOL_STATIC\x10\x01\x12\x18\n" +
@@ -3687,7 +4153,7 @@ func file_osvbng_up_v1_routing_proto_rawDescGZIP() []byte {
 }
 
 var file_osvbng_up_v1_routing_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_osvbng_up_v1_routing_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
+var file_osvbng_up_v1_routing_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_osvbng_up_v1_routing_proto_goTypes = []any{
 	(RoutingProtocol)(0),                 // 0: osvbng.up.v1.RoutingProtocol
 	(AddressFamily)(0),                   // 1: osvbng.up.v1.AddressFamily
@@ -3730,6 +4196,11 @@ var file_osvbng_up_v1_routing_proto_goTypes = []any{
 	(*LdpNeighbor)(nil),                  // 38: osvbng.up.v1.LdpNeighbor
 	(*RoutingShowQuery)(nil),             // 39: osvbng.up.v1.RoutingShowQuery
 	(*RoutingShowReply)(nil),             // 40: osvbng.up.v1.RoutingShowReply
+	(*DataplaneLoad)(nil),                // 41: osvbng.up.v1.DataplaneLoad
+	(*WorkerLoad)(nil),                   // 42: osvbng.up.v1.WorkerLoad
+	(*ReceiveQueue)(nil),                 // 43: osvbng.up.v1.ReceiveQueue
+	(*PortLoss)(nil),                     // 44: osvbng.up.v1.PortLoss
+	(*BufferPool)(nil),                   // 45: osvbng.up.v1.BufferPool
 }
 var file_osvbng_up_v1_routing_proto_depIdxs = []int32{
 	2,  // 0: osvbng.up.v1.Redistribute.source:type_name -> osvbng.up.v1.RedistributeSource
@@ -3770,11 +4241,16 @@ var file_osvbng_up_v1_routing_proto_depIdxs = []int32{
 	38, // 35: osvbng.up.v1.LdpInstance.neighbors:type_name -> osvbng.up.v1.LdpNeighbor
 	1,  // 36: osvbng.up.v1.LdpAddressFamily.family:type_name -> osvbng.up.v1.AddressFamily
 	11, // 37: osvbng.up.v1.RoutingShowQuery.kind:type_name -> osvbng.up.v1.RoutingShowQuery.Kind
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	41, // 38: osvbng.up.v1.RoutingShowReply.load:type_name -> osvbng.up.v1.DataplaneLoad
+	42, // 39: osvbng.up.v1.DataplaneLoad.workers:type_name -> osvbng.up.v1.WorkerLoad
+	43, // 40: osvbng.up.v1.DataplaneLoad.receive_queues:type_name -> osvbng.up.v1.ReceiveQueue
+	44, // 41: osvbng.up.v1.DataplaneLoad.port_losses:type_name -> osvbng.up.v1.PortLoss
+	45, // 42: osvbng.up.v1.DataplaneLoad.buffer_pools:type_name -> osvbng.up.v1.BufferPool
+	43, // [43:43] is the sub-list for method output_type
+	43, // [43:43] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_routing_proto_init() }
@@ -3782,13 +4258,14 @@ func file_osvbng_up_v1_routing_proto_init() {
 	if File_osvbng_up_v1_routing_proto != nil {
 		return
 	}
+	file_osvbng_up_v1_routing_proto_msgTypes[31].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_routing_proto_rawDesc), len(file_osvbng_up_v1_routing_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   29,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

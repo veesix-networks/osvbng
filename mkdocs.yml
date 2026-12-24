@@ -54,6 +54,7 @@ nav:
     - gNMI: manage/gnmi.md
     - NETCONF: manage/netconf.md
     - Monitoring: manage/monitoring.md
+    - Support capture: manage/support-capture.md
   - Configuration:
     - Overview: config/index.md
     - System: config/system.md

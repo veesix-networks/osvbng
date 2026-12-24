@@ -36,6 +36,7 @@
 #                                 the peer's <pci>, to a MAC address: every
 #                                 kind of frame a card has to spread
 #                                 (tests/82-card-spread)
+#   peer.sh flow <pci> <dst-mac> <count>  one flow of the script's out of it
 #
 # A PCI address names a port on both nodes: the lab's two machines put
 # like cards in like slots (osvbng-dut inventory/lab), so the far end
@@ -185,6 +186,10 @@ EOF
     # The script goes to the peer on its standard input: the peer has
     # no checkout. Its port is found by address, as everywhere here.
     sudo -u "$user" ssh peer "dev=\$(ls /sys/bus/pci/devices/$2/net | head -1); sudo ip link set \$dev up; sudo python3 -I - send \$dev $3" \
+      <"$(dirname "$0")/spread-probe.py"
+    ;;
+  flow)
+    sudo -u "$user" ssh peer "dev=\$(ls /sys/bus/pci/devices/$2/net | head -1); sudo ip link set \$dev up; sudo python3 -I - flow \$dev $3 $4" \
       <"$(dirname "$0")/spread-probe.py"
     ;;
   bond-state)

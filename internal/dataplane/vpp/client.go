@@ -30,6 +30,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/lacp"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/lcp"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/mpls"
+	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/vlib"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/vxlan"
 )
 
@@ -246,6 +247,10 @@ type apiClient interface {
 	// mutations: a test that asserts "nothing was programmed" counts
 	// none of these.
 	DumpInterfaces(ctx context.Context) ([]ifDetail, error)
+	// ShowThreads and RxPlacement hold the workers while VPP answers, so
+	// load.go asks for them once in a dataplane life.
+	ShowThreads(ctx context.Context) ([]threadDetail, error)
+	RxPlacement(ctx context.Context, swIfIndex uint32) ([]rxPlacement, error)
 	DumpTables(ctx context.Context) ([]tableDetail, error)
 	InterfaceTable(ctx context.Context, swIfIndex uint32) (uint32, error)
 	DumpAddresses(ctx context.Context, swIfIndex uint32) ([]string, error)
@@ -272,6 +277,7 @@ type govppClient struct {
 	l2gw  bng_l2gw.RPCService
 	bond  bond.RPCService
 	lacp  lacp.RPCService
+	vlib  vlib.RPCService
 }
 
 func newGovppClient(conn api.Connection) *govppClient {
@@ -293,6 +299,7 @@ func newGovppClient(conn api.Connection) *govppClient {
 		l2gw:  bng_l2gw.NewServiceClient(conn),
 		bond:  bond.NewServiceClient(conn),
 		lacp:  lacp.NewServiceClient(conn),
+		vlib:  vlib.NewServiceClient(conn),
 	}
 }
 

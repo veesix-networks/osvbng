@@ -116,6 +116,11 @@ type Dataplane interface {
 	// no plugin for is an error by name.
 	Show(ctx context.Context, kind upv1.RoutingShowQuery_Kind) (string, error)
 
+	// Load is how the dataplane shares its work over its workers and
+	// receive queues (contract v0.32, ADR 0134), read without holding a
+	// worker. It is asked for when an operator reads it and never else.
+	Load(ctx context.Context) (*upv1.DataplaneLoad, error)
+
 	// AnnounceSrg re-announces the group's gateways from the virtual
 	// MAC as at its activation (ADR 0037): the SrgAnnounce Action the
 	// CP sends on the operator's announce (ADR 0044 point 8). A group
@@ -190,7 +195,7 @@ func DataplaneShow(kind upv1.RoutingShowQuery_Kind) bool {
 	switch kind {
 	case upv1.RoutingShowQuery_KIND_SRG, upv1.RoutingShowQuery_KIND_PPPOE_SESSIONS,
 		upv1.RoutingShowQuery_KIND_PPPOE_GROUPS, upv1.RoutingShowQuery_KIND_ERRORS,
-		upv1.RoutingShowQuery_KIND_PUNT:
+		upv1.RoutingShowQuery_KIND_PUNT, upv1.RoutingShowQuery_KIND_SUPPORT:
 		return true
 	}
 	return false
@@ -199,6 +204,14 @@ func DataplaneShow(kind upv1.RoutingShowQuery_Kind) bool {
 type mockKey struct {
 	TypeName string
 	ID       string
+}
+
+// Load is the mock's Loaded, a dataplane with no workers when it is nil.
+func (m *Mock) Load(context.Context) (*upv1.DataplaneLoad, error) {
+	if m.Loaded == nil {
+		return &upv1.DataplaneLoad{}, nil
+	}
+	return m.Loaded, nil
 }
 
 // Mock records applied entities and injected frames, and exposes a punt
@@ -211,6 +224,8 @@ type Mock struct {
 	// HostFound is what HostFindings answers, set before the mock is
 	// used; nil for a host with nothing to report.
 	HostFound []string
+	// Loaded is what Load answers, set before the mock is used.
+	Loaded *upv1.DataplaneLoad
 
 	mu       sync.Mutex
 	entries  map[mockKey]*upv1.Entity

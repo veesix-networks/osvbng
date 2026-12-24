@@ -35,7 +35,8 @@ const callTimeout = 60 * time.Second
 const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-token-file file | -user name] [-cert file -key file] <command>
 
   show <words>                      the state the words name: a table for a list, else a tree
-  show <view>                       a view: %s
+  show <view> [-over <time>]        a view: %s
+                                    -over 10s: its counters' rise in that time
   show osvbng-show:/<show>[user-plane=<name>]
                                     a user plane's show, as its driver answers
   watch <path>                      stream the changes under the path
@@ -66,6 +67,9 @@ const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-
   host prepare|check --cpus <list>  keep the kernel's own work off a user plane's CPUs, on any host
                                     it runs on, and say what a running kernel lacks ("osvbng host"
                                     says more)
+  support-capture [-log <file>]... [-subscriber <id>] [-times 3] [-every 10s] <file>
+                                    write what someone who helps you needs to one file, with no secret
+                                    and no subscriber but one you name; nothing is sent
   pack install [-site] <file>       keep a pack of aliases, shorter words of your own for the model's;
   pack list | show <name> | remove <name>
                                     the installed packs, one pack's aliases, and removing one
@@ -186,13 +190,15 @@ func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io
 	defer conn.Close()
 	if cmd.name != "watch" {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, callTimeout)
+		ctx, cancel = context.WithTimeout(ctx, callTimeout+time.Duration(cmd.capture.times)*(cmd.capture.every+callTimeout/6))
 		defer cancel()
 	}
 	mi := miv1.NewManagementServiceClient(conn)
 	switch cmd.name {
 	case "show":
-		err = show(ctx, gpb.NewGNMIClient(conn), s, cmd.arg, stdout)
+		err = show(ctx, gpb.NewGNMIClient(conn), s, cmd.arg, cmd.over, stdout)
+	case "support-capture":
+		err = capture(ctx, gpb.NewGNMIClient(conn), s, cmd.capture, stdout)
 	case "watch":
 		err = watch(ctx, gpb.NewGNMIClient(conn), s, cmd.arg, stdout)
 	case "configure":
@@ -233,6 +239,8 @@ type command struct {
 	message     string
 	acknowledge []string
 	listViews   bool
+	over        time.Duration // a view's counters over this long
+	capture     captureAsk
 }
 
 // pathForm reports an argument written as a datastore path, the form
@@ -294,6 +302,13 @@ func parse(args []string) (command, error) {
 		if len(args) == 1 && args[0] == "show" {
 			return command{listViews: true}, nil
 		}
+		if args[0] == "show" && len(args) == 4 && isView(args[1:2]) && args[2] == "-over" {
+			over, err := time.ParseDuration(args[3])
+			if err != nil || over <= 0 || over > callTimeout/2 {
+				return command{}, fmt.Errorf("-over takes a time of up to %s, as 10s", callTimeout/2)
+			}
+			return command{name: "show", arg: args[1], over: over}, nil
+		}
 		if args[0] == "show" && !pathForm(args[1]) && !isView(args[1:]) {
 			return command{name: "show", words: args[1:]}, nil
 		}
@@ -301,6 +316,22 @@ func parse(args []string) (command, error) {
 			return command{}, fmt.Errorf("%s takes one path", args[0])
 		}
 		return command{name: args[0], arg: args[1]}, nil
+	case "support-capture":
+		ask := captureAsk{}
+		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		fs.Var((*repeatable)(&ask.logs), "log", "")
+		fs.StringVar(&ask.subscriber, "subscriber", "", "")
+		fs.IntVar(&ask.times, "times", 3, "")
+		fs.DurationVar(&ask.every, "every", 10*time.Second, "")
+		if err := fs.Parse(args[1:]); err != nil {
+			return command{}, fmt.Errorf("support-capture: %w", err)
+		}
+		if fs.NArg() != 1 || ask.times < 1 || ask.every < 0 {
+			return command{}, fmt.Errorf("support-capture takes the file to write, after its flags")
+		}
+		ask.file = fs.Arg(0)
+		return command{name: args[0], capture: ask}, nil
 	case "pack":
 		return command{name: "pack", args: args[1:]}, nil
 	case "help", "configure", "diff", "discard":
