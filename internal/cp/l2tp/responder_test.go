@@ -572,13 +572,14 @@ func TestIcrpCarriesTheAssignedSessionId(t *testing.T) {
 	if len(w.m.avps) != 1 || w.m.avps[0].typ != attrAssignedSessionID || !w.m.avps[0].m || w.m.avps[0].hide {
 		t.Fatalf("the ICRP carries %+v", w.m.avps)
 	}
-	// The bed's random source counts on from the tunnel id.
-	if local := w.u16(attrAssignedSessionID); local != 0x0304 || w.h.sessionID != 0x7001 || w.h.tunnelID != lnsTunnelID {
+	// The bed's random source counts on from the tunnel id, and the
+	// first call of a tunnel is in bucket 1 (ADR 0131).
+	if local := w.u16(attrAssignedSessionID); local != 0x1304 || w.h.sessionID != 0x7001 || w.h.tunnelID != lnsTunnelID {
 		t.Errorf("our session id %#x in an ICRP to session %#x of tunnel %#x", local, w.h.sessionID, w.h.tunnelID)
 	}
 	b.before("record state=ESTABLISHED ns=2 nr=3 queue=1 calls=1", "transmit ICRP")
 	rec := b.records[len(b.records)-1].GetCalls()[0]
-	if rec.GetKey() != "tg-1/l2tp-tunnel-1.772" || rec.GetLocalSessionId() != 0x0304 || rec.GetPeerSessionId() != 0x7001 || rec.GetCallSerialNumber() != 4242 {
+	if rec.GetKey() != "tg-1/l2tp-tunnel-1.4868" || rec.GetLocalSessionId() != 0x1304 || rec.GetPeerSessionId() != 0x7001 || rec.GetCallSerialNumber() != 4242 {
 		t.Errorf("the record's call %v", rec)
 	}
 	if b.counts["calls-accepted"] != 1 || b.counts["calls-opened"] != 0 || b.tun.snapshot().sessions != 1 {

@@ -520,7 +520,7 @@ func newGroupBed(t *testing.T) *bed {
 	b.cfg.role, b.cfg.circuit = journalv1.L2TpTunnelRecord_ROLE_LNS, "tg-1"
 	b.cfg.assignmentID = ""
 	b.cfg.profile.hostName = "lns.example"
-	b.cfg.profile.sessionLimit = protocolLimit
+	b.cfg.profile.sessionLimit = sessionIDs
 	return b
 }
 

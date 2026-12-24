@@ -551,7 +551,7 @@ func makeTunnel(cfg tunnelConfig, host tunnelHost, localID uint16) *tunnel {
 		localID:    localID,
 		queue:      itemQueue{wake: make(chan struct{}, 1)},
 		done:       make(chan struct{}),
-		sessions:   newIDAllocator(cfg.random),
+		sessions:   newSessionIDAllocator(cfg.random),
 		calls:      map[string]*call{},
 		exchanging: map[string]*call{},
 		kept:       journalled{calls: map[string]callMark{}},

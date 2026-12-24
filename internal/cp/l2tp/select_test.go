@@ -334,18 +334,21 @@ func TestAFullTunnelOpensASecondOfTheSameKey(t *testing.T) {
 	}
 }
 
-// ADR 0076 point 4: a profile with neither limit set is bounded by the
-// protocol's 65535 ids.
+// ADR 0076 point 4, ADR 0131: a profile with neither limit set, or one
+// set past them, is bounded by the ids there are: 61,440 session ids
+// a tunnel and 4,095 tunnel ids.
 func TestUnsetLimitsAreTheProtocols(t *testing.T) {
-	profile := renderTunnelProfile(tunnelProfileLeaves{})
-	if got, _ := place([]int{65534}, 1, profile); got != placeJoin {
-		t.Fatalf("below 65535 sessions: %v, want join", got)
-	}
-	if got, _ := place([]int{65535}, 65534, profile); got != placeOpen {
-		t.Fatalf("at 65535 sessions: %v, want open", got)
-	}
-	if got, _ := place([]int{65535}, 65535, profile); got != placeUnavailable {
-		t.Fatalf("at 65535 tunnels: %v, want unavailable", got)
+	for _, leaves := range []tunnelProfileLeaves{{}, {SessionLimit: 65535, TunnelLimit: 65535}} {
+		profile := renderTunnelProfile(leaves)
+		if got, _ := place([]int{sessionIDs - 1}, 1, profile); got != placeJoin {
+			t.Fatalf("below %d sessions: %v, want join", sessionIDs, got)
+		}
+		if got, _ := place([]int{sessionIDs}, tunnelIDs-1, profile); got != placeOpen {
+			t.Fatalf("at %d sessions: %v, want open", sessionIDs, got)
+		}
+		if got, _ := place([]int{sessionIDs}, tunnelIDs, profile); got != placeUnavailable {
+			t.Fatalf("at %d tunnels: %v, want unavailable", tunnelIDs, got)
+		}
 	}
 }
 
