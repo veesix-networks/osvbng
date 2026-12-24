@@ -67,7 +67,7 @@ usage: debian.sh [--yes] [flags]
 EOF
 }
 
-yes=0 reboot_ok=1 prepare=1 install=1 reset=0 pagesize=1G diskdir="" image="" name="" key="" cpus="" vcpus="" memory="" bridge="" port="" address="" gateway="" version=""
+yes=0 reboot_ok=1 prepare=1 install=1 reset=0 pagesize=1G diskdir="" image="" name="" key="" cpus="" vcpus="" memory="" bridge="" port="" address="" gateway="" version="" login_user=""
 devices=() vfs=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -116,6 +116,21 @@ if [ -z "${OSVBNG_RESUMED:-}" ] && systemctl is-active --quiet "$resume_unit" 2>
 fi
 systemctl disable "$resume_unit" > /dev/null 2>&1 || true
 
+# What a login on this host is shown about the install: that it is
+# carrying on after its reboot, then how it ended. The run after the
+# reboot has no terminal, so without this its last lines would be in a
+# log nobody knows to read.
+notice=/etc/motd.d/osvbng-host-setup
+tell() {
+  mkdir -p /etc/motd.d
+  printf '%s\n' "" "$@" "" > "$notice"
+}
+if [ -n "${OSVBNG_RESUMED:-}" ]; then
+  trap 'rc=$?; [ "$rc" = 0 ] || tell "osvbng: the install stopped with an error after the reboot." "Read $log, then run the host script again: it carries on from where it stopped."' EXIT
+else
+  rm -f "$notice"
+fi
+
 # What an earlier run was told. Each line is one answer, read as text
 # and never run.
 [ "$reset" = 0 ] || rm -f "$answers" "$kept_args"
@@ -126,7 +141,7 @@ keep() {
   sed -i "/^$1=/d" "$answers"
   echo "$1=$2" >> "$answers"
 }
-for var in version image name key cpus memory bridge port address gateway; do
+for var in version image name key cpus memory bridge port address gateway login_user; do
   [ -n "${!var}" ] || printf -v "$var" %s "$(saved "$var")"
 done
 if [ ${#devices[@]} -eq 0 ] && [ -n "$(saved devices)" ]; then
@@ -477,6 +492,12 @@ keep name "$name"
 
 # The key the VM's osvbng user takes, and this script logs in with to
 # install osvbng there: root's first, made when root has none.
+# Whoever reaches this host by SSH reaches the VM the same way: the
+# keys authorised for root and for the user who ran this are added to
+# the VM's, unless a key was named for it.
+[ -n "$login_user" ] || login_user=${SUDO_USER:-}
+keep login_user "$login_user"
+[ -n "$key" ] || keep host_keys yes
 if [ -z "$key" ]; then
   key=$(ls /root/.ssh/*.pub 2> /dev/null | head -1 || true)
   if [ -z "$key" ]; then
@@ -687,7 +708,8 @@ WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
     systemctl enable "$resume_unit" > /dev/null 2>&1
-    after="After it the VM is made and osvbng installed in it with nobody here: log in and run this script again to watch, or read $log."
+    after="After it the VM is made and osvbng installed in it with nobody here. Log in to this host again and it says how that went."
+    tell "osvbng: the install is carrying on after the reboot. It takes a few minutes." "Watch it:  sudo tail -f $log"
   else
     after="Run this script again afterwards, and it makes the VM."
   fi
@@ -788,8 +810,23 @@ for d in /sys/class/net/*/device; do
 done
 EOF
 
+# The host's own authorised keys, for the VM's osvbng user.
+own=""
+if [ "$(saved host_keys)" = yes ]; then
+  home=$([ -z "$login_user" ] || getent passwd "$login_user" | cut -d: -f6)
+  added=$(cat /root/.ssh/authorized_keys ${home:+"$home/.ssh/authorized_keys"} 2> /dev/null | grep -E '^(ssh-|ecdsa-|sk-)' | sort -u || true)
+  if [ -n "$added" ] && in_vm 'cat >> ~/.ssh/authorized_keys && sort -u -o ~/.ssh/authorized_keys ~/.ssh/authorized_keys' <<< "$added"; then
+    [ "$bridge" = virbr0 ] || own="
+              or from your own machine, with the key you reach this host with:  ssh osvbng@$vm"
+  fi
+fi
+
 say "Done"
-echo "osvbng is installed in $name. No port is bound yet: name your ports and give them devices from the list above."
-echo "How: https://docs.osvbng.v6n.io/deploy/vm/#bind-the-ports"
-echo "Log in from this host:   ssh -i $identity osvbng@$vm"
-echo "Then follow a guide for your subscribers: https://docs.osvbng.v6n.io"
+done_lines=(
+  "osvbng is installed in the VM $name, at $vm. No port is bound yet. Next:"
+  "  1. Log in:   sudo ssh -i $identity osvbng@$vm$own"
+  "  2. Bind your ports to the VM's devices:  https://docs.osvbng.v6n.io/deploy/vm/#2-bind-the-ports"
+  "  3. Configure your subscribers:  https://docs.osvbng.v6n.io/deploy/vm/#3-configure-your-subscribers"
+)
+printf '%s\n' "${done_lines[@]}"
+tell "${done_lines[@]}" "(Shown at each login from $notice: delete it when you have read it.)"

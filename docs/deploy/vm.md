@@ -44,31 +44,58 @@ reserved as hugepages on the NICs' NUMA node, the IOMMU on, and the
 kernel's memory housekeeping (transparent hugepages, KSM, NUMA
 balancing) off. The kernel's settings and a new bridge take a reboot.
 The script asks before it reboots, and **carries on by itself
-afterwards**: log in again and run `bash debian.sh` to watch it, or
-read `/var/log/osvbng-host-setup.log`. It takes a few minutes and ends
-with:
+afterwards**, with nobody at the terminal. Log in to the host again:
+it says at login that the install is still going, and a few minutes
+later how it ended and what to do next:
 
 ```text
-== The VM's devices
-address       interface   driver      mac
-0000:03:00.0  enp3s0      mlx5_core   b8:ce:f6:00:00:01
-0000:04:00.0  enp4s0      mlx5_core   b8:ce:f6:00:00:02
-
-== Done
-osvbng is installed in bng1. No port is bound yet: name your ports and give them devices from the list above.
-Log in from this host:   ssh -i /root/.ssh/id_ed25519 osvbng@192.0.2.20
+osvbng is installed in the VM bng1, at 192.0.2.20. No port is bound yet. Next:
+  1. Log in:   sudo ssh -i /root/.ssh/id_ed25519 osvbng@192.0.2.20
+              or from your own machine, with the key you reach this host with:  ssh osvbng@192.0.2.20
+  2. Bind your ports to the VM's devices:  ...
+  3. Configure your subscribers:  ...
 ```
 
-The VM's `osvbng` user takes root's SSH key on the host, which the
-script makes when root has none; `--ssh-key` gives it yours. Its
-console is logged to `/var/log/libvirt/qemu/<name>-console.log`.
+The whole run is in `/var/log/osvbng-host-setup.log`, the VM's devices
+included, and the VM's console in
+`/var/log/libvirt/qemu/<name>-console.log`.
 
-## Bind the ports
+## After the install
+
+### 1. Log in
+
+The VM's `osvbng` user has no password. It takes the SSH keys that are
+authorised on the host, for root and for the user who ran the script,
+so from your own machine you log in to the VM as you do to the host:
+
+```bash
+ssh osvbng@<the VM's address>
+```
+
+That is for a VM on the host's network. A VM on the private network
+is reached from the host only, with root's key there, which the
+script makes when root has none:
+
+```bash
+sudo ssh -i /root/.ssh/id_ed25519 osvbng@<the VM's address>
+```
+
+`--ssh-key <file.pub>` gives the VM that key and no other.
+
+### 2. Bind the ports
 
 The script binds no port: a port is a name you choose, and what
-carries it is yours to say. In the VM, give each of your ports one or
-more of the devices listed, then restart the dataplane. Here two
-ports, one device each:
+carries it is yours to say. The VM's devices are at the end of the
+script's output, and in the VM:
+
+```text
+$ grep -H PCI_SLOT_NAME /sys/class/net/*/device/uevent
+/sys/class/net/enp3s0/device/uevent:PCI_SLOT_NAME=0000:03:00.0
+/sys/class/net/enp4s0/device/uevent:PCI_SLOT_NAME=0000:04:00.0
+```
+
+Give each of your ports one or more of them, then restart the
+dataplane. Here two ports, one device each:
 
 ```bash
 osvbng configure
@@ -85,7 +112,9 @@ one port. [User planes](../config/user-planes.md) has the whole of a
 port's configuration. Once a port is committed, `osvbng show
 user-planes` lists the user plane's devices and what each carries.
 
-Then follow a guide for your subscribers, such as
+### 3. Configure your subscribers
+
+Follow a guide, such as
 [IPoE](../guides/ipoe.md) or [PPPoE](../guides/pppoe.md). A circuit
 on one S-VLAN with no C-VLAN is one tag; set `tpid` to `DOT1AD` if the
 access network sends 0x88a8:
@@ -94,7 +123,7 @@ access network sends 0x88a8:
 "tags": {"tag": [{"config": {"position": 1, "vid": 100, "tpid": "DOT1AD"}}]}
 ```
 
-### Without the questions
+## Without the questions
 
 Every question is also a flag, and `--yes` asks nothing:
 
@@ -258,4 +287,4 @@ sudo osvbng install
 Answer the questions (the defaults suit one box), then reboot the VM
 when it asks.
 
-Then [bind the ports](#bind-the-ports).
+Then [bind the ports](#2-bind-the-ports).
