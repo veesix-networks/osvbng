@@ -23,11 +23,13 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"time"
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
 // l2tpPPPDefaultMTU is the MRU of a session whose CP left ppp_mtu unset:
@@ -106,6 +108,10 @@ type l2tpState struct {
 	orphanTunnels  map[l2tpTunnelKey]*l2tpTunnel
 	orphanSessions map[l2tpSessionKey]l2tpHeldSession
 	orphanCircuits map[l2tpCircuitKey]*l2tpCircuit
+
+	// cardsAsked: this life has asked the kernel to give the cards
+	// L2TP's UDP port (cardsReadL2TP), whatever the answer was.
+	cardsAsked bool
 }
 
 func newL2tpState() *l2tpState {
@@ -116,6 +122,71 @@ func newL2tpState() *l2tpState {
 		orphanSessions: map[l2tpSessionKey]l2tpHeldSession{},
 		orphanCircuits: map[l2tpCircuitKey]*l2tpCircuit{},
 	}
+}
+
+// registerL2TPPort is the kernel's side of a ConnectX card reading the
+// L2TP header; a variable so a test proves the driver's part without a
+// kernel.
+var registerL2TPPort = kernelnet.RegisterL2TPPort
+
+// tunnelPortOffloadOff is the kernel's side of a card that must not take
+// it, a variable for the same reason.
+var tunnelPortOffloadOff = kernelnet.TunnelPortOffloadOff
+
+// cardNetdevs is the kernel interfaces of every function of the card a
+// PCI address is on: its other ports, which one card's tables serve.
+func cardNetdevs(pci string) []string {
+	card, _, ok := strings.Cut(pci, ".")
+	if !ok {
+		return nil
+	}
+	dirs, _ := filepath.Glob(filepath.Join(sysRoot, "sys/bus/pci/devices", card+".*", "net", "*"))
+	names := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		names = append(names, filepath.Base(dir))
+	}
+	return names
+}
+
+// cardsReadL2TP has a ConnectX port deliver each call of a tunnel to
+// its bucket's worker (ADR 0131): the dataplane's rules for it match
+// only once UDP port 1701 is the card's as a VXLAN port, which the
+// kernel does for a vxlan device this makes
+// (kernelnet.RegisterL2TPPort). Asked once a life, at the first tunnel
+// or circuit, and only where a port is a ConnectX: no other card
+// needs it. An Intel card with one port here and another on its kernel
+// driver would take the port for a tunnel's too and stop matching its
+// own rules, so the kernel is told to give such a card none first. A refusal costs the card's part alone: the dataplane then
+// hands each call to its worker itself, and the log says so. Callers
+// hold l2tpMu.
+func (d *Driver) cardsReadL2TP() {
+	st := d.l2tpLocked()
+	if st.cardsAsked {
+		return
+	}
+	st.cardsAsked = true
+	connectx := false
+	for _, p := range d.cfg.Launch.DPDK {
+		connectx = connectx || p.mlx5()
+	}
+	if !connectx {
+		return
+	}
+	for _, p := range d.cfg.Launch.DPDK {
+		if p.PCI == "" || p.mlx5() {
+			continue
+		}
+		for _, ifname := range cardNetdevs(p.PCI) {
+			if err := tunnelPortOffloadOff(ifname); err != nil {
+				d.log.Warn("a card keeps L2TP's port as a tunnel's: a tunnel on its other port arrives on one receive queue and is spread by a worker", "port", p.Role, "interface", ifname, "err", err)
+			}
+		}
+	}
+	if err := registerL2TPPort(); err != nil {
+		d.log.Warn("the cards were not given L2TP's port: a tunnel arrives on one receive queue and its calls are handed to their workers", "err", err)
+		return
+	}
+	d.log.Info("the cards were given L2TP's port: a ConnectX port delivers each call of a tunnel to its worker", "interface", kernelnet.L2TPPortDevice)
 }
 
 // l2tpLocked returns the life's state; a driver that never attached
@@ -231,6 +302,7 @@ func (d *Driver) applyL2tpTunnel(id string, t *upv1.L2TpTunnel) error {
 	d.l2tpMu.Lock()
 	defer d.l2tpMu.Unlock()
 	st := d.l2tpLocked()
+	d.cardsReadL2TP()
 	prev, ok := st.tunnels[id]
 	if !ok {
 		if o, found := st.orphanTunnels[want.key()]; found {
@@ -685,6 +757,7 @@ func (d *Driver) applyL2tpCircuit(id string, tr *upv1.L2TpTransport) error {
 	d.l2tpMu.Lock()
 	defer d.l2tpMu.Unlock()
 	st := d.l2tpLocked()
+	d.cardsReadL2TP()
 	prev, ok := st.circuits[id]
 	if !ok {
 		if o, found := st.orphanCircuits[want.key()]; found {

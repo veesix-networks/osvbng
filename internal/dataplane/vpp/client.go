@@ -66,7 +66,7 @@ type apiClient interface {
 	SetHwMTU(ctx context.Context, swIfIndex uint32, mtu uint32) error
 	SetInterfaceName(ctx context.Context, swIfIndex uint32, name string) error
 	WatchInterfaceEvents(ctx context.Context) (<-chan ifEvent, error)
-	CreateHostInterface(ctx context.Context, hostIfName string, mac net.HardwareAddr) (uint32, error)
+	CreateHostInterface(ctx context.Context, hostIfName string, mac net.HardwareAddr, rxQueues uint16) (uint32, error)
 	InterfaceMAC(ctx context.Context, swIfIndex uint32) (net.HardwareAddr, error)
 	// A port carried by several devices (client_bond.go, ADR 0111).
 	CreateBond(ctx context.Context, s aggSettings, mac net.HardwareAddr) (uint32, error)
@@ -533,11 +533,16 @@ func (c *govppClient) interfaceLinkUp(ctx context.Context, swIfIndex uint32) (bo
 // CreateHostInterface makes the af_packet interface over a kernel
 // interface with the MAC the caller names, which is the kernel
 // interface's own (adopt.go createHostPort): VPP's random address
-// would be a new one in every VPP life.
-func (c *govppClient) CreateHostInterface(ctx context.Context, hostIfName string, mac net.HardwareAddr) (uint32, error) {
+// would be a new one in every VPP life. Several receive queues are a
+// kernel fanout group, whose program shares the interface's frames over
+// them (osvbng-vpp patch 0022).
+func (c *govppClient) CreateHostInterface(ctx context.Context, hostIfName string, mac net.HardwareAddr, rxQueues uint16) (uint32, error) {
 	req := &afpacket.AfPacketCreateV3{
 		Mode:       afpacket.AF_PACKET_API_MODE_ETHERNET,
 		HostIfName: hostIfName,
+		// The message's own defaults do not reach a Go struct.
+		NumRxQueues: rxQueues,
+		NumTxQueues: 1,
 	}
 	copy(req.HwAddr[:], mac)
 	reply, err := c.afp.AfPacketCreateV3(ctx, req)

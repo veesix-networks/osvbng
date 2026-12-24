@@ -337,14 +337,14 @@ func TestTheIcrqCarriesWhatTheCallOwnsAndTheOwnersAvps(t *testing.T) {
 		t.Errorf("the ICRQ's header is %+v", w.h)
 	}
 	// The random source's next two octets.
-	wantU16(t, w, attrAssignedSessionID, 0x0b0c)
+	wantU16(t, w, attrAssignedSessionID, 0x1b0c)
 	wantU32(t, w, attrCallSerialNumber, 0)
 	wantU32(t, w, attrBearerType, 0)
 	if got, _ := w.m.value(0, attrCallingNumber); string(got) != "0c:00:00:00:00:01" {
 		t.Errorf("the owner's Calling Number is %q", got)
 	}
 	c := b.records[len(b.records)-1].GetCalls()[0]
-	if c.GetKey() != "a" || c.GetLocalSessionId() != 0x0b0c || c.GetPeerSessionId() != 0 || !c.GetIcrqSent() || c.GetCallSerialNumber() != 0 {
+	if c.GetKey() != "a" || c.GetLocalSessionId() != 0x1b0c || c.GetPeerSessionId() != 0 || !c.GetIcrqSent() || c.GetCallSerialNumber() != 0 {
 		t.Errorf("the record's call is %v", c)
 	}
 	if s := b.tun.snapshot(); s.sessions != 1 {
@@ -384,7 +384,7 @@ func TestACallIsEstablishedOnlyWhenItsIccnIsAcknowledged(t *testing.T) {
 		t.Fatal("an old acknowledgement established the call")
 	}
 	b.ack()
-	if b.up["a"] != (establishedCall{localSessionID: 0x0b0c, peerSessionID: 0x7001, callSerialNumber: 0}) {
+	if b.up["a"] != (establishedCall{localSessionID: 0x1b0c, peerSessionID: 0x7001, callSerialNumber: 0}) {
 		t.Errorf("established with %+v", b.up["a"])
 	}
 	// An established call lives on its session's context, not here.
@@ -858,7 +858,8 @@ func TestACallThatCannotBePlacedFailsAlone(t *testing.T) {
 	}
 }
 
-// L2TP-57, L2TP-65, L2TP-105, L2TP-191.
+// L2TP-57, L2TP-65, L2TP-105, L2TP-191, on tunnel ids; L2TP-SPREAD-1:
+// a tunnel id's top four bits are 0.
 func idsAreRandomNonZeroAndQuarantined(t *testing.T) {
 	now := time.Unix(3_000_000, 0)
 	var next []uint16
@@ -879,9 +880,10 @@ func idsAreRandomNonZeroAndQuarantined(t *testing.T) {
 		}
 		return id
 	}
-	// 9.1: unpredictable, so the id is what the random source says.
-	if got := take(0xbeef); got != 0xbeef {
-		t.Errorf("took %#x, want the random value", got)
+	// 9.1: unpredictable, so the id is what the random source says,
+	// below the four bits a tunnel id keeps at 0.
+	if got := take(0xbeef); got != 0x0eef {
+		t.Errorf("took %#x, want the random value's low twelve bits", got)
 	}
 	// 5.3: never 0.
 	if got := take(0); got != 1 {
@@ -889,30 +891,101 @@ func idsAreRandomNonZeroAndQuarantined(t *testing.T) {
 	}
 	// Unique: an id in use is not given again, and the search wraps
 	// past 0.
-	if got := take(0xbeef); got != 0xbef0 {
+	if got := take(0xbeef); got != 0x0ef0 {
 		t.Errorf("an id in use gave %#x, want the next free one", got)
 	}
-	a.claim(0xffff)
-	if got := take(0xffff); got != 2 {
-		t.Errorf("the search past 0xffff gave %#x, want 2", got)
+	a.claim(0x0fff)
+	if got := take(0x0fff); got != 2 {
+		t.Errorf("the search past 0x0fff gave %#x, want 2", got)
 	}
 	// Quarantined: a released id is out of use until the instant
 	// named, and free from it.
-	a.release(0xbeef, now.Add(47*time.Second))
-	if got := take(0xbeef); got != 0xbef1 {
+	a.release(0x0eef, now.Add(47*time.Second))
+	if got := take(0xbeef); got != 0x0ef1 {
 		t.Errorf("a quarantined id gave %#x", got)
 	}
 	now = now.Add(47 * time.Second)
-	if got := take(0xbeef); got != 0xbeef {
+	if got := take(0xbeef); got != 0x0eef {
 		t.Errorf("after its quarantine the id gave %#x", got)
 	}
 	// Every id in use or quarantined: none to give.
-	for id := 1; id <= 0xffff; id++ {
+	for id := 1; id <= tunnelIDs; id++ {
 		a.claim(uint16(id))
 	}
 	next = []uint16{7}
 	if _, ok := a.take(now); ok {
 		t.Error("an id was taken from a full space")
+	}
+}
+
+// L2TP-SPREAD-1, L2TP-SPREAD-2: a session id's top four bits are a
+// bucket, 1 to 15, a tunnel's calls fill the buckets evenly whatever
+// order they come and go in, the bits below are the random value
+// (9.1), and a tunnel holds 61,440 calls and no more.
+func TestSessionIdsCarryABucketGivenEvenly(t *testing.T) {
+	now := time.Unix(3_000_000, 0)
+	var seed uint16 = 0x9e37
+	a := newSessionIDAllocator(func(int) []byte {
+		seed = seed*25173 + 13849
+		return binary.BigEndian.AppendUint16(nil, seed)
+	})
+	count := func(ids []uint16) (n [idBuckets]int) {
+		for _, id := range ids {
+			n[id>>idBucketShift]++
+		}
+		return n
+	}
+	var ids []uint16
+	seen := map[uint16]bool{}
+	for range 15 * 200 {
+		id, ok := a.take(now)
+		if !ok || seen[id] {
+			t.Fatalf("took %#x, %v: want a new id", id, ok)
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if n := count(ids); n[0] != 0 {
+		t.Fatalf("%d session ids with no bucket", n[0])
+	} else {
+		for b := 1; b < idBuckets; b++ {
+			if n[b] != 200 {
+				t.Errorf("bucket %d holds %d of 3000 calls, want 200", b, n[b])
+			}
+		}
+	}
+	// The calls of four buckets leave: the next 800 go where they were.
+	var kept []uint16
+	for _, id := range ids {
+		if b := id >> idBucketShift; b >= 3 && b <= 6 {
+			a.release(id, now.Add(time.Hour))
+			continue
+		}
+		kept = append(kept, id)
+	}
+	for range 800 {
+		id, _ := a.take(now)
+		kept = append(kept, id)
+	}
+	for b, n := range count(kept) {
+		if b > 0 && n != 200 {
+			t.Errorf("after 800 calls left and came, bucket %d holds %d, want 200", b, n)
+		}
+	}
+	// The twelve bits below the bucket are the random value's.
+	one := newSessionIDAllocator(func(int) []byte { return []byte{0x3a, 0xbc} })
+	if id, _ := one.take(now); id&0x0fff != 0x0abc || id>>idBucketShift == 0 {
+		t.Errorf("took %#x, want the random low bits under a bucket", id)
+	}
+	// A full tunnel: every bucket's 4096 ids, and then none.
+	full := newSessionIDAllocator(func(int) []byte { return []byte{0, 0} })
+	for i := range sessionIDs {
+		if _, ok := full.take(now); !ok {
+			t.Fatalf("no id for call %d of %d", i+1, sessionIDs)
+		}
+	}
+	if id, ok := full.take(now); ok {
+		t.Errorf("took %#x from a full tunnel", id)
 	}
 }
 

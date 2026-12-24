@@ -202,7 +202,7 @@ func TestGovppClientWrapsEveryUnaryFailure(t *testing.T) {
 		{"sw_interface_set_mtu", func() error { return c.SetMTU(ctx, 3, 1500) }},
 		{"hw_interface_set_mtu", func() error { return c.SetHwMTU(ctx, 3, 1500) }},
 		{"sw_interface_set_interface_name", func() error { return c.SetInterfaceName(ctx, 3, "access0") }},
-		{"af_packet_create_v3", func() error { _, err := c.CreateHostInterface(ctx, "eth1", testKernelMAC); return err }},
+		{"af_packet_create_v3", func() error { _, err := c.CreateHostInterface(ctx, "eth1", testKernelMAC, 8); return err }},
 		{"sw_interface_set_unnumbered", func() error { return c.SetUnnumbered(ctx, 3, 5, true) }},
 		{"bng_ipoe_session_add", func() error {
 			return addIpoe(ctx, c, &ipoeDetail{ClientMAC: "02:00:00:00:00:07", LocalMAC: "02:fe:00:00:00:01", EncapSwIfIndex: 5, IPv4: "10.1.1.10",
@@ -322,13 +322,13 @@ func TestGovppClientDecodesRepliesAndRouteProtocols(t *testing.T) {
 	if idx, err := c.CreateLoopback(ctx, net.HardwareAddr{0xde, 0xad, 0, 0, 0, 7}); err != nil || idx != 12 {
 		t.Fatalf("CreateLoopback = %d, %v", idx, err)
 	}
-	if idx, err := c.CreateHostInterface(ctx, "eth1", testKernelMAC); err != nil || idx != 13 {
+	if idx, err := c.CreateHostInterface(ctx, "eth1", testKernelMAC, 8); err != nil || idx != 13 {
 		t.Fatalf("CreateHostInterface = %d, %v", idx, err)
 	}
 	// vbng #608: the port is asked for with the MAC it was given,
 	// never a random one.
 	if req, ok := conn.requests[len(conn.requests)-1].(*afpacket.AfPacketCreateV3); !ok ||
-		req.UseRandomHwAddr || net.HardwareAddr(req.HwAddr[:]).String() != testKernelMAC.String() {
+		req.UseRandomHwAddr || req.NumRxQueues != 8 || req.NumTxQueues != 1 || net.HardwareAddr(req.HwAddr[:]).String() != testKernelMAC.String() {
 		t.Fatalf("af_packet_create_v3 request = %+v", conn.requests[len(conn.requests)-1])
 	}
 	if table, err := c.InterfaceTable(ctx, 5); err != nil || table != 7 {

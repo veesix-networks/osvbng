@@ -134,8 +134,8 @@ A tunnel profile is how a tunnel runs, in either role.
 | `max-retransmissions` | uint32 | 5 | Retransmissions on an established tunnel before it is cleared. At the defaults that is 47 seconds. |
 | `max-retransmissions-not-established` | uint32 | 5 | The same during SCCRQ, SCCRP and SCCCN. With several LNSs, 2 gives 7 seconds per dead peer. |
 | `receive-window` | uint16, 1.. | 16 | The Receive Window Size we offer: how many control messages the peer may have unacknowledged on a tunnel, so how many calls it sets up at once. rfc2661's own default is 4; at 4, 50,000 tunnelled subscribers over four tunnels took 68 s on the measured box, at 16 they took 52 s, and more gained nothing. |
-| `session-limit` | 1..65535 | - | Sessions per tunnel. A LAC opens a second tunnel to the same LNS when one is full; an LNS refuses the call. Unset, 65535. |
-| `tunnel-limit` | 1..65535 | - | Tunnels per peer. A LAC treats that LNS as unavailable; an LNS refuses the SCCRQ. Unset, 65535. |
+| `session-limit` | 1..65535 | - | Sessions per tunnel. A LAC opens a second tunnel to the same LNS when one is full; an LNS refuses the call. Unset or above 61440, it is 61440: the session ids a tunnel has, since an id's top four bits say which worker a call's data is for. |
+| `tunnel-limit` | 1..65535 | - | Tunnels per peer. A LAC treats that LNS as unavailable; an LNS refuses the SCCRQ. Unset or above 4095, it is 4095: the tunnel ids a local address has. |
 | `idle-timeout` | seconds | - | How long an empty tunnel is kept before its StopCCN. Unset, it is closed at once. |
 | `dead-time` | seconds | 60 | How long a LAC skips an LNS address after retransmission exhausted, a StopCCN during establishment, or failed tunnel authentication. 0 is none. |
 | `data-checksum` | boolean | true | UDP checksum on data messages of an IPv4 tunnel. Over IPv6 it is always sent. |

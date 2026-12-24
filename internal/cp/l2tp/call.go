@@ -710,40 +710,94 @@ func (t *tunnel) emptied(now time.Time) {
 	t.idleAt = now.Add(t.cfg.profile.idleTimeout)
 }
 
+// The ids we assign carry where a card may deliver a call (ADR 0131).
+// rfc2661 3.1: the Tunnel ID and Session ID of a message are the
+// recipient's, so every data message we receive, as LAC and as LNS,
+// has ids chosen here, and they are all that differs between two
+// calls of one tunnel. A session id's top four bits are its bucket, 1
+// to 15, which each user plane maps to a worker of its own; a tunnel
+// id's are 0, which is how a card's rule tells a session id from a
+// tunnel id at the octets the L bit moves them through.
+const (
+	idBucketShift = 12
+	idBuckets     = 16
+	idsPerBucket  = 1 << idBucketShift
+	// What one tunnel can hold and how many tunnel ids there are.
+	sessionIDs = (idBuckets - 1) * idsPerBucket
+	tunnelIDs  = idsPerBucket - 1
+)
+
 // idAllocator gives out the Assigned Tunnel IDs of one network
 // instance and local address, or the Assigned Session IDs of one
 // tunnel (ADR 0069 point 4). 4.4.3 and 4.4.4: "a 2 octet non-zero
 // unsigned integer"; 9.1: "SHOULD be selected in an unpredictable
 // manner rather than sequentially" (L2TP-57, L2TP-65, L2TP-105,
-// L2TP-191). An id released stays out of use until the instant its
-// owner names. The tunnel ids are shared by tunnels on different
-// goroutines, hence the lock.
+// L2TP-191): the twelve bits below the bucket are random. An id
+// released stays out of use until the instant its owner names. The
+// tunnel ids are shared by tunnels on different goroutines, hence the
+// lock.
 type idAllocator struct {
 	mu     sync.Mutex
 	random func(n int) []byte
+	// calls says the ids are session ids, which carry a bucket.
+	calls bool
 	// An id in use maps to the zero time, a released one to the end
 	// of its quarantine.
 	held map[uint16]time.Time
+	// inUse is how many ids of each bucket are in use, so a tunnel's
+	// calls are given buckets evenly (L2TP-SPREAD-2).
+	inUse [idBuckets]int
 }
 
+// newIDAllocator gives tunnel ids.
 func newIDAllocator(random func(n int) []byte) *idAllocator {
 	return &idAllocator{random: random, held: map[uint16]time.Time{}}
 }
 
-// take returns a free id: a random one, or when that one is taken the
-// next free one after it, so a nearly full space still answers in
-// one pass. False means every id is in use or quarantined.
+// newSessionIDAllocator gives one tunnel's session ids.
+func newSessionIDAllocator(random func(n int) []byte) *idAllocator {
+	return &idAllocator{random: random, calls: true, held: map[uint16]time.Time{}}
+}
+
+// take returns a free id: random below its bucket, or when that one
+// is taken the next free one after it, so a nearly full space still
+// answers in one pass. A session id's bucket is the one with the
+// fewest ids in use, the random value choosing among equals. False
+// means every id is in use or quarantined.
 func (a *idAllocator) take(now time.Time) (uint16, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	start := binary.BigEndian.Uint16(a.random(2))
-	for i := range 1 << 16 {
-		id := start + uint16(i)
+	r := binary.BigEndian.Uint16(a.random(2))
+	if !a.calls {
+		return a.takeIn(now, 0, r)
+	}
+	var full [idBuckets]bool
+	for range idBuckets - 1 {
+		bucket := 0
+		for i := range idBuckets - 1 {
+			b := 1 + (int(r>>idBucketShift)+i)%(idBuckets-1)
+			if !full[b] && (bucket == 0 || a.inUse[b] < a.inUse[bucket]) {
+				bucket = b
+			}
+		}
+		if id, ok := a.takeIn(now, bucket, r); ok {
+			return id, true
+		}
+		full[bucket] = true
+	}
+	return 0, false
+}
+
+// takeIn takes a free id of one bucket, starting at r's low bits.
+func (a *idAllocator) takeIn(now time.Time, bucket int, r uint16) (uint16, bool) {
+	for i := range idsPerBucket {
+		id := uint16(bucket)<<idBucketShift | (r+uint16(i))&(idsPerBucket-1)
 		until, held := a.held[id]
 		if id == 0 || held && (until.IsZero() || now.Before(until)) {
 			continue
 		}
 		a.held[id] = time.Time{}
+		a.inUse[bucket]++
 		return id, true
 	}
 	return 0, false
@@ -753,6 +807,9 @@ func (a *idAllocator) take(now time.Time) (uint16, bool) {
 func (a *idAllocator) claim(id uint16) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if until, held := a.held[id]; !held || !until.IsZero() {
+		a.inUse[id>>idBucketShift]++
+	}
 	a.held[id] = time.Time{}
 }
 
@@ -760,6 +817,9 @@ func (a *idAllocator) claim(id uint16) {
 func (a *idAllocator) release(id uint16, until time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if was, held := a.held[id]; held && was.IsZero() {
+		a.inUse[id>>idBucketShift]--
+	}
 	a.held[id] = until
 }
 

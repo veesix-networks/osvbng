@@ -32,10 +32,6 @@ import (
 // is never re-read against a later view, which is why every change in
 // the module is hitless (module.go, classify).
 
-// protocolLimit is what an unset session-limit or tunnel-limit means:
-// the 16 bit id space (rfc2661 3.1; ADR 0076 point 4).
-const protocolLimit = 65535
-
 // tunnelTypeL2TP and the two medium types are rfc2868 3.1 and 3.2's
 // registry values, what a local tunnel set carries in the fields a
 // RADIUS set carries them in.
@@ -57,7 +53,8 @@ type tunnelProfile struct {
 	maxRetransmissions               uint32
 	maxRetransmissionsNotEstablished uint32
 	receiveWindow                    uint16
-	// The limits, protocolLimit when unset.
+	// The limits: the ids there are (sessionIDs, tunnelIDs) when unset
+	// or set above them (ADR 0076 point 4, ADR 0131).
 	sessionLimit uint32
 	tunnelLimit  uint32
 	// idleTimeout zero: an empty tunnel is closed at once. deadTime
@@ -669,11 +666,15 @@ func renderTunnelProfile(c tunnelProfileLeaves) tunnelProfile {
 		proxyAuthenticationCleartext:     c.ProxyAuthenticationCleartext,
 		sendLCPOptions:                   c.SendLCPOptions,
 	}
-	if p.sessionLimit == 0 {
-		p.sessionLimit = protocolLimit
+	// A tunnel holds no more calls than there are session ids, and a
+	// local address no more tunnels than tunnel ids (call.go, ADR
+	// 0131): a limit above either, set or not, is that many, so a
+	// full tunnel opens the next one where it would refuse a call.
+	if p.sessionLimit == 0 || p.sessionLimit > sessionIDs {
+		p.sessionLimit = sessionIDs
 	}
-	if p.tunnelLimit == 0 {
-		p.tunnelLimit = protocolLimit
+	if p.tunnelLimit == 0 || p.tunnelLimit > tunnelIDs {
+		p.tunnelLimit = tunnelIDs
 	}
 	return p
 }

@@ -81,6 +81,9 @@ ${gbps-pppoe}       15
 # the box's ports; at 10 it does not.
 ${gbps-pppoe6}      10
 ${gbps-l2tp}        5
+# One tunnel's calls are spread by their session ids (ADR 0131), so a
+# single tunnel is run at IPoE's rate.
+${gbps-l2tp-one}    15
 # What brings a PPPoE session's frames to its owner on this box's
 # card: `card` where it takes a rule on a source MAC (the ConnectX-5),
 # `software` where it refuses one (the 82599).
@@ -177,6 +180,12 @@ The Box As LAC Holds The Mix With Nothing Lost
     ...    thousand: on a real port a peer's ZLB arrives padded, and
     ...    one dropped as malformed stops a tunnel at its window of 64
     ...    (osvbng #715).
+    ...    Upstream alone goes through the tunnel: BNG Blaster finds a
+    ...    subscriber's call at its own LNS by a mark in the reply to
+    ...    the subscriber's authentication, which behind a LAC is the
+    ...    LAC's to give, and sends the downstream of one it has not
+    ...    found as plain IP. The box routes that back out of the core
+    ...    port and BNG Blaster counts it as received (osvbng #882).
     [Tags]    slow
     Protocol Should Hold Steady    l2tp-lac    ${gbps-l2tp}
 
@@ -186,6 +195,24 @@ The Box As LNS Holds The Mix With Nothing Lost
     ...    leaves by it.
     [Tags]    slow
     Protocol Should Hold Steady    l2tp-lns    ${gbps-l2tp}
+
+One Tunnel's Calls Reach Every Worker With The Box As LNS
+    [Documentation]    osvbng #882: one LAC, so every call is in one
+    ...    tunnel and the tunnel is one flow of UDP. Its thousand calls
+    ...    are worked by every worker, each on the one its session id
+    ...    names, at a rate one worker does not carry.
+    [Tags]    slow
+    Every Worker Should Work One Tunnel    l2tp-lns-one
+
+Every Protocol Holds The Mix At Once On The Same Ports
+    [Documentation]    IPoE, PPPoE, a LAC's tunnel and an LNS's, a
+    ...    quarter of the subscribers and the rate each, on one pair
+    ...    of ports: no rule or hand-off of one costs another a frame.
+    ...    The LAC's tunnel carries its subscribers' upstream (see The
+    ...    Box As LAC above).
+    [Tags]    slow
+    One LNS Alone
+    Every Worker Should Work One Tunnel    together    ${gbps}
 
 PPPoE's Whole Packet Passes Behind Two Tags
     [Documentation]    osvbng #712: 1492 octets of IP inside PPPoE
@@ -231,6 +258,30 @@ Protocol Should Hold Steady
     ${sent} =    Evaluate    sum(i["tx-stream-packets"] for i in $r["network-interfaces"] + $r["access-interfaces"])
     Should Be True    ${sent} >= 0.98 * 2 * ${asked} * ${seconds}    the generator sent ${sent} packets, ${asked} a second each way were asked for ${seconds} seconds
     Should Be Equal As Integers    ${missed-after}    ${missed-before}    the box's ports missed frames
+
+Every Worker Should Work One Tunnel
+    [Documentation]    The case held steady, and what the L2TP input
+    ...    node worked was shared: with a thousand random ids over 240
+    ...    slots no worker has less than half an even share. A worker
+    ...    that receives a tunnel for the others may work none of it,
+    ...    one of the eight.
+    [Arguments]    ${access}    ${gbps}=${gbps-l2tp-one}
+    Execute VPP Command    ${up}    clear runtime
+    Protocol Should Hold Steady    ${access}    ${gbps}
+    ${runtime} =    Execute VPP Command    ${up}    show runtime
+    ${worked} =    Evaluate    [int(m) for m in re.findall(r"bng-l2tp-input4\\s+\\S+\\s+\\d+\\s+(\\d+)", $runtime)]    modules=re
+    Log    a worker's L2TP packets: ${worked}    console=yes
+    ${even} =    Evaluate    sum($worked) / ${workers}
+    ${busy} =    Evaluate    len([w for w in $worked if w >= $even / 2])
+    Should Be True    ${busy} >= ${workers} - 1    ${busy} of ${workers} workers worked their share of the tunnel: ${worked}
+
+One LNS Alone
+    [Documentation]    The LNSs a one tunnel case has not would each be
+    ...    tried and found dead: only the first is left in the set.
+    FOR    ${n}    IN    2    3    4
+        Delete CP Config Should Succeed    ${cp}
+        ...    /subscriber-management/l2tp/tunnel-sets/tunnel-set[name=lns-scale]/tunnels/tunnel[name=lns-${n}]
+    END
 
 Box Ports Missed
     [Documentation]    Frames the box's ports had no buffer for, both

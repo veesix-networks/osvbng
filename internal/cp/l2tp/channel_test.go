@@ -621,8 +621,8 @@ func TestAZlbCarriesTheCurrentNsAndNr(t *testing.T) {
 	wantSeq(t, "B.2 last ZLB", r.takeOne("ZLB", true), 2, 4)
 }
 
-// L2TP-124 (5.8), the design's option: a message ahead of the one
-// expected is discarded and acknowledged with the current Nr.
+// L2TP-124 (5.8): a message ahead of the one expected and past the
+// window we advertise is discarded and acknowledged with the current Nr.
 func TestAnOutOfOrderMessageIsDiscardedAndAcknowledged(t *testing.T) {
 	r := newRig(t)
 	r.peer(0, 0)
@@ -1119,5 +1119,48 @@ func TestARestoredChannelContinuesFromItsRecord(t *testing.T) {
 	r.peerZLB(5, 1)
 	if st := r.c.state(); len(st.queue) != 0 || st.resynchronised {
 		t.Fatalf("state %+v, want an empty queue and no resynchronisation", st)
+	}
+}
+
+// L2TP-124 (5.8), osvbng #882: "messages arriving out of order may be
+// queued for in-order delivery when the missing messages are received".
+// A tunnel's messages arrive on several workers, so each run of a window
+// may come in any order: every one is delivered once, in the order of its
+// Ns, and none is acknowledged before those in front of it are here.
+func TestAMessageAheadWaitsForItsTurn(t *testing.T) {
+	r := newRig(t)
+	r.c.window = 4
+	var got []uint16
+	arrive := func(ns uint16) {
+		b, err := message{typ: msgHello}.marshal(header{ns: ns}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for ok := true; ok; b, ok = r.c.ready() {
+			if _, delivered, _ := r.c.receive(r.now, b); delivered {
+				h, _, _ := parseHeader(b)
+				got = append(got, h.ns)
+			}
+		}
+	}
+	for _, ns := range []uint16{2, 1, 3} {
+		arrive(ns)
+	}
+	if len(got) != 0 || r.c.nr != 0 {
+		t.Fatalf("delivered %v and acknowledges %d with the first message missing", got, r.c.nr)
+	}
+	// One held already is a duplicate, and one past the window is not held.
+	arrive(3)
+	arrive(4)
+	if c := r.c.counters; c.duplicates != 1 || c.outOfOrder != 4 || len(r.c.held) != 3 {
+		t.Errorf("%d held, counters %+v: want three held, a duplicate and four ahead", len(r.c.held), c)
+	}
+	arrive(0)
+	if !slices.Equal(got, []uint16{0, 1, 2, 3}) || r.c.nr != 4 || len(r.c.held) != 0 {
+		t.Fatalf("delivered %v, Nr %d, %d still held, want the four in order", got, r.c.nr, len(r.c.held))
+	}
+	arrive(4)
+	if !slices.Equal(got, []uint16{0, 1, 2, 3, 4}) {
+		t.Errorf("delivered %v: the one past the window is taken when it is sent again", got)
 	}
 }

@@ -237,7 +237,7 @@ const (
 // key, in the caller's order; peerTunnels is how many tunnels are held
 // with the candidate's peer. With placeJoin the index is the first
 // tunnel of keySessions below the profile's session limit. The
-// profile's limits are already the protocol's 65535 where the operator
+// profile's limits are already the ids there are where the operator
 // set none (renderTunnelProfile).
 func place(keySessions []int, peerTunnels int, profile tunnelProfile) (placement, int) {
 	for i, n := range keySessions {

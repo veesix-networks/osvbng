@@ -257,7 +257,7 @@ func (d *Driver) establishAggregates(ctx context.Context, api apiClient, rep *ad
 					return fmt.Errorf("port %s member %d (%s): %w", agg.Role, i, m.HostIf, err)
 				}
 				if !ok {
-					idx, err := api.CreateHostInterface(ctx, m.HostIf, mac)
+					idx, err := api.CreateHostInterface(ctx, m.HostIf, mac, d.hostRxQueues())
 					if err != nil {
 						return fmt.Errorf("port %s member %d (%s): %w", agg.Role, i, m.HostIf, err)
 					}
