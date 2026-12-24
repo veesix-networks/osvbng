@@ -72,7 +72,8 @@ ${workers}          6
 #   MAC pair behind two tags has the pair's hash;
 # - the 82599 hashes IP alone, behind two tags only in its double VLAN
 #   mode and then for one outer TPID (0x8100 here, the circuits'), and
-#   has no hash for PPPoE, MPLS or an unknown ethertype (#883).
+#   has no hash for PPPoE, MPLS or an unknown ethertype (#883). A
+#   worker shares its MPLS out where MPLS is on, the case after (#908).
 @{one-queue-all}    L2TP, one tunnel*    One MAC pair*
 @{one-queue-i40e}    L2TP, a tunnel a flow, two tags*    L2TP to the box*two tags 0x88a8
 @{one-queue-ixgbe}    L2TP to the box*    PPPoE*    L2 line*    MPLS*    *two tags 0x88a8
@@ -142,6 +143,36 @@ Frames Of Every Kind Arrive On Every Worker
     ${rc}    ${out} =    Run And Return Rc And Output    python3 -I ${probe} read ${trace} ${workers} ${globs}
     Log    ${out}    console=yes
     Should Be Equal As Integers    ${rc}    0    a kind of frame arrived on one queue or lost frames:\n${out}
+
+MPLS Is Shared Out Where The Card Does Not Hash It
+    [Documentation]    osvbng #908: with MPLS on for the port, the
+    ...    eight MPLS kinds of the probe (128 flows each) are handed
+    ...    over from the one worker they arrive on, all of them and
+    ...    nothing else, and a card that hashes MPLS never has the node.
+    ${driver} =    Card Driver
+    ${mac} =    Access Port MAC
+    # MPLS goes on only where the default table exists, and a refusal is
+    # text on the CLI, so the case reads back that it is on.
+    Execute VPP Command    ${up}    mpls table add 0
+    Execute VPP Command    ${up}    set interface mpls access0 enable
+    ${on} =    Execute VPP Command    ${up}    show mpls interface
+    Should Contain    ${on}    access0    MPLS is not on for the port
+    ${features} =    Execute VPP Command    ${up}    show interface access0 features
+    IF    '${driver}' != 'ixgbe'
+        Should Not Contain    ${features}    dpdk-mpls-spread
+    ELSE
+        Should Contain    ${features}    dpdk-mpls-spread
+        Execute VPP Command    ${up}    clear errors
+        Host Should Succeed    ${peer} probe ${card}.${port} ${mac}
+        ${errors} =    Execute VPP Command    ${up}    show errors
+        ${handed} =    Get Regexp Matches    ${errors}    (\\d+)\\s+dpdk-mpls-spread\\s+MPLS frames handed    1
+        ${sum} =    Evaluate    sum(int(n) for n in $handed)
+        Should Be Equal As Integers    ${sum}    ${{8 * 128}}
+    END
+    Execute VPP Command    ${up}    set interface mpls access0 disable
+    ${features} =    Execute VPP Command    ${up}    show interface access0 features
+    Should Not Contain    ${features}    dpdk-mpls-spread    the node stayed on the port with MPLS off
+    Execute VPP Command    ${up}    mpls table del 0
 
 The Card Goes Back As It Was Found
     [Documentation]    A stopped user plane ends its VPP through its

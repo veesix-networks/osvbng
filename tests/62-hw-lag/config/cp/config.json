@@ -1,6 +1,6 @@
 {
   "user-planes": {"user-plane": [
-    {"config": {"name": "up-box-1"}, "ports": {"port": [{"config": {"name": "core0"}}]}}
+    {"config": {"name": "up-box-1"}, "dataplane": {"config": {"workers": 2}}, "ports": {"port": [{"config": {"name": "core0"}}]}}
   ]},
   "network-instances": {"network-instance": [
     {"config": {"name": "default", "type": "DEFAULT_INSTANCE"},
