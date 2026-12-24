@@ -3,11 +3,13 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# A Debian 13 host made ready for an osvbng VM, and the VM made
-# (docs/deploy/vm.md, osvbng #890). It does what the guide's manual
-# steps do, in their order, and asks for what it is not given: every
-# question is also a flag, and --yes asks nothing and stops at an
-# answer it lacks.
+# A Debian 13 host made ready for an osvbng VM, the VM made, and
+# osvbng installed in it as one box with its ports bound
+# (docs/deploy/vm.md, osvbng #890, #897). One file to fetch and run:
+# it fetches the osvbng command and the VM image of its release
+# itself, asks in dialog boxes on a terminal, and shows what it will
+# change before it changes anything. Every answer is also a flag, and
+# --yes asks nothing and stops at an answer it lacks.
 #
 # What is Debian's is here: the packages, the bridge, what makes the
 # virtual functions at boot. What is the same on every host is the
@@ -16,55 +18,74 @@
 # host prepare) and the VM (osvbng vm check, create). Another
 # distribution is another file beside this one.
 #
-# OSVBNG names the osvbng command when it is not on the PATH.
+# OSVBNG names the osvbng command when it is not to be fetched.
 #
-# It is run again after the reboot it asks for, with the same flags or
-# none: what is done is found done and left, so a second run on a
-# ready host only makes the VM, and a third says the VM is there. The
-# answers of a run are kept in /etc/osvbng/host-setup.conf and are the
-# next run's, so nothing is asked twice; a flag still overrides one.
+# The kernel's settings and a new bridge take a reboot. The script
+# leaves a unit that runs it again after that reboot, so the VM is
+# made without anybody at the terminal; run by hand again, it follows
+# that run's log, or says the VM is there. The answers of a run are
+# kept in /etc/osvbng/host-setup.conf and are the next run's, so
+# nothing is asked twice; a flag still overrides one, and --reset
+# forgets them.
 
 set -euo pipefail
+
+repo=https://github.com/veesix-networks/osvbng
+answers=/etc/osvbng/host-setup.conf
+kept_args=/etc/osvbng/host-setup.args
+kept_script=/usr/local/lib/osvbng/host-setup.sh
+resume_unit=osvbng-host-setup-resume.service
+log=/var/log/osvbng-host-setup.log
+orig_args=("$@")
 
 usage() {
   cat <<'EOF'
 usage: debian.sh [--yes] [flags]
-  --image <qcow2>         the release's VM image
+  --version <x.y.z>       the release to fetch (the latest)
+  --image <qcow2>         the release's VM image, when it is not to be fetched
   --name <name>           the VM's name (bng1)
-  --ssh-key <file.pub>    the public key for the VM's osvbng user
+  --ssh-key <file.pub>    the public key for the VM's osvbng user (root's, made if there is none)
   --device <pci>          a NIC or a virtual function for the VM; repeat for each
+  --access <pci>          which of them faces the subscribers (the first)
   --vfs <interface>=<n>   make n virtual functions on a NIC, now and at every boot; repeat
-  --cpus <list>           the host CPUs the VM is pinned to (proposed from the devices)
-  --vcpus <n>             or how many of the proposed CPUs to take
+  --vcpus <n>             how many CPUs beside the NICs the VM takes (up to 16)
+  --cpus <list>           or the host CPUs themselves
   --memory <GB>           the VM's memory (16)
   --hugepage-size 1G|2M   the size of the pages its memory is on (1G)
   --disk-dir <dir>        where the VM's disk is made (/var/lib/libvirt/images)
-  --bridge <name>         the bridge the VM's management interface joins (br0)
+  --bridge <name>         the bridge the VM's management interface joins; virbr0 is
+                          libvirt's private network, which this starts
   --bridge-port <iface>   make the bridge on this interface when it does not exist
   --bridge-address <cidr>|dhcp   the host's own address on a bridge this makes
   --bridge-gateway <ip>   and its default gateway, with a static address
   --yes                   ask nothing; stop where an answer is missing
+  --reset                 forget the answers of earlier runs
   --no-reboot             never reboot; say when one is needed and stop
   --no-host-prepare       leave the kernel's settings alone: something else prepares this
                           host, and osvbng vm check says what it lacks
+  --no-install            stop when the VM runs: osvbng is installed in it by hand
 EOF
 }
 
-yes=0 reboot_ok=1 prepare=1 pagesize=1G diskdir="" image="" name="" key="" cpus="" vcpus="" memory="" bridge="" port="" address="" gateway=""
+yes=0 reboot_ok=1 prepare=1 install=1 reset=0 pagesize=1G diskdir="" image="" name="" key="" cpus="" vcpus="" memory="" bridge="" port="" address="" gateway="" version="" access=""
 devices=() vfs=()
 while [ $# -gt 0 ]; do
   case $1 in
     --yes) yes=1; shift; continue ;;
+    --reset) reset=1; shift; continue ;;
     --no-reboot) reboot_ok=0; shift; continue ;;
     --no-host-prepare) prepare=0; shift; continue ;;
+    --no-install) install=0; shift; continue ;;
     -h | --help) usage; exit 0 ;;
   esac
   [ $# -ge 2 ] || { usage >&2; exit 2; }
   case $1 in
+    --version) version=${2#v} ;;
     --image) image=$2 ;;
     --name) name=$2 ;;
     --ssh-key) key=$2 ;;
     --device) devices+=("$2") ;;
+    --access) access=$2 ;;
     --vfs) vfs+=("$2") ;;
     --cpus) cpus=$2 ;;
     --vcpus) vcpus=$2 ;;
@@ -80,9 +101,25 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 
+say() { printf '\n== %s\n' "$*"; }
+die() { echo "debian.sh: $*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "run as root"
+. /etc/os-release
+[ "${ID:-}" = debian ] || die "this is the script for Debian; this host is ${ID:-unknown}"
+[ "${VERSION_ID:-}" = 13 ] || echo "debian.sh: tested on Debian 13 only; this is ${VERSION_ID:-unknown}" >&2
+
+# The run a reboot left to finish is followed, not started beside.
+if [ -z "${OSVBNG_RESUMED:-}" ] && systemctl is-active --quiet "$resume_unit" 2> /dev/null; then
+  echo "The run that the reboot continued is still working. Its log, until it ends:"
+  tail -n +1 -f --pid="$(systemctl show -p MainPID --value "$resume_unit")" "$log" || true
+  exit 0
+fi
+systemctl disable "$resume_unit" > /dev/null 2>&1 || true
+
 # What an earlier run was told. Each line is one answer, read as text
 # and never run.
-answers=/etc/osvbng/host-setup.conf
+[ "$reset" = 0 ] || rm -f "$answers" "$kept_args"
 saved() { [ -r "$answers" ] && sed -n "s/^$1=//p" "$answers" | tail -1; }
 keep() {
   mkdir -p /etc/osvbng
@@ -90,18 +127,25 @@ keep() {
   sed -i "/^$1=/d" "$answers"
   echo "$1=$2" >> "$answers"
 }
-for var in image name key cpus memory bridge port address gateway; do
+for var in version image name key cpus memory bridge port address gateway access; do
   [ -n "${!var}" ] || printf -v "$var" %s "$(saved "$var")"
 done
 if [ ${#devices[@]} -eq 0 ] && [ -n "$(saved devices)" ]; then
   read -r -a devices <<< "$(saved devices)"
 fi
 
-say() { printf '\n== %s\n' "$*"; }
-die() { echo "debian.sh: $*" >&2; exit 1; }
+# Dialog boxes are for a person at a terminal. A script piped to bash
+# has the pipe as its input, so the terminal is taken back for them.
+tui=0
+if [ "$yes" = 0 ]; then
+  if ! [ -t 0 ] && (: < /dev/tty) 2> /dev/null; then exec < /dev/tty; fi
+  [ -t 0 ] && tui=1
+fi
+box() { whiptail --title "osvbng on KVM" "$@" 3>&1 1>&2 2>&3; }
 
 # ask <variable> <question> [<default>]: the variable keeps what a flag
-# gave it; otherwise the answer, or the default on an empty one.
+# or an earlier run gave it; otherwise the answer, or the default on an
+# empty one.
 ask() {
   local var=$1 question=$2 default=${3:-} answer
   [ -n "${!var}" ] && return
@@ -110,35 +154,28 @@ ask() {
     printf -v "$var" %s "$default"
     return
   fi
-  read -r -p "$question${default:+ [$default]}: " answer
+  if [ "$tui" = 1 ]; then
+    answer=$(box --inputbox "$question" 10 72 "$default") || die "stopped at: $question"
+  else
+    read -r -p "$question${default:+ [$default]}: " answer
+  fi
   printf -v "$var" %s "${answer:-$default}"
   [ -n "${!var}" ] || die "$question: no answer"
 }
 
 confirm() {
   [ "$yes" = 1 ] && return 0
+  if [ "$tui" = 1 ]; then
+    box --yesno "$1" "${2:-10}" 72
+    return
+  fi
   local answer
   read -r -p "$1 [Y/n]: " answer
   [ -z "$answer" ] || [ "${answer,,}" = y ] || [ "${answer,,}" = yes ]
 }
 
-[ "$(id -u)" = 0 ] || die "run as root"
-. /etc/os-release
-[ "${ID:-}" = debian ] || die "this is the script for Debian; this host is ${ID:-unknown}"
-[ "${VERSION_ID:-}" = 13 ] || echo "debian.sh: tested on Debian 13 only; this is ${VERSION_ID:-unknown}" >&2
-osvbng=${OSVBNG:-osvbng}
-command -v "$osvbng" > /dev/null || die "no osvbng command: install the release's osvbng-<version>-linux-amd64 as /usr/local/bin/osvbng"
-
-say "This host"
-"$osvbng" host report
-if systemctl is-active --quiet irqbalance 2> /dev/null; then
-  echo "irqbalance: running: it is told to leave the VM's CPUs alone"
-else
-  echo "irqbalance: not running"
-fi
-
 say "Packages"
-packages=(qemu-system-x86 libvirt-daemon-system virtinst)
+packages=(qemu-system-x86 libvirt-daemon-system virtinst whiptail pciutils curl openssh-client)
 missing=()
 for package in "${packages[@]}"; do
   dpkg -s "$package" > /dev/null 2>&1 || missing+=("$package")
@@ -147,7 +184,57 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo "installing ${missing[*]}"
   DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
 else
-  echo "KVM and libvirt are installed"
+  echo "KVM, libvirt and the tools this uses are installed"
+fi
+
+# The release this installs: the one named, or the latest there is.
+# Asked of GitHub only when something is to be fetched.
+release() {
+  [ -n "$version" ] && return
+  version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$repo/releases/latest" | sed -n 's|.*/tag/v||p')
+  [ -n "$version" ] || die "could not tell the latest release from $repo/releases/latest: name one with --version"
+}
+# fetch <asset> <directory>: a release's file and its checksum, checked.
+fetch() {
+  local asset=$1 dir=$2
+  mkdir -p "$dir"
+  echo "fetching $asset"
+  curl -fL --retry 3 --progress-bar -o "$dir/$asset.part" "$repo/releases/download/v$version/$asset"
+  curl -fsSL --retry 3 -o "$dir/$asset.sha256" "$repo/releases/download/v$version/$asset.sha256"
+  [ "$(sha256sum "$dir/$asset.part" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$dir/$asset.sha256")" ] ||
+    die "$asset does not match its checksum: fetch it again"
+  mv "$dir/$asset.part" "$dir/$asset"
+  rm -f "$dir/$asset.sha256"
+}
+
+say "The osvbng command"
+osvbng=${OSVBNG:-osvbng}
+if command -v "$osvbng" > /dev/null; then
+  echo "$(command -v "$osvbng") is here"
+else
+  [ -z "${OSVBNG:-}" ] || die "no osvbng command at $OSVBNG"
+  release
+  fetch "osvbng-$version-linux-amd64" /usr/local/lib/osvbng
+  install -m 0755 "/usr/local/lib/osvbng/osvbng-$version-linux-amd64" /usr/local/bin/osvbng
+  rm -f "/usr/local/lib/osvbng/osvbng-$version-linux-amd64"
+  osvbng=/usr/local/bin/osvbng
+  echo "osvbng $version is installed as $osvbng"
+fi
+
+say "This host"
+report=$("$osvbng" host report)
+echo "$report"
+if systemctl is-active --quiet irqbalance 2> /dev/null; then
+  echo "irqbalance: running: it is told to leave the VM's CPUs alone"
+else
+  echo "irqbalance: not running"
+fi
+if [ "$tui" = 1 ]; then
+  box --msgbox "This sets the host up for an osvbng VM, makes the VM, and installs osvbng in it. Nothing is changed before you confirm a summary.
+
+This host:
+
+$report" 26 78 || die "stopped"
 fi
 
 # Virtual functions, now and at each boot. The kernel forgets them at a
@@ -192,49 +279,230 @@ EOF
   systemctl enable osvbng-host-vfs.service > /dev/null 2>&1
 fi
 
+# The NICs to choose from: the ports the dataplane can drive that the
+# host is not using itself, each by its model. A port's virtual
+# functions are a count on its row, and one of them is offered once the
+# port is chosen.
 say "Devices"
-"$osvbng" vm devices
+model() {
+  lspci -s "$1" 2> /dev/null | sed -e 's/^[^ ]* [^:]*: //' -e 's/ (rev [0-9a-f]*)$//' \
+    -e 's/ Corporation//; s/ Technologies//; s/ Inc\.//; s/Ethernet Controller //; s/ Family//' | cut -c1-40
+}
+dataplane_driver() { case $1 in mlx5_core | i40e | ixgbe | ice) return 0 ;; esac; return 1; }
+table=$("$osvbng" vm devices | tail -n +2)
+ports=()
+while read -r addr iface driver numa link vfcount parent used; do
+  [ -n "$addr" ] || continue
+  [ "$parent" = - ] && [ "$used" = false ] && dataplane_driver "$driver" || continue
+  ports+=("$addr|$iface|$numa|$link|${vfcount%%/*}|$(model "$addr")")
+done <<< "$table"
+if [ ${#ports[@]} -eq 0 ]; then
+  # No card this knows: every port the host does not use is offered,
+  # and osvbng vm check says what the dataplane makes of the choice.
+  while read -r addr iface driver numa link vfcount parent used; do
+    [ -n "$addr" ] && [ "$parent" = - ] && [ "$used" = false ] || continue
+    ports+=("$addr|$iface|$numa|$link|${vfcount%%/*}|$(model "$addr")")
+  done <<< "$table"
+fi
+# first_vf <port>: the port's first virtual function.
+first_vf() { awk -v p="$1" '$7 == p { print $1; exit }' <<< "$table"; }
 if [ ${#devices[@]} -eq 0 ]; then
-  chosen=""
-  ask chosen "The devices for the VM, by address, separated by spaces"
-  read -r -a devices <<< "$chosen"
+  [ ${#ports[@]} -gt 0 ] || die "this host has no NIC but the one it uses itself"
+  printf '%-14s%-12s%-6s%-6s%-5s%s\n' address interface node link vfs model
+  for p in "${ports[@]}"; do
+    IFS='|' read -r addr iface numa link nvfs what <<< "$p"
+    printf '%-14s%-12s%-6s%-6s%-5s%s\n' "$addr" "$iface" "$numa" "$link" "$nvfs" "$what"
+  done
+  if [ "$tui" = 1 ]; then
+    items=()
+    for p in "${ports[@]}"; do
+      IFS='|' read -r addr iface numa link nvfs what <<< "$p"
+      items+=("$addr" "$what, $iface, link $link" OFF)
+    done
+    chosen=$(box --checklist "The NICs the VM is given: at least one towards the subscribers and one towards the network. Space selects, Enter confirms." 20 78 10 "${items[@]}") || die "stopped at the NICs"
+    chosen=${chosen//\"/}
+  else
+    chosen=""
+    ask chosen "The NICs for the VM, by address, separated by spaces"
+  fi
+  [ -n "$chosen" ] || die "no NIC was chosen"
+  for addr in $chosen; do
+    nvfs=0
+    for p in "${ports[@]}"; do
+      [ "${p%%|*}" = "$addr" ] && IFS='|' read -r _ _ _ _ nvfs _ <<< "$p"
+    done
+    if [ "${nvfs:-0}" -gt 0 ] && confirm "$addr has $nvfs virtual functions. Give the VM one of them? No gives it the whole port, and its virtual functions go."; then
+      addr=$(first_vf "$addr")
+    fi
+    devices+=("$addr")
+  done
 fi
 keep devices "${devices[*]}"
 device_flags=()
 for device in "${devices[@]}"; do device_flags+=(--device "$device"); done
+if [ -z "$access" ]; then
+  access=${devices[0]}
+  if [ "$tui" = 1 ] && [ ${#devices[@]} -gt 1 ]; then
+    items=()
+    for device in "${devices[@]}"; do items+=("$device" "$(model "$device")" OFF); done
+    items[2]=ON
+    access=$(box --radiolist "Which one faces the subscribers? It becomes the port access0, and the others core0 onwards." 16 78 8 "${items[@]}") || die "stopped at the access port"
+  fi
+fi
+keep access "$access"
+echo "for the VM: ${devices[*]} (access: $access)"
 
 say "CPUs and memory"
-proposal=$("$osvbng" vm cpus "${device_flags[@]}" ${vcpus:+--count "$vcpus"})
-node=${proposal%% *} node=${node#node=}
 if [ -z "$cpus" ]; then
-  echo "beside those devices: $proposal"
-  ask cpus "The host CPUs the VM is pinned to" "${proposal#*cpus=}"
+  proposal=$("$osvbng" vm cpus "${device_flags[@]}")
+  all=${proposal#*cpus=}
+  count=$(tr ',' '\n' <<< "$all" | awk -F- '{ n += ($2 == "" ? 1 : $2 - $1 + 1) } END { print n }')
+  default=$((count < 16 ? count : 16))
+  echo "beside those NICs: $proposal"
+  ask vcpus "How many CPUs the VM takes, of the $count beside its NICs. They are kept from the host, with the other thread of each core" "$default"
+  proposal=$("$osvbng" vm cpus "${device_flags[@]}" --count "$vcpus")
+  cpus=${proposal#*cpus=}
+else
+  proposal=$("$osvbng" vm cpus "${device_flags[@]}")
 fi
+node=${proposal%% *} node=${node#node=}
 ask memory "The VM's memory in GB" 16
 keep cpus "$cpus"
 keep memory "$memory"
+echo "CPUs $cpus on NUMA node $node, $memory GB"
 
-say "Management bridge"
+# The VM's management interface joins a bridge: one that is there, one
+# made on the host's own interface, or libvirt's private network.
+say "Management network"
+uplink=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }')
+uplink_address=$([ -z "$uplink" ] || ip -4 -o addr show dev "$uplink" scope global | awk '{ print $4; exit }')
+uplink_gateway=$(ip -4 route show default | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
+uplink_dynamic=$([ -z "$uplink" ] || ip -4 -o addr show dev "$uplink" scope global | grep -c dynamic || true)
+if [ -z "$bridge" ] && [ "$tui" = 1 ]; then
+  items=()
+  for b in /sys/class/net/*/bridge; do
+    [ -e "$b" ] || continue
+    b=$(basename "$(dirname "$b")")
+    case $b in virbr* | docker* | br-*) continue ;; esac
+    items+=("$b" "The bridge $b, which is there")
+  done
+  if [ -n "$uplink" ] && [ ! -e "/sys/class/net/$uplink/bridge" ]; then
+    items+=(br0 "This host's network, by a new bridge on $uplink")
+  fi
+  items+=(virbr0 "A private network, reached from this host only")
+  bridge=$(box --menu "The network the VM's management interface is on. It takes its address there by DHCP.
+
+A new bridge on $uplink takes over this host's address there (${uplink_address:-none}); that happens at the reboot, and is shown in the summary first." 18 78 5 "${items[@]}") || die "stopped at the management network"
+fi
 ask bridge "The bridge the VM's management interface joins" br0
 keep bridge "$bridge"
 if [ -e "/sys/class/net/$bridge/bridge" ]; then
   echo "$bridge exists"
+elif [ "$bridge" = virbr0 ]; then
+  # libvirt's own network, which a fresh install defines and leaves
+  # stopped.
+  virsh net-info default > /dev/null 2>&1 || virsh net-define /usr/share/libvirt/networks/default.xml > /dev/null
+  virsh net-start default > /dev/null
+  virsh net-autostart default > /dev/null
+  echo "libvirt's private network is started, now and at boot"
 else
-  ask port "No bridge $bridge. The host interface to make it on"
+  # The host's own interface and its present address are the defaults:
+  # a host with one network keeps what it has, on the bridge.
+  default_address=dhcp
+  [ "${uplink_dynamic:-0}" != 0 ] || default_address=${uplink_address:-dhcp}
+  if [ "$tui" = 1 ] && [ -z "$port" ] && [ -n "$uplink" ]; then
+    port=$uplink
+    [ -n "$address" ] || address=$default_address
+    [ "$address" = dhcp ] || [ -n "$gateway" ] || gateway=$uplink_gateway
+  fi
+  ask port "No bridge $bridge. The host interface to make it on" "$uplink"
   [ -e "/sys/class/net/$port" ] || die "no interface $port"
-  ask address "The host's own address on $bridge, as address/prefix, or dhcp" dhcp
-  [ "$address" = dhcp ] || ask gateway "Its default gateway"
+  [ "$port" = "$uplink" ] || default_address=dhcp
+  ask address "The host's own address on $bridge, as address/prefix, or dhcp" "$default_address"
+  # A gateway is the bridge's only on the interface the host's default
+  # route uses: on another it would be a second default route.
+  if [ "$address" != dhcp ] && [ "$port" = "$uplink" ]; then
+    ask gateway "Its default gateway" "$uplink_gateway"
+  fi
   keep port "$port"
   keep address "$address"
   keep gateway "$gateway"
+  new_bridge=1
+fi
+
+case $pagesize in
+  1G) pages=$memory ;;
+  2M) pages=$((memory * 512)) ;;
+  *) die "--hugepage-size $pagesize: 1G or 2M" ;;
+esac
+
+ask name "The VM's name" bng1
+keep name "$name"
+
+# The key the VM's osvbng user takes, and this script logs in with to
+# install osvbng there: root's first, made when root has none.
+if [ -z "$key" ]; then
+  key=$(ls /root/.ssh/*.pub 2> /dev/null | head -1 || true)
+  if [ -z "$key" ]; then
+    mkdir -p -m 0700 /root/.ssh
+    ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519
+    key=/root/.ssh/id_ed25519.pub
+    echo "root had no SSH key: made $key"
+  fi
+fi
+[ -r "$key" ] || die "no public key $key"
+keep key "$(readlink -f "$key")"
+
+if [ -z "$image" ]; then
+  release
+  image=${diskdir:-/var/lib/libvirt/images}/osvbng-$version-debian13-amd64.qcow2
+  keep version "$version"
+fi
+
+if virsh dominfo "$name" > /dev/null 2>&1; then
+  vm_there=1
+else
+  say "Summary"
+  summary="The VM $name: CPUs $cpus of NUMA node $node, $memory GB, NICs ${devices[*]} (access: $access), management on $bridge."
+  [ -r "$image" ] && summary+="
+Its image: $image" || summary+="
+Its image is fetched: osvbng $version, about 900 MB."
+  changes=""
+  [ "$prepare" = 0 ] || changes+="
+ - CPUs $cpus are kept from the host, and $memory GB reserved as $pagesize hugepages on node $node
+ - the IOMMU is turned on; transparent hugepages, KSM and NUMA balancing are turned off"
+  [ -z "${new_bridge:-}" ] || changes+="
+ - the bridge $bridge is made on $port, and this host's address there becomes $address"
+  [ -z "$changes" ] || summary+="
+
+On this host:$changes
+
+A reboot follows where the kernel's settings or the bridge need one, and the rest is done after it without anybody here."
+  [ "$install" = 0 ] || summary+="
+
+osvbng is then installed in the VM as one box, with ${access} as access0."
+  echo "$summary"
+  confirm "$summary
+
+Go ahead?" 24 || die "stopped at the summary; nothing was changed"
+fi
+
+if [ -n "${new_bridge:-}" ]; then
+  say "Management bridge"
+  dns=$(awk '$1 == "nameserver" && $2 !~ /^127\./ { print $2 }' /etc/resolv.conf 2> /dev/null | head -3)
   if systemctl is-active --quiet systemd-networkd; then
     printf '[NetDev]\nName=%s\nKind=bridge\n' "$bridge" > "/etc/systemd/network/05-$bridge.netdev"
     printf '[Match]\nName=%s\n\n[Network]\nBridge=%s\n' "$port" "$bridge" > "/etc/systemd/network/05-$bridge-port.network"
-    if [ "$address" = dhcp ]; then
-      printf '[Match]\nName=%s\n\n[Network]\nDHCP=yes\n' "$bridge" > "/etc/systemd/network/05-$bridge.network"
-    else
-      printf '[Match]\nName=%s\n\n[Network]\nAddress=%s\nGateway=%s\n' "$bridge" "$address" "$gateway" > "/etc/systemd/network/05-$bridge.network"
-    fi
+    {
+      printf '[Match]\nName=%s\n\n[Network]\n' "$bridge"
+      if [ "$address" = dhcp ]; then
+        echo "DHCP=yes"
+      else
+        echo "Address=$address"
+        [ -z "$gateway" ] || echo "Gateway=$gateway"
+        for server in $dns; do echo "DNS=$server"; done
+      fi
+    } > "/etc/systemd/network/05-$bridge.network"
     echo "written for systemd-networkd, under /etc/systemd/network/05-$bridge*"
   elif [ -e /etc/network/interfaces ] && command -v ifup > /dev/null; then
     dpkg -s bridge-utils > /dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y bridge-utils
@@ -244,12 +512,19 @@ else
       if [ "$address" = dhcp ]; then
         echo "iface $bridge inet dhcp"
       else
-        printf 'iface %s inet static\n    address %s\n    gateway %s\n' "$bridge" "$address" "$gateway"
+        printf 'iface %s inet static\n    address %s\n' "$bridge" "$address"
+        [ -z "$gateway" ] || echo "    gateway $gateway"
       fi
       echo "    bridge_ports $port"
     } > "/etc/network/interfaces.d/$bridge"
-    grep -qE "^(auto|allow-hotplug|iface) $port( |\$)" /etc/network/interfaces &&
-      echo "debian.sh: /etc/network/interfaces still configures $port: remove its lines, the address is $bridge's now" >&2
+    # The interface's own lines would give its address twice: they are
+    # the bridge's now.
+    if grep -qE "^(auto|allow-hotplug|iface) $port( |\$)" /etc/network/interfaces; then
+      cp -n /etc/network/interfaces /etc/network/interfaces.before-osvbng
+      sed -i -E "/^(auto|allow-hotplug) $port( |\$)/d; /^iface $port( |\$)/,/^(auto|allow-hotplug|iface|source|\$)/{/^iface $port( |\$)/d; /^[[:space:]]/d}" /etc/network/interfaces
+      echo "the lines for $port are out of /etc/network/interfaces, which is kept as interfaces.before-osvbng"
+    fi
+    grep -qE '^source(-directory)? .*interfaces\.d' /etc/network/interfaces || echo "source /etc/network/interfaces.d/*" >> /etc/network/interfaces
     echo "written for ifupdown, as /etc/network/interfaces.d/$bridge"
   else
     die "this host's network is neither systemd-networkd's nor ifupdown's: make the bridge $bridge yourself and run this again"
@@ -259,11 +534,6 @@ else
   need_reboot="the bridge $bridge is configured and comes up at the reboot"
 fi
 
-case $pagesize in
-  1G) pages=$memory ;;
-  2M) pages=$((memory * 512)) ;;
-  *) die "--hugepage-size $pagesize: 1G or 2M" ;;
-esac
 if [ "$prepare" = 1 ]; then
   say "The host's kernel settings"
   # The pages are reserved on the devices' node: the VM's memory is
@@ -343,32 +613,163 @@ EOF
   esac
 fi
 
-# The VM's own answers are asked before a reboot, so the run after it
-# asks nothing.
-say "The VM"
-ask name "The VM's name" bng1
-ask image "The release's VM image, a qcow2 file"
-ask key "The public key for the VM's osvbng user" "$(ls /root/.ssh/*.pub 2> /dev/null | head -1)"
-[ -r "$image" ] || die "no image $image"
-[ -r "$key" ] || die "no public key $key"
-keep name "$name"
-keep image "$(readlink -f "$image")"
-keep key "$(readlink -f "$key")"
+# The image is fetched before a reboot, so the run after it needs
+# nothing from outside.
+if [ -z "${vm_there:-}" ] && [ ! -r "$image" ]; then
+  say "The VM image"
+  [ -n "$version" ] || die "no image $image"
+  fetch "$(basename "$image")" "$(dirname "$image")"
+fi
+keep image "$(readlink -f "$image" 2> /dev/null || echo "$image")"
 
 if [ -n "${need_reboot:-}" ]; then
   say "Reboot"
-  echo "$need_reboot. Run this script again afterwards, and it makes the VM."
-  if [ "$reboot_ok" = 1 ] && confirm "Reboot now?"; then
+  # What runs this again after the reboot: a copy of this file with
+  # this run's flags, once.
+  if [ -f "$0" ]; then
+    install -D -m 0755 "$0" "$kept_script"
+    printf '%s\n' "${orig_args[@]}" | grep -vxE -e '--yes|--reset|' > "$kept_args" || true
+    cat > "/etc/systemd/system/$resume_unit" <<EOF
+[Unit]
+Description=The osvbng host setup, continued after its reboot (deploy/host/debian.sh)
+After=network-online.target libvirtd.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root OSVBNG_RESUMED=1 ${OSVBNG:+OSVBNG=$OSVBNG}
+ExecStart=/bin/bash -c 'systemctl disable $resume_unit; mapfile -t args < $kept_args; exec /bin/bash $kept_script --yes "\$\${args[@]}"'
+StandardOutput=append:$log
+StandardError=append:$log
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable "$resume_unit" > /dev/null 2>&1
+    after="After it the VM is made and osvbng installed in it with nobody here: log in and run this script again to watch, or read $log."
+  else
+    after="Run this script again afterwards, and it makes the VM."
+  fi
+  echo "$need_reboot. $after"
+  if [ "$reboot_ok" = 1 ] && confirm "$need_reboot. $after
+
+Reboot now?" 14; then
     systemctl reboot
   fi
   exit 0
 fi
 
-if virsh dominfo "$name" > /dev/null 2>&1; then
+if [ -z "${vm_there:-}" ]; then
+  say "The VM"
+  args=(--name "$name" --image "$image" --cpus "$cpus" --memory "$memory" --hugepage-size "$pagesize" --bridge "$bridge" "${device_flags[@]}")
+  [ -z "$diskdir" ] || args+=(--disk-dir "$diskdir")
+  "$osvbng" vm check "${args[@]}"
+  "$osvbng" vm create "${args[@]}" --ssh-key "$key"
+else
   echo "the VM $name is there: virsh list --all"
+fi
+[ "$install" = 1 ] || exit 0
+
+# osvbng in the VM, as one box: what the guide's reader did by hand at
+# the VM's own prompt. It is done over SSH with the key the VM was
+# given, so a key whose private half is not here leaves it to its
+# owner.
+say "osvbng in the VM"
+identity=${key%.pub}
+if [ ! -r "$identity" ] || [ "$identity" = "$key" ]; then
+  echo "the private half of $key is not on this host: log in to the VM with it and run: sudo osvbng install"
   exit 0
 fi
-args=(--name "$name" --image "$image" --cpus "$cpus" --memory "$memory" --hugepage-size "$pagesize" --bridge "$bridge" "${device_flags[@]}")
-[ -z "$diskdir" ] || args+=(--disk-dir "$diskdir")
-"$osvbng" vm check "${args[@]}"
-"$osvbng" vm create "${args[@]}" --ssh-key "$key"
+mac=$(virsh domiflist "$name" | awk -v b="$bridge" '$3 == b { print $5; exit }')
+[ -n "$mac" ] || die "the VM $name has no interface on $bridge"
+# The VM's address: the lease libvirt's own network gave its MAC, or,
+# on any other bridge, the address the VM printed on its console when
+# it came up.
+vm_address() {
+  if [ "$bridge" = virbr0 ]; then
+    virsh net-dhcp-leases default --mac "$mac" | awk '$5 ~ /\// { sub(/\/.*/, "", $5); print $5; exit }'
+  else
+    grep -i "$mac" "/var/log/libvirt/qemu/$name-console.log" 2> /dev/null |
+      grep -oE '\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b' | grep -vE '^255\.|\.255$|^0\.' | head -1
+  fi
+}
+# wait_for <seconds> <what> <command...>: until the command succeeds.
+wait_for() {
+  local deadline=$((SECONDS + $1)) what=$2
+  shift 2
+  until "$@" 2> /dev/null; do
+    [ "$SECONDS" -lt "$deadline" ] || die "gave up waiting for $what"
+    sleep 3
+  done
+}
+have_address() { vm=$(vm_address) && [ -n "$vm" ]; }
+echo "waiting for the VM to take an address on $bridge"
+wait_for 300 "the VM's address (its console is /var/log/libvirt/qemu/$name-console.log)" have_address
+echo "the VM is at $vm"
+in_vm() { ssh -i "$identity" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o BatchMode=yes "osvbng@$vm" "$@"; }
+wait_for 300 "SSH to the VM" in_vm true
+in_vm "cloud-init status --wait" > /dev/null || true
+
+if in_vm "sudo osvbng show /system/state/converged" > /dev/null 2>&1; then
+  echo "osvbng is installed there already"
+else
+  # Every question's default is the one box's.
+  # The questions it prints run into its first line of progress, and
+  # nobody is answering them here.
+  in_vm "printf '\n%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 | sudo osvbng install" | sed 's/^.*\]: //'
+
+  boot=$(in_vm "cat /proc/sys/kernel/random/boot_id")
+  echo "rebooting the VM, as the install asks"
+  in_vm "sudo systemctl reboot" || true
+  rebooted() { [ "$(in_vm "cat /proc/sys/kernel/random/boot_id" 2> /dev/null || echo "$boot")" != "$boot" ]; }
+  wait_for 300 "the VM to come back" rebooted
+fi
+converged() { in_vm "sudo osvbng show /system/state/converged" > /dev/null 2>&1; }
+wait_for 180 "osvbng's control plane in the VM" converged
+
+# The ports. libvirt records where it put each device in the VM, and
+# the user plane there lists the same addresses, so each chosen device
+# is named by the address it has in the VM: the access one is access0,
+# the others core0 onwards.
+say "Ports"
+up=$(in_vm "sudo osvbng show user-planes" | awk '$2 ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f]:/ { print $1; exit }')
+guest_of() {
+  virsh dumpxml "$name" | awk -v want="$1" '
+    function addr(line,    d, b, s, f) {
+      match(line, /domain=.0x[0-9a-f]+/); d = substr(line, RSTART + 10, RLENGTH - 10)
+      match(line, /bus=.0x[0-9a-f]+/); b = substr(line, RSTART + 7, RLENGTH - 7)
+      match(line, /slot=.0x[0-9a-f]+/); s = substr(line, RSTART + 8, RLENGTH - 8)
+      match(line, /function=.0x[0-9a-f]+/); f = substr(line, RSTART + 12, RLENGTH - 12)
+      return d ":" b ":" s "." f
+    }
+    /<hostdev / { in_dev = 1; host = "" }
+    in_dev && /<source>/ { in_source = 1 }
+    in_dev && in_source && /<address / { host = addr($0) }
+    in_dev && /<\/source>/ { in_source = 0 }
+    in_dev && !in_source && /<address type=.pci./ && host == want { print addr($0); exit }
+    /<\/hostdev>/ { in_dev = 0 }'
+}
+sets="" core=0 bound=""
+for device in "${devices[@]}"; do
+  guest=$(guest_of "$device")
+  if [ -z "$guest" ]; then
+    echo "could not tell where $device is in the VM"
+    sets=""
+    break
+  fi
+  if [ "$device" = "$access" ]; then role=access0; else role=core$core core=$((core + 1)); fi
+  sets+=" && osvbng set user-planes user-plane ${up:-up-1} ports port $role device $guest"
+  bound+="
+  $role  $guest  (this host's $device)"
+done
+if [ -n "$sets" ] && in_vm "sudo sh -c 'osvbng configure$sets && osvbng commit -m ports -acknowledge dataplane-restart && osvbng request user-planes user-plane ${up:-up-1} restart-dataplane acknowledge-disruption true -m ports'"; then
+  echo "bound:$bound"
+else
+  echo "the ports are not bound: in the VM, osvbng show user-planes lists its devices, and docs/deploy/vm.md says how to bind them"
+fi
+
+say "Done"
+echo "$name is a running BNG with no subscribers configured yet."
+echo "Log in:   ssh -i $identity osvbng@$vm"
+echo "Then follow a guide for your subscribers: https://docs.osvbng.v6n.io"
