@@ -141,6 +141,17 @@ def kinds():
     return out
 
 
+def flow(ifname, dst, count):
+    """One subscriber's packets, which a card can only give to one queue."""
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+    s.bind((ifname, 0))
+    ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 46, 0, 0, 64, 17, 0, bytes([10, 9, 8, 7]), bytes([192, 0, 2, 9]))
+    udp = struct.pack("!HHHH", 4000, 5000, 26, 0)
+    frame = bytes.fromhex(dst.replace(":", "")) + bytes.fromhex("02aabbccddee") + b"\x08\x00" + ip + udp + bytes(18)
+    for _ in range(count):
+        s.send(frame)
+
+
 def send(ifname, dst):
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
     s.bind((ifname, 0))
@@ -198,7 +209,9 @@ def shared(trace, workers, wanted):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "send":
+    if sys.argv[1] == "flow":
+        flow(sys.argv[2], sys.argv[3], int(sys.argv[4]))
+    elif sys.argv[1] == "send":
         send(sys.argv[2], sys.argv[3])
     elif sys.argv[1] == "shared":
         sys.exit(1 if shared(sys.argv[2], int(sys.argv[3]), sys.argv[4:]) else 0)

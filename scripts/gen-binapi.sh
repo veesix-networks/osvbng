@@ -68,6 +68,9 @@ API_FILES=(
   # reads each member's state for the port's status (ADR 0111).
   bond
   lacp
+  # vlib says which CPU each worker is on, for the load a user plane shows
+  # (ADR 0134).
+  vlib
   # Dump requests need memclnt's control ping to terminate a stream, so
   # the generated rpc code imports it whether or not we call it directly.
   memclnt

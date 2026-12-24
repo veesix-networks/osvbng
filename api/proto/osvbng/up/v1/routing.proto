@@ -470,6 +470,15 @@ message RoutingShowQuery {
     // session state (rfc5036 2.5.4). LDP runs in the default VRF
     // only, so an instance other than the default is refused.
     KIND_LDP_NEIGHBORS = 11;
+    // Contract v0.32 (ADR 0134): how the dataplane's load is shared
+    // over its workers and receive queues. The one kind answered in a
+    // message, RoutingShowReply.load, and not in JSON: it is state in
+    // the CP's model, read when the model is.
+    KIND_LOAD = 12;
+    // Contract v0.32: what someone who helps an operator has to know of
+    // the node, its host, its devices, the dataplane's settings and log
+    // and its counters, for a support capture (ADR 0134).
+    KIND_SUPPORT = 13;
   }
   Kind kind = 2;
   // RoutingInstance.id; empty is the default instance.
@@ -483,4 +492,68 @@ message RoutingShowReply {
   // Why there is no answer: no routing stack, an unknown kind, the
   // stack's own refusal.
   string error = 3;
+  // Contract v0.32: KIND_LOAD's answer.
+  DataplaneLoad load = 4;
+}
+
+// DataplaneLoad is how a dataplane shares its work (ADR 0134): read from
+// what it already counts, with nothing on a packet's path for it. A
+// dataplane with no workers reports none. Counters are since the
+// dataplane's start; an interval's are the difference of two reads.
+message DataplaneLoad {
+  repeated WorkerLoad workers = 1;
+  repeated ReceiveQueue receive_queues = 2;
+  repeated PortLoss port_losses = 3;
+  repeated BufferPool buffer_pools = 4;
+}
+
+// WorkerLoad is one CPU that forwards.
+message WorkerLoad {
+  // From 0, in the order the dataplane numbers them.
+  uint32 index = 1;
+  uint32 cpu = 2;
+  // Packets taken at a time, over the dataplane's last sampling: a few
+  // when it has room, towards the dataplane's most (256) when it is
+  // full.
+  uint32 packets_per_poll = 3;
+  // Rounds of its queues a second. It falls as the worker fills.
+  uint64 polls_per_second = 4;
+  // Packets this worker received and gave to another, whose they are,
+  // and those dropped because that one's queue was full.
+  uint64 handed_over = 5;
+  uint64 hand_over_drops = 6;
+}
+
+// ReceiveQueue is one queue of a port and the worker that reads it.
+message ReceiveQueue {
+  // DataplanePort.name, and the device of an aggregated port by its
+  // position in the node's binding, from 0; 0 for a port of one device.
+  string port = 1;
+  uint32 member = 2;
+  uint32 queue = 3;
+  uint32 worker = 4;
+  // What the worker received there; absent when it reads several queues
+  // of the device, which are not counted apart.
+  optional uint64 rx_packets = 5;
+  optional uint64 rx_octets = 6;
+}
+
+// PortLoss is what a port's device lost or refused.
+message PortLoss {
+  string port = 1;
+  uint32 member = 2;
+  // Arrived with its queue full: a worker fell behind.
+  uint64 rx_missed = 3;
+  // Arrived with no buffer to put it in.
+  uint64 rx_no_buffer = 4;
+  // Refused as damaged: the cable, the optics or the frame's size.
+  uint64 rx_errors = 5;
+  uint64 tx_errors = 6;
+}
+
+// BufferPool is a NUMA node's packet memory.
+message BufferPool {
+  uint32 numa_node = 1;
+  uint64 used = 2;
+  uint64 available = 3;
 }

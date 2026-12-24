@@ -6,6 +6,7 @@ package vpp
 
 import (
 	"cmp"
+	"maps"
 	"net"
 	"slices"
 	"sort"
@@ -589,6 +590,13 @@ func (r *circuitRegistry) PortIndex(name string) (uint32, bool) {
 	defer r.mu.RUnlock()
 	idx, ok := r.portByName[name]
 	return idx, ok
+}
+
+// portNames is every port of this life by its role name, in order.
+func (r *circuitRegistry) portNames() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Sorted(maps.Keys(r.portByName))
 }
 
 // ACID reports which attachment circuit a handle belongs to, so a punt

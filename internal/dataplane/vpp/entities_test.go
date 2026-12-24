@@ -37,6 +37,8 @@ type fakeAPI struct {
 
 	// The live dataplane as adoption will read it.
 	ifs        []ifDetail
+	threads    []threadDetail
+	placement  map[uint32][]rxPlacement
 	tables     []tableDetail
 	ifTables   map[uint32]uint32
 	addrs      map[uint32][]string

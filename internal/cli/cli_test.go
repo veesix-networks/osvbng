@@ -13,6 +13,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"flag"
 	"fmt"
@@ -20,12 +21,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	gpb "github.com/openconfig/gnmi/proto/gnmi"
+	"github.com/openconfig/goyang/pkg/yang"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -573,7 +576,7 @@ func TestUsage(t *testing.T) {
 		}
 	}
 	out, _, code := run(t, context.Background(), "show")
-	if code != 0 || out != "components, pools, radius, replica, srg, subscribers, user-planes\n" {
+	if code != 0 || out != "components, pools, radius, replica, srg, subscribers, user-planes, workers\n" {
 		t.Errorf("view list: %d %q", code, out)
 	}
 }
@@ -627,5 +630,26 @@ func TestAListLargerThanTheDefaultMessageIsShown(t *testing.T) {
 	}
 	if rows := strings.Count(out, "ESTABLISHED"); rows != n {
 		t.Fatalf("%d rows of %d", rows, n)
+	}
+}
+
+// UPL-10: a counter is what it rose by, for the row of the same keys; a row
+// that was not there, or a counter that started again, has none, and what is
+// not a counter is as it reads.
+func TestRiseIsOfTheSameRow(t *testing.T) {
+	entry := func(queue, worker, packets string) row {
+		return row{parents: []string{"up-1"}, entry: map[string]any{"queue": json.Number(queue),
+			"state": map[string]any{"worker": json.Number(worker), "counters": map[string]any{"in-packets": packets}}}}
+	}
+	plan := listPlan{lists: []*yang.Entry{{Key: "queue"}}}
+	cols := []column{{name: "worker", path: []string{"state", "worker"}}, {name: "in-packets", path: []string{"state", "counters", "in-packets"}}}
+	now := []row{entry("1", "4", "150"), entry("0", "3", "18446744073709551615"), entry("2", "5", "7"), entry("3", "6", "9")}
+	rise(plan, cols, []row{entry("0", "3", "18446744073709551610"), entry("1", "4", "100"), entry("2", "5", "8")}, now)
+	var out strings.Builder
+	if err := writeTable(&out, cols, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Fields(out.String()); !slices.Equal(got, []string{"worker", "in-packets", "4", "50", "3", "5", "5", "-", "6", "-"}) {
+		t.Fatalf("rise %v", got)
 	}
 }

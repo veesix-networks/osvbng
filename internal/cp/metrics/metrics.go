@@ -97,6 +97,11 @@ var sources = []source{
 	{path: "/user-planes/user-plane", labels: []string{"user_plane"}, prefix: "osvbng_user_plane",
 		leaves: gauges("associated", "association-epoch", "applied-generation", "dataplane-epoch", "mirror-generation", "desired-generation", "last-audit-clean", "last-audit-at", "pending-dataplane-restart")},
 	{path: "/user-planes/user-plane/ports/port", labels: []string{"user_plane", "port"}, prefix: "osvbng_user_plane_port", leaves: gauges("link-up", "speed-mbps")},
+	// ADR 0134: a scrape asks each user plane once.
+	{path: "/user-planes/user-plane/load/workers/worker", labels: []string{"user_plane", "worker"}, prefix: "osvbng_user_plane_worker", leaves: gauges("packets-per-poll", "polls-per-second")},
+	{path: "/user-planes/user-plane/load/receive-queues/receive-queue", labels: []string{"user_plane", "port", "member", "queue"}, prefix: "osvbng_user_plane_receive_queue", leaves: gauges("worker")},
+	{path: "/user-planes/user-plane/load/port-losses/port-loss", labels: []string{"user_plane", "port", "member"}, prefix: "osvbng_user_plane_port"},
+	{path: "/user-planes/user-plane/load/buffer-pools/buffer-pool", labels: []string{"user_plane", "numa_node"}, prefix: "osvbng_user_plane_buffers", leaves: gauges("used", "available")},
 	{path: "/access/resilience-groups/resilience-group/members/member", labels: []string{"resilience_group", "user_plane"}, prefix: "osvbng_resilience_group_member",
 		leaves: gauges("requested-state", "operational-state", "condition")},
 	{path: "/subscriber-management/statistics/sessions/session-count", labels: []string{"status", "access_protocol", "resilience_group", "user_plane"}, prefix: "osvbng_subscriber_sessions",
@@ -136,7 +141,7 @@ var prefixes = []string{
 // point 9, Brandon 2026-10-27). subscriber, circuit and the local user
 // list are not here and never will be.
 var allowed = map[string]bool{
-	"component": true, "user-plane": true, "port": true, "resilience-group": true, "member": true,
+	"component": true, "user-plane": true, "port": true, "worker": true, "receive-queue": true, "port-loss": true, "buffer-pool": true, "resilience-group": true, "member": true,
 	"session-count": true, "bfd-session-count": true, "drop": true, "profile": true, "server-group": true, "server": true,
 	"policy": true, "ipv4-pool": true, "ipv6-pool": true, "pd-pool": true,
 }

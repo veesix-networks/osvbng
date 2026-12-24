@@ -49,7 +49,7 @@ usage error.
 | Command | What it does |
 | --- | --- |
 | `show <words>` | The state the words name: a table for a list, a tree for anything else |
-| `show <view>` | A named view: `components`, `pools`, `radius`, `replica`, `srg`, `subscribers`, `user-planes` |
+| `show <view> [-over <time>]` | A named view: `components`, `pools`, `radius`, `replica`, `srg`, `subscribers`, `user-planes`, `workers`. With `-over 10s` it is read twice, ten seconds apart, and each counter is what it rose by |
 | `show osvbng-show:/<show>[user-plane=<name>]` | A user plane's own show, as its dataplane or routing stack answers it |
 | `watch <path>` | Streams the changes under the path |
 | `clear subscriber <id> [-m text]` | Ends the session (Admin Reset) |
@@ -64,6 +64,7 @@ usage error.
 | `diff` | The candidate's changes against running, with their impact |
 | `commit [-m text] [-acknowledge class]...` | Makes the candidate running; a disruptive class must be acknowledged |
 | `discard` | Drops the candidate |
+| `support-capture [flags] <file>` | Writes what someone who helps you needs to one file: see [Support capture](support-capture.md) |
 | `pack install`, `list`, `show`, `remove` | Packs of aliases, shorter words of your own: see [CLI packs](cli-packs.md) |
 | `help` | The usage text |
 
@@ -137,7 +138,7 @@ connected.
 
 ```
 $ osvbng show
-components, pools, radius, replica, srg, subscribers, user-planes
+components, pools, radius, replica, srg, subscribers, user-planes, workers
 ```
 
 A view is a list printed with chosen columns:
@@ -147,6 +148,7 @@ A view is a list printed with chosen columns:
 | `subscribers` | `/subscriber-management/subscribers/subscriber` | id, access-protocol, status, circuit, username, mac-address, ipv4-address, resilience-group, forwarding-member, established-at |
 | `srg` | `/access/resilience-groups/resilience-group/members/member` | resilience-group, user-plane, requested-state, operational-state, condition, detail |
 | `user-planes` | `/user-planes/user-plane` | name, associated, dataplane, applied-generation, mirror-generation, desired-generation, last-audit-clean, pending-dataplane-restart |
+| `workers` | `/user-planes/user-plane/load` | each worker, each receive queue, what each port lost and the packet memory: see [Monitoring](monitoring.md#how-a-user-plane-shares-its-work) |
 | `pools` | the IPv4, IPv6 and PD pools | name, prefix, network-instance, resilience-group, allocated, free |
 | `radius` | the RADIUS servers of every server group | the server, its ports, dead-since and its request counters |
 | `components` | `/system/components/component` | name, applied-generation, desired-generation, last-diff-size, runs, failures, last-error |

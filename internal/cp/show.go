@@ -30,6 +30,7 @@ var Shows = map[string]upv1.RoutingShowQuery_Kind{
 	"pppoe-groups":     upv1.RoutingShowQuery_KIND_PPPOE_GROUPS,
 	"errors":           upv1.RoutingShowQuery_KIND_ERRORS,
 	"punt":             upv1.RoutingShowQuery_KIND_PUNT,
+	"support":          upv1.RoutingShowQuery_KIND_SUPPORT,
 }
 
 // Show asks one associated UP for an on-demand read and waits for its
@@ -42,6 +43,19 @@ func (s *Server) Show(ctx context.Context, show, logicalUP, instance string) (st
 	if !ok {
 		return "", fmt.Errorf("show: unknown show %q", show)
 	}
+	r, err := s.ask(ctx, kind, logicalUP, instance)
+	return r.GetJson(), err
+}
+
+// Load asks one associated UP how its dataplane's work is shared (ADR
+// 0134).
+func (s *Server) Load(ctx context.Context, logicalUP string) (*upv1.DataplaneLoad, error) {
+	r, err := s.ask(ctx, upv1.RoutingShowQuery_KIND_LOAD, logicalUP, "")
+	return r.GetLoad(), err
+}
+
+// ask sends one UP a query and waits for its reply.
+func (s *Server) ask(ctx context.Context, kind upv1.RoutingShowQuery_Kind, logicalUP, instance string) (*upv1.RoutingShowReply, error) {
 	s.mu.Lock()
 	a, ok := s.assoc[logicalUP]
 	s.showSeq++
@@ -55,7 +69,7 @@ func (s *Server) Show(ctx context.Context, show, logicalUP, instance string) (st
 	}
 	s.mu.Unlock()
 	if !ok {
-		return "", fmt.Errorf("show: %s is not associated", logicalUP)
+		return nil, fmt.Errorf("show: %s is not associated", logicalUP)
 	}
 	defer func() {
 		s.mu.Lock()
@@ -65,16 +79,16 @@ func (s *Server) Show(ctx context.Context, show, logicalUP, instance string) (st
 	select {
 	case a.routingShows <- &upv1.RoutingShowQuery{Id: id, Kind: kind, InstanceId: instance}:
 	default:
-		return "", fmt.Errorf("show: %s query channel full", logicalUP)
+		return nil, fmt.Errorf("show: %s query channel full", logicalUP)
 	}
 	select {
 	case r := <-reply:
 		if r.GetError() != "" {
-			return "", errors.New(r.GetError())
+			return nil, errors.New(r.GetError())
 		}
-		return r.GetJson(), nil
+		return r, nil
 	case <-ctx.Done():
-		return "", fmt.Errorf("show: %s did not answer: %w", logicalUP, ctx.Err())
+		return nil, fmt.Errorf("show: %s did not answer: %w", logicalUP, ctx.Err())
 	}
 }
 

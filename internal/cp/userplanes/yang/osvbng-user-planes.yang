@@ -14,7 +14,11 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.13.0";
+  osvbng:version "0.14.0";
+  revision 2026-12-24 {
+    description "ADR 0134: a user plane's load, its workers, the receive queues each reads, what the ports lost and the packet memory.";
+    reference "ADR 0134; contract v0.32";
+  }
   revision 2026-12-21 {
     description "ADR 0127: a port's device, the devices of the user plane that carry its role; the state's devices, what the user plane could carry a port on; the capability port-devices.";
     reference "ADR 0127; contract v0.30";
@@ -527,6 +531,115 @@ module osvbng-user-planes {
     }
   }
 
+  grouping worker-state {
+    description "One worker's share of the work (ADR 0134).";
+    leaf index {
+      type uint32;
+      description "The worker's number, from 0.";
+    }
+    leaf cpu {
+      type uint32;
+      description "The CPU it is on.";
+    }
+    leaf packets-per-poll {
+      type uint32;
+      description "Packets it takes at a time, over the dataplane's last sampling: a few when it has room, towards 256 when it is full. The CPU's own load says nothing, a worker that polls being always at 100 percent.";
+    }
+    leaf polls-per-second {
+      type uint64;
+      description "Rounds of its queues a second. It falls as the worker fills.";
+    }
+    container counters {
+      description "Cumulative counters.";
+      leaf handed-over {
+        type uint64;
+        description "Packets it received and gave to the worker they belong to, where the card did not.";
+      }
+      leaf hand-over-drops {
+        type uint64;
+        description "Packets dropped on the way, the other worker's queue being full.";
+      }
+    }
+  }
+
+  grouping receive-queue-state {
+    description "One receive queue and its worker (ADR 0134).";
+    leaf port {
+      type string;
+      description "The port's role name.";
+    }
+    leaf member {
+      type uint32;
+      description "The device by its position in the node's binding; 0 for a port of one device.";
+    }
+    leaf queue {
+      type uint32;
+      description "The queue's number on the device.";
+    }
+    leaf worker {
+      type uint32;
+      description "The worker that reads it.";
+    }
+    container counters {
+      description "Cumulative counters; absent where a worker reads several queues of the device.";
+      leaf in-packets {
+        type uint64;
+        description "Packets received.";
+      }
+      leaf in-octets {
+        type uint64;
+        description "Octets received.";
+      }
+    }
+  }
+
+  grouping port-loss-state {
+    description "What a device lost or refused (ADR 0134).";
+    leaf port {
+      type string;
+      description "The port's role name.";
+    }
+    leaf member {
+      type uint32;
+      description "The device by its position in the node's binding; 0 for a port of one device.";
+    }
+    container counters {
+      description "Cumulative counters.";
+      leaf queue-full-drops {
+        type uint64;
+        description "Packets that arrived with their queue full: a worker fell behind.";
+      }
+      leaf no-buffer-drops {
+        type uint64;
+        description "Packets that arrived with no buffer to put them in.";
+      }
+      leaf in-errors {
+        type uint64;
+        description "Frames refused as damaged or too long: the cable, the optics or the other end's MTU.";
+      }
+      leaf out-errors {
+        type uint64;
+        description "Packets the device did not send.";
+      }
+    }
+  }
+
+  grouping buffer-pool-state {
+    description "A NUMA node's packet memory (ADR 0134).";
+    leaf numa-node {
+      type uint32;
+      description "The NUMA node.";
+    }
+    leaf used {
+      type uint64;
+      description "Buffers in use.";
+    }
+    leaf available {
+      type uint64;
+      description "Buffers free.";
+    }
+  }
+
   grouping port-state {
     description "The link of a port as the UP last reported it (TR-459 R-35).";
     leaf link-up {
@@ -605,6 +718,93 @@ module osvbng-user-planes {
             config false;
             description "The launch settings as committed; pending-dataplane-restart says whether the running dataplane started with them.";
             uses dataplane-config;
+          }
+        }
+        container load {
+          config false;
+          description
+            "How the user plane shares its work over its workers and
+             receive queues (ADR 0134), asked of it when this is read.
+             The counters are since its dataplane's start; an interval's
+             are the difference of two reads.";
+          container state {
+            description "The read itself.";
+            leaf error {
+              type string;
+              description "Why the user plane gave no load in this read; absent when it did.";
+            }
+          }
+          container workers {
+            description "The CPUs that forward.";
+            list worker {
+              key "index";
+              description "One worker.";
+              leaf index {
+                type leafref { path "../state/index"; }
+                description "The worker's number, from 0.";
+              }
+              container state {
+                description "The worker as read.";
+                uses worker-state;
+              }
+            }
+          }
+          container receive-queues {
+            description "The ports' receive queues.";
+            list receive-queue {
+              key "port member queue";
+              description "One queue of one device.";
+              leaf port {
+                type leafref { path "../state/port"; }
+                description "The port's role name.";
+              }
+              leaf member {
+                type leafref { path "../state/member"; }
+                description "The device of an aggregated port by its position in the node's binding.";
+              }
+              leaf queue {
+                type leafref { path "../state/queue"; }
+                description "The queue's number on the device.";
+              }
+              container state {
+                description "The queue as read.";
+                uses receive-queue-state;
+              }
+            }
+          }
+          container port-losses {
+            description "What the ports' devices lost or refused.";
+            list port-loss {
+              key "port member";
+              description "One device.";
+              leaf port {
+                type leafref { path "../state/port"; }
+                description "The port's role name.";
+              }
+              leaf member {
+                type leafref { path "../state/member"; }
+                description "The device of an aggregated port by its position in the node's binding.";
+              }
+              container state {
+                description "The device as read.";
+                uses port-loss-state;
+              }
+            }
+          }
+          container buffer-pools {
+            description "The dataplane's packet memory.";
+            list buffer-pool {
+              key "numa-node";
+              description "One NUMA node's.";
+              leaf numa-node {
+                type leafref { path "../state/numa-node"; }
+                description "The NUMA node.";
+              }
+              container state {
+                description "The pool as read.";
+                uses buffer-pool-state;
+              }
+            }
           }
         }
         container ports {

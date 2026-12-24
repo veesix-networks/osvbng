@@ -34,6 +34,18 @@ var views = map[string][]viewTable{
 		{path: "/user-planes/user-plane/state/devices/device",
 			columns: []string{"user-plane", "name", "kernel-name", "driver", "mac", "link-up", "numa-node", "port"}},
 	},
+	// How each user plane shares its work (ADR 0134): a worker at its limit
+	// is seen in packets-per-poll, and what it cost in queue-full-drops.
+	"workers": {
+		{path: "/user-planes/user-plane/load/workers/worker",
+			columns: []string{"user-plane", "index", "cpu", "packets-per-poll", "polls-per-second", "counters/handed-over", "counters/hand-over-drops"}},
+		{path: "/user-planes/user-plane/load/receive-queues/receive-queue",
+			columns: []string{"user-plane", "port", "member", "queue", "worker", "counters/in-packets", "counters/in-octets"}},
+		{path: "/user-planes/user-plane/load/port-losses/port-loss",
+			columns: []string{"user-plane", "port", "member", "counters/queue-full-drops", "counters/no-buffer-drops", "counters/in-errors", "counters/out-errors"}},
+		{path: "/user-planes/user-plane/load/buffer-pools/buffer-pool",
+			columns: []string{"user-plane", "numa-node", "used", "available"}},
+	},
 	"pools": {
 		{path: "/subscriber-management/ipv4-pools/ipv4-pool", columns: []string{"name", "prefix", "network-instance", "resilience-group", "allocated", "free"}},
 		{path: "/subscriber-management/ipv6-pools/ipv6-pool", columns: []string{"name", "prefix", "network-instance", "resilience-group", "allocated", "free"}},

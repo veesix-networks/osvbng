@@ -43,6 +43,8 @@ func (d *Driver) Show(ctx context.Context, kind upv1.RoutingShowQuery_Kind) (str
 		doc, err = errorsShow(d.cfg.StatsSocket)
 	case upv1.RoutingShowQuery_KIND_PUNT:
 		doc = d.Stats()
+	case upv1.RoutingShowQuery_KIND_SUPPORT:
+		doc = d.showSupport()
 	default:
 		return "", fmt.Errorf("vpp driver: unknown show %s", kind)
 	}

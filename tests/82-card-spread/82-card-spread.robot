@@ -145,6 +145,60 @@ Frames Of Every Kind Arrive On Every Worker
     Log    ${out}    console=yes
     Should Be Equal As Integers    ${rc}    0    a kind of frame arrived on one queue or lost frames:\n${out}
 
+One Flow's Worker Is Found From Osvbng's Own State
+    [Documentation]    ADR 0134 (osvbng #912): 200,000 packets of one
+    ...    flow, and `show workers` names the queue they came by and the
+    ...    worker that reads it, on its own CPU, with nothing asked of
+    ...    VPP. Every worker is there with a queue of the port each. What
+    ...    the state counted is what VPP counts for that worker.
+    ${mac} =    Access Port MAC
+    ${before} =    Access Queues
+    Length Should Be    ${before}    ${${workers}}    a queue each: ${before}
+    Host Should Succeed    ${peer} flow ${card}.${port} ${mac} 200000
+    ${after} =    Access Queues
+    ${rise} =    Evaluate    {q: ($after[q][1] - $before[q][1], $after[q][0]) for q in $after}
+    Log    packets and worker of each queue: ${rise}    console=yes
+    ${full} =    Evaluate    [q for q, (n, w) in $rise.items() if n >= 200000]
+    Length Should Be    ${full}    1    one queue has the flow: ${rise}
+    ${rest} =    Evaluate    sum(n for q, (n, w) in $rise.items() if q != ${full}[0])
+    Should Be True    ${rest} < 1000    ${rest} packets on the other queues: ${rise}
+    ${rows} =    CLI Table    ${cp}    workers
+    Length Should Be    ${rows}    ${${workers}}
+    ${cpus} =    Evaluate    {r['cpu'] for r in $rows}
+    Length Should Be    ${cpus}    ${${workers}}    a CPU each: ${rows}
+    ${worker} =    Evaluate    int($rise[${full}[0]][1])
+    ${placement} =    Execute VPP Command    ${up}    show interface rx-placement
+    ${thread} =    Evaluate    [int(part.split()[1]) for part in re.split(r'(?m)^(?=Thread )', $placement) if 'access0 queue ${full}[0] ' in part]    modules=re
+    ${want} =    Evaluate    [${worker} + 1]
+    Should Be Equal    ${thread}    ${want}    VPP has the queue on another worker: ${placement}
+
+A Support Capture Under Traffic Loses No Packet
+    [Documentation]    ADR 0134: the state twice and the user plane's own
+    ...    show, taken while a flow arrives. All of the flow is received
+    ...    and none dropped for a worker held up, the capture has the
+    ...    card, the settings and the counters, and no secret of the
+    ...    configuration.
+    ${mac} =    Access Port MAC
+    ${before} =    Access Queues
+    ${flow} =    Start Process    ${peer} flow ${card}.${port} ${mac} 2000000    shell=True    stderr=STDOUT
+    ${said} =    Run CLI    ${cp}    support-capture    -times    3    -every    1s    /data/capture-${lab-name}.tar.gz
+    Process Should Be Running    ${flow}    the flow ended before the capture did
+    ${sent} =    Wait For Process    ${flow}    timeout=60s
+    Should Be Equal As Integers    ${sent.rc}    0    ${sent.stdout}
+    ${after} =    Access Queues
+    ${rise} =    Evaluate    sum(n for w, n in $after.values()) - sum(n for w, n in $before.values())
+    Log    ${rise} of 2000000 received while the capture was taken    console=yes
+    Should Be True    ${rise} >= 2000000    ${rise} of 2000000 were received
+    ${dir} =    Set Variable    ${TEST_LOG_DIR}/${lab-name}-capture
+    Host Should Succeed    rm -rf ${dir} && mkdir -p ${dir} && docker cp ${cp}:/data/capture-${lab-name}.tar.gz ${dir}/c.tar.gz && tar xzf ${dir}/c.tar.gz -C ${dir}
+    ${up-show} =    Get File    ${dir}/osvbng-support/${logical-up}/support.json
+    FOR    ${want}    IN    startup_conf    firmware    slot_most    /interfaces/access0/rx
+        Should Contain    ${up-show}    ${want}
+    END
+    ${rc}    ${found} =    Run And Return Rc And Output    grep -rlE '"(secret-key|password)": "[^(]' ${dir}/osvbng-support
+    Should Be Equal As Integers    ${rc}    1    a secret is in ${found}
+    Should Contain    ${said}    Nothing was sent
+
 MPLS Is Shared Out Where The Card Does Not Hash It
     [Documentation]    osvbng #908: with MPLS on for the port, the
     ...    eight MPLS kinds of the probe (128 flows each) are handed
@@ -215,6 +269,14 @@ Card Driver
     ${driver} =    Host Should Succeed    modprobe -R ${modalias} | head -1
     ${driver} =    Set Variable If    '${driver}' == 'mlx5_core'    mlx5    ${driver}
     RETURN    ${driver}
+
+Access Queues
+    [Documentation]    The access port's receive queues from the state,
+    ...    each with its worker and the packets it received.
+    ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/load/receive-queues
+    ${found} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]    modules=json
+    ${queues} =    Evaluate    {q['queue']: (q['state']['worker'], int(q['state']['counters']['in-packets'])) for k, l in $found.items() if k.endswith('receive-queue') for q in l if q['port'] == 'access0'}
+    RETURN    ${queues}
 
 Kinds Are Shared Out
     [Documentation]    The kinds the globs name, sent and traced: each
