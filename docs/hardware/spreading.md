@@ -27,10 +27,10 @@ fast as a single worker.
 | Traffic | ConnectX-5 | X710 | X520 | X520 virtual function | Container |
 | --- | --- | --- | --- | --- | --- |
 | IPoE, no tag or one | Card, hash | Card, hash | Card, hash | Card, hash, 4 queues | Kernel |
-| IPoE, QinQ `0x8100` | Card, hash | Card, hash of MAC addresses | Card, hash | One worker | Kernel |
-| IPoE, QinQ `0x88a8` | Card, hash | Card, hash of MAC addresses | Card, hash, if the port has no other tagged circuits; else one worker | One worker | Kernel |
+| IPoE, QinQ `0x8100` | Card, hash | Card, hash of MAC addresses | Card, hash | Software | Kernel |
+| IPoE, QinQ `0x88a8` | Card, hash | Card, hash of MAC addresses | Card, hash, if the port has no other tagged circuits; else software | Software | Kernel |
 | PPPoE, any tags | Card, a rule a subscriber | Card, hash of MAC addresses, then software to its own worker | Software | Software | Kernel, then software to its own worker |
-| L2 gateway line | Card, rules on MAC addresses | Card, hash of MAC addresses | One worker | - | Kernel |
+| L2 gateway line | Card, rules on MAC addresses | Card, hash of MAC addresses | Software | - | Kernel |
 | IP from the core, no tag or one | Card, hash | Card, hash | Card, hash | Card, hash, 4 queues | Kernel |
 | MPLS from the core | Card, hash | Card, hash | Software | Software | Kernel |
 | VXLAN to the box | Card, hash | - | - | - | - |
@@ -89,6 +89,14 @@ with a ConnectX-5. No packet lost at the rates given:
 - **MPLS on an X520.** One worker carried 9 million packets a second from
   label to IP. Spread in software, the port's whole 10G of 78 byte packets,
   12.5 million, with none lost for 30 seconds.
+- **`0x88a8` QinQ and L2 lines on an X520.** Spread in software, 12.9 million
+  76 byte packets a second in and out of one port, its full 10G, with none
+  lost. One worker carried 11.9 million of the QinQ and 11.5 of the line.
+  That is forwarding alone: with a subscriber's accounting and policing one
+  worker stops sooner, and the spread gains more.
+- **A worker a port.** What a card leaves arrives on a port's first queue.
+  Each port's first queue is read by another worker, while there are enough,
+  so two ports do not share the worker that hands packets out.
 - **All together.** IPoE, PPPoE, a LAC tunnel and an LNS tunnel on one
   pair of ports, 15 Gb/s each way for 1,000 subscribers: none lost.
 
@@ -105,10 +113,10 @@ with a ConnectX-5. No packet lost at the rates given:
   tags, so there it uses the MAC addresses.
 - **X520** compares two whole bytes at one place in the first 64 of a
   packet. That is one rule for each call, IPv4 only, and one layout at a
-  time: it follows when a tunnel's layout changes. It reads behind
-  `0x8100` QinQ and not `0x88a8`, and nothing in PPPoE, MPLS or an L2
-  line. The dataplane shares MPLS out in software while MPLS is on for the
-  port.
+  time: it follows when a tunnel's layout changes. It reads IP behind one
+  kind of outer tag a port, and nothing in PPPoE, MPLS or an L2 line. It
+  marks every packet it did read, so the dataplane shares out the ones
+  without the mark, on a port that has circuits or lines of such a kind.
 - **A virtual function** can only use what its whole port was given, so it
   has the plain hash and no rules. [Virtual functions](virtual-functions.md)
   has the queues, the speed and the other cards.
@@ -127,5 +135,6 @@ port was told, for L2TP one of:
 | `the calls of an L2TP tunnel to N local addresses are spread over the receive queues by session id` | The card does it |
 | `N L2TP calls are delivered to their workers' queues` | An X520 does it |
 | `an L2TP tunnel arrives on one worker; its calls are spread over the workers at receive` | Software does it |
-| `the device does not hash MPLS: its flows are spread over the workers at receive` | Software does it, for MPLS |
+| `the device does not hash MPLS its circuits of two tags its layer 2 lines: the workers share it out at receive` | Software does it, for those the line names |
+| `nothing is left to spread at receive` | The port has no such traffic any more |
 | `its card delivers every L2TP call to its worker; the spread at receive is off` | The card has taken over |

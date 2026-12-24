@@ -239,7 +239,7 @@ MPLS Is Shared Out On
     [Arguments]    @{members}
     FOR    ${member}    IN    core0-m0    core0-m1
         ${features} =    Execute VPP Command    ${up}    show interface ${member} features
-        ${has} =    Evaluate    'dpdk-mpls-spread' in $features
+        ${has} =    Evaluate    'dpdk-spread' in $features
         ${want} =    Evaluate    $member in $members
         Should Be Equal    ${has}    ${want}    ${member} has the node: ${has}, wanted ${want}
     END

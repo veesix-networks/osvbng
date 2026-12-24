@@ -73,7 +73,8 @@ ${workers}          6
 # - the 82599 hashes IP alone, behind two tags only in its double VLAN
 #   mode and then for one outer TPID (0x8100 here, the circuits'), and
 #   has no hash for PPPoE, MPLS or an unknown ethertype (#883). A
-#   worker shares its MPLS out where MPLS is on, the case after (#908).
+#   worker shares those out on a port that has them, the cases after
+#   (#908, #909).
 @{one-queue-all}    L2TP, one tunnel*    One MAC pair*
 @{one-queue-i40e}    L2TP, a tunnel a flow, two tags*    L2TP to the box*two tags 0x88a8
 @{one-queue-ixgbe}    L2TP to the box*    PPPoE*    L2 line*    MPLS*    *two tags 0x88a8
@@ -147,10 +148,9 @@ Frames Of Every Kind Arrive On Every Worker
 MPLS Is Shared Out Where The Card Does Not Hash It
     [Documentation]    osvbng #908: with MPLS on for the port, the
     ...    eight MPLS kinds of the probe (128 flows each) are handed
-    ...    over from the one worker they arrive on, all of them and
-    ...    nothing else, and a card that hashes MPLS never has the node.
+    ...    over from the one worker they arrive on, to every other, and
+    ...    a card that hashes MPLS never has the node.
     ${driver} =    Card Driver
-    ${mac} =    Access Port MAC
     # MPLS goes on only where the default table exists, and a refusal is
     # text on the CLI, so the case reads back that it is on.
     Execute VPP Command    ${up}    mpls table add 0
@@ -159,20 +159,37 @@ MPLS Is Shared Out Where The Card Does Not Hash It
     Should Contain    ${on}    access0    MPLS is not on for the port
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     IF    '${driver}' != 'ixgbe'
-        Should Not Contain    ${features}    dpdk-mpls-spread
+        Should Not Contain    ${features}    dpdk-spread
     ELSE
-        Should Contain    ${features}    dpdk-mpls-spread
-        Execute VPP Command    ${up}    clear errors
-        Host Should Succeed    ${peer} probe ${card}.${port} ${mac}
-        ${errors} =    Execute VPP Command    ${up}    show errors
-        ${handed} =    Get Regexp Matches    ${errors}    (\\d+)\\s+dpdk-mpls-spread\\s+MPLS frames handed    1
-        ${sum} =    Evaluate    sum(int(n) for n in $handed)
-        Should Be Equal As Integers    ${sum}    ${{8 * 128}}
+        Should Contain    ${features}    dpdk-spread
+        Kinds Are Shared Out    'MPLS*'
     END
     Execute VPP Command    ${up}    set interface mpls access0 disable
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
-    Should Not Contain    ${features}    dpdk-mpls-spread    the node stayed on the port with MPLS off
+    Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with MPLS off
     Execute VPP Command    ${up}    mpls table del 0
+
+Circuits And Lines The Card Cannot Hash Are Shared Out
+    [Documentation]    osvbng #909, an 82599: IP behind an outer tag of
+    ...    0x88a8, on a port that reads 0x8100, and all that a layer 2
+    ...    line carries. Each is handed over once the port has such a
+    ...    circuit or line, and the node goes with the last of them.
+    ${driver} =    Card Driver
+    Skip If    '${driver}' != 'ixgbe'    the card spreads them itself
+    Execute VPP Command    ${up}    create sub-interfaces access0 3999 dot1ad 101 inner-dot1q 5 exact-match
+    ${features} =    Execute VPP Command    ${up}    show interface access0 features
+    Should Contain    ${features}    dpdk-spread
+    Kinds Are Shared Out    'IPoE*two tags 0x88a8'
+    Execute VPP Command    ${up}    delete sub-interface access0.3999
+    ${features} =    Execute VPP Command    ${up}    show interface access0 features
+    Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with the circuit gone
+    Execute VPP Command    ${up}    bng_l2gw line access0 outer 101 last 101 transparent handoff core0
+    ${lines} =    Execute VPP Command    ${up}    show bng_l2gw
+    Should Contain    ${lines}    1 line(s)
+    Kinds Are Shared Out    'L2 line*tag*' 'One MAC pair*'
+    Execute VPP Command    ${up}    bng_l2gw line del access0 outer 101 transparent
+    ${features} =    Execute VPP Command    ${up}    show interface access0 features
+    Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with the line gone
 
 The Card Goes Back As It Was Found
     [Documentation]    A stopped user plane ends its VPP through its
@@ -198,6 +215,22 @@ Card Driver
     ${driver} =    Host Should Succeed    modprobe -R ${modalias} | head -1
     ${driver} =    Set Variable If    '${driver}' == 'mlx5_core'    mlx5    ${driver}
     RETURN    ${driver}
+
+Kinds Are Shared Out
+    [Documentation]    The kinds the globs name, sent and traced: each
+    ...    handed whole to every worker but the one that receives.
+    [Arguments]    ${globs}
+    ${mac} =    Access Port MAC
+    Execute VPP Command    ${up}    set interface promiscuous on access0
+    Execute VPP Command    ${up}    clear trace
+    Execute VPP Command    ${up}    trace add dpdk-input 9000
+    Host Should Succeed    ${peer} probe ${card}.${port} ${mac}
+    ${trace} =    Set Variable    ${TEST_LOG_DIR}/${lab-name}-shared-trace.txt
+    Host Should Succeed    docker exec ${up} vppctl -s ${VPPCTL_SOCK} show trace max 9000 > ${trace}
+    Execute VPP Command    ${up}    set interface promiscuous off access0
+    ${rc}    ${out} =    Run And Return Rc And Output    python3 -I ${probe} shared ${trace} ${{int($workers) - 1}} ${globs}
+    Log    \n${out}    console=yes
+    Should Be Equal As Integers    ${rc}    0    a kind was not shared out:\n${out}
 
 Access Port MAC
     ${shown} =    Execute VPP Command    ${up}    show hardware-interfaces access0
