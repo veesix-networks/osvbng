@@ -228,6 +228,10 @@ func (f *fakeAPI) CreateSubif(_ context.Context, parent, subID uint32,
 	return idx, nil
 }
 
+func (f *fakeAPI) SetInterfaceSTagType(_ context.Context, swIfIndex uint32, tpid uint16) error {
+	return f.record("s_tag_type %d 0x%x", swIfIndex, tpid)
+}
+
 func (f *fakeAPI) DeleteSubif(_ context.Context, swIfIndex uint32) error {
 	return f.record("delete_subif %d", swIfIndex)
 }

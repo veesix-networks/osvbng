@@ -12,6 +12,7 @@
 package vpp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net"
@@ -129,7 +130,9 @@ func circuitTags(c *circuit, line uint32, capable bool, plugin string) (outer, i
 // leaves on it, whoever built the frame.
 func (c *circuit) outerTPID() uint16 {
 	if c.SubifFlags&uint32(interface_types.SUB_IF_API_FLAG_DOT1AD) != 0 {
-		return tpidDot1ad
+		// An adopted circuit has the flag alone until its entity is
+		// applied again, which is before any session's.
+		return cmp.Or(c.STag, tpidDot1ad)
 	}
 	return tpidDot1q
 }

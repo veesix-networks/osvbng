@@ -6,7 +6,7 @@
 // Package interfaces contains generated bindings for API file interface.api.
 //
 // Contents:
-// - 76 messages
+// - 78 messages
 package interfaces
 
 import (
@@ -26,7 +26,7 @@ const _ = api.GoVppAPIPackageIsVersion2
 const (
 	APIFile    = "interface"
 	APIVersion = "3.2.4"
-	VersionCrc = 0xcf7004cc
+	VersionCrc = 0xc210c3bb
 )
 
 // Enable or disable detailed interface stats
@@ -2680,6 +2680,82 @@ func (m *SwInterfaceSetRxPlacementReply) Unmarshal(b []byte) error {
 	return nil
 }
 
+// Set the outer tag type of a port's dot1ad sub-interfaces
+//   - sw_if_index - the port, or an aggregate
+//   - s_tag_type - 0x88a8, as a port has it until told, 0x9100 or 0x9200
+//
+// SwInterfaceSetSTagType defines message 'sw_interface_set_s_tag_type'.
+type SwInterfaceSetSTagType struct {
+	SwIfIndex interface_types.InterfaceIndex `binapi:"interface_index,name=sw_if_index" json:"sw_if_index,omitempty"`
+	STagType  uint16                         `binapi:"u16,name=s_tag_type" json:"s_tag_type,omitempty"`
+}
+
+func (m *SwInterfaceSetSTagType) Reset()               { *m = SwInterfaceSetSTagType{} }
+func (*SwInterfaceSetSTagType) GetMessageName() string { return "sw_interface_set_s_tag_type" }
+func (*SwInterfaceSetSTagType) GetCrcString() string   { return "ed3aaa30" }
+func (*SwInterfaceSetSTagType) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *SwInterfaceSetSTagType) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.SwIfIndex
+	size += 2 // m.STagType
+	return size
+}
+func (m *SwInterfaceSetSTagType) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(uint32(m.SwIfIndex))
+	buf.EncodeUint16(m.STagType)
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceSetSTagType) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.SwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
+	m.STagType = buf.DecodeUint16()
+	return nil
+}
+
+// SwInterfaceSetSTagTypeReply defines message 'sw_interface_set_s_tag_type_reply'.
+type SwInterfaceSetSTagTypeReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *SwInterfaceSetSTagTypeReply) Reset() { *m = SwInterfaceSetSTagTypeReply{} }
+func (*SwInterfaceSetSTagTypeReply) GetMessageName() string {
+	return "sw_interface_set_s_tag_type_reply"
+}
+func (*SwInterfaceSetSTagTypeReply) GetCrcString() string { return "e8d4e804" }
+func (*SwInterfaceSetSTagTypeReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *SwInterfaceSetSTagTypeReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *SwInterfaceSetSTagTypeReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceSetSTagTypeReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
 // Associate the specified interface with a fib table
 //   - sw_if_index - index of the interface
 //   - is_ipv6 - if non-zero ipv6, else ipv4
@@ -3315,6 +3391,8 @@ func file_interfaces_binapi_init() {
 	api.RegisterMessage((*SwInterfaceSetRxModeReply)(nil), "sw_interface_set_rx_mode_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceSetRxPlacement)(nil), "sw_interface_set_rx_placement_db65f3c9")
 	api.RegisterMessage((*SwInterfaceSetRxPlacementReply)(nil), "sw_interface_set_rx_placement_reply_e8d4e804")
+	api.RegisterMessage((*SwInterfaceSetSTagType)(nil), "sw_interface_set_s_tag_type_ed3aaa30")
+	api.RegisterMessage((*SwInterfaceSetSTagTypeReply)(nil), "sw_interface_set_s_tag_type_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceSetTable)(nil), "sw_interface_set_table_df42a577")
 	api.RegisterMessage((*SwInterfaceSetTableReply)(nil), "sw_interface_set_table_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceSetTxPlacement)(nil), "sw_interface_set_tx_placement_4e0cd5ff")
@@ -3396,6 +3474,8 @@ func AllMessages() []api.Message {
 		(*SwInterfaceSetRxModeReply)(nil),
 		(*SwInterfaceSetRxPlacement)(nil),
 		(*SwInterfaceSetRxPlacementReply)(nil),
+		(*SwInterfaceSetSTagType)(nil),
+		(*SwInterfaceSetSTagTypeReply)(nil),
 		(*SwInterfaceSetTable)(nil),
 		(*SwInterfaceSetTableReply)(nil),
 		(*SwInterfaceSetTxPlacement)(nil),

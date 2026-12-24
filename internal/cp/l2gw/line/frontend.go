@@ -108,6 +108,12 @@ func (f *Frontend) Entity(sc *journalv1.SessionContext, common pipeline.EntityCo
 	if e.GetEgressOuterDot1Q() {
 		tpid = upv1.Tpid_TPID_DOT1Q
 	}
+	switch e.GetEgressOuterTpid() {
+	case 0x9100:
+		tpid = upv1.Tpid_TPID_QINQ_9100
+	case 0x9200:
+		tpid = upv1.Tpid_TPID_QINQ_9200
+	}
 	h.Stack = []*upv1.Tag{{Vid: e.GetEgressOuterVlan(), Tpid: tpid}}
 	if c := e.GetEgressInnerVlan(); c != 0 {
 		h.Stack = append(h.Stack, &upv1.Tag{Vid: c, Tpid: upv1.Tpid_TPID_DOT1Q})
@@ -177,7 +183,7 @@ func parse(frame []byte, mode string) (trigger, error) {
 	off := 12
 	for n := 0; n < 2 && len(frame) >= off+4; n++ {
 		et := binary.BigEndian.Uint16(frame[off:])
-		if et != 0x8100 && et != 0x88a8 && et != 0x9100 {
+		if et != 0x8100 && et != 0x88a8 && et != 0x9100 && et != 0x9200 {
 			break
 		}
 		vid := uint32(binary.BigEndian.Uint16(frame[off+2:]) & 0xfff)
@@ -370,7 +376,8 @@ func (f *Frontend) admit(fctx *pipeline.FrameContext, v *l2gw.View, c l2gw.Circu
 		trig = "DHCP"
 	}
 	ev := &journalv1.L2GwEvidence{Trigger: trig, HandoffGroup: g.Name, EgressOuterVlan: p.s, EgressInnerVlan: p.c,
-		EgressOuterDot1Q: g.OuterTpid == "DOT1Q"}
+		EgressOuterDot1Q: g.OuterTpid == "DOT1Q",
+		EgressOuterTpid:  map[string]uint32{"QINQ_9100": 0x9100, "QINQ_9200": 0x9200}[g.OuterTpid]}
 	if g.IsVXLAN() {
 		ev.HandoffVxlanTerminator = g.VxlanTerminator
 	} else {

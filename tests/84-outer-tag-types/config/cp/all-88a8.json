@@ -1,0 +1,116 @@
+{
+ "access": {
+  "circuits": {
+   "circuit": [
+    {
+     "config": {
+      "id": "olt-ipoe",
+      "description": "S-VLAN 200, a C-VLAN a home, IPoE",
+      "punt-protocol": [
+       "DHCPV4",
+       "DHCPV6"
+      ],
+      "unnumbered-interface": "ci-lo0",
+      "subscriber-profile": "homes",
+      "ipoe-profile": "dhcp-std"
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 200,
+          "tpid": "DOT1AD"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "any": true
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "config": {
+      "id": "olt-ppp",
+      "description": "S-VLAN 300, a C-VLAN a home, PPPoE",
+      "punt-protocol": [
+       "PPPOE_DISCOVERY",
+       "PPPOE_SESSION"
+      ],
+      "unnumbered-interface": "ci-lo0",
+      "subscriber-profile": "ppp-homes",
+      "pppoe-profile": "ppp-std"
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 300,
+          "tpid": "DOT1AD"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "any": true
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "config": {
+      "id": "own-line",
+      "description": "one C-VLAN of S-VLAN 200 with a circuit of its own",
+      "punt-protocol": [
+       "DHCPV4",
+       "DHCPV6"
+      ],
+      "unnumbered-interface": "ci-lo0",
+      "subscriber-profile": "homes",
+      "ipoe-profile": "dhcp-std"
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 200,
+          "tpid": "DOT1AD"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "vid": 99
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

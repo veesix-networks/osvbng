@@ -28,15 +28,56 @@ type handover struct {
 }
 
 type tag struct {
-	vid    uint32
-	any    bool
-	dot1ad bool
+	vid uint32
+	any bool
+	// tpid is the tag's type, 0x8100 for every tag but an outermost one.
+	tpid uint16
 }
 
 const (
 	tpidDot1q  = 0x8100
 	tpidDot1ad = 0x88a8
+	// What equipment older than 802.1ad sends outermost (ADR 0133).
+	tpidQinQ9100 = 0x9100
+	tpidQinQ9200 = 0x9200
 )
+
+// tpids is the contract's tag types as they are on the wire.
+var tpids = map[upv1.Tpid]uint16{
+	upv1.Tpid_TPID_DOT1Q:     tpidDot1q,
+	upv1.Tpid_TPID_DOT1AD:    tpidDot1ad,
+	upv1.Tpid_TPID_QINQ_9100: tpidQinQ9100,
+	upv1.Tpid_TPID_QINQ_9200: tpidQinQ9200,
+}
+
+// tpidOf is the type of tag i of n: its own, else 802.1ad for the outer
+// of two tags and 802.1Q otherwise (TR-459 R-139). A type this driver
+// does not know is refused and never taken for another.
+func tpidOf(t *upv1.Tag, i, n int) (uint16, error) {
+	if t.GetTpid() == upv1.Tpid_TPID_UNSPECIFIED {
+		if i == 0 && n == 2 {
+			return tpidDot1ad, nil
+		}
+		return tpidDot1q, nil
+	}
+	tpid, ok := tpids[t.GetTpid()]
+	if !ok {
+		return 0, fmt.Errorf("tag type %v is not known here", t.GetTpid())
+	}
+	if i > 0 && tpid != tpidDot1q {
+		return 0, fmt.Errorf("tag type 0x%x is for the outermost tag", tpid)
+	}
+	return tpid, nil
+}
+
+// sTag is the type of the outer tag when it is not 0x8100, 0 when it is
+// or there is no tag: the port's one type beside 0x8100 (ADR 0133).
+func (h handover) sTag() uint16 {
+	if len(h.stack) == 0 || h.stack[0].tpid == tpidDot1q {
+		return 0
+	}
+	return h.stack[0].tpid
+}
 
 // tagged reports whether the circuit needs a sub-interface; an empty
 // stack rides the parent port itself.
@@ -90,12 +131,16 @@ func fromVlan(id string, v *upv1.VlanTransport) handover {
 	if v.GetOuterVlan() == 0 {
 		return h
 	}
-	h.stack = append(h.stack, tag{vid: v.GetOuterVlan(), dot1ad: v.GetTpid() == tpidDot1ad})
+	outer := tag{vid: v.GetOuterVlan(), tpid: tpidDot1q}
+	if v.GetTpid() == tpidDot1ad {
+		outer.tpid = tpidDot1ad
+	}
+	h.stack = append(h.stack, outer)
 	switch {
 	case v.GetInnerVlanAny():
-		h.stack = append(h.stack, tag{any: true})
+		h.stack = append(h.stack, tag{any: true, tpid: tpidDot1q})
 	case v.GetInnerVlan() != 0:
-		h.stack = append(h.stack, tag{vid: v.GetInnerVlan()})
+		h.stack = append(h.stack, tag{vid: v.GetInnerVlan(), tpid: tpidDot1q})
 	}
 	return h
 }
@@ -132,9 +177,11 @@ func fromComposed(id string, c *upv1.Handover) (handover, error) {
 		case !t.GetAny() && (t.GetVid() < 1 || t.GetVid() > 4094):
 			return h, fmt.Errorf("attachment_circuit %s: vid %d outside 1 to 4094", id, t.GetVid())
 		}
-		dot1ad := t.GetTpid() == upv1.Tpid_TPID_DOT1AD ||
-			(t.GetTpid() == upv1.Tpid_TPID_UNSPECIFIED && i == 0 && n == 2)
-		h.stack = append(h.stack, tag{vid: t.GetVid(), any: t.GetAny(), dot1ad: dot1ad})
+		tpid, err := tpidOf(t, i, n)
+		if err != nil {
+			return h, fmt.Errorf("attachment_circuit %s: %w", id, err)
+		}
+		h.stack = append(h.stack, tag{vid: t.GetVid(), any: t.GetAny(), tpid: tpid})
 	}
 	return h, nil
 }
@@ -157,9 +204,9 @@ func subifSpec(h handover) (interface_types.SubIfFlags, uint32) {
 	default:
 		flags |= interface_types.SUB_IF_API_FLAG_ONE_TAG
 	}
-	// 802.1ad on the outer tag is a flag in VPP's sub-interface model,
-	// not a separate TPID field.
-	if h.tagged() && h.stack[0].dot1ad {
+	// Another outer type than 0x8100 is a flag in VPP's sub-interface
+	// model; which one it means is the port's (osvbng-vpp patch 0026).
+	if h.sTag() != 0 {
 		flags |= interface_types.SUB_IF_API_FLAG_DOT1AD
 	}
 	return flags, subID

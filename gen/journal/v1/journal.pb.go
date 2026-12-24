@@ -3146,10 +3146,14 @@ type L2GwEvidence struct {
 	// The egress tags: the outer, and the inner (0 for a one-tag egress).
 	EgressOuterVlan uint32 `protobuf:"varint,5,opt,name=egress_outer_vlan,json=egressOuterVlan,proto3" json:"egress_outer_vlan,omitempty"`
 	EgressInnerVlan uint32 `protobuf:"varint,6,opt,name=egress_inner_vlan,json=egressInnerVlan,proto3" json:"egress_inner_vlan,omitempty"`
-	// The outer's TPID is 802.1Q; false is 802.1ad (L2GW-14).
+	// The outer's TPID is 802.1Q; false is what egress_outer_tpid says
+	// (L2GW-14).
 	EgressOuterDot1Q bool `protobuf:"varint,7,opt,name=egress_outer_dot1q,json=egressOuterDot1q,proto3" json:"egress_outer_dot1q,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The outer's type when it is neither, 0x9100 or 0x9200 (ADR 0133);
+	// 0 is 802.1ad, as every line recorded before the field had.
+	EgressOuterTpid uint32 `protobuf:"varint,8,opt,name=egress_outer_tpid,json=egressOuterTpid,proto3" json:"egress_outer_tpid,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *L2GwEvidence) Reset() {
@@ -3229,6 +3233,13 @@ func (x *L2GwEvidence) GetEgressOuterDot1Q() bool {
 		return x.EgressOuterDot1Q
 	}
 	return false
+}
+
+func (x *L2GwEvidence) GetEgressOuterTpid() uint32 {
+	if x != nil {
+		return x.EgressOuterTpid
+	}
+	return 0
 }
 
 // TunnelAttributes is one session's tunnel as RADIUS names it (rfc2868
@@ -4880,7 +4891,7 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\x0eIpoeRsEvidence\x12\x18\n" +
 	"\aprofile\x18\x01 \x01(\tR\aprofile\x12\x1d\n" +
 	"\n" +
-	"link_local\x18\x02 \x01(\tR\tlinkLocal\"\xb0\x02\n" +
+	"link_local\x18\x02 \x01(\tR\tlinkLocal\"\xdc\x02\n" +
 	"\fL2gwEvidence\x12\x18\n" +
 	"\atrigger\x18\x01 \x01(\tR\atrigger\x12#\n" +
 	"\rhandoff_group\x18\x02 \x01(\tR\fhandoffGroup\x12!\n" +
@@ -4888,7 +4899,8 @@ const file_osvbng_journal_v1_journal_proto_rawDesc = "" +
 	"\x18handoff_vxlan_terminator\x18\x04 \x01(\tR\x16handoffVxlanTerminator\x12*\n" +
 	"\x11egress_outer_vlan\x18\x05 \x01(\rR\x0fegressOuterVlan\x12*\n" +
 	"\x11egress_inner_vlan\x18\x06 \x01(\rR\x0fegressInnerVlan\x12,\n" +
-	"\x12egress_outer_dot1q\x18\a \x01(\bR\x10egressOuterDot1q\"\xcb\x02\n" +
+	"\x12egress_outer_dot1q\x18\a \x01(\bR\x10egressOuterDot1q\x12*\n" +
+	"\x11egress_outer_tpid\x18\b \x01(\rR\x0fegressOuterTpid\"\xcb\x02\n" +
 	"\x10TunnelAttributes\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\rR\x04type\x12\x16\n" +
 	"\x06medium\x18\x02 \x01(\rR\x06medium\x12'\n" +

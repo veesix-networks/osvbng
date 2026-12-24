@@ -288,6 +288,10 @@ enum Tpid {
   TPID_UNSPECIFIED = 0;
   TPID_DOT1Q = 1;
   TPID_DOT1AD = 2;
+  // What equipment older than 802.1ad sends as the outer tag (ADR 0133).
+  // A port has at most one outer type beside 0x8100.
+  TPID_QINQ_9100 = 3;
+  TPID_QINQ_9200 = 4;
 }
 
 // ARP and IPv6 ND are deliberately absent, PUNT_PROTOCOL_ND_RS's

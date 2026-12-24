@@ -41,6 +41,9 @@ type apiClient interface {
 	CreateSubif(ctx context.Context, parent uint32, subID uint32,
 		flags interface_types.SubIfFlags, outer, inner uint16) (uint32, error)
 	DeleteSubif(ctx context.Context, swIfIndex uint32) error
+	// SetInterfaceSTagType gives a port the type of the outer tag its
+	// dot1ad sub-interfaces have, 0x88a8 until told (ADR 0133).
+	SetInterfaceSTagType(ctx context.Context, swIfIndex uint32, tpid uint16) error
 	SetInterfaceUp(ctx context.Context, swIfIndex uint32, up bool) error
 	PuntEnableDisable(ctx context.Context, swIfIndex uint32, protocol uint8,
 		enable bool) error
@@ -306,6 +309,16 @@ func (c *govppClient) CreateSubif(ctx context.Context, parent, subID uint32,
 		return 0, fmt.Errorf("create_subif: %w", err)
 	}
 	return uint32(reply.SwIfIndex), nil
+}
+
+func (c *govppClient) SetInterfaceSTagType(ctx context.Context, swIfIndex uint32, tpid uint16) error {
+	if _, err := c.ifc.SwInterfaceSetSTagType(ctx, &interfaces.SwInterfaceSetSTagType{
+		SwIfIndex: interface_types.InterfaceIndex(swIfIndex),
+		STagType:  tpid,
+	}); err != nil {
+		return fmt.Errorf("sw_interface_set_s_tag_type 0x%x: %w", tpid, err)
+	}
+	return nil
 }
 
 func (c *govppClient) DeleteSubif(ctx context.Context, swIfIndex uint32) error {
