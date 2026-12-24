@@ -372,7 +372,11 @@ if [ -z "$cpus" ]; then
       case $picked in *" $thread "*) ;; *) picked+="$thread " ;; esac
     done
   done
-  cpus=$(tr ' ' '\n' <<< "$picked" | grep . | sort -n | paste -sd, -)
+  cpus=$(tr ' ' '\n' <<< "$picked" | grep . | sort -n | awk '
+    NR == 1 { first = last = $1; next }
+    $1 == last + 1 { last = $1; next }
+    { printf "%s%s", sep, (first == last ? first : first "-" last); sep = ","; first = last = $1 }
+    END { printf "%s%s\n", sep, (first == last ? first : first "-" last) }')
 else
   proposal=$("$osvbng" vm cpus "${device_flags[@]}")
 fi
