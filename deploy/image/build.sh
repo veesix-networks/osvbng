@@ -79,8 +79,11 @@ ls /boot/vmlinuz-* | grep -v cloud >/dev/null
 # The source of every Debian package the image holds, by name and
 # version, for the release to publish beside it (ADR 0126 point 7):
 # osvbng's, VPP's and FRR's own are this project's and not Debian's.
+# osvbng's are several (osvbng-cp, osvbng-up, osvbng-dataplane): left
+# in the list, the release's source step asked Debian's archive for
+# them and stopped the release (the dry run of 1.1.0).
 "$vm" ssh "$dir" "dpkg-query -W -f '\${source:Package} \${source:Version}\n' | sort -u" |
-  grep -vE '^(osvbng|vpp|frr) ' > "$out.sources"
+  grep -vE '^(osvbng(-[a-z]+)*|vpp|frr) ' > "$out.sources"
 
 # A booted guest back to an image: what was copied in and what this
 # boot made (the build's own login, the host keys, the machine id,
