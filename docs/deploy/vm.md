@@ -15,6 +15,15 @@ You need:
 
 ## Install
 
+Three things are fixed once the VM is made, so decide them first.
+Each is a flag on the command below:
+
+| Decide | Default | To change it |
+| --- | --- | --- |
+| Who can log in to the VM | whoever can log in to the host: the SSH keys authorised there for root and for you | `--ssh-key <file.pub>` gives the VM that key and no other |
+| What the VM runs | one box: the control plane and a user plane | `--no-install` stops when the VM runs, for a control plane or a user plane alone |
+| Which release | the latest | `--version 1.1.0` |
+
 On the host, as root:
 
 ```bash
