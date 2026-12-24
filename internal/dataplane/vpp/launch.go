@@ -814,8 +814,12 @@ func (d *Driver) ensureVPP() error {
 	return nil
 }
 
-// apiAlive reports whether something accepts connections on VPP's API
-// socket: a dead VPP leaves the file behind and refuses. The probe
+// apiAlive reports whether something listens on VPP's API socket: a
+// dead VPP leaves the file behind and refuses. One whose main thread is
+// busy accepts nothing, and once its listen queue is full a connect is
+// told to try again (unix(7), EAGAIN): that VPP is alive and holds its
+// devices, and a second launched beside it gets none of them (osvbng
+// #908). Its exit is the pid watch's to say (exitwatch.go). The probe
 // connects and closes without a handshake, which VPP's socket reader
 // sees as a read of zero bytes; the VPP tree in osvbng-vpp carries the
 // patch that makes it drop the registration then (patches/0001), because
@@ -827,7 +831,7 @@ func (d *Driver) ensureVPP() error {
 func apiAlive(apiSock string) bool {
 	conn, err := net.DialTimeout("unix", apiSock, time.Second)
 	if err != nil {
-		return false
+		return errors.Is(err, unix.EAGAIN)
 	}
 	conn.Close()
 	return true

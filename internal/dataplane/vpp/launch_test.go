@@ -735,6 +735,38 @@ func TestApiAliveNeedsAListener(t *testing.T) {
 	}
 }
 
+// A VPP whose main thread is busy accepts nothing, and once its listen
+// queue is full a connect is told to try again and is not refused. That
+// is a live one: taken for dead, a second was launched beside it, which
+// found the network cards held (osvbng #908).
+func TestApiAliveOfABusyListener(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "api.sock")
+	lis, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(lis)
+	if err := unix.Bind(lis, &unix.SockaddrUnix{Name: sock}); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Listen(lis, 0); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		conn, err := net.Dial("unix", sock)
+		if errors.Is(err, unix.EAGAIN) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+	}
+	if !apiAlive(sock) {
+		t.Fatal("a listener with a full queue reported dead")
+	}
+}
+
 func TestParseHostPorts(t *testing.T) {
 	got, _, err := parseHostPorts("eth1:access0;eth2:core0")
 	if err != nil || got["eth1"] != "access0" || got["eth2"] != "core0" {
