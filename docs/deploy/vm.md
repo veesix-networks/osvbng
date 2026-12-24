@@ -33,9 +33,9 @@ It asks in a few boxes, each with a default:
 | It asks | Default |
 | --- | --- |
 | The NICs for the VM | none: tick them in the list. It shows the ports the dataplane can drive, by model, and leaves out the one the host uses |
-| For a NIC that has virtual functions: one of them, or the whole port | a virtual function |
-| How many CPUs the VM takes | up to 16 of the CPUs beside the NICs, as whole cores |
-| The VM's memory in GB | 16 |
+| For a NIC that has virtual functions: the whole port, or one of them | the whole port |
+| How many CPUs the VM takes | every CPU on the NICs' NUMA node but the host's: core 0, and one core more on a host with a single NUMA node and eight cores or more |
+| The VM's memory in GB | what is free on the NICs' NUMA node, less 8 GB for the host (4 GB on a host of under 32 GB) |
 | The management network | a bridge that is there; or the host's own network, by a new bridge on its interface that keeps the host's address; or a private network only the host reaches |
 | The VM's name | `bng1` |
 

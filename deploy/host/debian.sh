@@ -48,9 +48,9 @@ usage: debian.sh [--yes] [flags]
   --ssh-key <file.pub>    the public key for the VM's osvbng user (root's, made if there is none)
   --device <pci>          a NIC or a virtual function for the VM; repeat for each
   --vfs <interface>=<n>   make n virtual functions on a NIC, now and at every boot; repeat
-  --vcpus <n>             how many CPUs beside the NICs the VM takes (up to 16)
+  --vcpus <n>             how many CPUs beside the NICs the VM takes (all but the host's)
   --cpus <list>           or the host CPUs themselves
-  --memory <GB>           the VM's memory (16)
+  --memory <GB>           the VM's memory (what is free on the NICs' NUMA node, less 8 GB)
   --hugepage-size 1G|2M   the size of the pages its memory is on (1G)
   --disk-dir <dir>        where the VM's disk is made (/var/lib/libvirt/images)
   --bridge <name>         the bridge the VM's management interface joins; virbr0 is
@@ -171,6 +171,19 @@ confirm() {
   local answer
   read -r -p "$1 [Y/n]: " answer
   [ -z "$answer" ] || [ "${answer,,}" = y ] || [ "${answer,,}" = yes ]
+}
+
+# offer: a question whose answer is no unless it is given: --yes and
+# an empty line both decline.
+offer() {
+  [ "$yes" = 1 ] && return 1
+  if [ "$tui" = 1 ]; then
+    box --defaultno --yesno "$1" 10 72
+    return
+  fi
+  local answer
+  read -r -p "$1 [y/N]: " answer
+  [ "${answer,,}" = y ] || [ "${answer,,}" = yes ]
 }
 
 say "Packages"
@@ -331,7 +344,7 @@ if [ ${#devices[@]} -eq 0 ]; then
     for p in "${ports[@]}"; do
       [ "${p%%|*}" = "$addr" ] && IFS='|' read -r _ _ _ _ nvfs _ <<< "$p"
     done
-    if [ "${nvfs:-0}" -gt 0 ] && confirm "$addr has $nvfs virtual functions. Give the VM one of them? No gives it the whole port, and its virtual functions go."; then
+    if [ "${nvfs:-0}" -gt 0 ] && offer "$addr has $nvfs virtual functions. The VM is given the whole port, and they go. Give it one virtual function instead?"; then
       addr=$(first_vf "$addr")
     fi
     devices+=("$addr")
@@ -347,7 +360,16 @@ if [ -z "$cpus" ]; then
   proposal=$("$osvbng" vm cpus "${device_flags[@]}")
   all=${proposal#*cpus=}
   count=$(tr ',' '\n' <<< "$all" | awk -F- '{ n += ($2 == "" ? 1 : $2 - $1 + 1) } END { print n }')
-  default=$((count < 16 ? count : 16))
+  # The VM takes every CPU beside its NICs but the host's. The command
+  # has already kept core 0 back. On a host of one NUMA node that is
+  # all the host would have, so a second core is left to it where
+  # there are eight or more; a host of several nodes has the others.
+  threads=$(tr ',-' '  ' < /sys/devices/system/cpu/cpu0/topology/thread_siblings_list | wc -w)
+  nodes=$(ls -d /sys/devices/system/node/node[0-9]* 2> /dev/null | wc -l || true)
+  default=$count
+  if [ "$nodes" -le 1 ] && [ $((count / threads + 1)) -ge 8 ]; then
+    default=$((count - threads))
+  fi
   echo "beside those NICs: $proposal"
   ask vcpus "How many CPUs the VM takes, of the $count beside its NICs. They are kept from the host, as whole cores" "$default"
   # Whole cores, lowest first, each with every thread it has: the
@@ -370,7 +392,17 @@ else
   proposal=$("$osvbng" vm cpus "${device_flags[@]}")
 fi
 node=${proposal%% *} node=${node#node=}
-ask memory "The VM's memory in GB" 16
+# The VM takes the memory free on its node, the page cache counted as
+# free since it is given up when asked for, with what an earlier run
+# reserved there as 1G pages, less 8 GB left to the host (4 GB on a
+# host of under 32 GB), and never less than 4 GB.
+node_free=$(awk '$3 == "MemFree:" || $3 == "FilePages:" { kb += $4 } END { print int(kb / 1048576) }' "/sys/devices/system/node/node$node/meminfo" 2> /dev/null || echo 0)
+node_pages=$(cat "/sys/devices/system/node/node$node/hugepages/hugepages-1048576kB/free_hugepages" 2> /dev/null || echo 0)
+host_total=$(awk '$1 == "MemTotal:" { print int($2 / 1048576) }' /proc/meminfo)
+reserve=$((host_total < 32 ? 4 : 8))
+default=$((${node_free:-0} + node_pages - reserve))
+[ "$default" -ge 4 ] || default=4
+ask memory "The VM's memory in GB, of the $((${node_free:-0} + node_pages)) GB free on NUMA node $node" "$default"
 keep cpus "$cpus"
 keep memory "$memory"
 echo "CPUs $cpus on NUMA node $node, $memory GB"
