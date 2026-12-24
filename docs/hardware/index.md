@@ -14,7 +14,7 @@ Then: see [who spreads the traffic](spreading.md), card or software,
 | Mellanox ConnectX-5 | 100G | Proven | Anything |
 | Intel X520, whole port | 10G | Proven | Anything up to 10G |
 | Intel X520, virtual function | 10G | Proven | A shared port, up to four workers. See [virtual functions](virtual-functions.md) for this and the other cards' |
-| Intel X710 | 10G | Partly: how it spreads every kind of traffic is proven, its circuits under load are not | Test it before you depend on it |
+| Intel X710 | 10G | Partly: eight workers filled its port with every protocol, by the dataplane alone. A whole user plane on it under load is not proven | Test it before you depend on it |
 | Other Intel ixgbe, i40e and ice cards | - | Not tested | Test it before you depend on it |
 | Any card, through its Linux driver | - | Works, slower | Labs, and small sites |
 
@@ -28,7 +28,7 @@ Pick by the speed of the port, then by what your subscribers use.
 
 | You need | Buy | Why |
 | --- | --- | --- |
-| Up to 10G a port | ConnectX-5, or an X520 you already own | An X710 spreads all of it too, and its circuits are not yet proven under load. An X520 leaves PPPoE, MPLS and some other traffic to software, which carries 10 million packets a second or more: a full 10G port unless the packets are very small, under about 105 bytes on average |
+| Up to 10G a port | ConnectX-5, an X710, or an X520 you already own | An X710 spreads all of it too: eight workers filled its port with every protocol. An X520 leaves PPPoE, MPLS and some other traffic to software, which carries 10 million packets a second or more: a full 10G port unless the packets are very small, under about 105 bytes on average |
 | 25G to 100G a port | A card that spreads all of your traffic itself: ConnectX-5 today | At these speeds small packets pass what software can hand out |
 | Several hundred gigabits | Several of those cards, each in its own full speed slot | See [work out a target](sizing.md#work-out-a-target) |
 | A virtual machine or a container | Any | Software or the kernel spreads it, so plan by the software rate |

@@ -32,6 +32,9 @@ KINDS = {
     "ipoe-qinq-88a8": "IPoE, QinQ 0x88a8",
     "pppoe": "PPPoE, one tag",
     "l2tp": "L2TP, one tunnel to the box as LNS",
+    "ipoe6": "IPv6: IPoE, one tag",
+    "pppoe6": "IPv6: PPPoE, one tag",
+    "l2tp6": "IPv6: L2TP, one tunnel to the box as LNS",
     "mpls": "MPLS from the core, one label",
     "line": "L2 gateway line",
     "ipoe-down": "to subscribers: IPoE, one tag",
@@ -39,10 +42,13 @@ KINDS = {
     "ipoe-qinq-88a8-down": "to subscribers: IPoE, QinQ 0x88a8",
     "pppoe-down": "to subscribers: PPPoE, one tag",
     "l2tp-down": "to subscribers: L2TP, one tunnel from the box as LNS",
+    "ipoe6-down": "to subscribers, IPv6: IPoE, one tag",
+    "pppoe6-down": "to subscribers, IPv6: PPPoE, one tag",
+    "l2tp6-down": "to subscribers, IPv6: L2TP, one tunnel from the box as LNS",
 }
 # What a kind puts between the port's MTU and the subscriber's IP packet: the
 # PPPoE and PPP headers (rfc2516 7), and IP, UDP, L2TP and PPP's (rfc2661 3.1).
-ROOM = {"pppoe": 8, "l2tp": 38}
+ROOM = {"pppoe": 8, "l2tp": 38, "pppoe6": 8, "l2tp6": 38}
 # The numbers of the 3,840 subscribers (send.py). The top octet takes all of
 # its 240 values, since that is what an L2TP call's worker is chosen by (ADR
 # 0131): with sixteen apart every call was one worker's, and eight workers
@@ -65,12 +71,15 @@ class Box:
     TAGS_88A8 = "outer-vlan 101 inner-vlan 5 outer-tpid %s"
     # What a kind has on the wire towards its subscribers.
     WIRE = {"ipoe-down": "8100 0066 0800", "ipoe-qinq-down": "8100 00c9 8100 0005 0800", "ipoe-qinq-88a8-down": "%s 0065 8100 0005 0800",
-            "pppoe-down": "8100 0064 8864", "l2tp-down": "0800"}
+            "pppoe-down": "8100 0064 8864", "l2tp-down": "0800",
+            "ipoe6-down": "8100 0066 86dd", "pppoe6-down": "8100 0064 8864", "l2tp6-down": "0800"}
 
     def __init__(self, card, inside, outside, mlx5, cpus, image, s_tag="0x88a8"):
         self.card, self.inside, self.outside, self.mlx5, self.image = card, inside, outside, mlx5, image
         self.cpus, self.s_tag = cpus, s_tag
         self.run = tempfile.mkdtemp(prefix="osvbng-qualify-")
+        # frames that arrived with a wrong checksum, over every start
+        self.damaged = 0
 
     def take(self):
         # A ConnectX's port is the kernel's as well, and VPP sets its MTU.
@@ -104,6 +113,8 @@ class Box:
             raise SystemExit("the box refused '%s': %s" % (" ".join(command), said[:200]))
 
     def stop(self):
+        shown = sh("sudo docker exec %s vppctl -s /run/q/cli.sock show hardware-interfaces" % NAME, check=False)
+        self.damaged += sum(map(int, re.findall(r"^\s+rx_(?:phy_)?crc_errors\s+(\d+)", shown, re.M)))
         # By its main loop, so that an 82599 is out of its double VLAN mode.
         sh("sudo docker stop -t 15 %s; sudo docker rm %s" % (NAME, NAME), check=False)
 
@@ -142,12 +153,18 @@ plugins { plugin default { disable } %s }
         self.tell("set interface state in0 up")
         self.mac = re.search(r"Ethernet address (\S+)", self.cli("show hardware-interfaces in0"))[1]
         config = ["set interface ip address in0 198.51.100.1/24", "set ip neighbor in0 198.51.100.254 02:cc:00:00:00:01 static",
-                  "ip route add 192.0.2.0/24 via 198.51.100.254"]
+                  "ip route add 192.0.2.0/24 via 198.51.100.254",
+                  # what an IPv6 packet too large is answered from (rfc8200 5)
+                  "enable ip6 interface in0", "set interface ip address in0 2001:db8:fe::1/64"]
         if self.outside:
             config += ["set interface state out0 up", "set interface ip address out0 203.0.113.1/24", "set ip neighbor out0 203.0.113.254 %s static" % next_hop,
-                       "ip route add 100.64.0.0/10 via 203.0.113.254 out0"]
+                       "ip route add 100.64.0.0/10 via 203.0.113.254 out0",
+                       "set interface ip address out0 2001:db8:ff::1/64", "set ip neighbor out0 2001:db8:ff::fe %s static" % next_hop,
+                       "ip route add 2001:db8:f::/48 via 2001:db8:ff::fe out0"]
         else:
-            config += ["set ip neighbor in0 198.51.100.253 %s static" % next_hop, "ip route add 100.64.0.0/10 via 198.51.100.253 in0"]
+            config += ["set ip neighbor in0 198.51.100.253 %s static" % next_hop, "ip route add 100.64.0.0/10 via 198.51.100.253 in0",
+                       "set interface ip address in0 2001:db8:ff::1/64", "set ip neighbor in0 2001:db8:ff::fe %s static" % next_hop,
+                       "ip route add 2001:db8:f::/48 via 2001:db8:ff::fe in0"]
         if self.s_tag != "0x88a8":
             self.tell("set interface s-tag-type in0 %s" % self.s_tag)
         for sub, tags in ((100, "dot1q 100"), (102, "dot1q 102"), (205, "dot1q 201 inner-dot1q 5"), (105, "dot1ad 101 inner-dot1q 5")):
@@ -155,6 +172,7 @@ plugins { plugin default { disable } %s }
                        "set interface unnumbered in0.%d use in0" % sub]
         # what a circuit of IPoE has: a frame of no session's is dropped
         config += ["bng_ipoe interface in0.%d enable" % sub for sub in (102, 205, 105)]
+        config += ["enable ip6 interface in0.%d" % sub for sub in (100, 102, 205, 105)]
         config += ["mpls table add 0", "set interface mpls in0 enable", "mpls local-label add eos 80 via ip4-lookup-in-table 0",
                    "bng_l2gw line in0 outer 300 last 300 transparent handoff %s" % self.out,
                    "bng_l2tp tunnel local 198.51.100.1 peer 192.0.2.1 id 564 peer-id 200 peer-port 1701 no-checksum"]
@@ -164,10 +182,11 @@ plugins { plugin default { disable } %s }
         self.unable = set() if tpid else {"ipoe-qinq-88a8-down"}
         for x in WHO:
             mac, low = "02:aa:00:00:%02x:%02x" % (x >> 8, x & 255), "%d.%d" % (x >> 8, x & 255)
+            six = lambda net: "delegated-prefix 2001:db8:%d:%x::/64" % (net, x)
             for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else "")):
-                config.append("bng_ipoe session interface in0.%d %s client-ip 10.%d.%s client-mac %s local-mac %s" % (sub, tags, net, low, mac, self.mac))
-            config.append("bng_pppoe session id %d client-mac %s local-mac %s interface in0.100 outer-vlan 100 client-ip 10.5.%s mtu %d" % (x, mac, self.mac, low, mtu - 8))
-            config.append("bng_l2tp session tunnel 0 id %d peer-id %d client-ip 10.6.%s mtu %d" % (x, x, low, mtu - ROOM["l2tp"]))
+                config.append("bng_ipoe session interface in0.%d %s client-ip 10.%d.%s %s client-mac %s local-mac %s" % (sub, tags, net, low, six(net), mac, self.mac))
+            config.append("bng_pppoe session id %d client-mac %s local-mac %s interface in0.100 outer-vlan 100 client-ip 10.5.%s %s mtu %d" % (x, mac, self.mac, low, six(5), mtu - 8))
+            config.append("bng_l2tp session tunnel 0 id %d peer-id %d client-ip 10.6.%s %s mtu %d" % (x, x, low, six(6), mtu - ROOM["l2tp"]))
         with open(self.run + "/config.cli", "w") as f:
             f.write("\n".join(config) + "\n")
         said = self.cli("exec /run/q/config.cli")
@@ -198,7 +217,7 @@ plugins { plugin default { disable } %s }
             if not seen or any(s != want for s in seen):
                 raise SystemExit("%s: %s on the wire and not %s, so nothing measured with them is a subscriber's" %
                                  (KINDS[kind], sorted({s.hex() for s in seen}) or "nothing", want.hex()))
-        node = {"ipoe": "bng-ipoe-", "pppoe": "bng-pppoe-", "l2tp": "bng-l2tp-", "line": "bng-l2gw-input"}.get(kind.split("-")[0])
+        node = {"ipoe": "bng-ipoe-", "pppoe": "bng-pppoe-", "l2tp": "bng-l2tp-", "line": "bng-l2gw-input"}.get(kind.split("-")[0].rstrip("6"))
         if not node:
             return
         self.cli("clear trace")
@@ -335,14 +354,24 @@ def packet_of(f):
     kind, at = f[at:at + 2], at + 2
     if kind == b"\x88\x64":
         at += 8
-    elif kind != b"\x08\0":
+    elif kind not in (b"\x08\0", b"\x86\xdd"):
         return None
     if f[at:at + 1] == b"\x45" and f[at + 9:at + 10] == b"\x11" and f[at + 20:at + 24] == b"\x06\xa5\x06\xa5":
         # rfc2661 3.1: the L bit is a length more; then PPP's two or four octets
         at += 28
         at += 8 if f[at] & 0x40 else 6
         at += 4 if f[at:at + 2] == b"\xff\x03" else 2
-    return f[at:] if f[at:at + 1] == b"\x45" else None
+    return f[at:] if f[at:at + 1] == b"\x45" or f[at:at + 1] and f[at] >> 4 == 6 else None
+
+
+def said(p):
+    """What a packet of the generator's says: whose it is, its length, and
+    where its number is. None for another's, a neighbour's or an error."""
+    if p[0] == 0x45 and p[12] in (10, 100, 192):
+        return p[14:16] + p[18:20], struct.unpack("!H", p[2:4])[0], 28
+    if p[0] >> 4 == 6 and p[8:12] == b"\x20\x01\x0d\xb8" and p[6] == 17:
+        return p[14:16] + p[30:32], 40 + struct.unpack("!H", p[4:6])[0], 48
+    return None
 
 
 def numbers(frames, is_line):
@@ -354,9 +383,10 @@ def numbers(frames, is_line):
             who, n = f[10:12], f[28:32]
         else:
             p = packet_of(f)
-            if not p or p[12] not in (10, 100, 192):
+            says = p and said(p)
+            if not says:
                 continue
-            who, n = p[14:16] + p[18:20], p[28:32]
+            who, n = says[0], p[says[2]:says[2] + 4]
         n = struct.unpack("!I", n)[0]
         seen += 1
         behind += who in last and n <= last[who]
@@ -379,17 +409,18 @@ def whole(box, gen, kind, packets, count=256):
         if kind == "line":
             if f[6:10] != b"\x02\xaa\0\0":
                 continue
-            p, size = f[18:], long - 18
+            p, size, at = f[18:], long - 18, 28
         else:
             p = packet_of(f)
-            if not p or p[12] not in (10, 100, 192):
+            says = p and said(p)
+            if not says:
                 continue
-            if struct.unpack("!H", p[6:8])[0] & 0x3FFF:
+            if p[0] == 0x45 and struct.unpack("!H", p[6:8])[0] & 0x3FFF:
                 pieces += 1
                 continue
-            size = struct.unpack("!H", p[2:4])[0]
+            size, at = says[1:]
         # past the numbers, and 9000 octets of a frame are what is recorded
-        body = p[32:size]
+        body = p[at + 4:size]
         if size in got and len(p) >= min(size, 8900) and body == bytes((n * 7 + (n >> 8)) & 255 for n in range(4, 4 + len(body))):
             got[size]["whole"] += 1
         else:

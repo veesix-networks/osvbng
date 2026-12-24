@@ -43,7 +43,7 @@ The report is `qualify/report.md`, and is written again after each part.
 `sizes`, `order`, `limits` and `rates` have the user plane's VPP by itself on
 the card, with 3,840 subscribers of each kind, up and down: IPoE with one tag
 and with two of either type, PPPoE, L2TP as an LNS, MPLS and an L2 gateway
-line. So a rate is what the dataplane and the card do. The control plane has
+line, and IPv6 over IPoE, PPPoE and L2TP. So a rate is what the dataplane and the card do. The control plane has
 no part in it, and neither have policers.
 
 For a card with both ports wired, about: `machine` and `links` a minute,
@@ -69,12 +69,12 @@ over one is worth having. `--anyway` goes on with the ports that are.
 
 A run fails on what is wrong whatever the CPU: traffic that is not spread as
 [the docs](../../docs/hardware/spreading.md) say, a frame
-lost, changed or out of order, a link or an optic that is not sound. Speed is reported and fails nothing.
+lost, changed or out of order, one that arrived damaged, a link or an optic that is not sound. Speed is reported and fails nothing.
 
 ## Not yet
 
 - Cards in unlike slots, or wired crosswise: `spread` and `functions` say so
   and leave them out.
 - One machine wired to itself.
-- IPv6 and CGNAT.
+- CGNAT, and IPv6 behind two tags or in fragments.
 - Policers and accounting in the rates.

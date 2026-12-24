@@ -43,6 +43,10 @@ bytes, none lost, in millions a second:
 | MPLS from the core, one label | - | - | 10 | 31 |
 | L2 gateway line | 13 | 42 | 13 | 42 |
 
+**For IPv6 a worker carries less:** between a seventh and a third fewer
+packets, IPoE from subscribers the most. Eight workers carried 21 to 24
+million from subscribers and 27 to 31 million to them.
+
 That is the dataplane by itself, 3,840 subscribers with no rate limit and no
 accounting, one direction at a time. **Plan on half:** a worker does less
 when many run, a rate limit costs something, and the busiest hour needs room.

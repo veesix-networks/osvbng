@@ -306,9 +306,19 @@ def cpus_of(card):
 def on_the_bench(rig, r, measure, mtu=2000):
     """measure(card, box, generator, line) for each card, with the box and
     the generator made and put away whatever it does."""
-    now = ports_of(probe(None, "facts"), rig)
     for card in rig["cards"]:
-        ends = [q for q in card["ports"] if q["wired_to"] and now[q["pci"]].get("carrier")]
+        wired = [q for q in card["ports"] if q["wired_to"]]
+        # The part before gave the card back, which resets an X710: its links
+        # go some ten seconds later and return one after the other.
+        for _ in range(30):
+            now = ports_of(probe(None, "facts"), rig)
+            ends = [q for q in wired if now[q["pci"]].get("carrier")]
+            if ends == wired:
+                break
+            time.sleep(1)
+        else:
+            r.fail("%s: %s was wired when this rig was found and has no link" % (card["card"], ", ".join(q["pci"] for q in wired if q not in ends)))
+            continue
         if not ends:
             r.skip("%s: no port of it is wired and has a link" % card["card"])
             continue
@@ -329,6 +339,8 @@ def on_the_bench(rig, r, measure, mtu=2000):
                 break
         finally:
             box.give()
+            if box.damaged:
+                r.fail("%s: %d frames arrived damaged: a cable, an optic or its seat, and what else was lost here may be that" % (card["card"], box.damaged))
             gen.down()
 
 
@@ -419,7 +431,7 @@ def fragments(rig, r):
     def measure(card, box, gen, speed):
         got = {}
         box.start(min(rig.get("workers", 8), len(box.cpus) - 1), gen.far_mac(), 9000)
-        for kind in [k for k in kinds_of(rig, box, r) if k != "line" and not k.endswith("-down")]:
+        for kind in [k for k in kinds_of(rig, box, r) if k != "line" and not k.endswith(("6", "-down"))]:
             for how in ("in order", "reversed", "first only"):
                 w = bench.in_two(box, gen, kind, how)
                 got.setdefault(kind, {})[how] = w
@@ -460,6 +472,12 @@ def limits(rig, r):
             taken = n
         got["mac addresses beside its own"] = taken
         r.ok("%s: %s%d MAC addresses beside its own, one for each resilience group" % (card["card"], "at least " if taken == 299 else "", taken))
+        log = box.cli("show logging")
+        # the card may take them over after, and then says so
+        if log.rfind("its calls are spread over the workers at receive") > log.rfind("the spread at receive is off"):
+            got["l2tp calls the card spreads"] = 0
+            r.finding("%s: software spreads the %d L2TP calls there are: the card does not, or not that many" % (card["card"], len(bench.WHO)))
+            return got
         spread = lambda: re.findall(r"\[0\] (.*(?:L2TP|refused).*)", box.cli("show logging"))
         calls = [m[1] for m in re.finditer(r"(\d+) L2TP calls are delivered", box.cli("show logging"))]
         if calls:
