@@ -570,6 +570,7 @@ func (t *tunnel) channelConfig(count uint32) channelConfig {
 		interval:           t.cfg.profile.retransmissionInterval,
 		intervalCap:        t.cfg.profile.retransmissionCap,
 		maxRetransmissions: int(count),
+		window:             int(t.cfg.profile.receiveWindow),
 	}
 }
 
@@ -1166,8 +1167,16 @@ func text(b []byte) string {
 	return strings.ToValidUTF8(string(b), "�")
 }
 
-// datagram takes one control message from the peer.
+// datagram takes one control message from the peer, and after it those
+// that came before it and waited for it (5.8).
 func (t *tunnel) datagram(now time.Time, b []byte, port uint16) {
+	for ok := true; ok; b, ok = t.ch.ready() {
+		t.message(now, b, port)
+	}
+}
+
+// message takes one control message in its turn.
+func (t *tunnel) message(now time.Time, b []byte, port uint16) {
 	d, ok, drop := t.ch.receive(now, b)
 	if drop != headerOK {
 		// 7.1: "A control message with a malformed header should be

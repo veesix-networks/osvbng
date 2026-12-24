@@ -61,8 +61,7 @@ card. No worker receives it first and shares it out.
 | IP from the core, untagged or one VLAN tag | All workers | All workers | All workers | Up to 4 |
 | MPLS from the core | All workers | All workers | **One worker** | Not measured |
 | L2TP, from several peers | All workers | All workers | All workers | Up to 4 |
-| L2TP, the calls of one tunnel, untagged or one VLAN tag | All workers | All workers | **One worker**, then shared out in software | **One worker**, then shared out in software |
-| L2TP, the calls of one tunnel, QinQ | All workers | **One worker**, then shared out in software | **One worker**, then shared out in software | **One worker**, then shared out in software |
+| L2TP, the calls of one tunnel, any tags | All workers | All workers: untagged, one tag, and one kind of QinQ a port | All workers: the first 2,047 calls, over IPv4 | **One worker**, then shared out in software |
 
 - **An X520 cannot hash PPPoE, MPLS or an L2 line.** One worker
   receives all of it on a port, which is about what a 10G port carries.
@@ -74,23 +73,29 @@ card. No worker receives it first and shares it out.
   addresses.** The compose file and the chart give it. Without it the
   card spreads by the sender's address alone, and what an L2 gateway
   line hands back from a single router arrives on one worker.
-- **One L2TP tunnel is one flow, so the calls are spread by their
+- **One L2TP tunnel is one flow, so its calls are spread by their
   session ids.** Every call of a tunnel has the same addresses and
   ports. osvbng puts which worker a call is for in the session id it
-  assigns, and a ConnectX and an X710 read it there: a single tunnel
-  then arrives on every worker, as a LAC and as an LNS. Measured on a
-  ConnectX-5 with eight workers, one tunnel of 32,768 sessions carried
-  97.9 Gb/s of 512 byte frames, the port's limit, with no frame lost,
-  where one worker carried 17 Gb/s.
-- **On an X520, and on any port with no card to ask, one worker
-  receives a tunnel and hands each call to its worker.** That worker
-  bounds the tunnel: 5 million packets a second on the hardware above,
-  which fills a 10G port at 250 byte frames and more.
+  assigns, and each card reads it there. Measured on a ConnectX-5 with
+  eight workers, one tunnel with 32,768 sessions sending carried
+  89 Gb/s of 512 byte frames with none lost, where one worker carried
+  17.
+- **What a card does not read is shared out in software.** The worker
+  the tunnel arrives on hands each call to its worker before any other
+  work, and is given no calls of its own, so one subscriber's long
+  download does not slow it. That carries 12 million packets a second,
+  about 37 Gb/s of the mix. It covers the second kind of QinQ on an
+  X710, IPv6 tunnels and calls past 2,047 on an X520, and virtual
+  functions.
+- **A port with no card, in a container, is spread by the kernel.** It
+  has a queue a worker and a small program of osvbng's own that chooses
+  one for each frame: by session id for L2TP, by address for IPoE and by
+  MAC address for PPPoE.
 - **A ConnectX reads L2TP once the kernel has given it UDP port
   1701.** The user plane does that itself, with an interface named
-  `osvbng-l2tp` that carries no traffic. It needs `NET_ADMIN`, which
-  the user plane already has, and nothing else on the host bound to
-  UDP port 1701.
+  `osvbng-l2tp` that carries no traffic. VXLAN on its own ports, the
+  host's or osvbng's, is not affected. Something else on the host bound
+  to UDP port 1701 is: the tunnel is then shared out in software.
 - **A tunnel holds 61,440 sessions and a local address 4,095
   tunnels**, since four bits of each id are spent on this.
 - **One download or upload** stays on one worker, so its packets keep

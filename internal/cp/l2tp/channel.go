@@ -72,6 +72,9 @@ type channelConfig struct {
 	// The count in force (design choice 1: retransmissions sent). The
 	// owner writes it again when the tunnel establishes.
 	maxRetransmissions int
+	// The Receive Window Size we advertise (4.4.3): how far ahead of
+	// the message expected the peer may have sent.
+	window int
 }
 
 // channel is the reliable control channel of one tunnel, rfc2661 5.8
@@ -128,6 +131,15 @@ type channel struct {
 	// Nr, or after a resynchronisation Ns, has moved since the record
 	// was last written.
 	dirty bool
+
+	// 5.8: messages that came ahead of the one expected, by Ns, "queued
+	// for in-order delivery when the missing messages are received". A
+	// tunnel's messages arrive on several workers of a user plane, each
+	// from its own queue of the card (ADR 0131), so what the peer sent
+	// in order is often a few microseconds out of it here. Never more
+	// than the window we advertise, never acknowledged while they wait,
+	// and no part of the record: a new leader is sent them again.
+	held map[uint16][]byte
 
 	// ADR 0070 point 6: the right to one forward resynchronisation,
 	// and whether any was ever used.
@@ -299,14 +311,21 @@ func (c *channel) receive(now time.Time, b []byte) (delivery, bool, headerDrop) 
 		// of a message already received and ignored from
 		// processing", and "receipt of duplicate messages MUST be
 		// acknowledged". Any other number is ahead of the one
-		// expected: out of order messages "may be discarded
-		// requiring a retransmission by the peer", which is the
-		// option taken, acknowledged with the current Nr (design,
-		// "The control channel"). Neither moves Nr, so neither is
-		// recorded.
-		if seqLE(h.ns, c.nr-1) {
+		// expected: held for its turn when the peer's window lets it
+		// be there, and discarded past it, "requiring a
+		// retransmission by the peer". Acknowledged either way with
+		// the current Nr (design, "The control channel"). Neither
+		// moves Nr, so neither is recorded.
+		switch ahead := int(h.ns - c.nr); {
+		case seqLE(h.ns, c.nr-1), c.held[h.ns] != nil:
 			c.counters.duplicates++
-		} else {
+		case ahead < c.window:
+			if c.held == nil {
+				c.held = map[uint16][]byte{}
+			}
+			c.held[h.ns] = slices.Clone(b)
+			fallthrough
+		default:
 			c.counters.outOfOrder++
 		}
 		c.owe(now)
@@ -324,6 +343,15 @@ func (c *channel) receive(now time.Time, b []byte) (delivery, bool, headerDrop) 
 	c.owe(now)
 	m, v, r := parseMessage(body, c.secret)
 	return delivery{sessionID: h.sessionID, m: m, v: v, r: r}, true, headerOK
+}
+
+// ready is the held message whose turn has come, for the owner to give
+// back to receive, or false. The owner asks after each message until
+// there is none: receive takes one message and delivers one.
+func (c *channel) ready() ([]byte, bool) {
+	b, ok := c.held[c.nr]
+	delete(c.held, c.nr)
+	return b, ok
 }
 
 // tick does what is due at now: the retransmission of the front
