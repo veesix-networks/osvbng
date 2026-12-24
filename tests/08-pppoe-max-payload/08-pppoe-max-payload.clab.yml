@@ -58,6 +58,7 @@ topology:
       binds:
         - config/subscribers/config-1500.json:/config/config.json:ro
         - config/subscribers/config-1492.json:/config/config-1492.json:ro
+        - config/subscribers/config-3000.json:/config/config-3000.json:ro
         - ../lib/tcp-syn.py:/lib/tcp-syn.py:ro
 
   links:

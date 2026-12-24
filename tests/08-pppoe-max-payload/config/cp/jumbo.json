@@ -1,0 +1,10 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-lab-1"}, "ports": {"port": [{"config": {"name": "access0", "mtu": 3100}}, {"config": {"name": "core0", "mtu": 3000}}]}}
+  ]},
+  "subscriber-management": {
+    "pppoe": {"profiles": {"profile": [
+      {"config": {"name": "ppp-1500", "max-payload": 3000}}
+    ]}}
+  }
+}
