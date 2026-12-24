@@ -54,7 +54,7 @@ gives other figures; the shape is what carries over.
 
 | Reading | Good | Look again |
 | --- | --- | --- |
-| Frames a worker, 128 random flows on 8 | Busiest under 1.5 times the even share | One worker with everything, or a worker with none |
+| Frames a worker, 128 random flows on 8 | Busiest under twice the even share (29 against 16 was seen on a good card) | One worker with everything, or a worker with none |
 | One worker, L2TP decapsulated and routed | 4 million a second | Less than half: a debug build, one queue, or CPUs not isolated |
 | Eight workers, the card spreading | 20 million or more | The same as one worker: the spread is not happening |
 | The software spread | 10 to 12 million, its worker about 54 clocks a frame in the node and 210 receiving | 5 million: frames are handed over late, behind the IP path |
