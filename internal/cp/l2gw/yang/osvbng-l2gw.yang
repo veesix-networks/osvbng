@@ -65,6 +65,8 @@ module osvbng-l2gw {
       type enumeration {
         enum DOT1AD { description "0x88a8."; }
         enum DOT1Q { description "0x8100."; }
+        enum QINQ_9100 { description "0x9100, for a handoff to equipment older than 802.1ad."; }
+        enum QINQ_9200 { description "0x9200, as QINQ_9100."; }
       }
       default DOT1AD;
       osvbng:help "The outer tag's TPID toward the handoff (TR-101 2.5: 802.1ad)";

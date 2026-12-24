@@ -57,7 +57,7 @@ the outer TPID, and the egress VLAN ranges the allocator hands out.
 | `parent-type` | `PORT`, `VXLAN_TERMINATOR` | mandatory | What lines leave through. |
 | `port` | name | - | The port's role name, with `PORT`. Every member of the circuits' resilience groups must have it. |
 | `vxlan-terminator` | terminator | - | The terminator, with `VXLAN_TERMINATOR` (see [VXLAN and EVPN](vxlan-evpn.md)). Its resilience group must be the group of every circuit that uses this handoff group. |
-| `outer-tpid` | `DOT1AD`, `DOT1Q` | DOT1AD | The outer tag's TPID toward the handoff. |
+| `outer-tpid` | `DOT1AD`, `DOT1Q`, `QINQ_9100`, `QINQ_9200` | DOT1AD | The outer tag's TPID toward the handoff. |
 | `svlan-first`, `svlan-last` | VLAN id | - | Egress S-VLANs the allocator gives dynamic lines. Equal, every line has that one S-VLAN (a VLAN per ISP). Absent, a dynamic line's S-VLAN must come from RADIUS. |
 | `cvlan-first`, `cvlan-last` | VLAN id | - | Egress C-VLANs the allocator gives. Absent, a line leaves with its S-VLAN alone, one line per S-VLAN, unless RADIUS gives a C-VLAN. |
 | `keep-cvlan` | boolean | false | A line keeps its access C-VLAN and gets the lowest S-VLAN of the range with that C-VLAN free (the L2BSA model). RADIUS's C-VLAN still wins. Refused beside a C-VLAN range. |

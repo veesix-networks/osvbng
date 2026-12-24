@@ -170,11 +170,8 @@ func (c *l2gwCircuit) same(o *l2gwCircuit) bool {
 // outerTpid is the circuit's outer TPID as it arrives: the tag's, else
 // 802.1ad for the outer of two tags and 802.1Q otherwise (TR-459 R-139).
 func outerTpid(stack []*upv1.Tag) uint16 {
-	switch stack[0].GetTpid() {
-	case upv1.Tpid_TPID_DOT1Q:
-		return tpidDot1q
-	case upv1.Tpid_TPID_DOT1AD:
-		return tpidDot1ad
+	if t, ok := tpids[stack[0].GetTpid()]; ok {
+		return t
 	}
 	if len(stack) == 2 {
 		return tpidDot1ad
@@ -274,8 +271,8 @@ func (d *Driver) programLine(ctx context.Context, api apiClient, id string, c *l
 	if len(stack) > 0 {
 		a.HandoffOuter = uint16(stack[0].GetVid())
 		a.HandoffOuterTpid = tpidDot1ad
-		if stack[0].GetTpid() == upv1.Tpid_TPID_DOT1Q {
-			a.HandoffOuterTpid = tpidDot1q
+		if t, ok := tpids[stack[0].GetTpid()]; ok {
+			a.HandoffOuterTpid = t
 		}
 	}
 	if len(stack) == 2 {

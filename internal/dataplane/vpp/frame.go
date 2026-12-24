@@ -45,6 +45,7 @@ const (
 	etherTypeVLAN  = 0x8100
 	etherTypeQinQ  = 0x88a8
 	etherTypeQinQ2 = 0x9100
+	etherTypeQinQ3 = 0x9200
 )
 
 // arrivalTags reads the arrival VLANs from the frame itself, outermost
@@ -108,7 +109,7 @@ func arrivalVids(ref *cpriv1.CircuitRef) (outer, inner uint16, ok bool) {
 }
 
 func isVLANEtherType(et uint16) bool {
-	return et == etherTypeVLAN || et == etherTypeQinQ || et == etherTypeQinQ2
+	return et == etherTypeVLAN || et == etherTypeQinQ || et == etherTypeQinQ2 || et == etherTypeQinQ3
 }
 
 // toUpFrame builds the contract frame from the registry's view of the

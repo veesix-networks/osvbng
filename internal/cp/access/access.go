@@ -294,6 +294,9 @@ func verifyPorts(t *config.Tree) error {
 	if err != nil { // covskip: decode only fails in the two marked ways above
 		return err
 	}
+	// A port's outer type beside 0x8100, and the circuit that said it.
+	type outer struct{ tpid, circuit string }
+	outers := map[string]outer{}
 	for _, c := range cfg.Circuits.Circuit {
 		id, h := c.Config.ID, c.Handover.Config
 		if h.ParentType == "PORT" && len(ports[h.Port]) == 0 {
@@ -308,6 +311,26 @@ func verifyPorts(t *config.Tree) error {
 			if !tc.Any && tc.Vid == 0 {
 				return fmt.Errorf("circuit %s: tag %d needs a vid or any", id, tc.Position)
 			}
+			if tc.Position != 1 {
+				if tc.Tpid != "" && tc.Tpid != "DOT1Q" {
+					return fmt.Errorf("circuit %s: tpid %s is for the outermost tag, the one inside it is DOT1Q", id, tc.Tpid)
+				}
+				continue
+			}
+			tpid := tc.Tpid
+			if tpid == "" && len(tags) == 2 {
+				tpid = "DOT1AD"
+			}
+			if tpid == "" || tpid == "DOT1Q" {
+				continue
+			}
+			// The dataplane has one outer type a port beside 0x8100
+			// (ADR 0133 point 2).
+			parent := h.ParentType + " " + h.Port + h.VxlanTerminator
+			if o, ok := outers[parent]; ok && o.tpid != tpid {
+				return fmt.Errorf("circuit %s: outer tpid %s on a port where circuit %s has %s; a port takes one beside DOT1Q", id, tpid, o.circuit, o.tpid)
+			}
+			outers[parent] = outer{tpid, id}
 		}
 	}
 	return nil
@@ -1438,12 +1461,8 @@ func circuitEntity(c circuitConfig, ra *upv1.Ipv6Ra) *upv1.Entity {
 	}
 	for _, t := range tags {
 		tag := &upv1.Tag{Vid: t.Config.Vid, Any: t.Config.Any, VidLast: t.Config.VidLast}
-		switch t.Config.Tpid {
-		case "DOT1Q":
-			tag.Tpid = upv1.Tpid_TPID_DOT1Q
-		case "DOT1AD":
-			tag.Tpid = upv1.Tpid_TPID_DOT1AD
-		}
+		// The leaf's enums are the contract's, less its prefix.
+		tag.Tpid = upv1.Tpid(upv1.Tpid_value["TPID_"+t.Config.Tpid])
 		h.Stack = append(h.Stack, tag)
 	}
 	cc := c.Config

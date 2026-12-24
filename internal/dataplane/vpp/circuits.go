@@ -41,6 +41,9 @@ type circuitRegistry struct {
 	// like the handles: the mirror re-applies the entities.
 	named   map[string]bool
 	portMTU map[string]uint32
+	// portSTags is the outer tag type each port was told, 0x88a8 or another
+	// (ADR 0133); a port told nothing is not in it.
+	portSTags map[string]uint16
 	// fault is why a role the node binds has no port this epoch (a DPDK
 	// device VPP did not attach, a resource with no single address):
 	// what its DataplanePort is refused with (dpdk.go).
@@ -317,6 +320,9 @@ type circuit struct {
 	// L3 from ("" = none), so updates reconcile the delta and teardown
 	// unborrows before anything is deleted.
 	Unnumbered string
+	// STag is the type of the circuit's outer tag when it is not
+	// 0x8100, 0 when it is (ADR 0133): 0x88a8, 0x9100 or 0x9200.
+	STag uint16
 	// Table is the node-local table both families of the circuit are
 	// bound to, as last programmed or observed (0, the default, for a
 	// new sub-interface), so a lender change binds tables only when
@@ -362,6 +368,7 @@ func newCircuitRegistry() *circuitRegistry {
 		portMAC:      make(map[string]net.HardwareAddr),
 		named:        make(map[string]bool),
 		portMTU:      make(map[string]uint32),
+		portSTags:    make(map[string]uint16),
 		fault:        make(map[string]string),
 		terminators:  make(map[string]*terminator),
 		byAC:         make(map[string]*circuit),
@@ -399,6 +406,39 @@ func (r *circuitRegistry) resetNat() {
 	r.natOrphans = make(map[natKey]natMappingArgs)
 	r.natBypasses = make(map[string]*upv1.NatBypass)
 	r.natDestsSent = make(map[string][]natDestination)
+}
+
+// portSTag is the outer tag type a port has beside 0x8100 as this life of
+// the driver told it, and a circuit other than acID that has one there,
+// "" for none. A port that was told nothing has 0x88a8, but for one with
+// a circuit adopted from a dataplane that ran on: what that one was told
+// is not in any dump, so the answer is 0 and the port is told again.
+func (r *circuitRegistry) portSTag(port, acID string) (uint16, string) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	by, adopted := "", false
+	for id, c := range r.byAC {
+		if c.PortName != port {
+			continue
+		}
+		adopted = adopted || (c.STag == 0 && c.SubifFlags&uint32(interface_types.SUB_IF_API_FLAG_DOT1AD) != 0)
+		if id != acID && c.STag != 0 && (by == "" || id < by) {
+			by = id
+		}
+	}
+	if t, ok := r.portSTags[port]; ok {
+		return t, by
+	}
+	if adopted {
+		return 0, by
+	}
+	return tpidDot1ad, by
+}
+
+func (r *circuitRegistry) setPortSTag(port string, tpid uint16) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.portSTags[port] = tpid
 }
 
 func (r *circuitRegistry) pppoeByID(id string) (*pppoeSess, bool) {
@@ -590,6 +630,7 @@ func (r *circuitRegistry) reset() {
 	r.portMAC = make(map[string]net.HardwareAddr)
 	r.named = make(map[string]bool)
 	r.portMTU = make(map[string]uint32)
+	r.portSTags = make(map[string]uint16)
 	r.fault = make(map[string]string)
 	r.terminators = make(map[string]*terminator)
 	r.byAC = make(map[string]*circuit)

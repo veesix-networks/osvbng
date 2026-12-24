@@ -317,6 +317,11 @@ func TestVerifiersRefuse(t *testing.T) {
 		{"unknown port", circuit(`{"config": {"parent-type": "PORT", "port": "access9"}}`), "not a port of any user-plane"},
 		{"any outer", circuit(`{"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1, "any": true}}, {"config": {"position": 2, "vid": 7}}]}}`), "innermost"},
 		{"tag without vid", circuit(`{"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1}}]}}`), "needs a vid or any"},
+		{"outer type inside", circuit(`{"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1, "vid": 5}}, {"config": {"position": 2, "vid": 7, "tpid": "QINQ_9100"}}]}}`), "for the outermost tag"},
+		{"two outer types on a port", `{` + oneUP + `, "access": {"circuits": {"circuit": [
+		  {"config": {"id": "ac-8"}, "handover": {"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1, "vid": 5, "tpid": "QINQ_9100"}}, {"config": {"position": 2, "vid": 7}}]}}},
+		  {"config": {"id": "ac-9"}, "handover": {"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1, "vid": 6}}, {"config": {"position": 2, "vid": 7}}]}}}]}}}`,
+			"circuit ac-9: outer tpid DOT1AD on a port where circuit ac-8 has QINQ_9100"},
 		{"unknown parent kind", circuit(`{"config": {"parent-type": "VXLAN", "port": "access0"}}`), "identity"},
 		{"active not a member", group(`"active-member": "up9"}, "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}`), "not a member"},
 		{"member port missing", group(`"active-member": "up1"}, "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access7"]}}]}`), "has no port"},

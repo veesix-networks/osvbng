@@ -158,3 +158,82 @@ func TestComposedCircuitProgramsLikeLegacy(t *testing.T) {
 		t.Fatalf("untagged circuit %+v", c)
 	}
 }
+
+// ADR 0133, STAG-1 to STAG-4: a port is told the outer type of its first
+// circuit that has another than 0x8100 or 0x88a8, once and before the
+// circuit's sub-interface is made; the session's rewrite has it; and a
+// circuit of a second type on the port is refused, by the name of the one
+// that is there, until that one has gone.
+func TestAPortHasOneOuterTagTypeBesideDot1Q(t *testing.T) {
+	d, api := newEntityDriver(t)
+	put := func(id string, vid uint32, outer upv1.Tpid) error {
+		e := composedAC([]*upv1.Tag{{Vid: vid, Tpid: outer}, {Vid: 7}})
+		e.GetAttachmentCircuit().Id = id
+		return d.ApplyEntity("attachment_circuit", id, e)
+	}
+	told := func() (n int, before bool) {
+		for i, c := range api.calls {
+			if strings.HasPrefix(c, "s_tag_type") {
+				n++
+				before = i+1 < len(api.calls) && strings.HasPrefix(api.calls[i+1], "create_subif")
+			}
+		}
+		return n, before
+	}
+	if err := put("q", 90, upv1.Tpid_TPID_DOT1Q); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := told(); n != 0 {
+		t.Fatalf("a circuit with 0x8100 told the port a type: %v", api.calls)
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := put(id, 100+uint32(id[0]), upv1.Tpid_TPID_QINQ_9100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, before := told(); n != 1 || !before {
+		t.Fatalf("the port was told %d times, right before a sub-interface %v, want once: %v", n, before, api.calls)
+	}
+	c, _ := d.circuits.circuitByAC("a")
+	if _, _, tpid, err := circuitTags(c, 0, true, "bng_pppoe"); err != nil || tpid != 0x9100 {
+		t.Fatalf("a session's outer type is 0x%x, %v, want 0x9100", tpid, err)
+	}
+	for _, other := range []upv1.Tpid{upv1.Tpid_TPID_DOT1AD, upv1.Tpid_TPID_UNSPECIFIED, upv1.Tpid_TPID_QINQ_9200} {
+		if err := put("x", 300, other); err == nil || !strings.Contains(err.Error(), "where circuit a has 0x9100") {
+			t.Fatalf("a circuit with outer type %v beside 0x9100: %v", other, err)
+		}
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := d.DeleteEntity("attachment_circuit", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := put("x", 300, upv1.Tpid_TPID_UNSPECIFIED); err != nil {
+		t.Fatalf("0x88a8 with no circuit of another type left: %v", err)
+	}
+	if n, before := told(); n != 2 || !before {
+		t.Fatalf("the port was told %d times, want again for 0x88a8: %v", n, api.calls)
+	}
+}
+
+// A port told nothing has 0x88a8, so its circuits make no call for it; a
+// type from a later contract, and another than 0x8100 inside, are refused.
+func TestOuterTagTypeDefaultsAndRefusals(t *testing.T) {
+	d, api := newEntityDriver(t)
+	if err := d.ApplyEntity("attachment_circuit", "ac-1", composedAC([]*upv1.Tag{{Vid: 100}, {Vid: 7}})); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range api.calls {
+		if strings.HasPrefix(c, "s_tag_type") {
+			t.Fatalf("0x88a8 was told to a port that has it: %v", api.calls)
+		}
+	}
+	for want, stack := range map[string][]*upv1.Tag{
+		"not known here":        {{Vid: 100, Tpid: upv1.Tpid(99)}, {Vid: 7}},
+		"for the outermost tag": {{Vid: 100}, {Vid: 7, Tpid: upv1.Tpid_TPID_QINQ_9100}},
+	} {
+		if _, err := handoverOf("ac-2", composedAC(stack).GetAttachmentCircuit()); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want an error with %q, got %v", want, err)
+		}
+	}
+}

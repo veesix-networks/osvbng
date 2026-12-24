@@ -222,7 +222,7 @@ func Parse(frame []byte) (*Message, error) {
 	var outer, inner uint16
 	for i := 0; i < 2; i++ {
 		et := binary.BigEndian.Uint16(frame[off : off+2])
-		if et != 0x8100 && et != 0x88a8 && et != 0x9100 {
+		if et != 0x8100 && et != 0x88a8 && et != 0x9100 && et != 0x9200 {
 			break
 		}
 		if len(frame) < off+4 {

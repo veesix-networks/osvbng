@@ -103,7 +103,7 @@ untagged circuit.
 | `position` | 1 to 2 | - | 1 is the outer tag (the S-VLAN of a double-tagged circuit), 2 the inner (the C-VLAN). |
 | `vid` | 1 to 4094 | unset | The VLAN id matched at this position. Omitted when `any` is true. |
 | `any` | boolean | false | Match any VLAN id at this position. Allowed on the innermost tag only: an S-VLAN with any C-VLAN inside it is one circuit. See [below](#a-c-vlan-per-home). |
-| `tpid` | `DOT1Q` (0x8100), `DOT1AD` (0x88a8) | see text | The tag protocol id. Unset, the outer of two tags is 802.1ad and any other tag 802.1Q (TR-459 R-139). Set `DOT1Q` on the outer tag for an access network that stacks 0x8100 twice. |
+| `tpid` | `DOT1Q` (0x8100), `DOT1AD` (0x88a8), `QINQ_9100` (0x9100), `QINQ_9200` (0x9200) | see text | The tag protocol id. Unset, the outer of two tags is 802.1ad and any other tag 802.1Q (TR-459 R-139). Set `DOT1Q` on the outer tag for an access network that stacks 0x8100 twice. The last two are for OLTs and switches that send an older outer tag, and go on the outer tag only. The circuits of one port take one type beside `DOT1Q`: a commit with two is refused. |
 
 ### A C-VLAN per home
 

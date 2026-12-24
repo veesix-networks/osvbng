@@ -328,9 +328,14 @@ module osvbng-access {
       type enumeration {
         enum DOT1Q { description "0x8100."; }
         enum DOT1AD { description "0x88a8."; }
+        enum QINQ_9100 { description "0x9100, the outer of two tags from equipment older than 802.1ad; outermost tag only."; }
+        enum QINQ_9200 { description "0x9200, as QINQ_9100."; }
       }
       osvbng:help "TPID; unset means 802.1ad for the outer of two tags, 802.1Q otherwise (TR-459 R-139)";
-      description "The tag protocol id; the default follows TR-459 R-139 and is applied at the driver.";
+      description
+        "The tag protocol id; the default follows TR-459 R-139 and is
+         applied at the driver. The circuits of one port have at most one
+         outer type beside 0x8100 (ADR 0133).";
     }
   }
 

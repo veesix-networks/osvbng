@@ -1,0 +1,60 @@
+{
+ "subscriber-management": {
+  "l2gw": {
+   "handoff-groups": {
+    "handoff-group": [
+     {
+      "config": {
+       "name": "isp-green",
+       "parent-type": "PORT",
+       "port": "access0",
+       "outer-tpid": "QINQ_9200"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "access": {
+  "circuits": {
+   "circuit": [
+    {
+     "config": {
+      "id": "wholesale",
+      "description": "an S-VLAN behind 0x9100 that leaves behind 0x9200"
+     },
+     "l2gw": {
+      "config": {
+       "mode": "STATIC",
+       "handoff-group": "isp-green",
+       "handoff-svlan": 600
+      }
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 500,
+          "tpid": "QINQ_9100"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "any": true
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

@@ -128,8 +128,11 @@ func TestInjectIsBehindTheCircuitsOuterTagType(t *testing.T) {
 		SubifFlags: uint32(interface_types.SUB_IF_API_FLAG_TWO_TAGS | interface_types.SUB_IF_API_FLAG_DOT1AD)})
 	d.circuits.put(&circuit{ACID: "ac-q", PortName: "access0", SwIfIndex: 102, OwnsSubif: true, SubID: 200<<12 | 7,
 		SubifFlags: uint32(interface_types.SUB_IF_API_FLAG_TWO_TAGS)})
+	d.circuits.put(&circuit{ACID: "ac-91", PortName: "access0", SwIfIndex: 103, OwnsSubif: true, SubID: 44<<12 | 7, STag: 0x9100,
+		SubifFlags: uint32(interface_types.SUB_IF_API_FLAG_TWO_TAGS | interface_types.SUB_IF_API_FLAG_DOT1AD)})
 	for id, want := range map[string][]byte{
 		"ac-ad": {0x88, 0xa8, 0, 100, 0x81, 0, 0, 7, 0x08, 0},
+		"ac-91": {0x91, 0, 0, 44, 0x81, 0, 0, 7, 0x08, 0},
 		"ac-q":  {0x81, 0, 0, 200, 0x81, 0, 0, 7, 0x08, 0},
 	} {
 		answer := &cpriv1.CircuitRef{AcId: id, Arrival: &cpriv1.CircuitRef_Vlan{Vlan: &cpriv1.VlanArrival{

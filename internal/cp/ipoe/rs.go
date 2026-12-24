@@ -58,7 +58,7 @@ func parseRS(b []byte) (rsFrame, error) {
 	off := 12
 	for len(b) >= off+4 {
 		t := binary.BigEndian.Uint16(b[off:])
-		if t != etherTypeDot1Q && t != etherTypeDot1AD {
+		if t != etherTypeDot1Q && t != etherTypeDot1AD && t != 0x9100 && t != 0x9200 {
 			break
 		}
 		off += 4

@@ -241,8 +241,17 @@ func (d *Driver) applyAttachmentCircuit(id string, ac *upv1.AttachmentCircuit) e
 		same := existing.PortName == h.port &&
 			existing.OwnsSubif == tagged &&
 			existing.SubifFlags == uint32(flags) &&
-			existing.SubID == subID
+			existing.SubID == subID &&
+			(existing.STag == h.sTag() || existing.STag == 0)
 		if same {
+			// 0 on a circuit adopted from a dataplane that ran on: what
+			// its port was told is told again, which changes nothing.
+			if existing.STag != h.sTag() {
+				if err := d.portSTag(ctx, api, id, h, parentIdx); err != nil {
+					return err
+				}
+				existing.STag = h.sTag()
+			}
 			if err := d.reconcileCircuit(ctx, api, existing, ac, wantPunts); err != nil {
 				return err
 			}
@@ -273,6 +282,31 @@ func (d *Driver) applyAttachmentCircuit(id string, ac *upv1.AttachmentCircuit) e
 	return d.refreshSrgMembers(ctx, api, h.port)
 }
 
+// portSTag has the circuit's port take the circuit's outer tag type,
+// before its sub-interface is made: a port has one beside 0x8100, and
+// what the sub-interface sends has the type the port has then (ADR 0133,
+// osvbng-vpp patch 0026). A circuit with 0x8100, and one of the type the
+// port has already, make no call; one of another type than a circuit
+// that is there is refused, naming it.
+func (d *Driver) portSTag(ctx context.Context, api apiClient, id string, h handover, parentIdx uint32) error {
+	want := h.sTag()
+	if want == 0 {
+		return nil
+	}
+	has, by := d.circuits.portSTag(h.port, id)
+	if by != "" && has != want {
+		return fmt.Errorf("attachment_circuit %s: outer tag type 0x%x on port %s, where circuit %s has 0x%x", id, want, h.port, by, has)
+	}
+	if has == want {
+		return nil
+	}
+	if err := api.SetInterfaceSTagType(ctx, parentIdx, want); err != nil {
+		return fmt.Errorf("attachment_circuit %s: port %s: %w", id, h.port, err)
+	}
+	d.circuits.setPortSTag(h.port, want)
+	return nil
+}
+
 // buildCircuit creates and programs a circuit the registry does not
 // hold, rolled back out when its programming fails.
 func (d *Driver) buildCircuit(ctx context.Context, api apiClient, id string,
@@ -287,6 +321,9 @@ func (d *Driver) buildCircuit(ctx context.Context, api apiClient, id string,
 		// tagged with its contract id so the next agent life adopts it.
 		tag, err := tagFor("attachment_circuit", id)
 		if err != nil {
+			return err
+		}
+		if err := d.portSTag(ctx, api, id, h, parentIdx); err != nil {
 			return err
 		}
 		swIfIndex, err = api.CreateSubif(ctx, parentIdx, subID, flags,
@@ -318,6 +355,7 @@ func (d *Driver) buildCircuit(ctx context.Context, api apiClient, id string,
 		OwnsSubif:  tagged,
 		SubifFlags: uint32(flags),
 		SubID:      subID,
+		STag:       h.sTag(),
 		Punts:      map[uint8]bool{},
 	}
 	if obs := d.circuits.observe(swIfIndex); obs != nil && !tagged {

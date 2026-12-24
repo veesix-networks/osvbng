@@ -700,8 +700,12 @@ message L2gwEvidence {
   // The egress tags: the outer, and the inner (0 for a one-tag egress).
   uint32 egress_outer_vlan = 5;
   uint32 egress_inner_vlan = 6;
-  // The outer's TPID is 802.1Q; false is 802.1ad (L2GW-14).
+  // The outer's TPID is 802.1Q; false is what egress_outer_tpid says
+  // (L2GW-14).
   bool egress_outer_dot1q = 7;
+  // The outer's type when it is neither, 0x9100 or 0x9200 (ADR 0133);
+  // 0 is 802.1ad, as every line recorded before the field had.
+  uint32 egress_outer_tpid = 8;
 }
 
 // TunnelAttributes is one session's tunnel as RADIUS names it (rfc2868

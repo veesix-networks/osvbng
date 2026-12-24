@@ -93,6 +93,10 @@ const (
 	Tpid_TPID_UNSPECIFIED Tpid = 0
 	Tpid_TPID_DOT1Q       Tpid = 1
 	Tpid_TPID_DOT1AD      Tpid = 2
+	// What equipment older than 802.1ad sends as the outer tag (ADR 0133).
+	// A port has at most one outer type beside 0x8100.
+	Tpid_TPID_QINQ_9100 Tpid = 3
+	Tpid_TPID_QINQ_9200 Tpid = 4
 )
 
 // Enum value maps for Tpid.
@@ -101,11 +105,15 @@ var (
 		0: "TPID_UNSPECIFIED",
 		1: "TPID_DOT1Q",
 		2: "TPID_DOT1AD",
+		3: "TPID_QINQ_9100",
+		4: "TPID_QINQ_9200",
 	}
 	Tpid_value = map[string]int32{
 		"TPID_UNSPECIFIED": 0,
 		"TPID_DOT1Q":       1,
 		"TPID_DOT1AD":      2,
+		"TPID_QINQ_9100":   3,
+		"TPID_QINQ_9200":   4,
 	}
 )
 
@@ -1835,12 +1843,14 @@ const file_osvbng_up_v1_attachment_proto_rawDesc = "" +
 	"\x15L2GW_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10L2GW_MODE_STATIC\x10\x01\x12\x12\n" +
 	"\x0eL2GW_MODE_DHCP\x10\x02\x12\x14\n" +
-	"\x10L2GW_MODE_PACKET\x10\x03*=\n" +
+	"\x10L2GW_MODE_PACKET\x10\x03*e\n" +
 	"\x04Tpid\x12\x14\n" +
 	"\x10TPID_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
 	"TPID_DOT1Q\x10\x01\x12\x0f\n" +
-	"\vTPID_DOT1AD\x10\x02*\x8c\x02\n" +
+	"\vTPID_DOT1AD\x10\x02\x12\x12\n" +
+	"\x0eTPID_QINQ_9100\x10\x03\x12\x12\n" +
+	"\x0eTPID_QINQ_9200\x10\x04*\x8c\x02\n" +
 	"\fPuntProtocol\x12\x1d\n" +
 	"\x19PUNT_PROTOCOL_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14PUNT_PROTOCOL_DHCPV4\x10\x01\x12\x18\n" +

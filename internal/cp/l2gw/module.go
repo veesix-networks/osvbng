@@ -543,8 +543,9 @@ func staticOuter(handoffSvlan uint32, g handoffGroup) uint32 {
 
 // tpid is the contract's TPID of a handoff group's outer tag (L2GW-14).
 func (g handoffGroup) tpid() upv1.Tpid {
-	if g.OuterTpid == "DOT1Q" {
-		return upv1.Tpid_TPID_DOT1Q
+	// The leaf's enums are the contract's, less its prefix.
+	if t := upv1.Tpid(upv1.Tpid_value["TPID_"+g.OuterTpid]); t != upv1.Tpid_TPID_UNSPECIFIED {
+		return t
 	}
 	return upv1.Tpid_TPID_DOT1AD
 }
