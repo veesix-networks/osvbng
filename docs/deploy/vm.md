@@ -24,9 +24,9 @@ bash debian.sh
 
 That one script does the whole install. It fetches the `osvbng`
 command and the VM image of the latest release and checks them,
-installs KVM and libvirt, sets the host up, makes the VM, installs
-osvbng in it as one box and binds its ports. It changes nothing before
-you have confirmed a summary of what it will do.
+installs KVM and libvirt, sets the host up, makes the VM and installs
+osvbng in it as one box. It changes nothing before you have confirmed
+a summary of what it will do.
 
 It asks in a few boxes, each with a default:
 
@@ -34,7 +34,6 @@ It asks in a few boxes, each with a default:
 | --- | --- |
 | The NICs for the VM | none: tick them in the list. It shows the ports the dataplane can drive, by model, and leaves out the one the host uses |
 | For a NIC that has virtual functions: one of them, or the whole port | a virtual function |
-| Which NIC faces the subscribers | the first: it becomes the port `access0`, the others `core0` onwards |
 | How many CPUs the VM takes | up to 16 of the CPUs beside the NICs, as whole cores |
 | The VM's memory in GB | 16 |
 | The management network | a bridge that is there; or the host's own network, by a new bridge on its interface that keeps the host's address; or a private network only the host reaches |
@@ -50,19 +49,41 @@ read `/var/log/osvbng-host-setup.log`. It takes a few minutes and ends
 with:
 
 ```text
-== Ports
-bound:
-  access0  0000:03:00.0  (this host's 0000:41:00.0)
-  core0  0000:04:00.0  (this host's 0000:41:00.1)
+== The VM's devices
+address       interface   driver      mac
+0000:03:00.0  enp3s0      mlx5_core   b8:ce:f6:00:00:01
+0000:04:00.0  enp4s0      mlx5_core   b8:ce:f6:00:00:02
 
 == Done
-bng1 is a running BNG with no subscribers configured yet.
+osvbng is installed in bng1. No port is bound yet: name your ports and give them devices from the list above.
 Log in from this host:   ssh -i /root/.ssh/id_ed25519 osvbng@192.0.2.20
 ```
 
 The VM's `osvbng` user takes root's SSH key on the host, which the
 script makes when root has none; `--ssh-key` gives it yours. Its
 console is logged to `/var/log/libvirt/qemu/<name>-console.log`.
+
+## Bind the ports
+
+The script binds no port: a port is a name you choose, and what
+carries it is yours to say. In the VM, give each of your ports one or
+more of the devices listed, then restart the dataplane. Here two
+ports, one device each:
+
+```bash
+osvbng configure
+osvbng set user-planes user-plane up-1 ports port access0 device 0000:03:00.0
+osvbng set user-planes user-plane up-1 ports port core0 device 0000:04:00.0
+osvbng commit -m "ports" -acknowledge dataplane-restart
+osvbng request user-planes user-plane up-1 restart-dataplane acknowledge-disruption true -m "ports"
+```
+
+A port given several devices is one aggregated port, its members in
+the order given. One device can carry both the subscribers and the
+network on its sub-interfaces, as a router on a stick does: that is
+one port. [User planes](../config/user-planes.md) has the whole of a
+port's configuration. Once a port is committed, `osvbng show
+user-planes` lists the user plane's devices and what each carries.
 
 Then follow a guide for your subscribers, such as
 [IPoE](../guides/ipoe.md) or [PPPoE](../guides/pppoe.md). A circuit
@@ -79,7 +100,7 @@ Every question is also a flag, and `--yes` asks nothing:
 
 ```bash
 bash debian.sh --yes \
-  --device 0000:41:00.0 --device 0000:41:00.1 --access 0000:41:00.0 \
+  --device 0000:41:00.0 --device 0000:41:00.1 \
   --vcpus 8 --memory 16 \
   --bridge br0 --bridge-port eno1 \
   --bridge-address 192.0.2.10/24 --bridge-gateway 192.0.2.1 \
@@ -237,25 +258,4 @@ sudo osvbng install
 Answer the questions (the defaults suit one box), then reboot the VM
 when it asks.
 
-### Bind the ports
-
-List the NICs the VM has:
-
-```text
-$ osvbng show user-planes
-...
-device
-user-plane  name          kernel-name  driver     mac                link-up  numa-node  port
-up-1        0000:07:00.0  enp7s0       mlx5_core  b8:ce:f6:00:00:01  true     -1         -
-up-1        0000:08:00.0  enp8s0       mlx5_core  b8:ce:f6:00:00:02  true     -1         -
-```
-
-Bind each port to one, then restart the dataplane:
-
-```bash
-osvbng configure
-osvbng set user-planes user-plane up-1 ports port access0 device 0000:07:00.0
-osvbng set user-planes user-plane up-1 ports port core0 device 0000:08:00.0
-osvbng commit -m "ports" -acknowledge dataplane-restart
-osvbng request user-planes user-plane up-1 restart-dataplane acknowledge-disruption true -m "ports"
-```
+Then [bind the ports](#bind-the-ports).

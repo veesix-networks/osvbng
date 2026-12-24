@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # A Debian 13 host made ready for an osvbng VM, the VM made, and
-# osvbng installed in it as one box with its ports bound
+# osvbng installed in it as one box. The ports are the operator's to
+# name and bind in the configuration, as on every install (ADR 0127)
 # (docs/deploy/vm.md, osvbng #890, #897). One file to fetch and run:
 # it fetches the osvbng command and the VM image of its release
 # itself, asks in dialog boxes on a terminal, and shows what it will
@@ -46,7 +47,6 @@ usage: debian.sh [--yes] [flags]
   --name <name>           the VM's name (bng1)
   --ssh-key <file.pub>    the public key for the VM's osvbng user (root's, made if there is none)
   --device <pci>          a NIC or a virtual function for the VM; repeat for each
-  --access <pci>          which of them faces the subscribers (the first)
   --vfs <interface>=<n>   make n virtual functions on a NIC, now and at every boot; repeat
   --vcpus <n>             how many CPUs beside the NICs the VM takes (up to 16)
   --cpus <list>           or the host CPUs themselves
@@ -67,7 +67,7 @@ usage: debian.sh [--yes] [flags]
 EOF
 }
 
-yes=0 reboot_ok=1 prepare=1 install=1 reset=0 pagesize=1G diskdir="" image="" name="" key="" cpus="" vcpus="" memory="" bridge="" port="" address="" gateway="" version="" access=""
+yes=0 reboot_ok=1 prepare=1 install=1 reset=0 pagesize=1G diskdir="" image="" name="" key="" cpus="" vcpus="" memory="" bridge="" port="" address="" gateway="" version=""
 devices=() vfs=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -85,7 +85,6 @@ while [ $# -gt 0 ]; do
     --name) name=$2 ;;
     --ssh-key) key=$2 ;;
     --device) devices+=("$2") ;;
-    --access) access=$2 ;;
     --vfs) vfs+=("$2") ;;
     --cpus) cpus=$2 ;;
     --vcpus) vcpus=$2 ;;
@@ -127,7 +126,7 @@ keep() {
   sed -i "/^$1=/d" "$answers"
   echo "$1=$2" >> "$answers"
 }
-for var in version image name key cpus memory bridge port address gateway access; do
+for var in version image name key cpus memory bridge port address gateway; do
   [ -n "${!var}" ] || printf -v "$var" %s "$(saved "$var")"
 done
 if [ ${#devices[@]} -eq 0 ] && [ -n "$(saved devices)" ]; then
@@ -341,17 +340,7 @@ fi
 keep devices "${devices[*]}"
 device_flags=()
 for device in "${devices[@]}"; do device_flags+=(--device "$device"); done
-if [ -z "$access" ]; then
-  access=${devices[0]}
-  if [ "$tui" = 1 ] && [ ${#devices[@]} -gt 1 ]; then
-    items=()
-    for device in "${devices[@]}"; do items+=("$device" "$(model "$device")" OFF); done
-    items[2]=ON
-    access=$(box --radiolist "Which one faces the subscribers? It becomes the port access0, and the others core0 onwards." 16 78 8 "${items[@]}") || die "stopped at the access port"
-  fi
-fi
-keep access "$access"
-echo "for the VM: ${devices[*]} (access: $access)"
+echo "for the VM: ${devices[*]}"
 
 say "CPUs and memory"
 if [ -z "$cpus" ]; then
@@ -478,7 +467,7 @@ if virsh dominfo "$name" > /dev/null 2>&1; then
   vm_there=1
 else
   say "Summary"
-  summary="The VM $name: CPUs $cpus of NUMA node $node, $memory GB, NICs ${devices[*]} (access: $access), management on $bridge."
+  summary="The VM $name: CPUs $cpus of NUMA node $node, $memory GB, NICs ${devices[*]}, management on $bridge."
   [ -r "$image" ] && summary+="
 Its image: $image" || summary+="
 Its image is fetched: osvbng $version, about 900 MB."
@@ -495,7 +484,7 @@ On this host:$changes
 A reboot follows where the kernel's settings or the bridge need one, and the rest is done after it without anybody here."
   [ "$install" = 0 ] || summary+="
 
-osvbng is then installed in the VM as one box, with ${access} as access0."
+osvbng is then installed in the VM as one box. Its ports are yours to name and bind afterwards."
   echo "$summary"
   confirm "$summary
 
@@ -747,48 +736,28 @@ fi
 converged() { in_vm "sudo osvbng show /system/state/converged" > /dev/null 2>&1; }
 wait_for 180 "osvbng's control plane in the VM" converged
 
-# The ports. libvirt records where it put each device in the VM, and
-# the user plane there lists the same addresses, so each chosen device
-# is named by the address it has in the VM: the access one is access0,
-# the others core0 onwards.
-say "Ports"
-up=$(in_vm "sudo osvbng show user-planes" | awk '$2 ~ /^[0-9a-f][0-9a-f][0-9a-f][0-9a-f]:/ { print $1; exit }')
-guest_of() {
-  virsh dumpxml "$name" | awk -v want="$1" '
-    function addr(line,    d, b, s, f) {
-      match(line, /domain=.0x[0-9a-f]+/); d = substr(line, RSTART + 10, RLENGTH - 10)
-      match(line, /bus=.0x[0-9a-f]+/); b = substr(line, RSTART + 7, RLENGTH - 7)
-      match(line, /slot=.0x[0-9a-f]+/); s = substr(line, RSTART + 8, RLENGTH - 8)
-      match(line, /function=.0x[0-9a-f]+/); f = substr(line, RSTART + 12, RLENGTH - 12)
-      return d ":" b ":" s "." f
-    }
-    /<hostdev / { in_dev = 1; host = "" }
-    in_dev && /<source>/ { in_source = 1 }
-    in_dev && in_source && /<address / { host = addr($0) }
-    in_dev && /<\/source>/ { in_source = 0 }
-    in_dev && !in_source && /<address type=.pci./ && host == want { print addr($0); exit }
-    /<\/hostdev>/ { in_dev = 0 }'
-}
-sets="" core=0 bound=""
-for device in "${devices[@]}"; do
-  guest=$(guest_of "$device")
-  if [ -z "$guest" ]; then
-    echo "could not tell where $device is in the VM"
-    sets=""
-    break
-  fi
-  if [ "$device" = "$access" ]; then role=access0; else role=core$core core=$((core + 1)); fi
-  sets+=" && osvbng set user-planes user-plane ${up:-up-1} ports port $role device $guest"
-  bound+="
-  $role  $guest  (this host's $device)"
+# The ports are not bound here: a port is a name the operator gives
+# one or more of these devices, or a sub-interface of one, in the
+# configuration.
+say "The VM's devices"
+# Read from the VM's kernel: the control plane lists a user plane's
+# devices only once the configuration names that user plane, which is
+# the operator's first commit.
+in_vm "sh -s" <<'EOF'
+uplink=$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)
+printf '%-14s%-12s%-12s%-19s%s\n' address interface driver mac ""
+for d in /sys/class/net/*/device; do
+  n=$(basename "$(dirname "$d")")
+  a=$(basename "$(readlink -f "$d")")
+  case $a in ????:??:??.?) ;; *) continue ;; esac
+  note=""
+  [ "$n" != "$uplink" ] || note="management"
+  printf '%-14s%-12s%-12s%-19s%s\n' "$a" "$n" "$(basename "$(readlink "$d/driver")")" "$(cat "/sys/class/net/$n/address")" "$note"
 done
-if [ -n "$sets" ] && in_vm "sudo sh -c 'osvbng configure$sets && osvbng commit -m ports -acknowledge dataplane-restart && osvbng request user-planes user-plane ${up:-up-1} restart-dataplane acknowledge-disruption true -m ports'"; then
-  echo "bound:$bound"
-else
-  echo "the ports are not bound: in the VM, osvbng show user-planes lists its devices, and docs/deploy/vm.md says how to bind them"
-fi
+EOF
 
 say "Done"
-echo "$name is a running BNG with no subscribers configured yet."
+echo "osvbng is installed in $name. No port is bound yet: name your ports and give them devices from the list above."
+echo "How: https://docs.osvbng.v6n.io/deploy/vm/#bind-the-ports"
 echo "Log in from this host:   ssh -i $identity osvbng@$vm"
 echo "Then follow a guide for your subscribers: https://docs.osvbng.v6n.io"
