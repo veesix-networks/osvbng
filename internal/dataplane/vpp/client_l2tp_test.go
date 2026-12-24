@@ -6,6 +6,8 @@ package vpp
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -184,5 +186,52 @@ func TestWatchL2tpKeepalives(t *testing.T) {
 	}
 	if _, ok := <-out; ok {
 		t.Fatal("the channel outlived the watch")
+	}
+}
+
+// L2TP-SPREAD-5: a user plane with a ConnectX port has the kernel give
+// the cards L2TP's port at its first tunnel or circuit, once a life;
+// one with no ConnectX port asks for nothing, and a refusal is logged
+// and stops no tunnel.
+func TestTheCardsAreGivenL2tpsPortOnceWhereAPortIsAConnectX(t *testing.T) {
+	was := registerL2TPPort
+	t.Cleanup(func() { registerL2TPPort = was })
+	asked := 0
+	var refuse error
+	registerL2TPPort = func() error { asked++; return refuse }
+	with := func(ports ...dpdkPort) *Driver {
+		lc := defaultLaunchConfig()
+		lc.DPDK = ports
+		return New(slog.Default(), Config{Launch: lc}, nil)
+	}
+	connectx := dpdkPort{PCI: "0000:12:00.0", Role: "core0", Kernel: mlx5KernelDriver}
+	intel := dpdkPort{PCI: "0000:37:00.0", Role: "access0"}
+
+	d := with(intel, connectx)
+	d.l2tpMu.Lock()
+	d.cardsReadL2TP()
+	d.cardsReadL2TP()
+	d.l2tpMu.Unlock()
+	if asked != 1 {
+		t.Errorf("asked %d times with a ConnectX port, want once a life", asked)
+	}
+
+	asked = 0
+	d = with(intel)
+	d.l2tpMu.Lock()
+	d.cardsReadL2TP()
+	d.l2tpMu.Unlock()
+	if asked != 0 {
+		t.Errorf("asked %d times with no ConnectX port, want never", asked)
+	}
+
+	refuse = errors.New("something else has UDP 1701")
+	d = with(connectx)
+	d.l2tpMu.Lock()
+	d.cardsReadL2TP()
+	d.cardsReadL2TP()
+	d.l2tpMu.Unlock()
+	if asked != 1 {
+		t.Errorf("a refusal was asked %d times, want once", asked)
 	}
 }
