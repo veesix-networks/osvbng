@@ -72,7 +72,9 @@ generator-up)
   echo "generator up"
   ;;
 generator-down)
-  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true; [ -f /srv/trex/load/node.sh ] && sudo bash /srv/trex/load/node.sh restore >/dev/null || true; [ -f /srv/trex/load/node.sh ] && sudo LOAD_CARD='"$LOAD_CARD"' bash /srv/trex/load/node.sh give-card'
+  # Its hugepages stay as files when it is killed, and a user plane started
+  # there next finds none free.
+  peer 'sudo docker rm -f trex >/dev/null 2>&1 || true; sudo sh -c "cat /proc/[0-9]*/maps 2>/dev/null | grep -q /dev/hugepages/rtemap_ || find /dev/hugepages -maxdepth 1 -name \"rtemap_*\" -delete"; [ -f /srv/trex/load/node.sh ] && sudo bash /srv/trex/load/node.sh restore >/dev/null || true; [ -f /srv/trex/load/node.sh ] && sudo LOAD_CARD='"$LOAD_CARD"' bash /srv/trex/load/node.sh give-card'
   echo "generator down"
   ;;
 run)

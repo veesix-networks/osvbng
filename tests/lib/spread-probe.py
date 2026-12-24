@@ -7,6 +7,7 @@
 
     spread-probe.py send <ifname> <dst-mac>
     spread-probe.py read <trace> <queues> [<glob> ...]
+    spread-probe.py shared <trace> <workers> <glob> [<glob> ...]
 
 send writes 128 flows of each kind out of an interface: IPoE, PPPoE and
 a frame of an unknown ethertype as a subscriber sends them (a source
@@ -22,6 +23,11 @@ how many frames arrived on each receive queue. A kind is "ONE QUEUE"
 when one queue has them all. It fails when a kind lost a frame, or is
 on one queue and matches none of the globs, which name the kinds this
 card is known not to spread.
+
+shared takes the same trace and prints, for each kind that matches a
+glob, how many of its frames dpdk-spread handed to each worker. It fails
+when a kind has fewer than all of them handed over, or fewer than
+<workers> workers were given any.
 """
 
 import collections
@@ -172,8 +178,29 @@ def read(trace, queues, known):
     return failed
 
 
+def shared(trace, workers, wanted):
+    text = open(trace, errors="replace").read()
+    given = collections.defaultdict(collections.Counter)
+    for packet in re.split(r"\nPacket \d+\n", text):
+        kind = re.search(r"02:5a:(\w\w):[0-9a-f:]{8} ->", packet, re.I)
+        to = re.search(r"dpdk-spread\n\s+spread hash \S+ to thread (\d+)", packet)
+        if kind and to:
+            given[int(kind[1], 16)][int(to[1])] += 1
+    failed = 0
+    for i, (name, tags, _, _) in enumerate(kinds()):
+        label = "%s, %s" % (name, tags)
+        if not any(fnmatch.fnmatch(label, g) for g in wanted):
+            continue
+        ok = sum(given[i].values()) == FLOWS and len(given[i]) >= workers
+        failed += not ok
+        print("%-52s %-34s %s" % (label, [given[i][t] for t in sorted(given[i])], "shared" if ok else "NOT SHARED"))
+    return failed
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "send":
         send(sys.argv[2], sys.argv[3])
+    elif sys.argv[1] == "shared":
+        sys.exit(1 if shared(sys.argv[2], int(sys.argv[3]), sys.argv[4:]) else 0)
     else:
         sys.exit(1 if read(sys.argv[2], int(sys.argv[3]), sys.argv[4:]) else 0)

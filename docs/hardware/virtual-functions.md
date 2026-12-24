@@ -42,13 +42,13 @@ so size the box from [Size a box](sizing.md), not from this table.
 | Traffic | X520 | X710 | ConnectX-5 |
 | --- | --- | --- | --- |
 | IPoE from subscribers, no tag or one | Card | Card | Card |
-| IPoE from subscribers, QinQ | **One worker** | **One worker** | Card |
+| IPoE from subscribers, QinQ | One worker receives, software shares it out | **No such circuit can be configured** | Card |
 | IPv4 from the core | Card | Card | Card |
-| IPv6 from the core | Card | Card | Not measured |
+| IPv6 from the core | Card | Card | Card |
 | PPPoE, any tags | One worker receives, software shares it out | One worker receives, software shares it out | Card |
-| MPLS from the core | One worker receives, software shares it out | Card, and software shares it out once more | Card |
+| MPLS from the core | One worker receives, software shares it out | Card | Card |
 | One L2TP tunnel | One worker receives, software shares it out | One worker receives, software shares it out | Not measured with the card's rules |
-| L2 gateway line, from subscribers | **One worker** | **One worker** | Not measured |
+| L2 gateway line, from subscribers | Not measured | Not measured | Card |
 | L2 gateway line, back to subscribers | Not measured | Not measured | One worker |
 
 Software shares traffic out at 10 million packets a second or more, which is
@@ -60,9 +60,9 @@ a full 10G port unless the packets are very small. What the words mean is in
 | You want | Use |
 | --- | --- |
 | A 10G user plane in a virtual machine, IPoE with one tag or none | An X520 or X710 function. The X710 one has more queues |
-| The same with QinQ, on Intel | The whole port |
+| The same with QinQ | An X520 function, or an X710 as the whole port |
 | PPPoE or L2TP up to 10G | Any of them |
-| An L2 gateway | The whole port: one worker carries a line on an Intel function |
+| An L2 gateway | The whole port: a line on an Intel function is not measured |
 | More than 10G in a virtual machine | A ConnectX-5 function, or its whole port |
 
 ## What the host must set
