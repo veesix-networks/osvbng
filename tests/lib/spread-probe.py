@@ -11,7 +11,8 @@
 send writes 128 flows of each kind out of an interface: IPoE, PPPoE and
 a frame of an unknown ethertype as a subscriber sends them (a source
 MAC a subscriber), untagged, behind one tag and behind two of either
-TPID; L2TP, MPLS and IP as a core router sends them (one source MAC);
+TPID; L2TP, MPLS and IP as a core router sends them (one source MAC),
+one L2TP tunnel's calls to the box itself among them;
 what an L2 line hands back to subscribers (one source MAC, a
 destination MAC each); and the same pair of MAC addresses with a C-VLAN
 a flow. The third octet of each source MAC is the kind.
@@ -32,6 +33,8 @@ import sys
 import time
 
 FLOWS = 128
+# The local address of tests/66's tunnel group.
+BOX_LNS = bytes([192, 0, 2, 2])
 
 
 def csum(b):
@@ -82,6 +85,16 @@ def l2tp(tunnel, call, flow):
     return struct.pack("!H", 0x0800) + v4(lac, bytes([203, 0, 113, 1]), 17, udp(1701, 1701, inner))
 
 
+def l2tp_to_box(length, flow):
+    # A call of one tunnel that ends at the box: its session id names a
+    # worker (ADR 0131: a bucket, 1 to 15, over random bits), and with
+    # the L bit both ids are two octets on (rfc2661 3.1).
+    sid = (1 + flow % 15) << 12 | flow * 97 & 0xFFF
+    inner = struct.pack("!HHH", 0x0234, sid, 0xFF03) + struct.pack("!H", 0x21) + ip(4, flow)
+    head = struct.pack("!HH", 0x4002, 4 + len(inner)) if length else struct.pack("!H", 0x0002)
+    return struct.pack("!H", 0x0800) + v4(bytes([198, 51, 100, 1]), BOX_LNS, 17, udp(1701, 1701, head + inner))
+
+
 def mpls(labels, version, flow):
     stack = [(16001, 0), (80, 1)] if labels == 2 else [(80, 1)]
     return struct.pack("!H", 0x8847) + b"".join(struct.pack("!I", (l << 12) | (s << 8) | 64) for l, s in stack) + ip(version, flow, True)
@@ -110,6 +123,8 @@ def kinds():
         out.append(("L2 line back to subscribers, PPPoE", tags, HANDOFF, lambda f: pppoe(4, f)))
         out.append(("L2TP, a tunnel a flow", tags, CORE, lambda f: l2tp(f, 0, f)))
         out.append(("L2TP, one tunnel", tags, CORE, lambda f: l2tp(0, f, f)))
+        out.append(("L2TP to the box, one tunnel", tags, CORE, lambda f: l2tp_to_box(False, f)))
+        out.append(("L2TP to the box, one tunnel, with a length", tags, CORE, lambda f: l2tp_to_box(True, f)))
         if len(TAGS[tags]) < 2:
             for labels in (1, 2):
                 for v in (4, 6):

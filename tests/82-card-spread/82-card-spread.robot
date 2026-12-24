@@ -61,7 +61,11 @@ ${probe}            ${CURDIR}/../lib/spread-probe.py
 ${workers}          6
 # What each driver is known to deliver to one queue, as globs over a
 # kind's name and tags:
-# - every call of one L2TP tunnel is one UDP flow to any card (#882);
+# - every call of one L2TP tunnel that is not the box's is one UDP flow
+#   to any card; one that ends at the box is spread by its session ids
+#   (#882), on an X710 behind two tags for the outer TPID of the port's
+#   circuits (0x8100 here), and on an 82599 a call at a time, once it
+#   holds the calls: this probe has none, so there it is tests/67's;
 # - one pair of MAC addresses whose frames differ in the C-VLAN alone
 #   has nothing a card here hashes;
 # - the X710 family does not read IP behind two tags, so IP from one
@@ -70,8 +74,8 @@ ${workers}          6
 #   mode and then for one outer TPID (0x8100 here, the circuits'), and
 #   has no hash for PPPoE, MPLS or an unknown ethertype (#883).
 @{one-queue-all}    L2TP, one tunnel*    One MAC pair*
-@{one-queue-i40e}    L2TP, a tunnel a flow, two tags*
-@{one-queue-ixgbe}    PPPoE*    L2 line*    MPLS*    *two tags 0x88a8
+@{one-queue-i40e}    L2TP, a tunnel a flow, two tags*    L2TP to the box*two tags 0x88a8
+@{one-queue-ixgbe}    L2TP to the box*    PPPoE*    L2 line*    MPLS*    *two tags 0x88a8
 
 *** Test Cases ***
 The Box Comes Up On The Card With Its Workers

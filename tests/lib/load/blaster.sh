@@ -86,7 +86,10 @@ run)
     sleep 3
   fi
   cli test-stop > /dev/null 2>&1 || true
-  for _ in $(seq 1 60); do
+  # BNG Blaster clears 16 calls a second of an L2TP tunnel (measured,
+  # osvbng #882), so a thousand in one take 62 seconds. Killed before it
+  # is done, it leaves the box a tunnel the next run's first calls meet.
+  for _ in $(seq 1 $((60 + sessions / 16))); do
     peer 'sudo docker inspect -f "{{.State.Running}}" blaster 2>/dev/null | grep -q true' || break
     sleep 1
   done
