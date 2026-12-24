@@ -392,10 +392,11 @@ else
   proposal=$("$osvbng" vm cpus "${device_flags[@]}")
 fi
 node=${proposal%% *} node=${node#node=}
-# The VM takes the memory free on its node, with what an earlier run
+# The VM takes the memory free on its node, the page cache counted as
+# free since it is given up when asked for, with what an earlier run
 # reserved there as 1G pages, less 8 GB left to the host (4 GB on a
 # host of under 32 GB), and never less than 4 GB.
-node_free=$(awk '$3 == "MemFree:" { print int($4 / 1048576) }' "/sys/devices/system/node/node$node/meminfo" 2> /dev/null || echo 0)
+node_free=$(awk '$3 == "MemFree:" || $3 == "FilePages:" { kb += $4 } END { print int(kb / 1048576) }' "/sys/devices/system/node/node$node/meminfo" 2> /dev/null || echo 0)
 node_pages=$(cat "/sys/devices/system/node/node$node/hugepages/hugepages-1048576kB/free_hugepages" 2> /dev/null || echo 0)
 host_total=$(awk '$1 == "MemTotal:" { print int($2 / 1048576) }' /proc/meminfo)
 reserve=$((host_total < 32 ? 4 : 8))
