@@ -129,7 +129,11 @@ side where runs differ (vpp-troubleshooting, step 3).
   TRex port missed the rules for untagged L2TP, on an image that had
   passed that morning. Reset the card before a run (`echo globr` to
   /sys/kernel/debug/i40e/<pci>/command, which resets both ports), and
-  after a generator has had it.
+  after a generator has had it (`node.sh give-card` does). It gave a
+  second wrong answer the same day: a virtual function put all IPv6 from
+  the core on one queue, with every frame marked as hashed and one hash
+  for all. A hash that does not change when the address does is a card to
+  reset before it is a card that cannot.
 - A generator that ended can leave its hugepages in /dev/hugepages. The
   next VPP says it cannot allocate memory. Check that no process maps
   them, then remove them.
