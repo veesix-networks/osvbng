@@ -25,6 +25,7 @@
         "network-interface": "eth2",
         "type": "pppoe",
         "vlan-mode": "1:1",
+        "qinq": true,
         "outer-vlan-min": 300,
         "outer-vlan-max": 300,
         "inner-vlan-min": 10,

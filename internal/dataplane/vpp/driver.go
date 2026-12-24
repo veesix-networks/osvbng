@@ -1241,6 +1241,9 @@ func (d *Driver) framedInject(frame *cpriv1.CpFrame) ([]byte, uint32, error) {
 		portName     string
 		outer, inner uint16
 	)
+	// An arrival on a port says its VLAN ids and not the outer tag's
+	// type, which is the circuit's.
+	tpid := uint16(tpidDot1q)
 	if acID := frame.GetCircuit().GetAcId(); acID != "" {
 		c, ok := d.circuits.circuitByAC(acID)
 		if !ok {
@@ -1250,7 +1253,7 @@ func (d *Driver) framedInject(frame *cpriv1.CpFrame) ([]byte, uint32, error) {
 		if !ok {
 			return nil, 0, fmt.Errorf("vpp driver: circuit %q port %q unresolved", acID, c.PortName)
 		}
-		swIfIndex, portName = idx, c.PortName
+		swIfIndex, portName, tpid = idx, c.PortName, c.outerTPID()
 		// Tags: prefer the ARRIVAL context (the exact encapsulation the
 		// subscriber spoke on; the only correct answer for untagged,
 		// single-tag, QinQ and inner-vlan-any alike), fall back to the
@@ -1281,7 +1284,7 @@ func (d *Driver) framedInject(frame *cpriv1.CpFrame) ([]byte, uint32, error) {
 		return nil, 0, fmt.Errorf("vpp driver: %w", err)
 	}
 
-	payload, err := buildEthernet(frame.GetProtocol(), frame.GetClientMac(), srcMAC, outer, inner,
+	payload, err := buildEthernet(frame.GetProtocol(), frame.GetClientMac(), srcMAC, tpid, outer, inner,
 		frame.GetPayload())
 	if err != nil {
 		return nil, 0, fmt.Errorf("vpp driver: %w", err)

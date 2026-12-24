@@ -7,7 +7,8 @@ One circuit for every C-VLAN of an S-VLAN (osvbng #867, ADR 0129,
 research/any-inner-vlan.md): the access network of an ISP that gives each
 home a C-VLAN of its own, on a pair of user planes. Twenty IPoE homes are
 on S-VLAN 200 and twenty PPPoE homes on S-VLAN 300, each S-VLAN one
-circuit whose inner tag is any, so no home is configured. Beside them
+circuit whose inner tag is any, so no home is configured. S-VLAN 300's
+outer tag is 0x88a8, the default, and the others' 0x8100. Beside them
 are the shapes a circuit had already, which must be as they were: two
 exact tags (one C-VLAN of S-VLAN 200 with a circuit of its own), a
 single tag and no tag.
@@ -61,6 +62,7 @@ ${flows}            6
 # Two homes with one MAC, on C-VLANs 40 and 41 of S-VLAN 200.
 ${clone-mac}        02:c1:00:00:00:01
 ${far-end}          10.100.0.1
+${capture-file}     ${TEST_LOG_DIR}/osvbng-any-inner-vlan-login.txt
 
 *** Test Cases ***
 # --- One circuit an S-VLAN, no home configured ---
@@ -89,9 +91,13 @@ Every Home Comes Online And Its C-VLAN Is Learned
     ...    own on both members, and its flows are verified both ways in
     ...    IPv4, IPv6 and its delegated prefix. The name of a session on
     ...    such a circuit holds its C-VLAN, and twenty homes are twenty
-    ...    C-VLANs.
+    ...    C-VLANs. What the access network is sent meanwhile is kept for
+    ...    the next case.
+    ${capture} =    Start Bridge Capture    ${bridge}    ether src ${virtual-mac}    ${capture-file}
     Start BNG Blaster In Background    ${subscribers}
     Wait For Sessions Established    ${subscribers}    ${homes}
+    ${login} =    Stop Bridge Capture    ${capture}    ${bridge}    ${capture-file}
+    Set Suite Variable    ${login}
     FOR    ${up}    IN    ${up1}    ${up2}
         Wait For Sessions In VPP    ${up}    ${ipoe-homes}
         Wait For IPv6 Sessions In VPP    ${up}    ${ipoe-homes}
@@ -107,6 +113,18 @@ Every Home Comes Online And Its C-VLAN Is Learned
         ${held} =    Evaluate    sum(1 for e in $entries if e['state'].get('circuit') == '${circuit}')
         Should Be Equal As Integers    ${held}    20
     END
+
+Every Answer Is Behind The Circuit's Own Outer Tag
+    [Documentation]    TR-459 R-139: every frame to an S-VLAN has the
+    ...    outer tag type its circuit has, the control plane's PADO, PADS,
+    ...    LCP and DHCP as well as the sessions' packets. Blaster takes a
+    ...    frame whatever the type, an access node need not.
+    ${sent} =    Evaluate    [(re.search(r'\\((0x[0-9a-f]{4})\\)', l)[1], re.search(r'vlan (\\d+)', l)[1], 'PADO' in l or 'PADS' in l or 'LCP' in l or 'BOOTP' in l) for l in $login.splitlines() if ' vlan ' in l]    modules=re
+    ${types} =    Evaluate    {v: sorted({t for t, w, _ in $sent if w == v}) for v in ('200', '300', '400')}
+    ${want} =    Evaluate    {'200': ['0x8100'], '300': ['0x88a8'], '400': ['0x8100']}
+    Should Be Equal    ${types}    ${want}
+    ${answers} =    Evaluate    sum(1 for _, v, a in $sent if v == '300' and a)
+    Should Be True    ${answers} >= 60    ${answers} answers of the control plane seen on S-VLAN 300
 
 A Circuit With Exact Tags, A Single Tag Or None Keeps Its Home
     [Documentation]    AIV-10: the shapes a circuit had before, on the

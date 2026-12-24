@@ -216,13 +216,14 @@ func toUpFrame(d puntDesc, frame []byte, circuits *circuitRegistry) (*cpriv1.UpF
 // buildEthernet materializes the L2 header for a CP-injected payload:
 // dst from the client MAC (or broadcast when the IP destination is
 // broadcast, the standard IP-to-L2 mapping), src from the circuit's
-// local identity, 802.1Q tags from the circuit encapsulation, the
-// ethertype from CpFrame.protocol: a PPPoE payload starts at the PPPoE
-// header and is 0x8863 or 0x8864 (rfc2516 section 4), anything else is
-// an IP header typed by its version nibble. This is the other half of
-// the L2-ignorant CP: L2 exists only below the driver boundary.
+// local identity, the tags from the circuit encapsulation, tpid the
+// outer one's type, the ethertype from CpFrame.protocol: a PPPoE payload
+// starts at the PPPoE header and is 0x8863 or 0x8864 (rfc2516 section
+// 4), anything else is an IP header typed by its version nibble. This is
+// the other half of the L2-ignorant CP: L2 exists only below the driver
+// boundary.
 func buildEthernet(protocol cpriv1.Protocol, clientMAC string, srcMAC net.HardwareAddr,
-	outer, inner uint16, payload []byte) ([]byte, error) {
+	tpid, outer, inner uint16, payload []byte) ([]byte, error) {
 	var etherType uint16
 	var dst net.HardwareAddr
 	switch protocol {
@@ -276,7 +277,7 @@ func buildEthernet(protocol cpriv1.Protocol, clientMAC string, srcMAC net.Hardwa
 	frame = append(frame, dst...)
 	frame = append(frame, srcMAC...)
 	if outer != 0 {
-		frame = append(frame, 0x81, 0x00, byte(outer>>8), byte(outer))
+		frame = append(frame, byte(tpid>>8), byte(tpid), byte(outer>>8), byte(outer))
 	}
 	if inner != 0 {
 		frame = append(frame, 0x81, 0x00, byte(inner>>8), byte(inner))
