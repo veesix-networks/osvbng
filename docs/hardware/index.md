@@ -60,16 +60,18 @@ card. No worker receives it first and shares it out.
 | L2 gateway line, from subscribers | All workers | All workers | **One worker** | Not measured |
 | L2 gateway line, back from one router | All workers | All workers | **One worker** | Not measured |
 | IP from the core, untagged or one VLAN tag | All workers | All workers | All workers | Up to 4 |
-| MPLS from the core | All workers | All workers | **One worker** | Not measured |
+| MPLS from the core | All workers | All workers | **One worker**, then shared out in software | **One worker**, then shared out in software |
 | L2TP, from several peers | All workers | All workers | All workers | Up to 4 |
 | L2TP, the calls of one tunnel, any tags | All workers | All workers: untagged, one tag, and one kind of QinQ a port | All workers: the first 2,047 calls, over IPv4 | **One worker**, then shared out in software |
 
 - **An X520 cannot hash PPPoE, MPLS or an L2 line.** One worker
-  receives all of it on a port, which is about what a 10G port carries.
-  A faster port, or a busy L2 gateway, needs a ConnectX or an X710.
+  receives all of it on a port. It shares PPPoE and MPLS out to the others
+  and does nothing else with them; an L2 line stays on it. A faster port,
+  or a busy L2 gateway, needs a ConnectX or an X710.
 - **An X520 spreads QinQ for one outer tag type a port.** It reads
-  behind an outer `0x8100` tag. Behind `0x88a8` one worker receives the
-  port.
+  behind an outer `0x8100` tag. It reads behind `0x88a8` only on a port
+  with no `0x8100` QinQ and no single tagged circuit; beside those, one
+  worker receives the `0x88a8` traffic.
 - **A ConnectX needs the `SYS_RAWIO` capability to spread by both MAC
   addresses.** The compose file and the chart give it. Without it the
   card spreads by the sender's address alone, and what an L2 gateway

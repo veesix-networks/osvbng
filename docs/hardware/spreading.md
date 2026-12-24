@@ -28,11 +28,11 @@ fast as a single worker.
 | --- | --- | --- | --- | --- | --- |
 | IPoE, no tag or one | Card, hash | Card, hash | Card, hash | Card, hash, 4 queues | Kernel |
 | IPoE, QinQ `0x8100` | Card, hash | Card, hash of MAC addresses | Card, hash | One worker | Kernel |
-| IPoE, QinQ `0x88a8` | Card, hash | Card, hash of MAC addresses | One worker | One worker | Kernel |
+| IPoE, QinQ `0x88a8` | Card, hash | Card, hash of MAC addresses | Card, hash, if the port has no other tagged circuits; else one worker | One worker | Kernel |
 | PPPoE, any tags | Card, a rule a subscriber | Card, hash of MAC addresses, then software to its own worker | Software | Software | Kernel, then software to its own worker |
 | L2 gateway line | Card, rules on MAC addresses | Card, hash of MAC addresses | One worker | - | Kernel |
 | IP from the core, no tag or one | Card, hash | Card, hash | Card, hash | Card, hash, 4 queues | Kernel |
-| MPLS from the core | Card, hash | Card, hash | One worker | - | One worker |
+| MPLS from the core | Card, hash | Card, hash | Software | Software | Kernel |
 | VXLAN to the box | Card, hash | - | - | - | - |
 
 ## Receiving L2TP
@@ -74,6 +74,13 @@ with a ConnectX-5. No packet lost at the rates given:
   packets out is given no subscribers of its own while a quarter of the
   workers or fewer do that job. With one subscriber sending more than a
   worker can carry, only the subscribers on that worker lost packets.
+- **When the worker that hands packets out is full,** the card drops what
+  it cannot take, before anything is shared out. The other workers then get
+  less, but still evenly, since a packet's worker is chosen by its flow and
+  not by load. When one of the others is full, only its own flows lose.
+- **MPLS on an X520.** One worker carried 9 million packets a second from
+  label to IP. Spread in software, the port's whole 10G of 78 byte packets,
+  12.5 million, with none lost for 30 seconds.
 - **All together.** IPoE, PPPoE, a LAC tunnel and an LNS tunnel on one
   pair of ports, 15 Gb/s each way for 1,000 subscribers: none lost.
 
@@ -92,7 +99,8 @@ with a ConnectX-5. No packet lost at the rates given:
   packet. That is one rule for each call, IPv4 only, and one layout at a
   time: it follows when a tunnel's layout changes. It reads behind
   `0x8100` QinQ and not `0x88a8`, and nothing in PPPoE, MPLS or an L2
-  line.
+  line. The dataplane shares MPLS out in software while MPLS is on for the
+  port.
 - **A virtual function** can only use what its whole port was given, so it
   has the plain hash and no rules.
 
@@ -110,4 +118,5 @@ port was told, for L2TP one of:
 | `the calls of an L2TP tunnel to N local addresses are spread over the receive queues by session id` | The card does it |
 | `N L2TP calls are delivered to their workers' queues` | An X520 does it |
 | `an L2TP tunnel arrives on one worker; its calls are spread over the workers at receive` | Software does it |
+| `the device does not hash MPLS: its flows are spread over the workers at receive` | Software does it, for MPLS |
 | `its card delivers every L2TP call to its worker; the spread at receive is off` | The card has taken over |

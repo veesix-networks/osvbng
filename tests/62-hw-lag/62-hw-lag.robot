@@ -151,7 +151,12 @@ An Agent Restart Adopts The Aggregate And The Peer Sees No Churn
     [Documentation]    AGG-18: the agent killed and back finds the bond
     ...    by its name and takes it as it is; LACP is VPP's and never
     ...    notices, so the peer's bond counts no churn on either port
-    ...    and the far end still answers.
+    ...    and the far end still answers. The counts are the bond's
+    ...    since it was made, before the box was up, so they are read on
+    ...    both sides of the restart.
+    ${kernel} =    Host Should Succeed    ${peer} bond-state
+    ${churned} =    Get Regexp Matches    ${kernel}    (?:Actor|Partner) Churned Count: \\d+
+    Length Should Be    ${churned}    4
     ${attached} =    Count Log Lines    ${up}    "msg":"aggregated port","port":"core0"
     Kill Agent    ${up}
     Wait For New Log Line    ${up}    "msg":"aggregated port","port":"core0"    ${attached}    60s
@@ -161,8 +166,26 @@ An Agent Restart Adopts The Aggregate And The Peer Sees No Churn
         Wait For State Leaf    ${cp}    ${core0}/aggregation/members/member[index=${index}]/state/in-aggregate    True
     END
     ${kernel} =    Host Should Succeed    ${peer} bond-state
-    Should Not Match Regexp    ${kernel}    Churned Count: [1-9]    the peer counted churn across the agent's restart
+    ${after} =    Get Regexp Matches    ${kernel}    (?:Actor|Partner) Churned Count: \\d+
+    Should Be Equal    ${after}    ${churned}    the peer counted churn across the agent's restart
     Far End Should Answer
+
+A Member That Joins Once MPLS Is On Has It Shared Out Too
+    [Documentation]    osvbng #908: an 82599 does not hash MPLS, so a
+    ...    worker shares it out on each member while MPLS is on for the
+    ...    aggregate. The second member, up all along, is taken out and
+    ...    put back: gone from it, and there again as it joins.
+    Execute VPP Command    ${up}    mpls table add 0
+    Execute VPP Command    ${up}    set interface mpls core0 enable
+    ${on} =    Execute VPP Command    ${up}    show mpls interface
+    Should Contain    ${on}    core0    MPLS is not on for the aggregate
+    MPLS Is Shared Out On    core0-m0    core0-m1
+    Execute VPP Command    ${up}    bond del core0-m1
+    MPLS Is Shared Out On    core0-m0
+    Execute VPP Command    ${up}    bond add core0 core0-m1
+    MPLS Is Shared Out On    core0-m0    core0-m1
+    Execute VPP Command    ${up}    set interface mpls core0 disable
+    MPLS Is Shared Out On
 
 *** Keywords ***
 Compose Should Succeed
@@ -210,6 +233,16 @@ Destroy LAG Box
     IF    ${keep}    RETURN
     Run And Return Rc And Output    ${compose} down -v
     Run Keyword And Ignore Error    Host Should Succeed    ${hw} reset
+
+MPLS Is Shared Out On
+    [Documentation]    The members named have the node, the others not.
+    [Arguments]    @{members}
+    FOR    ${member}    IN    core0-m0    core0-m1
+        ${features} =    Execute VPP Command    ${up}    show interface ${member} features
+        ${has} =    Evaluate    'dpdk-mpls-spread' in $features
+        ${want} =    Evaluate    $member in $members
+        Should Be Equal    ${has}    ${want}    ${member} has the node: ${has}, wanted ${want}
+    END
 
 Bond MAC
     [Documentation]    The MAC of core0's bond in VPP, which with LACP
