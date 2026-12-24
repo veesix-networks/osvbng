@@ -10,6 +10,12 @@ Most of that time went on measurements that were wrong and believable.
 What was learned is the order below and the traps. When a box that was
 fine starts losing frames, that is the vpp-troubleshooting skill.
 
+**Start with the command.** `tests/hw/qualify.py find`, then `run`, on a
+machine wired to its like (tests/hw/README.md). It answers questions 1, 2, 5
+and 7 below and part of 4 and 8, checks for the traps it can, and writes a
+report. What follows is how to read it, and how to go on by hand where it
+has no answer.
+
 The answer has a home: `docs/hardware/spreading.md` (a column a card, a
 row a kind of traffic; card, kernel, software or one worker) and
 osvbng-context `design/qualified-hardware.md`. A cell is measured or it

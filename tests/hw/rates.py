@@ -1,0 +1,422 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The user plane's dataplane by itself on a card, and TRex at the other
+end of its cable: what qualify.py's rates and order are measured with.
+
+It is the VPP of the user plane's image, set up by its command line with
+3,840 subscribers of each kind, so a figure is the dataplane's and the
+card's and has no control plane in it. A frame is lost when the box did not
+send on what the generator sent it, by the box's own count: the generator's
+port does not count every kind back in.
+"""
+
+import json
+import os
+import re
+import struct
+import subprocess
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+NAME = "osvbng-qualify"
+LOAD = os.path.join(REPO, "tests/lib/load")
+TREX = "v3.08"
+KINDS = {
+    "ip": "plain IP, routed",
+    "ipoe": "IPoE, one tag",
+    "ipoe-qinq": "IPoE, QinQ 0x8100",
+    "ipoe-qinq-88a8": "IPoE, QinQ 0x88a8",
+    "pppoe": "PPPoE, one tag",
+    "l2tp": "L2TP, one tunnel to the box as LNS",
+    "mpls": "MPLS from the core, one label",
+    "line": "L2 gateway line",
+    "ipoe-down": "to subscribers: IPoE, one tag",
+    "ipoe-qinq-down": "to subscribers: IPoE, QinQ 0x8100",
+    "ipoe-qinq-88a8-down": "to subscribers: IPoE, QinQ 0x88a8",
+    "pppoe-down": "to subscribers: PPPoE, one tag",
+    "l2tp-down": "to subscribers: L2TP, one tunnel from the box as LNS",
+}
+# What a kind puts between the port's MTU and the subscriber's IP packet: the
+# PPPoE and PPP headers (rfc2516 7), and IP, UDP, L2TP and PPP's (rfc2661 3.1).
+ROOM = {"pppoe": 8, "l2tp": 38}
+# The numbers of the 3,840 subscribers (send.py). The top octet takes all of
+# its 240 values, since that is what an L2TP call's worker is chosen by (ADR
+# 0131): with sixteen apart every call was one worker's, and eight workers
+# read as slower than one.
+WHO = [o << 8 | n for o in range(16, 256) for n in range(16)]
+
+
+def sh(command, check=True):
+    p = subprocess.run(command, shell=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if check and p.returncode:
+        raise SystemExit("%s: %s" % (command.split("\n")[0][:80], (p.stderr or p.stdout).strip()[-300:]))
+    return p.stdout
+
+
+
+class Box:
+    """VPP on a card's ports: frames in by the first, out by the second, or
+    out again by the first when only that one is wired."""
+
+    TAGS_88A8 = "outer-vlan 101 inner-vlan 5 outer-tpid %s"
+    # What a kind has on the wire towards its subscribers.
+    WIRE = {"ipoe-down": "8100 0066 0800", "ipoe-qinq-down": "8100 00c9 8100 0005 0800", "ipoe-qinq-88a8-down": "%s 0065 8100 0005 0800",
+            "pppoe-down": "8100 0064 8864", "l2tp-down": "0800"}
+
+    def __init__(self, card, inside, outside, mlx5, cpus, image, s_tag="0x88a8"):
+        self.card, self.inside, self.outside, self.mlx5, self.image = card, inside, outside, mlx5, image
+        self.cpus, self.s_tag = cpus, s_tag
+        self.run = tempfile.mkdtemp(prefix="osvbng-qualify-")
+
+    def take(self):
+        # A ConnectX's port is the kernel's as well, and VPP sets its MTU.
+        self.mtus = {n: sh("cat /sys/class/net/%s/mtu" % n).strip() for p in (self.inside, self.outside) if p and self.mlx5
+                     for n in os.listdir("/sys/bus/pci/devices/%s/net" % p)}
+        sh("sudo LOAD_CARD=%s %s/node.sh take-card" % (self.card, LOAD))
+        sh("sudo %s/node.sh isolate %s" % (LOAD, "%d-%d" % (self.cpus[0], self.cpus[-1])))
+        if self.mlx5:
+            sh("sudo LOAD_CARD=%s %s/node.sh flow-control-off" % (self.card, LOAD))
+            # The card reads L2TP once the kernel has given it the port, by
+            # such a device (ADR 0131).
+            sh("ip link show osvbng-l2tp >/dev/null 2>&1 || { sudo ip link add osvbng-l2tp type vxlan id 1 dstport 1701 && sudo ip link set osvbng-l2tp up; }")
+
+    def give(self):
+        self.stop()
+        if self.mlx5:
+            sh("sudo ip link del osvbng-l2tp", check=False)
+            for net, mtu in getattr(self, "mtus", {}).items():
+                sh("sudo ip link set %s mtu %s" % (net, mtu), check=False)
+        sh("sudo %s/node.sh restore" % LOAD, check=False)
+        sh("sudo LOAD_CARD=%s %s/node.sh give-card" % (self.card, LOAD))
+
+    def cli(self, *command):
+        return sh("sudo docker exec %s vppctl -s /run/q/cli.sock '%s'" % (NAME, " ".join(command))).replace("\r", "")
+
+    def tell(self, *command):
+        """A command that says nothing when it is taken: VPP refuses one in
+        words and with success, and what is measured after is another box."""
+        said = self.cli(*command).strip()
+        if said:
+            raise SystemExit("the box refused '%s': %s" % (" ".join(command), said[:200]))
+
+    def stop(self):
+        # By its main loop, so that an 82599 is out of its double VLAN mode.
+        sh("sudo docker stop -t 15 %s; sudo docker rm %s" % (NAME, NAME), check=False)
+
+    def way_out(self, kind):
+        """The interface a kind leaves by: its subscribers' own, going down."""
+        return "in0" if kind.endswith("-down") else self.out
+
+    def start(self, workers, next_hop, mtu=1500):
+        self.stop()
+        devices = "dev %s { name in0 }" % self.inside
+        if self.outside:
+            devices += " dev %s { name out0 }" % self.outside
+        with open(self.run + "/startup.conf", "w") as f:
+            f.write("""unix { nodaemon log /run/q/vpp.log cli-listen /run/q/cli.sock gid 0 }
+cpu { main-core %d corelist-workers %d-%d }
+memory { main-heap-size 1G }
+statseg { size 256M }
+buffers { buffers-per-numa 300000 }
+dpdk { %s %s dev default { num-rx-queues %d num-rx-desc %d } %s }
+plugins { plugin default { disable } %s }
+""" % (self.cpus[0], self.cpus[1], self.cpus[workers], "" if mtu > 2000 else "no-multi-seg", "" if self.mlx5 else "uio-driver vfio-pci", workers, 8192 if self.mlx5 else 2048, devices,
+                " ".join("plugin %s_plugin.so { enable }" % p for p in
+                         ("dpdk", "policer", "bng_qos", "bng_punt", "bng_srg", "bng_ipoe", "bng_pppoe", "bng_l2tp", "bng_l2gw", "mss_clamp"))))
+        sh("sudo docker run -d --name %s --privileged --network host -v /dev:/dev -v /sys:/sys -v %s:/run/q --entrypoint vpp %s -c /run/q/startup.conf" % (NAME, self.run, self.image))
+        for _ in range(60):
+            time.sleep(0.5)
+            if os.path.exists(self.run + "/cli.sock") and "vpp" in sh("sudo docker exec %s vppctl -s /run/q/cli.sock show version" % NAME, check=False):
+                break
+        else:
+            raise SystemExit("VPP did not start: " + sh("sudo docker logs %s 2>&1 | tail -3" % NAME, check=False))
+        self.out = "out0" if self.outside else "in0"
+        for port in ("in0",) + (("out0",) if self.outside else ()):
+            # the port's own frame has two tags on top (docs/config/user-planes.md)
+            self.tell("set interface mtu %d %s" % (mtu + 8, port))
+            self.tell("set interface mtu packet %d %s" % (mtu, port))
+        self.tell("set interface state in0 up")
+        self.mac = re.search(r"Ethernet address (\S+)", self.cli("show hardware-interfaces in0"))[1]
+        config = ["set interface ip address in0 198.51.100.1/24", "set ip neighbor in0 198.51.100.254 02:cc:00:00:00:01 static",
+                  "ip route add 192.0.2.0/24 via 198.51.100.254"]
+        if self.outside:
+            config += ["set interface state out0 up", "set interface ip address out0 203.0.113.1/24", "set ip neighbor out0 203.0.113.254 %s static" % next_hop,
+                       "ip route add 100.64.0.0/10 via 203.0.113.254 out0"]
+        else:
+            config += ["set ip neighbor in0 198.51.100.253 %s static" % next_hop, "ip route add 100.64.0.0/10 via 198.51.100.253 in0"]
+        if self.s_tag != "0x88a8":
+            self.tell("set interface s-tag-type in0 %s" % self.s_tag)
+        for sub, tags in ((100, "dot1q 100"), (102, "dot1q 102"), (205, "dot1q 201 inner-dot1q 5"), (105, "dot1ad 101 inner-dot1q 5")):
+            config += ["create sub-interfaces in0 %d %s exact-match" % (sub, tags), "set interface state in0.%d up" % sub,
+                       "set interface unnumbered in0.%d use in0" % sub]
+        # what a circuit of IPoE has: a frame of no session's is dropped
+        config += ["bng_ipoe interface in0.%d enable" % sub for sub in (102, 205, 105)]
+        config += ["mpls table add 0", "set interface mpls in0 enable", "mpls local-label add eos 80 via ip4-lookup-in-table 0",
+                   "bng_l2gw line in0 outer 300 last 300 transparent handoff %s" % self.out,
+                   "bng_l2tp tunnel local 198.51.100.1 peer 192.0.2.1 id 564 peer-id 200 peer-port 1701 no-checksum"]
+        # A session is told its tags as a control plane tells it. An image
+        # from before the option has no way to be told an outer type here.
+        tpid = "outer-tpid" in self.cli("bng_ipoe session ?")
+        self.unable = set() if tpid else {"ipoe-qinq-88a8-down"}
+        for x in WHO:
+            mac, low = "02:aa:00:00:%02x:%02x" % (x >> 8, x & 255), "%d.%d" % (x >> 8, x & 255)
+            for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else "")):
+                config.append("bng_ipoe session interface in0.%d %s client-ip 10.%d.%s client-mac %s local-mac %s" % (sub, tags, net, low, mac, self.mac))
+            config.append("bng_pppoe session id %d client-mac %s local-mac %s interface in0.100 outer-vlan 100 client-ip 10.5.%s mtu %d" % (x, mac, self.mac, low, mtu - 8))
+            config.append("bng_l2tp session tunnel 0 id %d peer-id %d client-ip 10.6.%s mtu %d" % (x, x, low, mtu - ROOM["l2tp"]))
+        with open(self.run + "/config.cli", "w") as f:
+            f.write("\n".join(config) + "\n")
+        said = self.cli("exec /run/q/config.cli")
+        bad = [line for line in said.splitlines() if re.search(r"unknown|error|failed|invalid|must|: -\d", line)]
+        if bad:
+            raise SystemExit("the box refused its configuration: " + " ".join(said[said.index(bad[0]):].split())[:300])
+        for _ in range(60):
+            if "carrier up" in self.cli("show hardware-interfaces in0") and "carrier up" in self.cli("show hardware-interfaces " + self.out):
+                break
+            time.sleep(0.5)
+        else:
+            raise SystemExit("the box's port has no link")
+        # a ConnectX's and an X710's rules are made beside the traffic
+        time.sleep(8 if workers > 1 else 2)
+
+    def is_subscribers(self, kind, gen):
+        """Whether a kind's frames go by the node that has its sessions: a
+        rate of anything less is another path's, and reads as a better one."""
+        if kind in self.unable:
+            raise SystemExit("%s: this image cannot be told such a session by hand" % KINDS[kind])
+        if kind in self.WIRE:
+            self.tell("pcap trace tx max 1000 intfc in0 max-bytes-per-pkt 128 file q.pcap")
+            gen.send(kind=kind, mac=self.mac, frame=128, mpps=0.01, seconds=1, numbered=True, burst=240)
+            self.cli("pcap trace off")
+            want = self.WIRE[kind]
+            want = bytes.fromhex(want % self.s_tag[2:] if "%" in want else want)
+            seen = [f[12:12 + len(want)] for f, _ in recorded(self) if packet_of(f)]
+            if not seen or any(s != want for s in seen):
+                raise SystemExit("%s: %s on the wire and not %s, so nothing measured with them is a subscriber's" %
+                                 (KINDS[kind], sorted({s.hex() for s in seen}) or "nothing", want.hex()))
+        node = {"ipoe": "bng-ipoe-", "pppoe": "bng-pppoe-", "l2tp": "bng-l2tp-", "line": "bng-l2gw-input"}.get(kind.split("-")[0])
+        if not node:
+            return
+        self.cli("clear trace")
+        self.tell("trace add dpdk-input 5")
+        gen.send(kind=kind, mac=self.mac, frame=128, mpps=0.01, seconds=1, numbered=True, burst=240)
+        shown = self.cli("show trace max 5")
+        self.cli("clear trace")
+        # a line's node is on every frame's way, and says when it is a line's
+        if not re.search(r"^\S+: %s" % re.escape(node), shown, re.M) or kind == "line" and not re.search(r"line \d+", shown):
+            raise SystemExit("%s: its frames do not go by %s, so nothing measured with them is the subscribers'" % (KINDS[kind], node))
+
+    def sent_on(self, kind):
+        m = re.search(r"tx packets\s+(\d+)", self.cli("show interface " + self.way_out(kind)))
+        return int(m[1]) if m else 0
+
+
+class Generator:
+    """TRex on the other machine, on the far ends of the box's ports."""
+
+    def __init__(self, peer, card, first, second, mlx5, s_tag="0x88a8"):
+        self.peer, self.card, self.first, self.second, self.mlx5, self.s_tag = peer, card, first, second, mlx5, s_tag
+
+    def ssh(self, command, check=True, given=None):
+        p = subprocess.run(["ssh", "-o", "BatchMode=yes", self.peer, command], capture_output=True, text=True, input=given or "")
+        if check and p.returncode:
+            raise SystemExit("%s: %s" % (self.peer, (p.stderr or p.stdout).strip()[-300:]))
+        return p.stdout
+
+    def up(self, mtu=2000):
+        """run.sh's generator, on one port when only one is wired, or for
+        frames over its usual 2000 octets."""
+        sh("LOAD_CARD=%s %s/run.sh generator-up" % (self.card, LOAD), check=bool(self.second))
+        macs = self.ssh("sudo LOAD_CARD=%s bash /srv/trex/load/node.sh card-macs" % self.card).split()
+        self.macs = {"0": macs[0], "1": macs[1]}
+        if not self.second or self.first[-1] != "0" or mtu != 2000:
+            ports = [self.first[5:], self.second[5:] if self.second else "dummy"]
+            self.ssh("""set -e
+sudo sed -i -e 's/interfaces: .*/interfaces: ["%s", "%s"]/' -e '0,/src_mac: .*/s//src_mac: "%s"/' -e 's/port_mtu: .*/port_mtu: %d/' /srv/trex/trex_cfg.yaml
+sudo docker rm -f trex >/dev/null 2>&1 || true
+sudo docker run -d --name trex --privileged --network host -v /srv/trex/%s:/opt/trex -v /srv/trex/trex_cfg.yaml:/etc/trex_cfg.yaml:ro -v /srv/trex/load:/opt/load:ro -v /dev/hugepages:/dev/hugepages -v /sys:/sys -v /lib/modules:/lib/modules:ro -v /dev/infiniband:/dev/infiniband osvbng-trex:%s ./t-rex-64 -i -c 10 --no-ofed-check --no-scapy-server >/dev/null
+for i in $(seq 60); do sudo docker logs trex 2>&1 | grep -q 'Link Up - speed\\|Link Down\\|Killing\\|ERROR' && break; sleep 1; done
+sudo docker logs trex 2>&1 | grep -q 'ERROR\\|Killing' && { sudo docker logs trex 2>&1 | grep -m2 'ERROR\\|Killing' >&2; exit 1; }; true""" %
+                     (ports[0], ports[1], self.macs[self.first[-1]], mtu, TREX, TREX))
+        self.ssh("sudo tee /srv/trex/load/send.py >/dev/null", given=open(os.path.join(HERE, "send.py")).read())
+        if self.mlx5:
+            self.ssh("sudo LOAD_CARD=%s bash /srv/trex/load/node.sh flow-control-off" % self.card)
+
+    def far_mac(self):
+        return self.macs[(self.second or self.first)[-1]]
+
+    def send_all(self, **ask):
+        ask["s_tag"] = self.s_tag
+        out = self.ssh("sudo docker exec trex python3 -W ignore /opt/load/send.py '%s'" % json.dumps(ask))
+        return [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+
+    def send(self, **ask):
+        return self.send_all(**ask)[-1]
+
+    def down(self):
+        sh("LOAD_CARD=%s %s/run.sh generator-down" % (self.card, LOAD), check=False)
+
+
+def trial(box, gen, kind, frame, mpps, seconds):
+    """Frames sent and lost at a rate."""
+    before = box.sent_on(kind)
+    got = gen.send(kind=kind, mac=box.mac, frame=frame, mpps=mpps, seconds=seconds)
+    return got["sent"], max(0, got["sent"] - (box.sent_on(kind) - before)), got["frame"]
+
+
+def highest(box, gen, kind, frame, line, first, seconds=3):
+    """The highest rate at which none is lost, within 3 percent, and what
+    stopped it: the box, or the port or the generator with no more to give.
+    From a first guess up by halves again until one loses, or down until one
+    does not, then between the two. Three frames either way are the machines'
+    own LLDP."""
+    box.is_subscribers(kind, gen)
+    good, bad, rate, tried, why = 0.0, None, min(first, line), [], "the box"
+    while len(tried) < 12:
+        sent, lost, size = trial(box, gen, kind, frame, rate, seconds)
+        real = sent / seconds / 1e6
+        tried.append({"mpps": round(real, 2), "lost": lost})
+        if lost <= 3:
+            good = max(good, real)
+            if rate >= line or real < 0.97 * rate:
+                why = "the port" if real >= 0.97 * line else "the generator"
+                break
+        else:
+            bad = min(bad or real, real)
+        if bad and good and bad - good <= 0.03 * good:
+            break
+        rate = min(line, good * 1.5) if not bad else (good + bad) / 2 if good else bad / 2
+        if rate < 0.05:
+            break
+    return {"mpps": round(good, 2), "frame": size, "stopped_by": why, "tried": tried}
+
+
+def order(box, gen, kind, mpps, burst=48000):
+    """Numbered frames of some subscribers taken in turn, written down as the
+    box sends them: how many came, and how many behind a later one of the
+    same subscriber. The box's own record and not the generator's, whose
+    card cannot number every kind."""
+    box.is_subscribers(kind, gen)
+    box.tell("pcap trace tx max %d intfc %s max-bytes-per-pkt 128 file q.pcap" % (2 * burst, box.way_out(kind)))
+    sent = gen.send(kind=kind, mac=box.mac, frame=128, mpps=mpps, seconds=1, numbered=True, burst=burst)["sent"]
+    box.cli("pcap trace off")
+    seen, behind = numbers(recorded(box), kind == "line")
+    return {"sent": min(sent, burst), "came": seen, "behind": behind}
+
+
+def recorded(box):
+    """The frames of the box's last record, as far as each was kept, and how
+    long it was."""
+    path = box.run + "/q.pcap"
+    # no file is no frame at all
+    sh("rm -f %s; sudo docker exec %s test -e /tmp/q.pcap || exit 0; sudo docker cp %s:/tmp/q.pcap %s && sudo chmod 644 %s && sudo docker exec %s rm /tmp/q.pcap" %
+       (path, NAME, NAME, path, path, NAME))
+    if not os.path.exists(path):
+        return
+    with open(path, "rb") as f:
+        d = f.read()
+    at = 24
+    while at + 16 <= len(d):
+        kept, size = struct.unpack("<II", d[at + 8:at + 16])
+        yield d[at + 16:at + 16 + kept], size
+        at += 16 + kept
+
+
+def packet_of(f):
+    """The subscriber's IP packet in a frame the box sent, wherever it is:
+    behind tags, in PPPoE, in L2TP. None for a frame that has none."""
+    at = 12
+    while f[at:at + 2] in (b"\x81\0", b"\x88\xa8", b"\x91\0", b"\x92\0"):
+        at += 4
+    kind, at = f[at:at + 2], at + 2
+    if kind == b"\x88\x64":
+        at += 8
+    elif kind != b"\x08\0":
+        return None
+    if f[at:at + 1] == b"\x45" and f[at + 9:at + 10] == b"\x11" and f[at + 20:at + 24] == b"\x06\xa5\x06\xa5":
+        # rfc2661 3.1: the L bit is a length more; then PPP's two or four octets
+        at += 28
+        at += 8 if f[at] & 0x40 else 6
+        at += 4 if f[at:at + 2] == b"\xff\x03" else 2
+    return f[at:] if f[at:at + 1] == b"\x45" else None
+
+
+def numbers(frames, is_line):
+    last, seen, behind = {}, 0, 0
+    for f, _ in frames:
+        if is_line:
+            if f[12:14] != b"\x81\0" or f[6:10] != b"\x02\xaa\0\0":
+                continue
+            who, n = f[10:12], f[28:32]
+        else:
+            p = packet_of(f)
+            if not p or p[12] not in (10, 100, 192):
+                continue
+            who, n = p[14:16] + p[18:20], p[28:32]
+        n = struct.unpack("!I", n)[0]
+        seen += 1
+        behind += who in last and n <= last[who]
+        last[who] = max(n, last.get(who, 0))
+    return seen, behind
+
+
+def whole(box, gen, kind, packets, count=256):
+    """IP packets of some sizes, and of each how many left the box with every
+    octet as it was: the header's length, and padding that says where each
+    octet is."""
+    box.is_subscribers(kind, gen)
+    box.tell("pcap trace tx max %d intfc %s max-bytes-per-pkt 9000 file q.pcap" % (2 * count * len(packets), box.way_out(kind)))
+    sent = gen.send_all(kind=kind, mac=box.mac, packets=packets, mpps=0.02, numbered=True, burst=count)
+    box.cli("pcap trace off")
+    # what its port counts above that is its own LLDP
+    got = {s["packet"]: {"sent": min(s["sent"], count), "whole": 0} for s in sent}
+    changed = pieces = 0
+    for f, long in recorded(box):
+        if kind == "line":
+            if f[6:10] != b"\x02\xaa\0\0":
+                continue
+            p, size = f[18:], long - 18
+        else:
+            p = packet_of(f)
+            if not p or p[12] not in (10, 100, 192):
+                continue
+            if struct.unpack("!H", p[6:8])[0] & 0x3FFF:
+                pieces += 1
+                continue
+            size = struct.unpack("!H", p[2:4])[0]
+        # past the numbers, and 9000 octets of a frame are what is recorded
+        body = p[32:size]
+        if size in got and len(p) >= min(size, 8900) and body == bytes((n * 7 + (n >> 8)) & 255 for n in range(4, 4 + len(body))):
+            got[size]["whole"] += 1
+        else:
+            changed += 1
+    return got, changed, pieces
+
+
+def in_two(box, gen, kind, how, count=1024):
+    """Packets that come in two fragments: how many of the first and of the
+    second halves left the box, how many packets it had put together left it
+    whole, and what it left changed."""
+    box.tell("pcap trace tx max %d intfc %s max-bytes-per-pkt 9000 file q.pcap" % (4 * count, box.way_out(kind)))
+    gen.send_all(kind=kind, mac=box.mac, fragments=how, mpps=0.05, numbered=True, burst=count)
+    # what it could not put together it holds a while and drops
+    box.cli("pcap trace off")
+    got = {"packets": count, "first": 0, "second": 0, "whole": 0, "changed": 0}
+    for f, _ in recorded(box):
+        p = packet_of(f)
+        if not p or p[12] not in (10, 100, 192):
+            continue
+        size, at = struct.unpack("!H", p[2:4])[0], struct.unpack("!H", p[6:8])[0]
+        body = p[(28 if at & 0x1FFF == 0 else 20):size]
+        first = 0 if at & 0x1FFF == 0 else (at & 0x1FFF) * 8 - 8
+        if body != bytes((n * 7 + (n >> 8)) & 255 for n in range(first, first + len(body))):
+            got["changed"] += 1
+        elif at & 0x3FFF == 0:
+            got["whole"] += size == 2000
+        else:
+            got["second" if at & 0x1FFF else "first"] += 1
+    return got

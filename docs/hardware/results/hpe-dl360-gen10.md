@@ -33,6 +33,30 @@ average, both directions at once, nothing lost:
 From four workers up the card's slot is the limit, and the workers have
 room to spare. [Measured throughput](../throughput.md) has every run.
 
+### Each protocol
+
+On 2026-12-24, by `tests/hw/qualify.py`: the dataplane by itself, 128 byte
+frames, 3,840 subscribers of each kind, one direction, none lost. Millions
+of frames a second:
+
+| Traffic | One worker | Eight workers |
+| --- | --- | --- |
+| Plain IP | 12.7 | 39.9 |
+| IPoE, one tag | 6.2 | 25.5 |
+| IPoE, two tags, outer `0x8100` | 5.9 | 25.7 |
+| IPoE, two tags, outer `0x88a8` | 6.0 | 26.2 |
+| PPPoE, one tag | 6.0 | 24.7 |
+| L2TP, one tunnel to the box as LNS | 5.2 | 26.2 |
+| MPLS from the core, one label | 10.4 | 31.9 |
+| L2 gateway line | 13.2 | 42.8 |
+| To subscribers: IPoE, one tag | 9.8 | 32.7 |
+| To subscribers: IPoE, two tags, either type | 9.6 | 32.6 |
+| To subscribers: PPPoE | 10.1 | 31.9 |
+| To subscribers: L2TP, one tunnel | 8.6 | 29.4 |
+
+The box stopped each. In the same run packets of every size to 9,000 bytes
+and in fragments left whole, and each subscriber's in the order they came.
+
 ## Subscribers
 
 All authenticated and accounted by RADIUS, all logging in at once:

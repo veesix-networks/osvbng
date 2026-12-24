@@ -32,10 +32,22 @@ Packets decide it, so turn gigabits into packets first:
 | 362 byte packets, our test mix, the hard case | 32.7 million |
 | 1,000 byte packets | 12.3 million |
 
-Then divide by what a worker carries. On our 2.2 GHz test box one worker
-carried 6.8 million a second of IPoE, and 4 million of L2TP as an LNS.
-Plan on half: a worker does less when many run, and the busiest hour needs
-room.
+Then divide by what a worker carries. On our 2.2 GHz test box, frames of 128
+bytes, none lost, in millions a second:
+
+| Traffic | From subscribers, one worker | Eight workers | To subscribers, one worker | Eight workers |
+| --- | --- | --- | --- | --- |
+| IPoE, one tag or two | 6 | 25 | 9.6 | 32 |
+| PPPoE | 6 | 24 | 10 | 31 |
+| L2TP, the box as LNS | 5.2 | 26 | 8.6 | 29 |
+| MPLS from the core, one label | - | - | 10 | 31 |
+| L2 gateway line | 13 | 42 | 13 | 42 |
+
+That is the dataplane by itself, 3,840 subscribers with no rate limit and no
+accounting, one direction at a time. **Plan on half:** a worker does less
+when many run, a rate limit costs something, and the busiest hour needs room.
+The box with a control plane and a mix of packet sizes is in
+[Measured throughput](throughput.md).
 
 ### An example: 400 Gb/s
 
@@ -49,8 +61,8 @@ and 50 up:
 | | 1,000 byte average | 362 byte average |
 | --- | --- | --- |
 | Packets a second | 49 million | 131 million |
-| Workers for IPoE, 3.4 million each | 15 | 39 |
-| Workers for an LNS, 2 million each | 25 | 66 |
+| Workers for IPoE or PPPoE, 3 million each | 17 | 44 |
+| Workers for an LNS, 2.6 million each | 19 | 51 |
 
 Your own average is the figure to find first: read the bytes and the
 packets of your present BNG's ports at the busiest hour and divide.
@@ -99,5 +111,15 @@ slower than the card.
 
 ## Then measure it
 
-Nothing replaces a test on the box you will run. When you have one,
-[add it to the list](results/index.md#add-yours).
+Nothing replaces a test on the box you will run, and one command does it:
+[tests/hw](https://github.com/veesix-networks/osvbng/tree/main/tests/hw).
+It needs two machines with the same cards, wired to each other, and Debian
+on both. A pair rented for a day is enough: the whole run is under an hour,
+and each part runs by itself.
+
+It says whether the cables and slots are sound, which traffic the card
+spreads over the workers, how many queues a virtual function has, whether
+packets of every size and in fragments leave whole and in order, and the
+highest rate of each protocol with none lost, by one worker and by eight.
+
+When you have the report, [add your box to the list](results/index.md#add-yours).
