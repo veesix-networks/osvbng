@@ -202,9 +202,7 @@ One Tunnel's Calls Reach Every Worker With The Box As LAC
     [Documentation]    The same for what one LNS sends back: the
     ...    downstream of every subscriber behind it.
     [Tags]    slow
-    # The LNSs the generator is not would each be tried and found dead.
-    ${config} =    Config With Workers    lns=1
-    Configure CP Should Succeed    ${cp}    ${config}
+    One LNS Alone
     Every Worker Should Work One Tunnel    l2tp-lac-one
 
 Every Protocol Holds The Mix At Once On The Same Ports
@@ -212,6 +210,7 @@ Every Protocol Holds The Mix At Once On The Same Ports
     ...    quarter of the subscribers and the rate each, on one pair
     ...    of ports: no rule or hand-off of one costs another a frame.
     [Tags]    slow
+    One LNS Alone
     Every Worker Should Work One Tunnel    together    ${gbps}
 
 PPPoE's Whole Packet Passes Behind Two Tags
@@ -249,6 +248,12 @@ Protocol Should Hold Steady
     ${flows} =    Set Variable    ${r}[traffic-streams]
     Should Be Equal As Integers    ${flows}[verified-flows]    ${flows}[total-flows]
     Should Be Equal As Integers    ${flows}[flow-rx-packet-loss-max]    0    a flow lost ${flows}[flow-rx-packet-loss-max] packets
+    # And by the port it should have: what a LAC's subscribers receive
+    # comes to their access port, which BNG Blaster itself does not ask.
+    IF    $access.startswith("l2tp-lac")
+        ${down} =    Evaluate    sum(i["rx-stream-packets"] for i in $r["access-interfaces"])
+        Should Be True    ${down} > 0    no downstream packet reached a subscriber's port
+    END
     # The generator sent what was asked: a run it could not keep up
     # with is no proof of the rate named.
     ${asked} =    Get File    ${out}/offered-pps
@@ -275,6 +280,14 @@ Every Worker Should Work One Tunnel
     ${busy} =    Evaluate    len([w for w in $worked if w >= $even / 2])
     Should Be True    ${busy} >= ${workers} - 1    ${busy} of ${workers} workers worked their share of the tunnel: ${worked}
 
+One LNS Alone
+    [Documentation]    The LNSs a one tunnel case has not would each be
+    ...    tried and found dead: only the first is left in the set.
+    FOR    ${n}    IN    2    3    4
+        Delete CP Config Should Succeed    ${cp}
+        ...    /subscriber-management/l2tp/tunnel-sets/tunnel-set[name=lns-scale]/tunnels/tunnel[name=lns-${n}]
+    END
+
 Box Ports Missed
     [Documentation]    Frames the box's ports had no buffer for, both
     ...    ports together. Read between runs, never during one.
@@ -290,15 +303,19 @@ Discarded
     RETURN    ${sum}
 
 Config With Workers
-    [Arguments]    ${lns}=4
     ${out} =    Evaluate    os.path.join(os.path.dirname($LOG_FILE), "load-steady")    modules=os
     Create Directory    ${out}
     ${text} =    Get File    ${of-66}/config/cp/config.json
     ${doc} =    Evaluate    json.loads($text)    modules=json
     Set To Dictionary    ${doc}[user-planes][user-plane][0][dataplane][config]    workers=${${workers}}
-    ${set} =    Set Variable    ${doc}[subscriber-management][l2tp][tunnel-sets][tunnel-set][0][tunnels]
-    ${tunnels} =    Evaluate    $set["tunnel"][:${lns}]
-    Set To Dictionary    ${set}    tunnel=${tunnels}
+    # The LNS authenticates, not the box for it (rfc2661 4.4.5's proxy
+    # AVPs): BNG Blaster finds a subscriber's call at its own LNS by a
+    # mark in the LNS's CHAP Success, and sends downstream traffic as
+    # plain IP, outside the tunnel, for one it has not found. The box
+    # then routes it back and the generator counts it as received: the
+    # case passed with nothing of a tunnel's downstream in it (#882).
+    ${lac} =    Set Variable    ${doc}[subscriber-management][l2tp][tunnel-profiles][tunnel-profile][0][config]
+    Set To Dictionary    ${lac}    send-proxy-lcp=${False}    send-proxy-authentication=${False}
     ${path} =    Set Variable    ${out}/config.json
     ${dump} =    Evaluate    json.dumps($doc)    modules=json
     Create File    ${path}    ${dump}
