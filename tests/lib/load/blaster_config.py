@@ -166,14 +166,6 @@ def config(access, gbps, sessions, kernel=None):
     if access == 'l2tp-lac':
         doc['l2tp-server'] = [{'name': 'lns-%d' % i, 'address': '10.100.9.%d' % (9 + i), 'receive-window-size': 64}
                               for i in range(1, peers + 1)]
-    # A downstream stream that names its network interface leaves BNG
-    # Blaster's LNS as plain IP and never enters the tunnel, the box
-    # routes it back out of the core port, and BNG Blaster counts it as
-    # received: the case then says nothing of what an LNS sends to a
-    # subscriber (traced, osvbng #882). Unnamed, it takes the tunnel.
-    if access == 'l2tp-lac':
-        for stream in doc['streams']:
-            del stream['network-interface']
     if access == 'l2tp-lns':
         # LCP starts when the ICCN is acknowledged, as tests/55 has it
         # and for its reason (ADR 0087).

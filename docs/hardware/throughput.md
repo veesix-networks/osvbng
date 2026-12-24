@@ -149,7 +149,7 @@ protocol forwards under load with nothing lost.
 | PPPoE, spread over the workers in software | 15 Gb/s | 6,000 flows, none lost |
 | IPv6 of IPoE, an address and a delegated prefix | 15 Gb/s | 12,000 flows, none lost |
 | IPv6 of PPPoE, an address and a delegated prefix | 10 Gb/s | 12,000 flows, none lost |
-| PPPoE tunnelled to four LNSs (the box as LAC) | 5 Gb/s | 6,000 flows, none lost |
+| PPPoE tunnelled to four LNSs (the box as LAC), subscribers to the LNSs | 5 Gb/s | 3,000 flows, none lost |
 | The calls of four LACs (the box as LNS) | 5 Gb/s | 6,000 flows, none lost |
 
 The same run with the box on an Intel X520 (two 10G ports on

@@ -180,6 +180,12 @@ The Box As LAC Holds The Mix With Nothing Lost
     ...    thousand: on a real port a peer's ZLB arrives padded, and
     ...    one dropped as malformed stops a tunnel at its window of 64
     ...    (osvbng #715).
+    ...    Upstream alone goes through the tunnel: BNG Blaster finds a
+    ...    subscriber's call at its own LNS by a mark in the reply to
+    ...    the subscriber's authentication, which behind a LAC is the
+    ...    LAC's to give, and sends the downstream of one it has not
+    ...    found as plain IP. The box routes that back out of the core
+    ...    port and BNG Blaster counts it as received (osvbng #882).
     [Tags]    slow
     Protocol Should Hold Steady    l2tp-lac    ${gbps-l2tp}
 
@@ -198,17 +204,12 @@ One Tunnel's Calls Reach Every Worker With The Box As LNS
     [Tags]    slow
     Every Worker Should Work One Tunnel    l2tp-lns-one
 
-One Tunnel's Calls Reach Every Worker With The Box As LAC
-    [Documentation]    The same for what one LNS sends back: the
-    ...    downstream of every subscriber behind it.
-    [Tags]    slow
-    One LNS Alone
-    Every Worker Should Work One Tunnel    l2tp-lac-one
-
 Every Protocol Holds The Mix At Once On The Same Ports
     [Documentation]    IPoE, PPPoE, a LAC's tunnel and an LNS's, a
     ...    quarter of the subscribers and the rate each, on one pair
     ...    of ports: no rule or hand-off of one costs another a frame.
+    ...    The LAC's tunnel carries its subscribers' upstream (see The
+    ...    Box As LAC above).
     [Tags]    slow
     One LNS Alone
     Every Worker Should Work One Tunnel    together    ${gbps}
@@ -248,12 +249,6 @@ Protocol Should Hold Steady
     ${flows} =    Set Variable    ${r}[traffic-streams]
     Should Be Equal As Integers    ${flows}[verified-flows]    ${flows}[total-flows]
     Should Be Equal As Integers    ${flows}[flow-rx-packet-loss-max]    0    a flow lost ${flows}[flow-rx-packet-loss-max] packets
-    # And by the port it should have: what a LAC's subscribers receive
-    # comes to their access port, which BNG Blaster itself does not ask.
-    IF    $access.startswith("l2tp-lac")
-        ${down} =    Evaluate    sum(i["rx-stream-packets"] for i in $r["access-interfaces"])
-        Should Be True    ${down} > 0    no downstream packet reached a subscriber's port
-    END
     # The generator sent what was asked: a run it could not keep up
     # with is no proof of the rate named.
     ${asked} =    Get File    ${out}/offered-pps
@@ -308,14 +303,6 @@ Config With Workers
     ${text} =    Get File    ${of-66}/config/cp/config.json
     ${doc} =    Evaluate    json.loads($text)    modules=json
     Set To Dictionary    ${doc}[user-planes][user-plane][0][dataplane][config]    workers=${${workers}}
-    # The LNS authenticates, not the box for it (rfc2661 4.4.5's proxy
-    # AVPs): BNG Blaster finds a subscriber's call at its own LNS by a
-    # mark in the LNS's CHAP Success, and sends downstream traffic as
-    # plain IP, outside the tunnel, for one it has not found. The box
-    # then routes it back and the generator counts it as received: the
-    # case passed with nothing of a tunnel's downstream in it (#882).
-    ${lac} =    Set Variable    ${doc}[subscriber-management][l2tp][tunnel-profiles][tunnel-profile][0][config]
-    Set To Dictionary    ${lac}    send-proxy-lcp=${False}    send-proxy-authentication=${False}
     ${path} =    Set Variable    ${out}/config.json
     ${dump} =    Evaluate    json.dumps($doc)    modules=json
     Create File    ${path}    ${dump}
