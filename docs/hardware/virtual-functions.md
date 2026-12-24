@@ -44,9 +44,9 @@ so size the box from [Size a box](sizing.md), not from this table.
 | IPoE from subscribers, no tag or one | Card | Card | Card |
 | IPoE from subscribers, QinQ | **One worker** | **One worker** | Card |
 | IPv4 from the core | Card | Card | Card |
-| IPv6 from the core | Card | **One worker** | Not measured |
+| IPv6 from the core | Card | Card | Not measured |
 | PPPoE, any tags | One worker receives, software shares it out | One worker receives, software shares it out | Card |
-| MPLS from the core | One worker receives, software shares it out | Software shares it out | Card |
+| MPLS from the core | One worker receives, software shares it out | Card, and software shares it out once more | Card |
 | One L2TP tunnel | One worker receives, software shares it out | One worker receives, software shares it out | Not measured with the card's rules |
 | L2 gateway line, from subscribers | **One worker** | **One worker** | Not measured |
 | L2 gateway line, back to subscribers | Not measured | Not measured | One worker |
@@ -59,7 +59,7 @@ a full 10G port unless the packets are very small. What the words mean is in
 
 | You want | Use |
 | --- | --- |
-| A 10G user plane in a virtual machine, IPoE with one tag or none | An X520 function. An X710 one has more queues, and puts IPv6 from the core on one worker |
+| A 10G user plane in a virtual machine, IPoE with one tag or none | An X520 or X710 function. The X710 one has more queues |
 | The same with QinQ, on Intel | The whole port |
 | PPPoE or L2TP up to 10G | Any of them |
 | An L2 gateway | The whole port: one worker carries a line on an Intel function |

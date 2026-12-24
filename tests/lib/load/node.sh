@@ -249,6 +249,23 @@ give-card)
     [ "$(cat "$dev/net/$net/address") $(cat "$dev/sriov_numvfs")" = "$mac $vfs" ] || { echo "$pci is not as it was: $(cat "$keep")" >&2; exit 1; }
     rm "$keep"
   done
+  # An X710 keeps what TRex wrote to it: the fields it hashes and its
+  # flow director's masks are the card's, and outlive the driver. IPv6 to
+  # a virtual function then arrived on one queue, and the L2TP rules
+  # missed untagged frames. A global reset puts both ports back.
+  reset=/sys/kernel/debug/i40e/$card.0/command
+  if [ -e "$reset" ]; then
+    up=
+    for pci in $card.0 $card.1; do
+      net=$(ls "/sys/bus/pci/devices/$pci/net")
+      [ "$(cat "/sys/class/net/$net/carrier" 2>/dev/null)" = 1 ] && up="$up $net"
+    done
+    echo globr > "$reset"
+    sleep 1 # the links fall some tenths after the write
+    for net in $up; do
+      for _ in $(seq 50); do [ "$(cat "/sys/class/net/$net/carrier" 2>/dev/null)" = 1 ] && break; sleep 0.2; done
+    done
+  fi
   ;;
 card-macs)
   # The two ports' own addresses, whichever driver holds them.
