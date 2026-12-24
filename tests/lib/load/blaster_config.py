@@ -62,6 +62,11 @@ TOGETHER = ('ipoe', 'pppoe', 'l2tp-lac', 'l2tp-lns')
 # A tunnelled case has four peers, and `-one` after its name has one: a
 # single tunnel then carries every call.
 PEERS = 4
+# What BNG Blaster takes back from one tunnel, layer 1 gigabits a second:
+# to its card the tunnel is one flow, which one of its receive threads
+# has whole, so the direction the box sends into a single tunnel is held
+# here. The other, which the box receives and the case is about, is not.
+ONE_TUNNEL_BACK = 5.0
 PPP = {'authentication': {'username': 'user1', 'password': 'test', 'timeout': 10, 'retry': 10},
        'lcp': {'conf-request-timeout': 5, 'conf-request-retry': 10, 'keepalive-interval': 30, 'keepalive-retry': 3},
        'ipcp': {'enable': True}, 'ip6cp': {'enable': False}}
@@ -129,14 +134,20 @@ def config(access, gbps, sessions, kernel=None):
     # One stream a size for IPv4; for IPv6 one to the subscriber's
     # address and one into its prefix, each at half the size's rate.
     types = [('ipv6', 0.5), ('ipv6pd', 0.5)] if v6 else [('ipv4', 1.0)]
+    # Of the rate, each way. What the box sends into the tunnel is the
+    # subscribers' upstream as a LAC and their downstream as an LNS.
+    rates = [('both', 1.0)]
+    if peers == 1 and gbps > ONE_TUNNEL_BACK:
+        back = ONE_TUNNEL_BACK / gbps
+        rates = [('upstream', back), ('downstream', 1.0)] if access == 'l2tp-lac' else [('upstream', 1.0), ('downstream', back)]
     doc = {
         'interfaces': {
             'network': [network],
             'access': [circuit]},
         'sessions': {'count': sessions, 'max-outstanding': 200, 'start-rate': 200},
-        'streams': [{'name': '%s-%d' % (t, n), 'stream-group-id': 1, 'type': t, 'direction': 'both',
-                     'pps': round(pps / sessions * w / total * share, 2), 'length': n, 'network-interface': CORE}
-                    for n, w in zip(lengths, WEIGHTS) for t, share in types],
+        'streams': [{'name': '%s-%d%s' % (t, n, '' if d == 'both' else '-' + d), 'stream-group-id': 1, 'type': t, 'direction': d,
+                     'pps': round(pps * r / sessions * w / total * share, 2), 'length': n, 'network-interface': CORE}
+                    for n, w in zip(lengths, WEIGHTS) for t, share in types for d, r in rates],
         'dhcpv6': {'enable': v6}}
     if not kernel:
         doc['interfaces'].update({'io-slots': 32768, 'links': [link(ACCESS, [1, 2, 3], [4, 5, 6]),
@@ -161,7 +172,9 @@ def config(access, gbps, sessions, kernel=None):
         doc['l2tp-client'] = [{'group-id': 1, 'name': 'lac-%d' % i, 'network-interface': CORE,
                                'client-address': '10.100.9.%d' % (19 + i), 'server-address': '192.0.2.2',
                                'receive-window-size': 64, 'lcp-start': 'iccn-ack'} for i in range(1, peers + 1)]
-    return doc, pps
+    # The mean of the two directions, which is what the suite holds the
+    # generator to.
+    return doc, pps * (1 + min(r for _, r in rates)) / 2
 
 
 if __name__ == '__main__':
