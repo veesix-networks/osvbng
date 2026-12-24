@@ -53,9 +53,26 @@ of frames a second:
 | To subscribers: IPoE, two tags, either type | 9.6 | 32.6 |
 | To subscribers: PPPoE | 10.1 | 31.9 |
 | To subscribers: L2TP, one tunnel | 8.6 | 29.4 |
+| IPv6: IPoE, one tag | 4.1 | 21.0 |
+| IPv6: PPPoE, one tag | 4.8 | 21.6 |
+| IPv6: L2TP, one tunnel to the box as LNS | 4.5 | 23.6 |
+| To subscribers, IPv6: IPoE, one tag | 7.1 | 31.2 |
+| To subscribers, IPv6: PPPoE | 7.3 | 30.7 |
+| To subscribers, IPv6: L2TP, one tunnel | 6.2 | 26.5 |
 
 The box stopped each. In the same run packets of every size to 9,000 bytes
 and in fragments left whole, and each subscriber's in the order they came.
+
+The same on two 10G cards in the same servers, where a full port is 8.45
+million frames of 128 bytes a second:
+
+| Traffic | X520, one worker | X710, one worker | Either, eight workers |
+| --- | --- | --- | --- |
+| Plain IP, MPLS, L2 gateway line, and all traffic to subscribers | The full port | The full port | The full port |
+| IPoE, one tag | 6.6 | 6.5 | The full port |
+| IPoE, two tags | 6.6 to 6.8 | 6.5 to 6.6 | The full port |
+| PPPoE, one tag | 5.9 | 5.9 | The full port |
+| L2TP, one tunnel to the box as LNS | 5.6 | 5.5 | X520 8.3, X710 the full port |
 
 ## Subscribers
 

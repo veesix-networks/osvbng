@@ -28,6 +28,10 @@ from trex.stl.api import *  # noqa: E402,F403
 ask = json.loads(sys.argv[1])
 kind, mac = ask["kind"], ask["mac"]
 CORE = "02:cc:00:00:00:01"
+SIX = kind.replace("-down", "").endswith("6")
+# From an IP header: the length it says and what that counts from, UDP's
+# length, and the first octet past both.
+LENGTH, COUNTS, UDP_LENGTH, PAST = (4, 40, 44, 48) if SIX else (2, 0, 24, 28)
 # A subscriber of each top octet, for frames sent in turn. A list: TRex's own
 # steps leave the range when they come round.
 SOME = [o << 8 | o & 15 for o in range(16, 256)]
@@ -40,15 +44,31 @@ def ip(net, dst="100.64.0.1"):
     return IP(src="10.%d.0.0" % net, dst=dst) / UDP(sport=1025, dport=443, chksum=0)
 
 
+def ip6(net, down=False):
+    """A subscriber's by the /64 their number is in, to a host of the core's
+    or from it."""
+    who, core = "2001:db8:%d:0::1" % net, "2001:db8:f::1"
+    return IPv6(src=core if down else who, dst=who if down else core) / UDP(sport=1025, dport=443, chksum=0)
+
+
 def build():
     """The frame, where the subscriber's number goes, and its IP header's
     place, None for a frame without one."""
     who = Ether(src="02:aa:00:00:00:00", dst=mac)
     if kind.endswith("-down"):
         # from the core to a subscriber, by the address its kind has
+        if SIX:
+            return Ether(src=CORE, dst=mac) / ip6(NETS[kind[:-6]], True), [44], 14
         return Ether(src=CORE, dst=mac) / IP(src="100.64.0.1", dst="10.%d.0.0" % NETS[kind[:-5]]) / UDP(sport=443, dport=1025, chksum=0), [32], 14
     if kind == "ip":
         return Ether(src=CORE, dst=mac) / ip(1), [28], 14
+    if kind == "ipoe6":
+        return who / Dot1Q(vlan=102) / ip6(2), [10, 32], 18
+    if kind == "pppoe6":
+        return who / Dot1Q(vlan=100, type=0x8864) / Raw(struct.pack("!BBHHH", 0x11, 0, 0, 0, 0x57)) / ip6(5), [10, 20, 40], 26
+    if kind == "l2tp6":
+        return (Ether(src=CORE, dst=mac) / IP(src="192.0.2.1", dst="198.51.100.1") / UDP(sport=1701, dport=1701, chksum=0) /
+                Raw(struct.pack("!HHHHH", 0x0002, 564, 0, 0xFF03, 0x57)) / ip6(6)), [46, 66], 52
     if kind == "ipoe":
         return who / Dot1Q(vlan=102) / ip(2), [10, 32], 18
     if kind == "ipoe-qinq":
@@ -79,7 +99,7 @@ def stream(packet=None):
     else:
         pad = ask["frame"] - 4 - len(frame)
     filler = bytes((n * 7 + (n >> 8)) & 255 for n in range(max(pad, 0)))
-    if kind == "pppoe":
+    if kind in ("pppoe", "pppoe6"):
         # the PPPoE length covers what follows it (rfc2516 4)
         raw = bytearray(bytes(frame) + filler)
         raw[22:24] = struct.pack("!H", len(raw) - 24)
@@ -89,9 +109,9 @@ def stream(packet=None):
     if l3 is not None and pad > 0:
         # and the innermost IP header its own
         b = bytearray(bytes(raw))
-        b[l3 + 2:l3 + 4] = struct.pack("!H", len(b) - l3)
-        b[l3 + 24:l3 + 26] = struct.pack("!H", len(b) - l3 - 20)
-        if kind == "l2tp":
+        b[l3 + LENGTH:l3 + LENGTH + 2] = struct.pack("!H", len(b) - l3 - COUNTS)
+        b[l3 + UDP_LENGTH:l3 + UDP_LENGTH + 2] = struct.pack("!H", len(b) - l3 - PAST + 8)
+        if kind in ("l2tp", "l2tp6"):
             b[16:18], b[38:40] = struct.pack("!H", len(b) - 14), struct.pack("!H", len(b) - 34)
         raw = Ether(bytes(b))
     # 0x1000 to 0xffff with four bits taken out: 240 times 16 numbers, the top
@@ -102,10 +122,10 @@ def stream(packet=None):
         x = STLVmFlowVar(name="x", value_list=SOME, size=2, op="inc")
     vm = [x] + [STLVmWrMaskFlowVar(fv_name="x", pkt_offset=o, pkt_cast_size=2, mask=0xFF0F) for o in places]
     if flows:
-        vm += [STLVmFlowVar(name="n", min_value=1, max_value=0x7FFFFFFF, size=4, op="inc"), STLVmWrFlowVar(fv_name="n", pkt_offset=(l3 or 0) + 28)]
-    if l3 is not None:
+        vm += [STLVmFlowVar(name="n", min_value=1, max_value=0x7FFFFFFF, size=4, op="inc"), STLVmWrFlowVar(fv_name="n", pkt_offset=(l3 or 0) + (PAST if l3 is not None else 28))]
+    if l3 is not None and not SIX:
         vm.append(STLVmFixIpv4(offset=l3))
-    if kind == "l2tp":
+    if kind in ("l2tp", "l2tp6"):
         vm.append(STLVmFixIpv4(offset=14))
     mode = STLTXSingleBurst(pps=ask["mpps"] * 1e6, total_pkts=ask["burst"]) if flows else STLTXCont(pps=ask["mpps"] * 1e6)
     return STLStream(packet=STLPktBuilder(pkt=raw, vm=STLScVmRaw(vm)), mode=mode), len(raw) + 4
