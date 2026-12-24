@@ -182,6 +182,7 @@ for package in "${packages[@]}"; do
 done
 if [ ${#missing[@]} -gt 0 ]; then
   echo "installing ${missing[*]}"
+  apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing[@]}"
 else
   echo "KVM, libvirt and the tools this uses are installed"
@@ -359,9 +360,19 @@ if [ -z "$cpus" ]; then
   count=$(tr ',' '\n' <<< "$all" | awk -F- '{ n += ($2 == "" ? 1 : $2 - $1 + 1) } END { print n }')
   default=$((count < 16 ? count : 16))
   echo "beside those NICs: $proposal"
-  ask vcpus "How many CPUs the VM takes, of the $count beside its NICs. They are kept from the host, with the other thread of each core" "$default"
-  proposal=$("$osvbng" vm cpus "${device_flags[@]}" --count "$vcpus")
-  cpus=${proposal#*cpus=}
+  ask vcpus "How many CPUs the VM takes, of the $count beside its NICs. They are kept from the host, as whole cores" "$default"
+  # Whole cores, lowest first, each with every thread it has: the
+  # count cut straight off the list would take both threads of some
+  # cores and one of others.
+  picked=" "
+  for cpu in $(tr ',' '\n' <<< "$all" | awk -F- '{ for (c = $1; c <= ($2 == "" ? $1 : $2); c++) print c }'); do
+    [ "$(wc -w <<< "$picked")" -lt "$vcpus" ] || break
+    case $picked in *" $cpu "*) continue ;; esac
+    for thread in $(tr ',-' '  ' < "/sys/devices/system/cpu/cpu$cpu/topology/thread_siblings_list"); do
+      case $picked in *" $thread "*) ;; *) picked+="$thread " ;; esac
+    done
+  done
+  cpus=$(tr ' ' '\n' <<< "$picked" | grep . | sort -n | paste -sd, -)
 else
   proposal=$("$osvbng" vm cpus "${device_flags[@]}")
 fi
@@ -484,14 +495,17 @@ osvbng is then installed in the VM as one box, with ${access} as access0."
   echo "$summary"
   confirm "$summary
 
-Go ahead?" 24 || die "stopped at the summary; nothing was changed"
+Go ahead?" 28 || die "stopped at the summary; nothing was changed"
 fi
 
 if [ -n "${new_bridge:-}" ]; then
   say "Management bridge"
+  # The bridge takes the interface's MAC, so whatever knows this host
+  # by it (a DHCP reservation, a switch port) still does.
+  port_mac=$(cat "/sys/class/net/$port/address")
   dns=$(awk '$1 == "nameserver" && $2 !~ /^127\./ { print $2 }' /etc/resolv.conf 2> /dev/null | head -3)
   if systemctl is-active --quiet systemd-networkd; then
-    printf '[NetDev]\nName=%s\nKind=bridge\n' "$bridge" > "/etc/systemd/network/05-$bridge.netdev"
+    printf '[NetDev]\nName=%s\nKind=bridge\nMACAddress=%s\n' "$bridge" "$port_mac" > "/etc/systemd/network/05-$bridge.netdev"
     printf '[Match]\nName=%s\n\n[Network]\nBridge=%s\n' "$port" "$bridge" > "/etc/systemd/network/05-$bridge-port.network"
     {
       printf '[Match]\nName=%s\n\n[Network]\n' "$bridge"
@@ -505,7 +519,7 @@ if [ -n "${new_bridge:-}" ]; then
     } > "/etc/systemd/network/05-$bridge.network"
     echo "written for systemd-networkd, under /etc/systemd/network/05-$bridge*"
   elif [ -e /etc/network/interfaces ] && command -v ifup > /dev/null; then
-    dpkg -s bridge-utils > /dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y bridge-utils
+    dpkg -s bridge-utils > /dev/null 2>&1 || { apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y bridge-utils; }
     mkdir -p /etc/network/interfaces.d
     {
       echo "auto $bridge"
@@ -516,6 +530,7 @@ if [ -n "${new_bridge:-}" ]; then
         [ -z "$gateway" ] || echo "    gateway $gateway"
       fi
       echo "    bridge_ports $port"
+      echo "    bridge_hw $port_mac"
     } > "/etc/network/interfaces.d/$bridge"
     # The interface's own lines would give its address twice: they are
     # the bridge's now.
@@ -771,5 +786,5 @@ fi
 
 say "Done"
 echo "$name is a running BNG with no subscribers configured yet."
-echo "Log in:   ssh -i $identity osvbng@$vm"
+echo "Log in from this host:   ssh -i $identity osvbng@$vm"
 echo "Then follow a guide for your subscribers: https://docs.osvbng.v6n.io"

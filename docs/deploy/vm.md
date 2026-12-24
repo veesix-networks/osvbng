@@ -13,105 +13,56 @@ You need:
 - Debian 13 on the host. It is the only distribution this is tested
   on.
 
-## 1. Get the files
+## Install
 
-On the host, as root, get the `osvbng` command, the host script and
-the VM image from the
-[release](https://github.com/veesix-networks/osvbng/releases), and
-check the image:
+On the host, as root:
 
 ```bash
-install -m 0755 osvbng-<version>-linux-amd64 /usr/local/bin/osvbng
-wget https://github.com/veesix-networks/osvbng/releases/download/v<version>/osvbng-<version>-debian13-amd64.qcow2{,.sha256}
-sha256sum -c osvbng-<version>-debian13-amd64.qcow2.sha256
-wget https://raw.githubusercontent.com/veesix-networks/osvbng/v<version>/deploy/host/debian.sh
-```
-
-## 2. Run the host script
-
-```bash
+wget https://raw.githubusercontent.com/veesix-networks/osvbng/main/deploy/host/debian.sh
 bash debian.sh
 ```
 
-It first prints what the host is: whether virtualisation and the
-IOMMU are on, hyperthreading, each NUMA node's CPUs and free memory.
-It then installs KVM and libvirt, lists the host's NICs for you to
-choose the VM's from, proposes the CPUs beside them, sets the host
-up, and makes the VM. Setting the host up is: the VM's CPUs kept from
-the host, its memory reserved as hugepages on the NICs' NUMA node,
-the IOMMU on, and the kernel's memory housekeeping (transparent
-hugepages, KSM, NUMA balancing) off. `osvbng host report` prints the
-first part by itself and changes nothing.
+That one script does the whole install. It fetches the `osvbng`
+command and the VM image of the latest release and checks them,
+installs KVM and libvirt, sets the host up, makes the VM, installs
+osvbng in it as one box and binds its ports. It changes nothing before
+you have confirmed a summary of what it will do.
 
-It asks for what it needs:
+It asks in a few boxes, each with a default:
 
 | It asks | Default |
 | --- | --- |
-| The devices for the VM, by PCI address | none: choose from the list it prints. The host's own NIC is marked `host-uses-it` |
-| The host CPUs the VM is pinned to | the CPUs on the NICs' NUMA node |
+| The NICs for the VM | none: tick them in the list. It shows the ports the dataplane can drive, by model, and leaves out the one the host uses |
+| For a NIC that has virtual functions: one of them, or the whole port | a virtual function |
+| Which NIC faces the subscribers | the first: it becomes the port `access0`, the others `core0` onwards |
+| How many CPUs the VM takes | up to 16 of the CPUs beside the NICs, as whole cores |
 | The VM's memory in GB | 16 |
-| The bridge the VM's management interface joins | `br0` |
-| If there is no such bridge: the host interface to make it on, and the host's own address there | `dhcp`; give `address/prefix` and a gateway for a static address. Give a gateway only when the bridge is on the interface the host's default route uses |
+| The management network | a bridge that is there; or the host's own network, by a new bridge on its interface that keeps the host's address; or a private network only the host reaches |
 | The VM's name | `bng1` |
-| The VM image | none |
-| The public key for the VM's `osvbng` user | the first key in `/root/.ssh` |
 
-The first run usually ends by asking to reboot: the kernel's settings
-and a new bridge take one. **Run the script again after the reboot**
-and it makes the VM. It kept your answers, so it asks nothing the
-second time. A run on a host that is ready changes nothing but that.
-
-Every question is also a flag, and `--yes` asks nothing:
-
-```bash
-bash debian.sh --yes \
-  --device 0000:41:00.0 --device 0000:41:00.1 \
-  --memory 16 --bridge br0 --bridge-port eno1 \
-  --bridge-address 192.0.2.10/24 --bridge-gateway 192.0.2.1 \
-  --name bng1 --image osvbng-<version>-debian13-amd64.qcow2 \
-  --ssh-key ~/.ssh/id_ed25519.pub
-```
-
-`bash debian.sh --help` lists them all. To give the VM virtual
-functions rather than whole NICs, add `--vfs ens1f0=4`: the script
-makes four on `ens1f0` now and at every boot, and lists them to
-choose from.
-
-The VM takes its management address by DHCP. Its console is logged to
-`/var/log/libvirt/qemu/<name>-console.log`.
-
-## 3. Install osvbng in the VM
-
-```bash
-ssh osvbng@<vm address>
-sudo osvbng install
-```
-
-Answer the questions (the defaults suit one box), then reboot the VM
-when it asks.
-
-## 4. Bind the ports
-
-List the NICs the VM has:
+Setting the host up is: the VM's CPUs kept from the host, its memory
+reserved as hugepages on the NICs' NUMA node, the IOMMU on, and the
+kernel's memory housekeeping (transparent hugepages, KSM, NUMA
+balancing) off. The kernel's settings and a new bridge take a reboot.
+The script asks before it reboots, and **carries on by itself
+afterwards**: log in again and run `bash debian.sh` to watch it, or
+read `/var/log/osvbng-host-setup.log`. It takes a few minutes and ends
+with:
 
 ```text
-$ osvbng show user-planes
-...
-device
-user-plane  name          kernel-name  driver     mac                link-up  numa-node  port
-up-1        0000:07:00.0  enp7s0       mlx5_core  b8:ce:f6:00:00:01  true     -1         -
-up-1        0000:08:00.0  enp8s0       mlx5_core  b8:ce:f6:00:00:02  true     -1         -
+== Ports
+bound:
+  access0  0000:03:00.0  (this host's 0000:41:00.0)
+  core0  0000:04:00.0  (this host's 0000:41:00.1)
+
+== Done
+bng1 is a running BNG with no subscribers configured yet.
+Log in from this host:   ssh -i /root/.ssh/id_ed25519 osvbng@192.0.2.20
 ```
 
-Bind each port to one, then restart the dataplane:
-
-```bash
-osvbng configure
-osvbng set user-planes user-plane up-1 ports port access0 device 0000:07:00.0
-osvbng set user-planes user-plane up-1 ports port core0 device 0000:08:00.0
-osvbng commit -m "ports" -acknowledge dataplane-restart
-osvbng request user-planes user-plane up-1 restart-dataplane acknowledge-disruption true -m "ports"
-```
+The VM's `osvbng` user takes root's SSH key on the host, which the
+script makes when root has none; `--ssh-key` gives it yours. Its
+console is logged to `/var/log/libvirt/qemu/<name>-console.log`.
 
 Then follow a guide for your subscribers, such as
 [IPoE](../guides/ipoe.md) or [PPPoE](../guides/pppoe.md). A circuit
@@ -121,6 +72,33 @@ access network sends 0x88a8:
 ```json
 "tags": {"tag": [{"config": {"position": 1, "vid": 100, "tpid": "DOT1AD"}}]}
 ```
+
+### Without the questions
+
+Every question is also a flag, and `--yes` asks nothing:
+
+```bash
+bash debian.sh --yes \
+  --device 0000:41:00.0 --device 0000:41:00.1 --access 0000:41:00.0 \
+  --vcpus 8 --memory 16 \
+  --bridge br0 --bridge-port eno1 \
+  --bridge-address 192.0.2.10/24 --bridge-gateway 192.0.2.1 \
+  --name bng1
+```
+
+`bash debian.sh --help` lists them all. The ones worth knowing:
+
+| Flag | Does |
+| --- | --- |
+| `--version 1.1.0` | fetches that release, not the latest |
+| `--image <qcow2>` | uses an image that is already on the host, for one with no way out to GitHub. The `osvbng` command is then expected on the PATH too |
+| `--vfs ens1f0=4` | makes four virtual functions on `ens1f0`, now and at every boot |
+| `--bridge virbr0` | libvirt's private network, which the script starts |
+| `--no-install` | stops when the VM runs, for a VM that is to be a control plane or a user plane alone: log in and run `sudo osvbng install` there |
+| `--reset` | forgets the answers of earlier runs. Without it a second run asks nothing it was told before |
+
+`osvbng host report` prints what the script first shows of the host,
+and changes nothing.
 
 ## Updates
 
@@ -155,6 +133,7 @@ Install KVM and libvirt, and get the `osvbng` command from the
 
 ```bash
 apt install qemu-system-x86 libvirt-daemon-system virtinst
+wget https://github.com/veesix-networks/osvbng/releases/download/v<version>/osvbng-<version>-linux-amd64
 install -m 0755 osvbng-<version>-linux-amd64 /usr/local/bin/osvbng
 ```
 
@@ -245,3 +224,38 @@ osvbng vm create --name bng1 --image osvbng-<version>-debian13-amd64.qcow2 \
 
 `create` pins one vCPU to each CPU given, puts the VM's memory on the
 NICs' NUMA node and prints the VM's MAC address.
+
+### Install osvbng in the VM
+
+The VM takes its management address by DHCP. Log in and install:
+
+```bash
+ssh osvbng@<vm address>
+sudo osvbng install
+```
+
+Answer the questions (the defaults suit one box), then reboot the VM
+when it asks.
+
+### Bind the ports
+
+List the NICs the VM has:
+
+```text
+$ osvbng show user-planes
+...
+device
+user-plane  name          kernel-name  driver     mac                link-up  numa-node  port
+up-1        0000:07:00.0  enp7s0       mlx5_core  b8:ce:f6:00:00:01  true     -1         -
+up-1        0000:08:00.0  enp8s0       mlx5_core  b8:ce:f6:00:00:02  true     -1         -
+```
+
+Bind each port to one, then restart the dataplane:
+
+```bash
+osvbng configure
+osvbng set user-planes user-plane up-1 ports port access0 device 0000:07:00.0
+osvbng set user-planes user-plane up-1 ports port core0 device 0000:08:00.0
+osvbng commit -m "ports" -acknowledge dataplane-restart
+osvbng request user-planes user-plane up-1 restart-dataplane acknowledge-disruption true -m "ports"
+```
