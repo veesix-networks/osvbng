@@ -102,8 +102,8 @@ with a ConnectX-5. No packet lost at the rates given:
 osvbng show user-planes
 ```
 
-names the card of each port. The dataplane's log says what each port was
-told, for L2TP one of:
+names the driver of each port's card. The dataplane's log says what each
+port was told, for L2TP one of:
 
 | Line | Meaning |
 | --- | --- |
