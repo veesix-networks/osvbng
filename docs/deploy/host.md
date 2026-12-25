@@ -75,7 +75,25 @@ state, a column of `osvbng show user-planes`.
 | `siblings-not-isolated` | A hyperthread on a worker's core is left to the host. |
 | `interrupts-on-cpus` | Device interrupts are placed on the CPUs by default (`irqaffinity=`). |
 | `workers-and-ports-on-other-sockets` | A worker is on a CPU socket that has none of the user plane's cards, or a card is on one that has no worker. `osvbng host prepare` cannot change it: see [CPUs](../hardware/cpus.md). |
+| `rdma-keeps-udp-4791` | A ConnectX port's card keeps what is sent to UDP port 4791. See [below](#a-connectx-port-and-rdma). |
 | `fewer-workers-than-configured` | The user plane has fewer CPUs on its cards' sockets, or fewer hugepages, than its `workers` need. It runs with fewer. |
+
+### A ConnectX port and RDMA
+
+A ConnectX comes with RDMA on, and then keeps every packet for UDP port 4791 to
+itself. The user plane turns it off on its ports each time it starts one after a
+boot, which takes that port away for some seconds, and only on a port nobody
+else uses. Where it says `rdma-keeps-udp-4791`, that port has virtual functions
+or an address of the host's, or the user plane is in a pod that cannot reach the
+setting. Turn it off on the host, at boot and before anything uses the port:
+
+```
+sudo devlink dev param set pci/0000:12:00.0 name enable_roce value false cmode driverinit
+sudo devlink dev reload pci/0000:12:00.0
+```
+
+The reload ends the port's virtual functions for whoever has them, and gives the
+port its default MTU back.
 
 ## What it does not set
 

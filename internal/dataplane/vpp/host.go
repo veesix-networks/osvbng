@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/veesix-networks/osvbng/internal/hostprep"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
 // hostKernel is the kernel the driver's VPP runs on; a variable so a
@@ -32,6 +33,32 @@ func (d *Driver) lifeWorkers(cpus []int, workers uint32) []int {
 		return ls.workersOn(cpus, d.cfg.Launch.MainCore)
 	}
 	return firstWorkers(cpus, d.cfg.Launch.MainCore, int(workers))
+}
+
+// The kernel's side of a ConnectX device's RDMA; variables for the tests.
+var (
+	giveUpRoCE = kernelnet.GiveUpRoCE
+	keepsRoCE  = kernelnet.KeepsRoCE
+)
+
+// giveUpRoCE turns RDMA off on the ConnectX devices of the life about to
+// start, before VPP has them open, since the card keeps UDP port 4791 for it
+// (osvbng #939). It takes seconds the first time after a boot and one read of
+// the kernel at every start after. A port it cannot be turned off on forwards
+// everything else, so it stops nothing: checkHost says which.
+func (d *Driver) giveUpRoCE() {
+	for _, p := range d.cfg.Launch.DPDK {
+		if !p.mlx5() || p.PCI == "" {
+			continue
+		}
+		did, err := giveUpRoCE(p.PCI)
+		switch {
+		case err != nil:
+			d.log.Warn("rdma left as it is", "port", p.Role, "device", p.PCI, "err", err)
+		case did:
+			d.log.Info("rdma turned off", "port", p.Role, "device", p.PCI)
+		}
+	}
 }
 
 // checkHost reads the kernel for the CPUs this dataplane life polls
@@ -60,6 +87,18 @@ func (d *Driver) checkHost(workers uint32) {
 		d.log.Warn("workers and ports are on different sockets", "finding", f.Code, "detail", f.Detail, "fix", "give the user plane CPUs of its cards' sockets, docs/hardware/cpus.md")
 		if !slices.Contains(codes, f.Code) {
 			codes = append(codes, f.Code)
+		}
+	}
+	for _, p := range d.cfg.Launch.DPDK {
+		if !p.mlx5() || p.PCI == "" {
+			continue
+		}
+		if on, err := keepsRoCE(p.PCI); on && err == nil {
+			d.log.Warn("udp port 4791 does not reach the dataplane: the card keeps it for rdma", "finding", hostprep.RDMAKeepsPort, "port", p.Role, "device", p.PCI,
+				"fix", "docs/deploy/host.md, a ConnectX port and RDMA")
+			if !slices.Contains(codes, hostprep.RDMAKeepsPort) {
+				codes = append(codes, hostprep.RDMAKeepsPort)
+			}
 		}
 	}
 	d.launchMu.Lock()
