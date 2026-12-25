@@ -405,7 +405,8 @@ User Plane Starts With
 Workers Should Be On
     [Arguments]    ${cpus}
     ${rows} =    CLI Table    ${cp}    workers
-    ${on} =    Evaluate    [int(r['cpu']) for r in $rows]
+    # the CLI has worker 10 before worker 2
+    ${on} =    Evaluate    [int(r['cpu']) for r in sorted($rows, key=lambda r: int(r['index']))]
     Should Be Equal    ${on}    ${cpus}    the workers are on CPUs ${on}, want ${cpus}
 
 Port Workers

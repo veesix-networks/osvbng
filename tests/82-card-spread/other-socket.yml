@@ -11,3 +11,7 @@ services:
         source: ${OTHER_SOCKET_FILE}
         target: /sys/bus/pci/devices/${OTHER_SOCKET_PORT}/numa_node
         read_only: true
+        # Docker then takes it as a mount and not as "source:target", which
+        # a PCI address's colons break
+        bind:
+          create_host_path: false
