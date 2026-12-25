@@ -59,7 +59,7 @@ def build():
         # from the core to a subscriber, by the address its kind has
         if SIX:
             return Ether(src=CORE, dst=mac) / ip6(NETS[kind[:-6]], True), [44], 14
-        return Ether(src=CORE, dst=mac) / IP(src="100.64.0.1", dst="10.%d.0.0" % NETS[kind[:-5]]) / UDP(sport=443, dport=1025, chksum=0), [32], 14
+        return Ether(src=CORE, dst=mac) / IP(src="100.64.0.1", dst="198.18.0.0" if ask.get("to") else "10.%d.0.0" % NETS[kind[:-5]]) / UDP(sport=443, dport=1025, chksum=0), [32], 14
     if kind == "ip":
         return Ether(src=CORE, dst=mac) / ip(1), [28], 14
     if kind == "ipoe6":
@@ -90,7 +90,10 @@ def build():
     sys.exit("no kind %s" % kind)
 
 
-def stream(packet=None):
+PARTS = 16 if ask.get("to") else 1
+
+
+def stream(packet=None, part=0):
     """One size of the kind, as a TRex stream."""
     frame, places, l3 = build()
     if packet:
@@ -117,12 +120,23 @@ def stream(packet=None):
     # 0x1000 to 0xffff with four bits taken out: 240 times 16 numbers, the top
     # four bits never 0, as osvbng gives its L2TP sessions (ADR 0131).
     flows = ask.get("numbered")
-    x = STLVmFlowVar(name="x", min_value=0x1000, max_value=0xFFFF, size=2, op="random")
+    # "every" goes through them in turn, for each to be met with each port.
+    x = STLVmFlowVar(name="x", min_value=0x1000, max_value=0xFFFF, size=2, op="inc" if ask.get("every") else "random")
     if flows:
         x = STLVmFlowVar(name="x", value_list=SOME, size=2, op="inc")
+    if ask.get("to"):
+        # CGNAT's outside address and port of a flow, 198.18.0.x and the port
+        # in one number, a sixteenth of them in this stream
+        z = STLVmFlowVar(name="z", value_list=ask["to"][part::PARTS], size=4, op="inc")
+        vm = [z, STLVmWrMaskFlowVar(fv_name="z", pkt_offset=32, pkt_cast_size=2, mask=0xFFFF, shift=-16),
+              STLVmWrMaskFlowVar(fv_name="z", pkt_offset=36, pkt_cast_size=2, mask=0xFFFF), STLVmFixIpv4(offset=14)]
+        rate = ask["mpps"] * 1e6 / PARTS
+        return STLStream(packet=STLPktBuilder(pkt=raw, vm=STLScVmRaw(vm)), mode=STLTXCont(pps=rate)), len(raw) + 4
     vm = [x] + [STLVmWrMaskFlowVar(fv_name="x", pkt_offset=o, pkt_cast_size=2, mask=0xFF0F) for o in places]
     if flows:
         vm += [STLVmFlowVar(name="n", min_value=1, max_value=0x7FFFFFFF, size=4, op="inc"), STLVmWrFlowVar(fv_name="n", pkt_offset=(l3 or 0) + (PAST if l3 is not None else 28))]
+    if ask.get("ports"):
+        vm += [STLVmFlowVar(name="p", min_value=1025, max_value=1024 + ask["ports"], size=2, op="inc" if ask.get("every") else "random"), STLVmWrFlowVar(fv_name="p", pkt_offset=l3 + 20)]
     if l3 is not None and not SIX:
         vm.append(STLVmFixIpv4(offset=l3))
     if kind in ("l2tp", "l2tp6"):
@@ -180,8 +194,9 @@ try:
         sys.exit()
     for packet in ask.get("packets") or [None]:
         c.reset(ports=[0])
-        one, size = stream(packet)
-        c.add_streams(one, ports=[0])
+        for part in range(PARTS):
+            one, size = stream(packet, part)
+            c.add_streams(one, ports=[0])
         c.clear_stats()
         c.start(ports=[0], duration=-1 if ask.get("numbered") else ask["seconds"], force=True, **({"core_mask": [1]} if ask.get("numbered") else {}))
         c.wait_on_traffic(ports=[0])

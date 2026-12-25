@@ -38,13 +38,14 @@ The report is `qualify/report.md`, and is written again after each part.
 | `fragments` | Packets that come in two: in order, the wrong way round, with one missing. A tunnel's are put together, a subscriber's pass |
 | `order` | Whether each subscriber's packets leave in the order they came, and all of them |
 | `limits` | How many queues, MAC addresses, L2TP tunnel addresses and calls the card takes, and what is past it |
+| `services` | The same with a rate limit on each subscriber, and with CGNAT |
 | `rates` | The highest rate without loss of each kind of traffic, by one worker and by eight |
 
 `sizes`, `order`, `limits` and `rates` have the user plane's VPP by itself on
 the card, with 3,840 subscribers of each kind, up and down: IPoE with one tag
 and with two of either type, PPPoE, L2TP as an LNS, MPLS and an L2 gateway
 line, and IPv6 over IPoE, PPPoE and L2TP. So a rate is what the dataplane and the card do. The control plane has
-no part in it, and neither have policers.
+no part in it, and only `services` has rate limits.
 
 For a card with both ports wired, about: `machine` and `links` a minute,
 `spread` one, `functions` two, `sizes` four, `order` three, `limits` one, and
@@ -76,5 +77,5 @@ lost, changed or out of order, one that arrived damaged, a link or an optic that
 - Cards in unlike slots, or wired crosswise: `spread` and `functions` say so
   and leave them out.
 - One machine wired to itself.
-- CGNAT, and IPv6 behind two tags or in fragments.
-- Policers and accounting in the rates.
+- IPv6 behind two tags, in fragments or beside CGNAT.
+- Shapers, and a control plane beside the rates.
