@@ -60,6 +60,19 @@ of frames a second:
 | To subscribers, IPv6: PPPoE | 7.3 | 30.7 |
 | To subscribers, IPv6: L2TP, one tunnel | 6.2 | 26.5 |
 
+With a service on every subscriber, the same way on 2026-12-25:
+
+| Traffic | One worker | Eight workers |
+| --- | --- | --- |
+| A rate limit each: IPoE, one tag | 5.6 | 18.1 |
+| A rate limit each: PPPoE | 5.5 | 24.0 |
+| A rate limit each: L2TP, one tunnel to the box as LNS | 4.8 | 17.6 |
+| To subscribers, a rate limit each: IPoE, one tag | 8.9 | 23.9 |
+| To subscribers, a rate limit each: PPPoE | 9.1 | 23.8 |
+| To subscribers, a rate limit each: L2TP | 7.8 | 22.2 |
+| CGNAT, 142,000 flows: IPoE, one tag | 3.8 | 13.0 |
+| To subscribers, CGNAT: IPoE, one tag | 6.1 | 17.2 |
+
 The box stopped each. In the same run packets of every size to 9,000 bytes
 and in fragments left whole, and each subscriber's in the order they came.
 

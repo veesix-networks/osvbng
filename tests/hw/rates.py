@@ -122,22 +122,35 @@ class Box:
         """The interface a kind leaves by: its subscribers' own, going down."""
         return "in0" if kind.endswith("-down") else self.out
 
-    def start(self, workers, next_hop, mtu=1500):
+    # A subscriber's limit both ways, far over what a trial sends each one: it
+    # is the counting that is measured. And CGNAT for IPoE behind one tag,
+    # deterministic, 512 ports each, 37 flows each of them used: a count with no
+    # factor of the subscribers' numbers, so that going through both in turn
+    # meets every pair.
+    LIMITS = "up-policer 1000000 1000000 12500000 12500000 down-policer 1000000 1000000 12500000 12500000"
+    NAT_PORTS, NAT_FLOWS = 512, 37
+
+    def start(self, workers, next_hop, mtu=1500, service=None):
+        """service is None, "limits" or "nat"."""
         self.stop()
+        self.service, self.outside_flows = service, None
+        limits = self.LIMITS if service == "limits" else ""
         devices = "dev %s { name in0 }" % self.inside
         if self.outside:
             devices += " dev %s { name out0 }" % self.outside
         with open(self.run + "/startup.conf", "w") as f:
             f.write("""unix { nodaemon log /run/q/vpp.log cli-listen /run/q/cli.sock gid 0 }
 cpu { main-core %d corelist-workers %d-%d }
-memory { main-heap-size 1G }
+memory { main-heap-size %s }
 statseg { size 256M }
 buffers { buffers-per-numa 300000 }
 dpdk { %s %s dev default { num-rx-queues %d num-rx-desc %d } %s }
 plugins { plugin default { disable } %s }
-""" % (self.cpus[0], self.cpus[1], self.cpus[workers], "" if mtu > 2000 else "no-multi-seg", "" if self.mlx5 else "uio-driver vfio-pci", workers, 8192 if self.mlx5 else 2048, devices,
+%s
+""" % (self.cpus[0], self.cpus[1], self.cpus[workers], "8G" if service == "nat" else "1G", "" if mtu > 2000 else "no-multi-seg", "" if self.mlx5 else "uio-driver vfio-pci", workers, 8192 if self.mlx5 else 2048, devices,
                 " ".join("plugin %s_plugin.so { enable }" % p for p in
-                         ("dpdk", "policer", "bng_qos", "bng_punt", "bng_srg", "bng_ipoe", "bng_pppoe", "bng_l2tp", "bng_l2gw", "mss_clamp"))))
+                         ("dpdk", "policer", "bng_qos", "bng_punt", "bng_srg", "bng_ipoe", "bng_pppoe", "bng_l2tp", "bng_l2gw", "mss_clamp") + (("cgnat",) if service == "nat" else ())),
+       "cgnat { max-mappings 65536 command-ring 8192 }" if service == "nat" else ""))
         sh("sudo docker run -d --name %s --privileged --network host -v /dev:/dev -v /sys:/sys -v %s:/run/q --entrypoint vpp %s -c /run/q/startup.conf" % (NAME, self.run, self.image))
         for _ in range(60):
             time.sleep(0.5)
@@ -184,9 +197,16 @@ plugins { plugin default { disable } %s }
             mac, low = "02:aa:00:00:%02x:%02x" % (x >> 8, x & 255), "%d.%d" % (x >> 8, x & 255)
             six = lambda net: "delegated-prefix 2001:db8:%d:%x::/64" % (net, x)
             for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else "")):
-                config.append("bng_ipoe session interface in0.%d %s client-ip 10.%d.%s %s client-mac %s local-mac %s" % (sub, tags, net, low, six(net), mac, self.mac))
-            config.append("bng_pppoe session id %d client-mac %s local-mac %s interface in0.100 outer-vlan 100 client-ip 10.5.%s %s mtu %d" % (x, mac, self.mac, low, six(5), mtu - 8))
-            config.append("bng_l2tp session tunnel 0 id %d peer-id %d client-ip 10.6.%s %s mtu %d" % (x, x, low, six(6), mtu - ROOM["l2tp"]))
+                config.append("bng_ipoe session interface in0.%d %s client-ip 10.%d.%s %s client-mac %s local-mac %s %s" % (sub, tags, net, low, six(net), mac, self.mac, limits))
+            config.append("bng_pppoe session id %d client-mac %s local-mac %s interface in0.100 outer-vlan 100 client-ip 10.5.%s %s mtu %d %s" % (x, mac, self.mac, low, six(5), mtu - 8, limits))
+            config.append("bng_l2tp session tunnel 0 id %d peer-id %d client-ip 10.6.%s %s mtu %d %s" % (x, x, low, six(6), mtu - ROOM["l2tp"], limits))
+        if service == "nat":
+            each = 64512 // self.NAT_PORTS
+            config.append("cgnat pool id 1 outside-table 0 inside-table 0 outside 198.18.0.0/24 block-size %d max-blocks 1 max-sessions-per-subscriber 1000 max-sessions 1000000 udp-timeout 7200" % self.NAT_PORTS)
+            config.append("cgnat interface in0.102 enable")
+            for n, x in enumerate(WHO):
+                first = 1024 + n % each * self.NAT_PORTS
+                config.append("cgnat mapping pool 1 table 0 inside 10.2.%d.%d port in0 block 198.18.0.%d %d-%d" % (x >> 8, x & 255, 1 + n // each, first, first + self.NAT_PORTS - 1))
         with open(self.run + "/config.cli", "w") as f:
             f.write("\n".join(config) + "\n")
         said = self.cli("exec /run/q/config.cli")
@@ -229,6 +249,31 @@ plugins { plugin default { disable } %s }
         if not re.search(r"^\S+: %s" % re.escape(node), shown, re.M) or kind == "line" and not re.search(r"line \d+", shown):
             raise SystemExit("%s: its frames do not go by %s, so nothing measured with them is the subscribers'" % (KINDS[kind], node))
 
+    def flows(self, gen):
+        """CGNAT's flows made by the subscribers, as a flow is: every one of
+        them once, and where each is outside, for what comes back."""
+        ask = dict(kind="ipoe", mac=self.mac, frame=128, ports=self.NAT_FLOWS, every=True)
+        for _ in range(6):
+            gen.send(mpps=1.0, seconds=3, **ask)
+            shown = self.cli("show cgnat sessions")
+            outside = re.findall(r" as 198\.18\.0\.(\d+):(\d+) ", shown)
+            if len(outside) == len(WHO) * self.NAT_FLOWS:
+                break
+        else:
+            raise SystemExit("CGNAT has %d flows of the %d sent" % (len(outside), len(WHO) * self.NAT_FLOWS))
+        # one of each subscriber's is enough to send back to
+        some = {}
+        for host, port in outside:
+            some.setdefault((int(host), int(port) // self.NAT_PORTS), int(host) << 16 | int(port))
+        self.outside_flows = sorted(some.values())
+
+    def limited(self):
+        """How many packets the subscribers' limits have counted, and how many
+        of them they dropped."""
+        shown = self.cli("show bng_qos policers")
+        count = lambda what: sum(map(int, re.findall(r"%s: \w+, (\d+) packets" % what, shown)))
+        return count("conform") + count("exceed"), count("violate")
+
     def sent_on(self, kind):
         m = re.search(r"tx packets\s+(\d+)", self.cli("show interface " + self.way_out(kind)))
         return int(m[1]) if m else 0
@@ -239,6 +284,7 @@ class Generator:
 
     def __init__(self, peer, card, first, second, mlx5, s_tag="0x88a8"):
         self.peer, self.card, self.first, self.second, self.mlx5, self.s_tag = peer, card, first, second, mlx5, s_tag
+        self.beside = {}  # what every trial asks for as well
 
     def ssh(self, command, check=True, given=None):
         p = subprocess.run(["ssh", "-o", "BatchMode=yes", self.peer, command], capture_output=True, text=True, input=given or "")
@@ -270,6 +316,7 @@ sudo docker logs trex 2>&1 | grep -q 'ERROR\\|Killing' && { sudo docker logs tre
 
     def send_all(self, **ask):
         ask["s_tag"] = self.s_tag
+        ask.update(self.beside)
         out = self.ssh("sudo docker exec trex python3 -W ignore /opt/load/send.py '%s'" % json.dumps(ask))
         return [json.loads(line) for line in out.splitlines() if line.startswith("{")]
 
@@ -287,13 +334,14 @@ def trial(box, gen, kind, frame, mpps, seconds):
     return got["sent"], max(0, got["sent"] - (box.sent_on(kind) - before)), got["frame"]
 
 
-def highest(box, gen, kind, frame, line, first, seconds=3):
+def highest(box, gen, kind, frame, line, first, seconds=3, check=True):
     """The highest rate at which none is lost, within 3 percent, and what
     stopped it: the box, or the port or the generator with no more to give.
     From a first guess up by halves again until one loses, or down until one
     does not, then between the two. Three frames either way are the machines'
     own LLDP."""
-    box.is_subscribers(kind, gen)
+    if check:
+        box.is_subscribers(kind, gen)
     good, bad, rate, tried, why = 0.0, None, min(first, line), [], "the box"
     while len(tried) < 12:
         sent, lost, size = trial(box, gen, kind, frame, rate, seconds)

@@ -371,6 +371,37 @@ def rates(rig, r):
     on_the_bench(rig, r, measure)
 
 
+@module("services", "what a rate limit on each subscriber and CGNAT take off the rate, by one worker and by eight")
+def services(rig, r):
+    def measure(card, box, gen, speed):
+        got, frame = {}, rig.get("frame", 128)
+        most = min(rig.get("workers", 8), len(box.cpus) - 1)
+        line = line_rate(speed, frame)
+        runs = [("limits", k) for k in ("ipoe", "pppoe", "l2tp", "ipoe-down", "pppoe-down", "l2tp-down")] + [("nat", "ipoe"), ("nat", "ipoe-down")]
+        runs = [(s, k) for s, k in runs if k in (rig.get("kinds") or bench.KINDS)]
+        for service in dict.fromkeys(s for s, _ in runs):
+            for workers in (1, most):
+                box.start(workers, gen.far_mac(), service=service)
+                if service == "nat":
+                    box.flows(gen)
+                for kind in [k for s, k in runs if s == service]:
+                    name = "%s, %s" % (bench.KINDS[kind], {"limits": "a rate limit each", "nat": "CGNAT"}[service])
+                    gen.beside = {} if service != "nat" else {"to": box.outside_flows} if kind.endswith("-down") else {"ports": box.NAT_FLOWS}
+                    counted = box.limited()
+                    found = bench.highest(box, gen, kind, frame, line, first=3.0 if workers == 1 else 0.6 * workers * got[name]["1"]["mpps"], check=service != "nat")
+                    gen.beside = {}
+                    if service == "limits":
+                        now = box.limited()
+                        if now[0] == counted[0] or now[1] != counted[1]:
+                            r.fail("%s: %s: the limits counted %d packets and dropped %d, so this is not what they cost" % (card["card"], name, now[0] - counted[0], now[1] - counted[1]))
+                    got.setdefault(name, {})[str(workers)] = found
+                    print("    %-58s %d worker%s  %.2f Mpps, stopped by %s" % (name, workers, "" if workers == 1 else "s", found["mpps"], found["stopped_by"]), flush=True)
+        r.ok("%s: %d kinds with a service, by 1 and by %d workers, %d byte frames, 3,840 subscribers" % (card["card"], len(got), most, frame))
+        return got
+
+    on_the_bench(rig, r, measure)
+
+
 @module("order", "whether each subscriber's frames leave in the order they came, and all of them")
 def order(rig, r):
     def measure(card, box, gen, speed):
@@ -525,7 +556,7 @@ def report(out):
             if table:
                 lines += ["", "%s, 128 flows of each kind, by receive queue:" % card, "", "| Kind | Frames on each queue | |", "| --- | --- | --- |"]
                 lines += ["| %s | %s | %s |" % (k, " ".join(map(str, v["queues"])), v["said"].lower()) for k, v in table.items()]
-        for card, table in got["data"].items() if name == "rates" else []:
+        for card, table in got["data"].items() if name in ("rates", "services") else []:
             many = max((n for by in table.values() for n in by), key=int, default="1")
             if not table:
                 continue
@@ -533,7 +564,7 @@ def report(out):
                       "| Traffic | One worker | %s workers | Gb/s then |" % many, "| --- | --- | --- | --- |"]
             for kind, by in table.items():
                 cell = lambda v: "%.1f, %s" % (v["mpps"], v["stopped_by"])
-                lines.append("| %s | %s | %s | %.1f |" % (bench.KINDS[kind], cell(by["1"]), cell(by[many]), by[many]["mpps"] * (by[many]["frame"] + 20) * 8 / 1000))
+                lines.append("| %s | %s | %s | %.1f |" % (bench.KINDS.get(kind, kind), cell(by["1"]), cell(by[many]), by[many]["mpps"] * (by[many]["frame"] + 20) * 8 / 1000))
     path = os.path.join(out, "report.md")
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
