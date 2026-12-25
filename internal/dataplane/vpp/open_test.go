@@ -39,9 +39,10 @@ func TestOpenRefusesBadSettings(t *testing.T) {
 		"main-core=zero":  "main-core",
 		// The sizing is the CP's (ADR 0048 point 5): the old keys are
 		// unknown now, never silently ignored.
-		"buffers=65536": "buffers",
-		"workers=2":     "workers",
-		"heap=1G":       "heap",
+		"buffers=65536":  "buffers",
+		"workers=2":      "workers",
+		"heap=1G":        "heap",
+		"auto-workers=4": `"auto-workers": "4" is not true or false`,
 		// ADR 0050 points 8 and 9.
 		"cpus=2;x":                                   `"cpus": bad cpu list item "x"`,
 		"cpus=5-3":                                   `"cpus": bad cpu list item "5-3"`,

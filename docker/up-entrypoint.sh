@@ -56,6 +56,9 @@ OSVBNG_MAIN_CORE=${OSVBNG_MAIN_CORE:-0}
 # no budget, as a UP without a hugepage request does.
 OSVBNG_HUGEPAGE_SIZE=${OSVBNG_HUGEPAGE_SIZE:-}
 OSVBNG_HUGEPAGES=${OSVBNG_HUGEPAGES:-}
+# "true": a configuration that leaves the workers unset gets as many as
+# the CPUs allow, and not none (ADR 0137).
+OSVBNG_AUTO_WORKERS=${OSVBNG_AUTO_WORKERS:-}
 
 # The cpuset as the kernel gives it to this process before anything is
 # narrowed: the kubelet's exclusive set under the static CPU manager,
@@ -82,6 +85,7 @@ dataplane_config="launch=true,host-ports=${OSVBNG_HOST_PORTS},netns=${OSVBNG_NET
 dataplane_config+=",cpus=${cpus//,/;},main-core=${OSVBNG_MAIN_CORE}"
 [ -n "$OSVBNG_HUGEPAGE_SIZE" ] && dataplane_config+=",hugepage-size=${OSVBNG_HUGEPAGE_SIZE}"
 [ -n "$OSVBNG_HUGEPAGES" ] && dataplane_config+=",hugepages=${OSVBNG_HUGEPAGES}"
+[ -n "$OSVBNG_AUTO_WORKERS" ] && dataplane_config+=",auto-workers=${OSVBNG_AUTO_WORKERS}"
 [ -n "$OSVBNG_DPDK_PORTS" ] && dataplane_config+=",dpdk-ports=${OSVBNG_DPDK_PORTS}"
 [ -n "$OSVBNG_DPDK_VDEVS" ] && dataplane_config+=",dpdk-vdevs=${OSVBNG_DPDK_VDEVS}"
 

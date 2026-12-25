@@ -213,7 +213,7 @@ func TestAnUnattendedInstallOfABox(t *testing.T) {
 	}
 	env := w.read("/etc/osvbng/up.env")
 	for _, want := range []string{"OSVBNG_CP=127.0.0.1:9500", "OSVBNG_NODE_ID=box-1", "OSVBNG_DPDK_PORTS=access0:0000:01:00.0",
-		"OSVBNG_HOST_PORTS=ens4:core0", "OSVBNG_HUGEPAGE_SIZE=2M", "OSVBNG_HUGEPAGES=2147483648"} {
+		"OSVBNG_HOST_PORTS=ens4:core0", "OSVBNG_AUTO_WORKERS=true", "OSVBNG_HUGEPAGE_SIZE=2M", "OSVBNG_HUGEPAGES=2147483648"} {
 		if !strings.Contains(env, want) {
 			t.Fatalf("up.env lacks %q: %s", want, env)
 		}

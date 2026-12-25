@@ -52,6 +52,10 @@ type launchConfig struct {
 	// pinned the agent to the main core. Empty is the agent's own
 	// affinity (a driver built without Open, or a cpus setting unset).
 	CPUs []int
+	// AutoWorkers is the node's word on a configuration that leaves the
+	// workers unset: as many as the machine allows, where false is none
+	// (ADR 0137). `osvbng install` sets it.
+	AutoWorkers bool
 	// HugepageSize is the page size of the buffer pool in bytes, zero
 	// for VPP's default huge size; Hugepages is the budget in bytes
 	// the pool must fit, zero for none (ADR 0050 point 9).
@@ -154,7 +158,8 @@ const (
 // A value the operator set is theirs and is never grown.
 func (lc launchConfig) settings(e *upv1.DataplaneLaunch) launchSettings {
 	s := settingsOf(e)
-	lc.place(&s, e.GetWorkersAuto())
+	unset := !e.GetWorkersGiven() && e.GetWorkers() == 0
+	lc.place(&s, e.GetWorkersAuto() || lc.AutoWorkers && unset)
 	pool := s.PacketBuffers
 	size := func() {
 		if e.GetPacketBuffers() == 0 {

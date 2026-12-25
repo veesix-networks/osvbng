@@ -74,7 +74,7 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 	if err := kv.Check("api", "stats", "shm", "socket", "punt-queue", "ports",
 		"launch", "run-dir", "main-core",
 		"plugin-dir", "host-ports", "netns",
-		"cpus", "hugepage-size", "hugepages",
+		"cpus", "auto-workers", "hugepage-size", "hugepages",
 		"dpdk-ports", "dpdk-vdevs"); err != nil {
 		return nil, err
 	}
@@ -98,6 +98,13 @@ func Open(log *slog.Logger, kv settings.Set, onEpoch func(identity string), onSr
 	}
 	if lc.CPUs, err = parseCPUList(kv.String("cpus", ""), ";"); err != nil {
 		return nil, fmt.Errorf("setting \"cpus\": %w", err)
+	}
+	switch s := kv.String("auto-workers", ""); s {
+	case "", "false":
+	case "true":
+		lc.AutoWorkers = true
+	default:
+		return nil, fmt.Errorf("setting \"auto-workers\": %q is not true or false", s)
 	}
 	if s := kv.String("hugepage-size", ""); s != "" {
 		if lc.HugepageSize, err = parseSize(s); err != nil {

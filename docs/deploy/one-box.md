@@ -161,6 +161,7 @@ Copy `env.example` to `.env` beside the compose file and edit it:
 | `OSVBNG_HOST_PORTS` | `eno2:core0` | Kernel interfaces under af_packet as `interface:role`, semicolons between them. Several interfaces joined by `+` make the role a link aggregate |
 | `OSVBNG_HUGEPAGE_SIZE` | `2M` | The hugepage size the host reserved, `2M` or `1G`. A DPDK port needs it |
 | `OSVBNG_HUGEPAGES` | `1073741824` | The hugepage budget in bytes. A DPDK port needs it |
+| `OSVBNG_AUTO_WORKERS` | `true` | With `true`, a configuration that does not set `workers` gets one for each core of `OSVBNG_CPUS`. Empty, it gets none |
 | `OSVBNG_LOG_LEVEL` | `info` | `info`, or `debug` for a line per event |
 
 ## Bring it up

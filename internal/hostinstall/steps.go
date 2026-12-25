@@ -240,9 +240,13 @@ func (in *Installer) settings(ctx context.Context) error {
 		unit := map[string]int{"2M": 2 << 20, "1G": 1 << 30}[a.HugepageSize]
 		size, bytes = a.HugepageSize, fmt.Sprint(a.Hugepages*unit)
 	}
+	// The CPUs answered are the user plane's own, so what a configuration
+	// leaves unset is a worker a core of them and not a BNG with none
+	// (ADR 0137).
 	env := fmt.Sprintf("# Written by `osvbng install`; deploy/box/env.example describes each.\n"+
 		"OSVBNG_CP=%s:9500\nOSVBNG_CPRI=%s:9501\nOSVBNG_NODE_ID=%s\nOSVBNG_LOGICAL_UP=%s\n"+
-		"OSVBNG_DPDK_PORTS=%s\nOSVBNG_HOST_PORTS=%s\nOSVBNG_HUGEPAGE_SIZE=%s\nOSVBNG_HUGEPAGES=%s\nOSVBNG_LOG_LEVEL=info\n",
+		"OSVBNG_DPDK_PORTS=%s\nOSVBNG_HOST_PORTS=%s\nOSVBNG_AUTO_WORKERS=true\n"+
+		"OSVBNG_HUGEPAGE_SIZE=%s\nOSVBNG_HUGEPAGES=%s\nOSVBNG_LOG_LEVEL=info\n",
 		cp, cp, a.NodeID, a.LogicalUP, strings.Join(dpdk, ";"), strings.Join(kernel, ";"), size, bytes)
 	if err := in.write("/etc/osvbng/up.env", env); err != nil {
 		return err

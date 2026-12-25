@@ -113,8 +113,10 @@ module osvbng-user-planes {
       osvbng:help "Forwarding worker threads beside the main thread; AUTO, as many as the machine allows";
       description
         "Forwarding worker threads beside the main thread; 0 means the
-         main thread forwards. Unset is 0. They run on the CPU sockets
-         the UP's cards are in, while those have CPUs to give (ADR
+         main thread forwards. Unset is what the node says (ADR
+         0137): AUTO on one that `osvbng install` set up, 0 where
+         nothing is said. They run on the CPU sockets the UP's cards
+         are in, while those have CPUs to give (ADR
          0136). A UP with fewer CPUs or hugepages than this needs runs
          with the workers it can, and says so in its host-findings.";
     }

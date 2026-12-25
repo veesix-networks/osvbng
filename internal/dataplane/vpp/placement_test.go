@@ -144,6 +144,34 @@ func TestStartupConfKeepsAPortToItsSocket(t *testing.T) {
 	}
 }
 
+// ADR 0137: a node may say what an unset `workers` is there; what the
+// operator gives is the operator's, zero included.
+func TestANodeCountsTheWorkersNobodyGave(t *testing.T) {
+	saved := hostKernel
+	t.Cleanup(func() { hostKernel = saved })
+	hostKernel = machine(t, []string{"0-13"}, map[string]int{"0000:12:00.0": 0}, nil)
+	lc := defaultLaunchConfig()
+	lc.CPUs = span(1, 13)
+	for _, c := range []struct {
+		node bool
+		e    *upv1.DataplaneLaunch
+		want uint32
+	}{
+		{false, nil, 0},
+		{true, nil, 11},
+		{true, &upv1.DataplaneLaunch{PacketBuffers: 65536}, 11},
+		{true, &upv1.DataplaneLaunch{WorkersGiven: true}, 0},
+		{true, &upv1.DataplaneLaunch{Workers: 4, WorkersGiven: true}, 4},
+		{true, &upv1.DataplaneLaunch{Workers: 4}, 4},
+		{false, &upv1.DataplaneLaunch{WorkersAuto: true, WorkersGiven: true}, 11},
+	} {
+		lc.AutoWorkers = c.node
+		if s := lc.settings(c.e); s.Workers != c.want || s.Asked != 0 {
+			t.Errorf("node %v, %v: %+v, want %d workers", c.node, c.e, s, c.want)
+		}
+	}
+}
+
 // PLACE-3, PLACE-4: more CPUs with no more hugepages is as many workers as
 // have packet buffers, and is said; buffers the operator counted are not
 // counted again.

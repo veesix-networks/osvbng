@@ -534,7 +534,11 @@ type DataplaneLaunch struct {
 	// for, counted at each start of the dataplane; workers is then unread.
 	// A UP with fewer CPUs than workers runs with what it has and says so
 	// in its host findings, where it refused the settings before.
-	WorkersAuto   bool `protobuf:"varint,8,opt,name=workers_auto,json=workersAuto,proto3" json:"workers_auto,omitempty"`
+	WorkersAuto bool `protobuf:"varint,8,opt,name=workers_auto,json=workersAuto,proto3" json:"workers_auto,omitempty"`
+	// Contract v0.36 (ADR 0137): the operator gave workers, zero included.
+	// False with workers zero, it was left unset, and the UP does what its
+	// node says of that: no workers, or as many as with workers_auto.
+	WorkersGiven  bool `protobuf:"varint,9,opt,name=workers_given,json=workersGiven,proto3" json:"workers_given,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -621,6 +625,13 @@ func (x *DataplaneLaunch) GetJumboFrames() bool {
 func (x *DataplaneLaunch) GetWorkersAuto() bool {
 	if x != nil {
 		return x.WorkersAuto
+	}
+	return false
+}
+
+func (x *DataplaneLaunch) GetWorkersGiven() bool {
+	if x != nil {
+		return x.WorkersGiven
 	}
 	return false
 }
@@ -1009,7 +1020,7 @@ const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\bLacpMode\x12\x19\n" +
 	"\x15LACP_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10LACP_MODE_ACTIVE\x10\x01\x12\x15\n" +
-	"\x11LACP_MODE_PASSIVE\x10\x02\"\xf7\x02\n" +
+	"\x11LACP_MODE_PASSIVE\x10\x02\"\x9c\x03\n" +
 	"\x0fDataplaneLaunch\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aworkers\x18\x02 \x01(\rR\aworkers\x12%\n" +
@@ -1019,7 +1030,8 @@ const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\aprofile\x18\x05 \x01(\x0e2%.osvbng.up.v1.DataplaneLaunch.ProfileR\aprofile\x12\"\n" +
 	"\rstats_size_mb\x18\x06 \x01(\rR\vstatsSizeMb\x12!\n" +
 	"\fjumbo_frames\x18\a \x01(\bR\vjumboFrames\x12!\n" +
-	"\fworkers_auto\x18\b \x01(\bR\vworkersAuto\"F\n" +
+	"\fworkers_auto\x18\b \x01(\bR\vworkersAuto\x12#\n" +
+	"\rworkers_given\x18\t \x01(\bR\fworkersGiven\"F\n" +
 	"\aProfile\x12\x17\n" +
 	"\x13PROFILE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vPROFILE_BNG\x10\x01\x12\x11\n" +

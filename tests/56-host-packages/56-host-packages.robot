@@ -158,6 +158,18 @@ After The Reboot The Installer Asked For The Box Is Up By Itself
     ${allowed} =    In The Guest Should Succeed    awk "/^Cpus_allowed_list/ {print \\$2}" /proc/$(pgrep -x vpp_main)/status
     Should Be Equal    ${allowed}    1
 
+The Workers Nobody Configured Are Counted From The CPUs
+    [Documentation]    ADR 0137: the installer says so in up.env, the
+    ...    configuration names no workers, and of the three CPUs given
+    ...    one is the main thread's, one a worker's and one the agent's.
+    ${env} =    In The Guest Should Succeed    cat /etc/osvbng/up.env
+    Should Contain    ${env}    OSVBNG_AUTO_WORKERS=true
+    ${threads} =    In The Guest Should Succeed    cat /proc/$(pgrep -x vpp_main)/task/*/comm
+    ${workers} =    Get Regexp Matches    ${threads}    (?m)^vpp_wk_\\d+$
+    Length Should Be    ${workers}    1    ${threads}
+    ${shown} =    In The Guest Should Succeed    osvbng show user-planes
+    Should Not Contain    ${shown}    fewer-workers
+
 The Installed Host Is One Its User Plane Finds Nothing Wrong With
     [Documentation]    HOST-13, HOST-14 (ADR 0113): after the reboot the
     ...    command says the CPUs are prepared, and the user plane, which
