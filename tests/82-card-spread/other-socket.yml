@@ -1,0 +1,13 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The user plane told that one of its ports is in the other CPU socket
+# (The Workers Follow The Machine): the lab's cards are all in the first.
+services:
+  up:
+    volumes:
+      - type: bind
+        source: ${OTHER_SOCKET_FILE}
+        target: /sys/bus/pci/devices/${OTHER_SOCKET_PORT}/numa_node
+        read_only: true
