@@ -193,12 +193,18 @@ plugins { plugin default { disable } %s }
                        "ip route add 2001:db8:f::/48 via 2001:db8:ff::fe in0"]
         if self.s_tag != "0x88a8":
             self.tell("set interface s-tag-type in0 %s" % self.s_tag)
-        for sub, tags in ((100, "dot1q 100"), (102, "dot1q 102"), (205, "dot1q 201 inner-dot1q 5"), (105, "dot1ad 101 inner-dot1q 5")):
+        # an X710's virtual function takes no circuit behind two tags
+        said = self.cli("create sub-interfaces in0 999 dot1q 999 inner-dot1q 5 exact-match")
+        two = "in0.999" in said
+        if two:
+            self.tell("delete sub-interface in0.999")
+        for sub, tags in ((100, "dot1q 100"), (102, "dot1q 102")) + (((205, "dot1q 201 inner-dot1q 5"), (105, "dot1ad 101 inner-dot1q 5")) if two else ()):
             config += ["create sub-interfaces in0 %d %s exact-match" % (sub, tags), "set interface state in0.%d up" % sub,
                        "set interface unnumbered in0.%d use in0" % sub]
         # what a circuit of IPoE has: a frame of no session's is dropped
-        config += ["bng_ipoe interface in0.%d enable" % sub for sub in (102, 205, 105)]
-        config += ["enable ip6 interface in0.%d" % sub for sub in (100, 102, 205, 105)]
+        tagged = (205, 105) if two else ()
+        config += ["bng_ipoe interface in0.%d enable" % sub for sub in (102,) + tagged]
+        config += ["enable ip6 interface in0.%d" % sub for sub in (100, 102) + tagged]
         config += ["mpls table add 0", "set interface mpls in0 enable", "mpls local-label add eos 80 via ip4-lookup-in-table 0",
                    "bng_l2gw line in0 outer 300 last 300 transparent handoff %s" % self.out,
                    "bng_l2tp tunnel local 198.51.100.1 peer 192.0.2.1 id 564 peer-id 200 peer-port 1701 no-checksum"]
@@ -206,10 +212,12 @@ plugins { plugin default { disable } %s }
         # from before the option has no way to be told an outer type here.
         tpid = "outer-tpid" in self.cli("bng_ipoe session ?")
         self.unable = set() if tpid else {"ipoe-qinq-88a8-down"}
+        if not two:
+            self.unable |= {k for k in KINDS if "qinq" in k}
         for x in WHO:
             mac, low = "02:aa:00:00:%02x:%02x" % (x >> 8, x & 255), "%d.%d" % (x >> 8, x & 255)
             six = lambda net: "delegated-prefix 2001:db8:%d:%x::/64" % (net, x)
-            for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else "")):
+            for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else ""))[:3 if two else 1]:
                 config.append("bng_ipoe session interface in0.%d %s client-ip 10.%d.%s %s client-mac %s local-mac %s %s" % (sub, tags, net, low, six(net), mac, self.mac, limits))
             config.append("bng_pppoe session id %d client-mac %s local-mac %s interface in0.100 outer-vlan 100 client-ip 10.5.%s %s mtu %d %s" % (x, mac, self.mac, low, six(5), mtu - 8, limits))
             config.append("bng_l2tp session tunnel 0 id %d peer-id %d client-ip 10.6.%s %s mtu %d %s" % (x, x, low, six(6), mtu - ROOM["l2tp"], limits))

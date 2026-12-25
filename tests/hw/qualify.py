@@ -294,7 +294,7 @@ def kinds_of(rig, box, r):
     """The kinds to measure that the image can be set up for."""
     chosen = rig.get("kinds") or list(bench.KINDS)
     for kind in sorted(box.unable & set(chosen)):
-        r.skip("%s: this image cannot be told such a session by hand" % bench.KINDS[kind])
+        r.skip("%s: neither this image nor this port can be told such a session by hand" % bench.KINDS[kind])
     return [k for k in chosen if k not in box.unable]
 
 
