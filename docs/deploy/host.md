@@ -75,6 +75,7 @@ state, a column of `osvbng show user-planes`.
 | `siblings-not-isolated` | A hyperthread on a worker's core is left to the host. |
 | `interrupts-on-cpus` | Device interrupts are placed on the CPUs by default (`irqaffinity=`). |
 | `workers-and-ports-on-other-sockets` | A worker is on a CPU socket that has none of the user plane's cards, or a card is on one that has no worker. `osvbng host prepare` cannot change it: see [CPUs](../hardware/cpus.md). |
+| `fewer-workers-than-configured` | The user plane has fewer CPUs on its cards' sockets, or fewer hugepages, than its `workers` need. It runs with fewer. |
 
 ## What it does not set
 

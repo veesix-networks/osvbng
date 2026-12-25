@@ -152,6 +152,11 @@ message DataplaneLaunch {
   // from the UP's ports: true when one of them has an MTU over one
   // buffer. A dataplane without the distinction ignores it.
   bool jumbo_frames = 7;
+  // Contract v0.35 (ADR 0136): as many workers as the machine has a use
+  // for, counted at each start of the dataplane; workers is then unread.
+  // A UP with fewer CPUs than workers runs with what it has and says so
+  // in its host findings, where it refused the settings before.
+  bool workers_auto = 8;
 }
 
 message Vrf {

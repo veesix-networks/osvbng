@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +32,7 @@ import (
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/memclnt"
+	"github.com/veesix-networks/osvbng/internal/hostprep"
 	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
@@ -74,7 +76,14 @@ func defaultLaunchConfig() launchConfig {
 // 0048), with the defaults filled in: what one VPP life was or will be
 // started with, compared whole for the pending restart.
 type launchSettings struct {
+	// Workers is how many the dataplane runs with. Asked is what was
+	// configured where that is more than the machine could place, and
+	// WorkerCPUs where they are when they are not the set's first
+	// (ADR 0136); both are absent from a life that needs neither, which
+	// is every life recorded before them.
 	Workers       uint32 `json:"workers"`
+	Asked         uint32 `json:"workers_asked,omitempty"`
+	WorkerCPUs    string `json:"worker_cpus,omitempty"`
 	PacketBuffers uint32 `json:"packet_buffers"`
 	HeapSizeMB    uint32 `json:"heap_size_mb"`
 	StatsSizeMB   uint32 `json:"stats_size_mb"`
@@ -145,10 +154,50 @@ const (
 // A value the operator set is theirs and is never grown.
 func (lc launchConfig) settings(e *upv1.DataplaneLaunch) launchSettings {
 	s := settingsOf(e)
-	if e.GetPacketBuffers() == 0 {
-		s.PacketBuffers += rxRingBuffers(lc.DPDK, s.Workers) + txRingBuffers(lc.DPDK, s.Workers)
+	lc.place(&s, e.GetWorkersAuto())
+	pool := s.PacketBuffers
+	size := func() {
+		if e.GetPacketBuffers() == 0 {
+			s.PacketBuffers = pool + rxRingBuffers(lc.DPDK, s.Workers) + txRingBuffers(lc.DPDK, s.Workers)
+		}
+	}
+	size()
+	// A machine given more CPUs, or another socket, whose NUMA node takes
+	// packet buffers as well, and no more hugepages: as many workers as the
+	// memory has buffers for, never a start refused for it. Buffers the
+	// operator counted are the operator's, and are refused as they were.
+	asked := max(s.Asked, s.Workers)
+	for e.GetPacketBuffers() == 0 && s.Workers > 1 && lc.checkLaunch(s) != nil {
+		s.Workers--
+		s.WorkerCPUs = ""
+		lc.place(&s, false)
+		s.Asked = asked
+		size()
 	}
 	return s
+}
+
+// place decides how many workers a launch has and where they run, from the
+// machine as it is now (placement.go).
+func (lc launchConfig) place(s *launchSettings, auto bool) {
+	cpus, err := lc.cpus()
+	if err != nil || s.Workers == 0 && !auto { // covskip: agentAffinity fails only as marked there
+		return
+	}
+	var pci []string
+	for _, p := range lc.DPDK {
+		if !p.vdev() {
+			pci = append(pci, p.PCI)
+		}
+	}
+	on := placeWorkers(hostKernel, cpus, lc.MainCore, int(s.Workers), auto, pci)
+	if !auto && len(on) < int(s.Workers) {
+		s.Asked = s.Workers
+	}
+	s.Workers = uint32(len(on))
+	if !slices.Equal(on, firstWorkers(cpus, lc.MainCore, len(on))) {
+		s.WorkerCPUs = hostprep.FormatCPUs(on)
+	}
 }
 
 // settingsOf fills the entity's zeros with the defaults; nil is all
@@ -332,7 +381,7 @@ func (lc launchConfig) checkLaunch(ls launchSettings) error {
 		if err != nil { // covskip: agentAffinity fails only as marked there
 			return fmt.Errorf("launch settings: %w", err)
 		}
-		if n := workerCPUs(cpus, lc.MainCore); int(ls.Workers) > n {
+		if n := workerCPUs(cpus, lc.MainCore); int(ls.Workers) > n { // covskip: place gives no more than there are
 			return fmt.Errorf("launch settings refused: %d workers need %d cpus beside the main thread, vpp may place workers on %d of cpus %s",
 				ls.Workers, ls.Workers, n, formatCPUList(cpus))
 		}
@@ -680,7 +729,13 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 	// puts main on 2 and the workers on 12 and 14 (ADR 0050 point 8,
 	// HLM-13). Where the affinity is every CPU it places exactly as
 	// absolute did.
-	if ls.Workers > 0 {
+	//
+	// Workers that are not the set's first (ADR 0136) are named, by the
+	// machine's own numbers and the main thread with them: relative
+	// translates a list only for the first registration that has one.
+	if cpus, err := lc.cpus(); err == nil && ls.WorkerCPUs != "" && lc.MainCore < len(cpus) {
+		fmt.Fprintf(&b, "cpu { main-core %d corelist-workers %s }\n", cpus[lc.MainCore], ls.WorkerCPUs)
+	} else if ls.Workers > 0 {
 		fmt.Fprintf(&b, "cpu { relative main-core %d workers %d }\n", lc.MainCore, ls.Workers)
 	} else {
 		fmt.Fprintf(&b, "cpu { relative main-core %d }\n", lc.MainCore)
@@ -778,7 +833,8 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 	fmt.Fprintf(&b, "bng_punt {\n  shm-path %s\n  event-socket %s\n}\n",
 		shmPath, eventSocket)
 	if len(lc.DPDK) > 0 {
-		renderDPDK(&b, lc.DPDK, ls.Workers, lc.FilePrefix, ls.Jumbo)
+		cpus, _ := lc.cpus()
+		renderDPDK(&b, lc.DPDK, ls.Workers, lc.FilePrefix, ls.Jumbo, ls.workersOn(cpus, lc.MainCore))
 	}
 	if lc.Netns != "" {
 		// lcp-sync pushes VPP's interface state and addresses to the

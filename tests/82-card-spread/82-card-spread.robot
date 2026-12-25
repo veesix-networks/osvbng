@@ -297,6 +297,45 @@ Circuits And Lines The Card Cannot Hash Are Shared Out
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with the line gone
 
+The Workers Follow The Machine
+    [Documentation]    ADR 0136 (osvbng #933): the user plane is given the
+    ...    CPUs of both sockets, then few, then few with a number asked
+    ...    for. Each start finds what there is with nothing set again:
+    ...    the workers are on the card's socket alone, as many as it has
+    ...    CPUs for, and fewer than configured is said and not refused.
+    ${near} =    Socket CPUs    ${{0}}
+    ${far} =    Socket CPUs    ${{1}}
+    Skip If    not $far    this machine has one socket
+    User Plane Starts With    AUTO    ${near}[1]-${far}[-1]
+    Workers Should Be On    ${near}[2:]
+    ${found} =    Host Findings
+    Should Not Contain    ${found}    workers-and-ports-on-other-sockets
+    User Plane Starts With    AUTO    ${near}[1]-${near}[4]
+    Workers Should Be On    ${near}[2:4]
+    User Plane Starts With    ${{6}}    ${near}[1]-${near}[4]
+    Workers Should Be On    ${near}[2:5]
+    ${found} =    Host Findings
+    Should Contain    ${found}    fewer-workers-than-configured
+
+A Port In Each Socket Is Read By That Socket's Workers
+    [Documentation]    ADR 0136: core0 is said to be in the other socket,
+    ...    where the lab has no card, so this proves who reads which port
+    ...    and nothing of what it is worth.
+    ${near} =    Socket CPUs    ${{0}}
+    ${far} =    Socket CPUs    ${{1}}
+    Skip If    not $far    this machine has one socket
+    ${other} =    Evaluate    '0' if $port == '1' else '1'
+    Create File    ${TEST_LOG_DIR}/other-socket    1\n
+    User Plane Starts With    ${{6}}    ${near}[1]-${far}[-1]    OTHER_SOCKET_FILE=${TEST_LOG_DIR}/other-socket OTHER_SOCKET_PORT=${card}.${other}    -f ${CURDIR}/other-socket.yml
+    ${on} =    Evaluate    $near[2:5] + $far[:3]
+    Workers Should Be On    ${on}
+    ${access} =    Port Workers    access0
+    Should Be Equal    ${access}    ${{[0, 1, 2]}}
+    ${core} =    Port Workers    core0
+    Should Be Equal    ${core}    ${{[3, 4, 5]}}
+    ${found} =    Host Findings
+    Should Not Contain    ${found}    workers-and-ports-on-other-sockets
+
 The Card Goes Back As It Was Found
     [Documentation]    A stopped user plane ends its VPP through its
     ...    main loop, so the devices are closed: an 82599 is out of
@@ -338,6 +377,50 @@ Access Queues
     ${found} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]    modules=json
     ${queues} =    Evaluate    {q['queue']: (q['state']['worker'], int(q['state']['counters']['in-packets'])) for k, l in $found.items() if k.endswith('receive-queue') for q in l if q['port'] == 'access0'}
     RETURN    ${queues}
+
+Socket CPUs
+    [Documentation]    The first thread of each core of a CPU socket, or
+    ...    none when the machine has not that socket.
+    [Arguments]    ${node}
+    ${rc}    ${out} =    Run And Return Rc And Output    lscpu -p=CPU,CORE,NODE | grep -v '^#'
+    ${cpus} =    Evaluate    sorted({c: int(cpu) for cpu, c, n in reversed([l.split(',') for l in $out.splitlines()]) if n == str(${node})}.values())
+    RETURN    ${cpus}
+
+User Plane Starts With
+    [Documentation]    The worker count committed and the user plane made
+    ...    again over these CPUs, as a machine that was given more or
+    ...    fewer has it.
+    [Arguments]    ${count}    ${cpus}    ${env}=${EMPTY}    ${more}=${EMPTY}
+    ${text} =    Get File    ${TEST_LOG_DIR}/${lab-name}-config.json
+    ${doc} =    Evaluate    json.loads($text)    modules=json
+    Set To Dictionary    ${doc}[user-planes][user-plane][0][dataplane][config]    workers=${count}
+    ${dump} =    Evaluate    json.dumps($doc)    modules=json
+    Create File    ${TEST_LOG_DIR}/${lab-name}-workers.json    ${dump}
+    Configure CP Acknowledging Should Succeed    ${cp}    ${TEST_LOG_DIR}/${lab-name}-workers.json    dataplane-restart
+    ${rc}    ${out} =    Run And Return Rc And Output    ${env} OSVBNG_CPUS=${cpus} ${compose} ${more} up -d --force-recreate up 2>&1
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    Wait For UP Attached    ${up}    120s
+    Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
+
+Workers Should Be On
+    [Arguments]    ${cpus}
+    ${rows} =    CLI Table    ${cp}    workers
+    # the CLI has worker 10 before worker 2
+    ${on} =    Evaluate    [int(r['cpu']) for r in sorted($rows, key=lambda r: int(r['index']))]
+    Should Be Equal    ${on}    ${cpus}    the workers are on CPUs ${on}, want ${cpus}
+
+Port Workers
+    [Documentation]    The workers that read a port's queues.
+    [Arguments]    ${name}
+    ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/load/receive-queues
+    ${found} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]    modules=json
+    ${workers} =    Evaluate    sorted({q['state']['worker'] for k, l in $found.items() if k.endswith('receive-queue') for q in l if q['port'] == '${name}'})
+    RETURN    ${workers}
+
+Host Findings
+    [Documentation]    As the operator reads them, "-" for none.
+    ${rows} =    CLI Table    ${cp}    user-planes
+    RETURN    ${rows}[0][host-findings]
 
 Access Losses
     [Documentation]    What the access port lost, by the state's reasons.

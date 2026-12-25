@@ -113,7 +113,7 @@ func TestAggregateBindings(t *testing.T) {
 	}
 	// The members are rendered under their own names, as ports are.
 	var b strings.Builder
-	renderDPDK(&b, dpdk, 2, "p", false)
+	renderDPDK(&b, dpdk, 2, "p", false, nil)
 	for _, line := range []string{"dev 0000:3b:00.0 { name access0-m0 num-rx-queues 2 }", "dev 0000:3b:00.1 { name access0-m1 num-rx-queues 2 }"} {
 		if !strings.Contains(b.String(), line) {
 			t.Fatalf("startup.conf lacks %q:\n%s", line, b.String())

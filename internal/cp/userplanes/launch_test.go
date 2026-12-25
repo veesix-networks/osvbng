@@ -160,6 +160,11 @@ func TestLaunchEntityPlacedPerUP(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "re-placed", func() bool { return p.launch("up1").GetPacketBuffers() == 32768 })
+	// AUTO is the user plane's to count (ADR 0136).
+	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"workers":"AUTO"}}}]}`, config.DataplaneRestart); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "auto placed", func() bool { return p.launch("up1").GetWorkersAuto() && p.launch("up1").GetWorkers() == 0 })
 
 	d := comp.Datastore()
 	cand, _ := d.Enter("op")

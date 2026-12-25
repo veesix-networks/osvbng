@@ -15,29 +15,23 @@ import (
 var hostKernel = hostprep.Host{}
 
 // pollingCPUs is the CPUs of a launch that poll the NIC and so must
-// never be taken from their thread (ADR 0113 point 5): the workers',
-// placed as `cpu { relative main-core N workers W }` places them, on
-// the first W CPUs of the set that are neither the main thread's nor
-// CPU 0 (workerCPUs); with no worker the main thread forwards and its
-// CPU is the one.
-func pollingCPUs(cpus []int, mainCore int, workers uint32) []int {
-	if workers == 0 {
-		if mainCore < len(cpus) {
-			return []int{cpus[mainCore]}
-		}
-		return nil
+// never be taken from their thread (ADR 0113 point 5): the workers', or
+// with no worker the main thread's, which then forwards.
+func pollingCPUs(cpus []int, mainCore int, workers []int) []int {
+	if len(workers) == 0 && mainCore < len(cpus) {
+		return []int{cpus[mainCore]}
 	}
-	var out []int
-	for i, c := range cpus {
-		if i == mainCore || c == 0 {
-			continue
-		}
-		out = append(out, c)
-		if len(out) == int(workers) {
-			break
-		}
+	return workers
+}
+
+// lifeWorkers is the CPUs the running dataplane's workers are on.
+func (d *Driver) lifeWorkers(cpus []int, workers uint32) []int {
+	d.launchMu.Lock()
+	defer d.launchMu.Unlock()
+	if ls := d.launched; ls != nil && ls.Workers == workers {
+		return ls.workersOn(cpus, d.cfg.Launch.MainCore)
 	}
-	return out
+	return firstWorkers(cpus, d.cfg.Launch.MainCore, int(workers))
 }
 
 // checkHost reads the kernel for the CPUs this dataplane life polls
@@ -51,7 +45,7 @@ func (d *Driver) checkHost(workers uint32) {
 		return
 	}
 	var codes []string
-	polling := pollingCPUs(cpus, d.cfg.Launch.MainCore, workers)
+	polling := pollingCPUs(cpus, d.cfg.Launch.MainCore, d.lifeWorkers(cpus, workers))
 	for _, f := range hostKernel.Check(polling) {
 		d.log.Warn("host not prepared", "finding", f.Code, "detail", f.Detail, "fix", "osvbng host prepare, docs/deploy/host.md")
 		codes = append(codes, f.Code)
@@ -67,6 +61,17 @@ func (d *Driver) checkHost(workers uint32) {
 		if !slices.Contains(codes, f.Code) {
 			codes = append(codes, f.Code)
 		}
+	}
+	d.launchMu.Lock()
+	asked := uint32(0)
+	if d.launched != nil {
+		asked = d.launched.Asked
+	}
+	d.launchMu.Unlock()
+	if asked > workers {
+		d.log.Warn("fewer workers than configured", "finding", hostprep.FewerWorkers, "configured", asked, "running", workers, "cpus", formatCPUList(cpus),
+			"fix", "give the user plane more CPUs of its cards' sockets, or more hugepages")
+		codes = append(codes, hostprep.FewerWorkers)
 	}
 	d.launchMu.Lock()
 	d.hostFindings = codes

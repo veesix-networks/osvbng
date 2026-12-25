@@ -6,6 +6,7 @@ package userplanes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -23,13 +24,29 @@ type Placer interface {
 	ApplyTo(logicalUP string, upserts []*upv1.Entity, deletions []*upv1.Deletion) (uint64, error)
 }
 
+// workers is the leaf's union: a number, or AUTO for as many as the user
+// plane's machine allows when its dataplane starts (ADR 0136).
+type workers struct {
+	count uint32
+	auto  bool
+}
+
+func (w *workers) UnmarshalJSON(b []byte) error {
+	if string(b) == `"AUTO"` {
+		*w = workers{auto: true}
+		return nil
+	}
+	*w = workers{}
+	return json.Unmarshal(b, &w.count)
+}
+
 // launchConfig is user-plane/dataplane/config; an absent leaf is the
 // dataplane's default, carried as zero on the wire.
 type launchConfig struct {
-	Workers       *uint32 `json:"workers"`
-	PacketBuffers *uint32 `json:"packet-buffers"`
-	HeapSize      *uint32 `json:"heap-size"`
-	StatsSize     *uint32 `json:"stats-size"`
+	Workers       *workers `json:"workers"`
+	PacketBuffers *uint32  `json:"packet-buffers"`
+	HeapSize      *uint32  `json:"heap-size"`
+	StatsSize     *uint32  `json:"stats-size"`
 	// Profile is the plugin set (ADR 0062 point 13), BNG materialised by
 	// the schema's default whenever the container exists.
 	Profile string `json:"profile"`
@@ -237,7 +254,7 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 		}
 		e := &upv1.DataplaneLaunch{Id: name, Profile: profileOf(lc.Profile), JumboFrames: jumbo}
 		if lc.Workers != nil {
-			e.Workers = *lc.Workers
+			e.Workers, e.WorkersAuto = lc.Workers.count, lc.Workers.auto
 		}
 		if lc.PacketBuffers != nil {
 			e.PacketBuffers = *lc.PacketBuffers

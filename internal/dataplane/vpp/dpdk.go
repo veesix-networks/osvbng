@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/veesix-networks/osvbng/internal/hostprep"
 )
 
 // DPDK ports (ADR 0052 points 2, 6 to 10; research/dataplane-port.md).
@@ -348,7 +350,7 @@ func dpdkFilePrefix() string {
 // nearly empty, and held 45 without it. The option is the section's,
 // every port's at once, and it bounds a port's frame at one buffer
 // (singleSegmentMTU).
-func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix string, jumbo bool) {
+func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix string, jumbo bool, on []int) {
 	queues := max(workers, 1)
 	pci := false
 	for _, p := range ports {
@@ -373,11 +375,18 @@ func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix str
 			vdevs++
 			continue
 		}
+		// A queue for each worker, or for each of the port's own socket
+		// when others are on another (ADR 0136): VPP gives queues to the
+		// workers in turn, whichever socket either is on.
+		n, own := queues, ""
+		if mine := portWorkers(hostKernel, on, p.PCI); len(mine) > 0 {
+			n, own = uint32(len(mine)), " workers "+hostprep.FormatCPUs(mine)
+		}
 		if p.mlx5() {
-			fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d num-rx-desc %d }\n", p.PCI, p.Role, queues, mlx5RxDesc)
+			fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d num-rx-desc %d%s }\n", p.PCI, p.Role, n, mlx5RxDesc, own)
 			continue
 		}
-		fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d }\n", p.PCI, p.Role, queues)
+		fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d%s }\n", p.PCI, p.Role, n, own)
 	}
 	if vdevs > 0 {
 		fmt.Fprintf(b, "  dev default { num-rx-queues %d }\n", queues)

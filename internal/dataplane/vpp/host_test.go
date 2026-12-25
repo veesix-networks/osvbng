@@ -33,7 +33,7 @@ func TestPollingCPUsAreTheWorkers(t *testing.T) {
 		{[]int{0, 1}, 0, 1, []int{1}},
 		{nil, 0, 0, nil},
 	} {
-		if got := pollingCPUs(c.cpus, c.mainCore, c.workers); !reflect.DeepEqual(got, c.want) {
+		if got := pollingCPUs(c.cpus, c.mainCore, firstWorkers(c.cpus, c.mainCore, int(c.workers))); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("pollingCPUs(%v, %d, %d) = %v, want %v", c.cpus, c.mainCore, c.workers, got, c.want)
 		}
 	}

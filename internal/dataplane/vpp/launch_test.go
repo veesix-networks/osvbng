@@ -216,10 +216,11 @@ func TestLaunchEntityRefusedWithoutLaunch(t *testing.T) {
 	}
 }
 
-// ULS-9: a worker count VPP would refuse to start with is refused at
-// the apply, and the settings held before stay. With the agent's
-// affinity every CPU from 0, workers take every CPU but main's.
-func TestLaunchEntityRefusedBeyondTheCPUs(t *testing.T) {
+// ULS-9 as ADR 0136 has it: a worker count VPP would refuse to start with
+// is run with what there is, and what was asked is kept to be said. A
+// machine given fewer CPUs starts. With the agent's affinity every CPU
+// from 0, workers take every CPU but main's.
+func TestLaunchRunsWithTheCPUsThereAre(t *testing.T) {
 	saved := agentAffinity
 	t.Cleanup(func() { agentAffinity = saved })
 	agentAffinity = func() ([]int, error) { return []int{0, 1, 2, 3}, nil }
@@ -227,12 +228,14 @@ func TestLaunchEntityRefusedBeyondTheCPUs(t *testing.T) {
 	if err := d.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", Workers: 3})); err != nil {
 		t.Fatalf("3 workers on 4 cpus: %v", err)
 	}
-	err := d.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", Workers: 4}))
-	if err == nil || err.Error() != "launch settings refused: 4 workers need 4 cpus beside the main thread, vpp may place workers on 3 of cpus 0,1,2,3" {
+	if s := d.desiredSettings(); s.Workers != 3 || s.Asked != 0 || s.WorkerCPUs != "" {
+		t.Fatalf("3 workers on 4 cpus: %+v", s)
+	}
+	if err := d.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", Workers: 4})); err != nil {
 		t.Fatalf("4 workers on 4 cpus: %v", err)
 	}
-	if d.desired.GetWorkers() != 3 {
-		t.Fatalf("refusal replaced the held settings: %v", d.desired)
+	if s := d.desiredSettings(); s.Workers != 3 || s.Asked != 4 || s.WorkerCPUs != "" {
+		t.Fatalf("4 workers on 4 cpus: %+v", s)
 	}
 	// The real reader answers this process's affinity.
 	if cpus, err := saved(); err != nil || len(cpus) < 1 {
@@ -254,8 +257,11 @@ func TestLaunchWorkersCountedInTheCpuset(t *testing.T) {
 	if err := d.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", Workers: 2})); err != nil {
 		t.Fatalf("2 workers in 2,12,14: %v", err)
 	}
-	if err := d.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", Workers: 3})); err == nil || !strings.Contains(err.Error(), "on 2 of cpus 2,12,14") {
+	if err := d.ApplyEntity("dataplane_launch", "up1", launchEntity(&upv1.DataplaneLaunch{Id: "up1", Workers: 3})); err != nil {
 		t.Fatalf("3 workers in 2,12,14: %v", err)
+	}
+	if s := d.desiredSettings(); s.Workers != 2 || s.Asked != 3 {
+		t.Fatalf("3 workers in 2,12,14: %+v", s)
 	}
 	if n := workerCPUs([]int{0, 5, 6}, 1); n != 1 {
 		t.Fatalf("0,5,6 with main on 5: %d workers, CPU 0 is never a worker's in relative mode", n)
@@ -375,7 +381,7 @@ func TestAgentTakesTheCPUsItsDataplaneLeavesSpare(t *testing.T) {
 		{[]int{0, 1, 2, 3}, 1, 2, []int{0}},
 		{[]int{4}, 0, 0, nil},
 	} {
-		if got := spareCPUs(c.cpus, c.main, c.workers); !slices.Equal(got, c.want) {
+		if got := spareCPUs(c.cpus, c.main, firstWorkers(c.cpus, c.main, int(c.workers))); !slices.Equal(got, c.want) {
 			t.Errorf("spareCPUs(%v, %d, %d) = %v, want %v", c.cpus, c.main, c.workers, got, c.want)
 		}
 	}
