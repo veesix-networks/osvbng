@@ -15,11 +15,13 @@ Count in cores, not hyperthreads.
 | Workers | 1 each | Set by `workers` in the configuration. No more than [the card can feed](index.md#how-many-workers-a-card-can-feed) |
 | The agent | 1 | Without one it shares the main thread's, and sessions come up more slowly |
 
-1. **Use the socket the card is in, and only that one.** A worker on the
-   other socket makes packets cross between them. Six workers beside the
-   card carried more than those six and six more on the other socket. The
-   user plane says so when it starts, and `osvbng show user-planes` has
-   `workers-and-ports-on-other-sockets` in `host-findings`.
+1. **Give it CPUs of the socket the card is in.** The user plane puts its
+   workers there and on no other socket, whatever else you give it: six
+   workers beside the card carried more than those six and six more on the
+   other socket. With a card in each socket it uses both, and each card's
+   traffic stays with the workers of its own. For that, give each socket a
+   port to the core as well, or a subscriber's packets cross between the
+   sockets on their way out.
 2. **Leave the second hyperthread of each core idle.** `osvbng host
    prepare` keeps the host off it for you.
 3. **Give the CPUs in order.** The first is the main thread, the next
@@ -40,6 +42,20 @@ with the same `CORE` are two hyperthreads: use one of them.
 ```
 lscpu -e=CPU,CORE,NODE
 ```
+
+## When the machine changes
+
+The user plane looks at the machine each time its dataplane starts. After you
+add a processor, move a card, or give a virtual machine more CPUs or fewer:
+
+1. Give the user plane its CPUs again: `OSVBNG_CPUS`, and `osvbng host prepare`
+   with the same list.
+2. Set `workers` to `AUTO` and it counts them itself. With a number, change the
+   number.
+3. Start it. `osvbng show workers` says which CPU each worker is on.
+
+It starts with fewer CPUs than `workers` asks for, runs with those, and says
+`fewer-workers-than-configured` in `host-findings`.
 
 ## Examples
 

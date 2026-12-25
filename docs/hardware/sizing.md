@@ -95,8 +95,8 @@ packets of your present BNG's ports at the busiest hour and divide.
 - **Slots.** Four dual port 100G cards, each in its own PCIe 4.0 slot with
   16 lanes. A PCIe 3.0 slot carried about 90 Gb/s each way in our tests,
   so eight ports in those would not do.
-- **Sockets.** On a server with two, use workers of the socket the card is in
-  and no others. Six there carried more than twelve split over both, with
+- **Sockets.** On a server with two, the user plane runs its workers on the
+  socket the card is in and on no other. Six there carried more than twelve split over both, with
   every kind of traffic we tried: the six on the other socket made the box
   slower. A card and workers in each socket is the way to use both, and we
   have not measured that yet.

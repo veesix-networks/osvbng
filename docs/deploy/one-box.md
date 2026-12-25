@@ -185,9 +185,9 @@ docker compose exec cp osvbng commit -m "first configuration"
 ```
 
 The configuration must name the user plane `OSVBNG_LOGICAL_UP` under
-`/user-planes`, with its ports, and its `dataplane/config/workers` is
-at most the CPUs in `OSVBNG_CPUS` less one, and less two for the agent
-to have a CPU of its own. The [guides](../guides/index.md)
+`/user-planes`, with its ports, and its `dataplane/config/workers`:
+`AUTO`, or a number up to the CPUs in `OSVBNG_CPUS` less two, one for the
+main thread and one for the agent. The [guides](../guides/index.md)
 build complete configurations, [IPoE and PPPoE together](../guides/ipoe-pppoe.md)
 among them; the one tests/49-box-compose commits is
 [config/cp/config.json](https://github.com/veesix-networks/osvbng/blob/main/tests/49-box-compose/config/cp/config.json)

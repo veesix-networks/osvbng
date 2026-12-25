@@ -94,8 +94,8 @@ docker compose exec cp osvbng commit -m "first configuration"
 ```
 
 The user plane the configuration names under `/user-planes` is
-`OSVBNG_LOGICAL_UP`, and its `dataplane/config/workers` is at most the
-CPUs in `OSVBNG_CPUS` less one. Then:
+`OSVBNG_LOGICAL_UP`, and its `dataplane/config/workers` is `AUTO` or a
+number. Then:
 
 ```
 docker compose up -d up
