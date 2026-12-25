@@ -418,8 +418,9 @@ Port Workers
     RETURN    ${workers}
 
 Host Findings
-    ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/state/host-findings
-    RETURN    ${out}
+    [Documentation]    As the operator reads them, "-" for none.
+    ${rows} =    CLI Table    ${cp}    user-planes
+    RETURN    ${rows}[0][host-findings]
 
 Access Losses
     [Documentation]    What the access port lost, by the state's reasons.
