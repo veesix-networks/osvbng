@@ -113,7 +113,9 @@ with a ConnectX-5. No packet lost at the rates given:
   tags, so there it uses the MAC addresses.
 - **X520** compares two whole bytes at one place in the first 64 of a
   packet. That is one rule for each call, IPv4 only, and one layout at a
-  time: it follows when a tunnel's layout changes. It reads IP behind one
+  time: it follows when a tunnel's layout changes. **The port stops receiving
+  for about 2 ms** as the card is given the first of them, when L2TP first
+  arrives after the user plane starts, and again at such a change. It reads IP behind one
   kind of outer tag a port, and nothing in PPPoE, MPLS or an L2 line. It
   marks every packet it did read, so the dataplane shares out the ones
   without the mark, on a port that has circuits or lines of such a kind.
