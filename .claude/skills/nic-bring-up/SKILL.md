@@ -147,6 +147,24 @@ side where runs differ (vpp-troubleshooting, step 3).
   nothing. The kernel's log on the host says `max_frame out of range`.
 - A virtual function receives only the VLANs it has sub-interfaces for.
 
+- A VPP started by hand with no `dev` in its `dpdk` section, to read its
+  statistics say, takes every card whose links are down or idle from the
+  kernel. Give it `dpdk { no-pci }`, or do not load the plugin.
+- Two runs at once take the card from each other and both read as losses.
+  `qualify.py` refuses the second; a script of your own does not. Stopping a
+  run leaves what it started: wait until both nodes have their drivers back.
+
+**The loss was nowhere in the dataplane.**
+
+- A ConnectX discards what it cannot give a queue in time, and only
+  `ethtool -S` says so (`rx_discards_phy`, osvbng's `port-buffer-drops`).
+  9,000 octet packets to one queue lost one in eight with every counter of
+  VPP at zero. Before a figure is called the box's, read it.
+- Rules given to a card under load are a test of their own. An X520 passed
+  every rate measured from a low one up, and stopped receiving for good when
+  L2TP began at line rate behind other traffic, with a rate limit on each
+  subscriber.
+
 **The generator was not doing what it said.**
 
 - Subscriber ids stepped by a fixed amount reached 8 of 32,768. Use a

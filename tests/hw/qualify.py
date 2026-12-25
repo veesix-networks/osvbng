@@ -662,14 +662,16 @@ def alone():
     except BlockingIOError:
         sys.exit("another run is going on this machine: wait for it, or stop it first")
     claim = os.path.join(REPO, "scripts", "host-claim.sh")
-    # 3 is a claim of this checkout's already, which is not ours to give back
-    got = subprocess.run([claim, "take", "hardware qualification"]).returncode
-    if got not in (0, 3):
+    if subprocess.run([claim, "take", "hardware qualification"]).returncode not in (0, 3):
         sys.exit(1)
+    # The checkout may have had it already: from a suite that ended without
+    # giving it back, whose place this takes, or from what runs this, whose it
+    # stays.
+    ours = "pid=%d\n" % os.getpid() in bench.sh("sudo cat ${OSVBNG_HOST_CLAIM:-/run/osvbng-host.claim}")
     try:
         yield
     finally:
-        if got == 0:
+        if ours:
             subprocess.run([claim, "release"])
 
 
