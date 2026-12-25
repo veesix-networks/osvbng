@@ -195,15 +195,16 @@ An Overloaded Worker Is Found From Osvbng's Own State
     ${rise} =    Evaluate    {q: ($after[q][1] - $before[q][1], $after[q][0]) for q in $after}
     ${busiest} =    Evaluate    max((n, q) for q, (n, w) in $rise.items())[1]
     ${worker} =    Evaluate    int($rise[$busiest][1])
-    ${rest} =    Evaluate    sum(n for q, (n, w) in $rise.items() if q != $busiest)
+    ${rest} =    Evaluate    sum(n for q, (n, w) in $rise.items() if q != ${busiest})
     Should Be True    ${rest} * 1000 < ${rise}[${busiest}][0]    the flow is on more than one queue: ${rise}
     ${lost} =    Evaluate    int($losses['queue-full-drops']) - int($losses-before['queue-full-drops'])
     Should Be True    ${lost} > 0    no worker was overloaded: ${sent.stdout} packets were sent, ${rise}
     Should Be Equal As Integers    ${losses}[no-buffer-drops]    ${losses-before}[no-buffer-drops]
-    ${full} =    Evaluate    [int(r['index']) for r in $rows if int(r['packets-per-poll']) >= 200]
+    # 119 on a ConnectX-5, where an idle worker has 1
+    ${full} =    Evaluate    [int(r['index']) for r in $rows if int(r['packets-per-poll']) >= 64]
     ${want} =    Evaluate    [${worker}]
     Should Be Equal    ${full}    ${want}    the state names ${full} as full and queue ${busiest} is worker ${worker}'s: ${rows}
-    ${others} =    Evaluate    [r for r in $rows if int(r['index']) != ${worker} and int(r['packets-per-poll']) > 20]
+    ${others} =    Evaluate    [r for r in $rows if int(r['index']) != ${worker} and int(r['packets-per-poll']) > 10]
     Should Be Empty    ${others}    other workers were busy: ${others}
     ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/load/buffer-pools
     Should Match Regexp    ${out}    "used": "[1-9]    the state has no buffer in use: ${out}

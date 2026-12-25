@@ -551,7 +551,7 @@ module osvbng-user-planes {
     }
     leaf packets-per-poll {
       type uint32;
-      description "Packets it takes at a time, over the dataplane's last sampling, every ten seconds: a few when it has room, towards 256 when it is full. The CPU's own load says nothing, a worker that polls being always at 100 percent.";
+      description "Packets it takes at a time, over the dataplane's last sampling, every ten seconds: one or a few when it has room, a hundred and more when it is full. The CPU's own load says nothing, a worker that polls being always at 100 percent.";
     }
     leaf polls-per-second {
       type uint64;
