@@ -38,6 +38,7 @@ The report is `qualify/report.md`, and is written again after each part.
 | `fragments` | Packets that come in two: in order, the wrong way round, with one missing. A tunnel's are put together, a subscriber's pass |
 | `order` | Whether each subscriber's packets leave in the order they came, and all of them |
 | `limits` | How many queues, MAC addresses, L2TP tunnel addresses and calls the card takes, and what is past it |
+| `large` | The rate of 9000 byte packets, and of packets that come in two fragments |
 | `services` | The same with a rate limit or a shaper on each subscriber, and with CGNAT |
 | `rates` | The highest rate without loss of each kind of traffic, by one worker and by eight |
 

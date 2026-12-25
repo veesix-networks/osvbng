@@ -200,6 +200,8 @@ def in_turn(how, out):
     elif how == "reversed":
         out.reverse()
     gap = 1e6 / (ask["mpps"] * 1e6)
+    if ask.get("seconds"):
+        return [STLStream(packet=STLPktBuilder(pkt=p, vm=STLScVmRaw(vm)), isg=10 + i * gap, mode=STLTXCont(pps=ask["mpps"] * 1e6 / 2)) for i, (p, vm, _) in enumerate(out)]
     return [STLStream(packet=STLPktBuilder(pkt=p, vm=STLScVmRaw(vm)), isg=10 + i * gap / 2,
                       mode=STLTXSingleBurst(pps=ask["mpps"] * 1e6, total_pkts=ask["burst"])) for i, (p, vm, _) in enumerate(out)]
 
@@ -211,7 +213,7 @@ try:
         c.reset(ports=[0])
         c.add_streams(halves(ask["fragments"]), ports=[0])
         c.clear_stats()
-        c.start(ports=[0], duration=-1, force=True, core_mask=[1])
+        c.start(ports=[0], duration=ask.get("seconds", -1), force=True, **({} if ask.get("seconds") else {"core_mask": [1]}))
         c.wait_on_traffic(ports=[0])
         time.sleep(0.5)
         print(json.dumps({"sent": c.get_stats()[0]["opackets"], "packet": 2000}))

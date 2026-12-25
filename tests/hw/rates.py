@@ -344,14 +344,20 @@ sudo docker logs trex 2>&1 | grep -q 'ERROR\\|Killing' && { sudo docker logs tre
         sh("LOAD_CARD=%s %s/run.sh generator-down" % (self.card, LOAD), check=False)
 
 
-def trial(box, gen, kind, frame, mpps, seconds):
-    """Frames sent and lost at a rate."""
+def trial(box, gen, kind, frame, mpps, seconds, halves=False):
+    """Frames sent and lost at a rate; of packets in two halves, 2000 octets
+    each, when they are asked for."""
     before = box.sent_on(kind)
+    if halves:
+        sent = gen.send(kind=kind, mac=box.mac, fragments="in order", mpps=mpps, seconds=seconds)["sent"]
+        # a tunnel's are put together at the box, and leave as one
+        out = (box.sent_on(kind) - before) * (2 if kind == "l2tp" else 1)
+        return sent, max(0, sent - out), 1046
     got = gen.send(kind=kind, mac=box.mac, frame=frame, mpps=mpps, seconds=seconds)
     return got["sent"], max(0, got["sent"] - (box.sent_on(kind) - before)), got["frame"]
 
 
-def highest(box, gen, kind, frame, line, first, seconds=3, check=True):
+def highest(box, gen, kind, frame, line, first, seconds=3, check=True, halves=False):
     """The highest rate at which none is lost, within 3 percent, and what
     stopped it: the box, or the port or the generator with no more to give.
     From a first guess up by halves again until one loses, or down until one
@@ -361,7 +367,7 @@ def highest(box, gen, kind, frame, line, first, seconds=3, check=True):
         box.is_subscribers(kind, gen)
     good, bad, rate, tried, why = 0.0, None, min(first, line), [], "the box"
     while len(tried) < 12:
-        sent, lost, size = trial(box, gen, kind, frame, rate, seconds)
+        sent, lost, size = trial(box, gen, kind, frame, rate, seconds, halves)
         real = sent / seconds / 1e6
         tried.append({"mpps": round(real, 2), "lost": lost})
         if lost <= 3:

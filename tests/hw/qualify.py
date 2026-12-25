@@ -405,6 +405,31 @@ def services(rig, r):
     on_the_bench(rig, r, measure)
 
 
+@module("large", "the rate of packets of 9000 octets, and of 2000 octets in two fragments, by one worker and by eight")
+def large(rig, r):
+    def measure(card, box, gen, speed):
+        got = {}
+        most = min(rig.get("workers", 8), len(box.cpus) - 1)
+        runs = [(k, None, False) for k in ("ipoe", "pppoe", "l2tp", "ipoe-down", "pppoe-down", "l2tp-down")]
+        runs += [(k, None, True) for k in ("ipoe", "pppoe", "l2tp")] + [("ipoe", "nat", True)]
+        runs = [x for x in runs if x[0] in (rig.get("kinds") or bench.KINDS)]
+        for service in dict.fromkeys(s for _, s, _ in runs):
+            for workers in (1, most):
+                box.start(workers, gen.far_mac(), 9000, service)
+                for kind, _, halves in [x for x in runs if x[1] == service]:
+                    # what a tunnel and its tags leave of the port's 9000
+                    frame = 1046 if halves else 9000 - bench.ROOM.get(kind.replace("-down", ""), 0)
+                    line = line_rate(speed, frame)
+                    name = "%s%s, %s" % (bench.KINDS[kind], ", CGNAT" if service else "", "2000 octets in two" if halves else "%d byte frames" % frame)
+                    found = bench.highest(box, gen, kind, frame, line, first=min(line, 1.0), check=not service, halves=halves)
+                    got.setdefault(name, {})[str(workers)] = found
+                    print("    %-66s %d worker%s  %.2f Mframes/s, stopped by %s" % (name, workers, "" if workers == 1 else "s", found["mpps"], found["stopped_by"]), flush=True)
+        r.ok("%s: %d kinds by 1 and by %d workers" % (card["card"], len(got), most))
+        return got
+
+    on_the_bench(rig, r, measure, mtu=9200)
+
+
 @module("order", "whether each subscriber's frames leave in the order they came, and all of them")
 def order(rig, r):
     def measure(card, box, gen, speed):
