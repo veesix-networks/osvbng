@@ -127,7 +127,7 @@ module: osvbng-nat
 | `max-blocks-per-subscriber` | 1..16 | 1 | Blocks one subscriber may hold under PBA. The next block comes from the same address. |
 | `max-sessions-per-subscriber` | 1.. | mandatory | Translation sessions one subscriber may hold. The next is dropped and counted; nothing is evicted. |
 | `session-rate-limit` | 1.. per second | - | New sessions per second one subscriber may create. Unset, no limit. |
-| `max-sessions` | 1.. | mandatory | Sessions the pool may hold on one user plane. A change clears the pool's sessions. |
+| `max-sessions` | 1.. | mandatory | Sessions the pool may hold on one user plane, shared evenly over its workers. **Their memory is taken when you commit the pool, about 440 MB a million**, and a pool the machine has no room for is refused. A change clears the pool's sessions. See [How much memory?](../hardware/sizing.md#2-how-much-memory) |
 | `port-reuse-timeout` | seconds | 120 | How long a released UDP or ICMP port rests before reuse. A TCP port closed by the state machine is reusable at once. |
 | `port-range-start`, `port-range-end` | 1024..65535 | 1024, 65535 | The usable outside ports. |
 | `filtering` | `ENDPOINT_INDEPENDENT`, `ADDRESS_DEPENDENT` | ENDPOINT_INDEPENDENT | Inbound to an open mapping from any remote, or only from a remote address the mapping has a session to. |

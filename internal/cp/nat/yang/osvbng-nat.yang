@@ -170,8 +170,11 @@ module osvbng-nat {
          translation sessions are cleared and re-created by traffic,
          every flow resuming with the same outside port (the keyed
          port choice); the commit is acknowledged as entity-disruptive.
-         A value below the sessions a worker holds is refused by the
-         user plane and the pool stays unconverged naming it.";
+         The user plane takes all the memory they can need when the pool
+         is made, about 440 bytes each (ADR 0138). A value it has not
+         the memory for, or below the sessions a worker holds, is
+         refused by the user plane and the pool stays unconverged
+         naming it.";
     }
     leaf port-reuse-timeout {
       type uint32 { range "0..max"; }

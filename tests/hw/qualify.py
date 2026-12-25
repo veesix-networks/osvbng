@@ -414,6 +414,80 @@ def services(rig, r):
     on_the_bench(rig, r, measure)
 
 
+@module("nat", "CGNAT with 61,440 subscribers: up to 10 million sessions, how fast they are opened, and what they take off the rate")
+def nat(rig, r):
+    """Each subscriber on 7 ports, and on 163: 430 thousand sessions and 10
+    million. Counts with no factor of the subscribers' number, so that going
+    through both in turn opens each session once."""
+    def measure(card, box, gen, speed):
+        frame, many = rig.get("frame", 128), len(bench.MANY)
+        workers = min(rig.get("workers", 8), len(box.cpus) - 1)
+        box.start(workers, gen.far_mac(), service="many")
+        got = {"workers": workers, "opened": [], "rates": {}}
+
+        def clear(room):
+            """A pool given another size has no sessions."""
+            began = time.time()
+            box.tell(box.pool(room))
+            return round(time.time() - began, 2)
+
+        def open_all(ports, mpps):
+            before = box.sessions()
+            sent = gen.send(kind="ipoe", mac=box.mac, frame=frame, sessions=ports, every=True, mpps=mpps)["sent"]
+            time.sleep(0.5)
+            now = box.sessions()
+            return {"mpps": mpps, "asked": sent, "opened": now[0] - before[0], "refused": now[1] - before[1], "lost": now[2] - before[2]}
+
+        good, bad = 0, None
+        for n in range(7):
+            mpps = round((good + bad) / 2 if bad and good else bad / 2 if bad else max(1.0, good * 2), 2)
+            clear(11000000 + n)
+            tried = open_all(31, mpps)
+            got["opened"].append(tried)
+            if tried["opened"] == 31 * many:
+                good = mpps
+            else:
+                bad = mpps
+            if bad and good and bad - good < 0.15 * good:
+                break
+        got["opens"] = good
+        print("    sessions opened, none lost: %.2f million a second" % good, flush=True)
+        # A ConnectX keeps what comes for UDP port 4791, its RDMA's (osvbng
+        # #939), so the place that port has in a block is asked by itself.
+        roce = 4791 & 255
+        for ports in (7, 163):
+            clear(11500000 + ports)
+            for _ in range(4):
+                open_all(ports, max(0.25, 0.7 * good))
+                if box.sessions()[0] == ports * many:
+                    break
+            held = box.sessions()[0]
+            if held != ports * many:
+                r.fail("%s: %d sessions are open of %d asked for" % (card["card"], held, ports * many))
+            for kind, beside in (("ipoe", {"sessions": ports}), ("ipoe-down", {"sessions": ports, "slots": [x for x in bench.slots_in_use(ports) if x != roce]})):
+                gen.beside = beside
+                found = bench.highest(box, gen, kind, frame, line_rate(speed, frame), first=8.0, check=False)
+                gen.beside = {}
+                got["rates"]["%s, %d sessions" % (kind, held)] = found
+                print("    %-12s %8d sessions  %.2f Mpps, stopped by %s" % (kind, held, found["mpps"], found["stopped_by"]), flush=True)
+            got["memory"] = box.cli("show memory main-heap").split("total:")[1].split("trimmable")[0].strip()
+        gen.beside = {"sessions": 163, "slots": [roce]}
+        sent, lost, _ = bench.trial(box, gen, "ipoe-down", frame, 1.0, 2)
+        gen.beside = {}
+        if lost > 3:
+            r.finding("%s: UDP port 4791 does not reach the user plane, %d of %d packets to its place in every block were lost: the card keeps it for RDMA (osvbng #939)" % (card["card"], lost, sent))
+        got["seconds to clear 10 million and make the pool again"] = clear(12000000)
+        clear(4000000)
+        got["full"] = open_all(163, max(0.25, 0.7 * good))
+        held = box.sessions()[0]
+        if not 0 < held <= 4000000 or not got["full"]["refused"]:
+            r.fail("%s: a pool of 4,000,000 sessions held %d, and refused %d" % (card["card"], held, got["full"]["refused"]))
+        r.ok("%s: %d subscribers behind CGNAT, %d sessions, by %d workers" % (card["card"], many, 163 * many, workers))
+        return got
+
+    on_the_bench(rig, r, measure)
+
+
 @module("large", "the rate of packets of 9000 octets, and of 2000 octets in two fragments, by one worker and by eight")
 def large(rig, r):
     def measure(card, box, gen, speed):

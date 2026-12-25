@@ -114,6 +114,26 @@ Several boxes with a share of the subscribers each are the safer way to
 400 Gb/s today. A box of up to 80 Gb/s, both directions added together, is a
 size we have measured, and one that fails takes fewer subscribers with it.
 
+### How many CGNAT sessions?
+
+Eight workers on our test box, 61,440 subscribers, 128 byte packets, none lost:
+
+| | 430,000 sessions | 10 million sessions |
+| --- | --- | --- |
+| From subscribers, packets a second | 10.2 million | 10.2 million |
+| To subscribers, packets a second | 12.2 million | 12.0 million |
+
+- **Sessions hardly change the speed. Subscribers do.** With 3,840 of them the
+  same box carried 13 and 17 million. Plan from the table here for a full box.
+- **New sessions:** 7 million a second were opened with none lost.
+- **`max-sessions`** is yours to choose, up to the memory there is. Read what
+  your present NAT holds at the busiest hour, and leave room.
+- **A full pool** refuses new sessions and counts them. The ones that are open
+  go on.
+- **Subscribers:** a user plane holds 262,144 behind CGNAT, fewer when each has
+  many ports: 256 ports each is the most at that number with the default
+  `heap-size`. We have measured 61,440.
+
 ## 2. How much memory?
 
 | For each subscriber | Memory |
@@ -129,12 +149,15 @@ for packets comes on top, and sizes itself from the ports and workers.
 VPP has memory of its own that it cannot go past: **it stops when either of
 these is full**, and every subscriber on the box with it.
 
-- **`heap-size`** holds the subscribers and CGNAT's flows. Its default is 4
-  GB, or half the machine's memory where that is less. VPP uses about 0.5 GB
-  of it before the first subscriber, on a box with eight workers. Raise it
-  for CGNAT: a million flows take 2 to 3 GB.
+- **`heap-size`** holds the subscribers. Its default is 4 GB, or half the
+  machine's memory where that is less. VPP uses about 0.5 GB of it before the
+  first subscriber, on a box with eight workers.
 - **`stats-size`** holds their counters. Its default, 256 MB, is enough for
   about 300,000 subscribers.
+
+CGNAT's sessions have memory of their own, taken when you commit a pool: about
+440 MB for each million of its `max-sessions`, used or not. A pool the machine
+has no room for is refused, and the user plane says so.
 
 `osvbng support-capture` records how much of each is in use. Before 1.2.0
 `heap-size` was 512 MB unless set, which eight workers filled at 14,000 PPPoE

@@ -56,6 +56,31 @@ ROOM = {"pppoe": 8, "l2tp": 38, "pppoe6": 8, "l2tp6": 38}
 WHO = [o << 8 | n for o in range(16, 256) for n in range(16)]
 
 
+# CGNAT's many: 61,440 subscribers, each with a block of 256 ports.
+MANY = range(0x1000, 0x10000)
+
+
+def slots_in_use(ports, key=0x5EED5EED5EED5EED, size=256):
+    """The places in a block that so many inside ports from 1025 take: the
+    plugin's keyed choice (cgnat_keyed_slot, over VPP's clib_xxhash) and the
+    next free one. The same in every block, whatever order they came in."""
+    word, taken = (1 << 64) - 1, set()
+    turn = lambda x, n: ((x << n) | (x >> (64 - n))) & word
+    one, two, three, four, five = 11400714785074694791, 14029467366897019727, 1609587929392839161, 9650029242287828579, 2870177450012600261
+    for port in range(1025, 1025 + ports):
+        # the plugin's UDP is 0, and the port is as it is on the wire
+        k = key ^ struct.unpack("<H", struct.pack(">H", port))[0]
+        k = turn(k * two & word, 31) * one & word
+        h = (turn((0x9E3779B97F4A7C13 + five + 8 & word) ^ k, 27) * one + four) & word
+        h = (h ^ h >> 33) * two & word
+        h = (h ^ h >> 29) * three & word
+        slot = (h ^ h >> 32) % size
+        while slot in taken:
+            slot = (slot + 1) % size
+        taken.add(slot)
+    return sorted(taken)
+
+
 def sh(command, check=True):
     p = subprocess.run(command, shell=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if check and p.returncode:
@@ -156,7 +181,8 @@ class Box:
     SHAPED = "down-scheduler 1000000 12500000 12500000"
 
     def start(self, workers, next_hop, mtu=1500, service=None):
-        """service is None, "limits", "shaped" or "nat"."""
+        """service is None, "limits", "shaped", "nat", or "many": CGNAT for
+        61,440 subscribers and as many sessions as they make."""
         self.stop()
         self.service, self.outside_flows = service, None
         limits = {"limits": self.LIMITS, "shaped": self.SHAPED}.get(service, "")
@@ -172,10 +198,10 @@ buffers { buffers-per-numa 300000 }
 dpdk { %s %s dev default { num-rx-queues %d num-rx-desc %d } %s }
 plugins { plugin default { disable } %s }
 %s
-""" % (self.cpus[0], self.cpus[1], self.cpus[workers], "8G" if service == "nat" else "1G", "" if mtu > 2000 else "no-multi-seg", "" if self.mlx5 else "uio-driver vfio-pci", workers, 8192 if self.mlx5 else 2048, devices,
+""" % (self.cpus[0], self.cpus[1], self.cpus[workers], "8G" if service == "nat" else "4G" if service == "many" else "1G", "" if mtu > 2000 else "no-multi-seg", "" if self.mlx5 else "uio-driver vfio-pci", workers, 8192 if self.mlx5 else 2048, devices,
                 " ".join("plugin %s_plugin.so { enable }" % p for p in
-                         ("dpdk", "policer", "bng_qos", "bng_punt", "bng_srg", "bng_ipoe", "bng_pppoe", "bng_l2tp", "bng_l2gw", "mss_clamp") + (("cgnat",) if service == "nat" else ())),
-       "cgnat { max-mappings 65536 command-ring 8192 }" if service == "nat" else ""))
+                         ("dpdk", "policer", "bng_qos", "bng_punt", "bng_srg", "bng_ipoe", "bng_pppoe", "bng_l2tp", "bng_l2gw", "mss_clamp") + (("cgnat",) if service in ("nat", "many") else ())),
+       "cgnat { max-mappings 65536 command-ring 8192 }" if service == "nat" else "cgnat { command-ring 65536 }" if service == "many" else ""))
         sh("sudo docker run -d --name %s --privileged --network host -v /dev:/dev -v /sys:/sys -v %s:/run/q --entrypoint vpp %s -c /run/q/startup.conf" % (NAME, self.run, self.image))
         for _ in range(60):
             time.sleep(0.5)
@@ -226,11 +252,13 @@ plugins { plugin default { disable } %s }
         self.unable = set() if tpid else {"ipoe-qinq-88a8-down"}
         if not two:
             self.unable |= {k for k in KINDS if "qinq" in k}
-        for x in WHO:
+        for x in MANY if service == "many" else WHO:
             mac, low = "02:aa:00:00:%02x:%02x" % (x >> 8, x & 255), "%d.%d" % (x >> 8, x & 255)
             six = lambda net: "delegated-prefix 2001:db8:%d:%x::/64" % (net, x)
-            for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else ""))[:3 if two else 1]:
+            for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else ""))[:1 if service == "many" or not two else 3]:
                 config.append("bng_ipoe session interface in0.%d %s client-ip 10.%d.%s %s client-mac %s local-mac %s %s" % (sub, tags, net, low, six(net), mac, self.mac, limits))
+            if service == "many":
+                continue
             config.append("bng_pppoe session id %d client-mac %s local-mac %s interface in0.100 outer-vlan 100 client-ip 10.5.%s %s mtu %d %s" % (x, mac, self.mac, low, six(5), mtu - 8, limits))
             config.append("bng_l2tp session tunnel 0 id %d peer-id %d client-ip 10.6.%s %s mtu %d %s" % (x, x, low, six(6), mtu - ROOM["l2tp"], limits))
         if service == "nat":
@@ -240,6 +268,10 @@ plugins { plugin default { disable } %s }
             for n, x in enumerate(WHO):
                 first = 1024 + n % each * self.NAT_PORTS
                 config.append("cgnat mapping pool 1 table 0 inside 10.2.%d.%d port in0 block 198.18.0.%d %d-%d" % (x >> 8, x & 255, 1 + n // each, first, first + self.NAT_PORTS - 1))
+        if service == "many":
+            config += [self.pool(12000000), "cgnat interface in0.102 enable"]
+            config += ["cgnat mapping pool 1 table 0 inside 10.2.%d.%d port in0 block 198.18.0.%d %d-%d" %
+                       (x >> 8, x & 255, n // 252, 1024 + n % 252 * 256, 1279 + n % 252 * 256) for n, x in enumerate(MANY)]
         with open(self.run + "/config.cli", "w") as f:
             f.write("\n".join(config) + "\n")
         said = self.cli("exec /run/q/config.cli")
@@ -281,6 +313,17 @@ plugins { plugin default { disable } %s }
         # a line's node is on every frame's way, and says when it is a line's
         if not re.search(r"^\S+: %s" % re.escape(node), shown, re.M) or kind == "line" and not re.search(r"line \d+", shown):
             raise SystemExit("%s: its frames do not go by %s, so nothing measured with them is the subscribers'" % (KINDS[kind], node))
+
+    @staticmethod
+    def pool(sessions):
+        return ("cgnat pool id 1 outside-table 0 inside-table 0 outside 198.18.0.0/24 block-size 256 max-blocks 1 "
+                "max-sessions-per-subscriber 1000 max-sessions %d udp-timeout 7200 port-reuse 0" % sessions)
+
+    def sessions(self):
+        """CGNAT's sessions, the new ones refused for want of room, and the
+        packets lost on the way to the worker that has the subscriber."""
+        shown = self.cli("show cgnat pools")
+        return [int(re.search(what + r" (\d+)", shown)[1]) for what in ("mappings \\d+ sessions", "drops:.* capacity", "congestion drops")]
 
     def flows(self, gen):
         """CGNAT's flows made by the subscribers, as a flow is: every one of
