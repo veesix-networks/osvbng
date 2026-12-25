@@ -79,6 +79,19 @@ With a service on every subscriber, the same way on 2026-12-25:
 The box stopped each. In the same run packets of every size to 9,000 bytes
 and in fragments left whole, and each subscriber's in the order they came.
 
+Workers on the card's CPU socket and on the other, on 2026-12-25, in millions
+of packets a second. The card is in the first socket. Two runs, within 4
+percent of each other:
+
+| Traffic | 6 on its socket | 12 on its socket | 6 on each | 12 on the other |
+| --- | --- | --- | --- | --- |
+| IPoE, one tag | 26.1 | 34.0 | 21.7 | 21.7 |
+| To subscribers: IPoE | 39.4 | 36.8 | 36.8 | 24.1 |
+| A rate limit each | 17.0 | 22.5 | 15.5 | 18.0 |
+| To subscribers, a rate limit each | 25.0 | 26.3 | 17.8 | 20.3 |
+| CGNAT | 11.8 | 16.0 | 11.0 | 12.7 |
+| To subscribers, CGNAT | 16.1 | 20.8 | 12.8 | 16.5 |
+
 Large packets and fragments, in millions of frames a second:
 
 | Traffic | One worker | Eight workers |
