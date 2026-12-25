@@ -371,13 +371,14 @@ def rates(rig, r):
     on_the_bench(rig, r, measure)
 
 
-@module("services", "what a rate limit on each subscriber and CGNAT take off the rate, by one worker and by eight")
+@module("services", "what a rate limit or a shaper on each subscriber, and CGNAT, take off the rate, by one worker and by eight")
 def services(rig, r):
     def measure(card, box, gen, speed):
         got, frame = {}, rig.get("frame", 128)
         most = min(rig.get("workers", 8), len(box.cpus) - 1)
         line = line_rate(speed, frame)
-        runs = [("limits", k) for k in ("ipoe", "pppoe", "l2tp", "ipoe-down", "pppoe-down", "l2tp-down")] + [("nat", "ipoe"), ("nat", "ipoe-down")]
+        runs = [("limits", k) for k in ("ipoe", "pppoe", "l2tp", "ipoe-down", "pppoe-down", "l2tp-down")]
+        runs += [("shaped", k) for k in ("ipoe-down", "pppoe-down", "l2tp-down")] + [("nat", "ipoe"), ("nat", "ipoe-down")]
         runs = [(s, k) for s, k in runs if k in (rig.get("kinds") or bench.KINDS)]
         for service in dict.fromkeys(s for s, _ in runs):
             for workers in (1, most):
@@ -385,14 +386,16 @@ def services(rig, r):
                 if service == "nat":
                     box.flows(gen)
                 for kind in [k for s, k in runs if s == service]:
-                    name = "%s, %s" % (bench.KINDS[kind], {"limits": "a rate limit each", "nat": "CGNAT"}[service])
+                    name = "%s, %s" % (bench.KINDS[kind], {"limits": "a rate limit each", "shaped": "a shaper each", "nat": "CGNAT"}[service])
                     gen.beside = {} if service != "nat" else {"to": box.outside_flows} if kind.endswith("-down") else {"ports": box.NAT_FLOWS}
                     counted = box.limited()
                     found = bench.highest(box, gen, kind, frame, line, first=3.0 if workers == 1 else 0.6 * workers * got[name]["1"]["mpps"], check=service != "nat")
                     gen.beside = {}
-                    if service == "limits":
+                    if service != "nat":
                         now = box.limited()
-                        if now[0] == counted[0] or now[1] != counted[1]:
+                        # a worker past its rate is late to a queue, and a shaper
+                        # drops for that (rfc8289): the rate says it, not this
+                        if now[0] == counted[0] or service == "limits" and now[1] != counted[1]:
                             r.fail("%s: %s: the limits counted %d packets and dropped %d, so this is not what they cost" % (card["card"], name, now[0] - counted[0], now[1] - counted[1]))
                     got.setdefault(name, {})[str(workers)] = found
                     print("    %-58s %d worker%s  %.2f Mpps, stopped by %s" % (name, workers, "" if workers == 1 else "s", found["mpps"], found["stopped_by"]), flush=True)
