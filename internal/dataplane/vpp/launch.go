@@ -155,8 +155,24 @@ const (
 func (lc launchConfig) settings(e *upv1.DataplaneLaunch) launchSettings {
 	s := settingsOf(e)
 	lc.place(&s, e.GetWorkersAuto())
-	if e.GetPacketBuffers() == 0 {
-		s.PacketBuffers += rxRingBuffers(lc.DPDK, s.Workers) + txRingBuffers(lc.DPDK, s.Workers)
+	pool := s.PacketBuffers
+	size := func() {
+		if e.GetPacketBuffers() == 0 {
+			s.PacketBuffers = pool + rxRingBuffers(lc.DPDK, s.Workers) + txRingBuffers(lc.DPDK, s.Workers)
+		}
+	}
+	size()
+	// A machine given more CPUs, or another socket, whose NUMA node takes
+	// packet buffers as well, and no more hugepages: as many workers as the
+	// memory has buffers for, never a start refused for it. Buffers the
+	// operator counted are the operator's, and are refused as they were.
+	asked := max(s.Asked, s.Workers)
+	for e.GetPacketBuffers() == 0 && s.Workers > 1 && lc.checkLaunch(s) != nil {
+		s.Workers--
+		s.WorkerCPUs = ""
+		lc.place(&s, false)
+		s.Asked = asked
+		size()
 	}
 	return s
 }

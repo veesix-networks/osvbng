@@ -70,7 +70,7 @@ func (d *Driver) checkHost(workers uint32) {
 	d.launchMu.Unlock()
 	if asked > workers {
 		d.log.Warn("fewer workers than configured", "finding", hostprep.FewerWorkers, "configured", asked, "running", workers, "cpus", formatCPUList(cpus),
-			"fix", "give the user plane more CPUs of its cards' sockets, or set workers to AUTO")
+			"fix", "give the user plane more CPUs of its cards' sockets, or more hugepages")
 		codes = append(codes, hostprep.FewerWorkers)
 	}
 	d.launchMu.Lock()

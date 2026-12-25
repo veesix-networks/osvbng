@@ -143,3 +143,36 @@ func TestStartupConfKeepsAPortToItsSocket(t *testing.T) {
 		t.Errorf("auto: %+v", s)
 	}
 }
+
+// PLACE-3, PLACE-4: more CPUs with no more hugepages is as many workers as
+// have packet buffers, and is said; buffers the operator counted are not
+// counted again.
+func TestWorkersStopAtTheMemory(t *testing.T) {
+	saved := hostKernel
+	t.Cleanup(func() { hostKernel = saved })
+	hostKernel = machine(t, []string{"0-13"}, map[string]int{"0000:12:00.0": 0}, nil)
+	lc := defaultLaunchConfig()
+	lc.CPUs = span(1, 13)
+	lc.DPDK = []dpdkPort{{Role: "access0", PCI: "0000:12:00.0", Kernel: mlx5KernelDriver}}
+	lc.HugepageSize, lc.Hugepages = 2<<20, 256<<20
+	s := lc.settings(&upv1.DataplaneLaunch{WorkersAuto: true})
+	if s.Workers == 0 || s.Workers >= 11 || s.Asked != 11 || lc.checkLaunch(s) != nil {
+		t.Fatalf("eleven CPUs and 256 MB: %+v (%v)", s, lc.checkLaunch(s))
+	}
+	more := s
+	more.Workers++
+	more.PacketBuffers += rxRingBuffers(lc.DPDK, 1) + txDesc
+	if lc.checkLaunch(more) == nil {
+		t.Errorf("one more worker fits: %+v", more)
+	}
+	if n := lc.settings(&upv1.DataplaneLaunch{Workers: 20}); n.Workers != s.Workers || n.Asked != 20 {
+		t.Errorf("twenty asked for: %+v", n)
+	}
+	if err := lc.checkLaunch(lc.settings(&upv1.DataplaneLaunch{Workers: 4, PacketBuffers: 1 << 20})); err == nil {
+		t.Error("a million packet buffers in 256 MB were taken")
+	}
+	lc.Hugepages = 4 << 30
+	if s := lc.settings(&upv1.DataplaneLaunch{WorkersAuto: true}); s.Workers != 11 || s.Asked != 0 {
+		t.Errorf("with 4 GB: %+v", s)
+	}
+}
