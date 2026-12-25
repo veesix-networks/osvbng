@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -66,23 +67,13 @@ var (
 	}
 )
 
-// spareCPUs is the CPUs of the set that a VPP with this many workers
-// leaves alone, ascending. VPP's `cpu { relative main-core N workers W
-// }` puts the main thread on the set's Nth CPU and the workers on the
-// first W of the others in ascending order, never on CPU 0
-// (workerCPUs; src/vlib/threads.c vlib_thread_init, each worker on
-// clib_bitmap_first_set of the available CPUs with CPU 0 held out), so
-// what is spare is every CPU after those, and CPU 0 when it is in the
-// set and not the main thread's.
-func spareCPUs(cpus []int, mainCore int, workers uint32) []int {
+// spareCPUs is the CPUs of the set that a VPP with these workers leaves
+// alone, ascending: neither the main thread's nor a worker's, CPU 0 among
+// them when it is in the set and not the main thread's.
+func spareCPUs(cpus []int, mainCore int, workers []int) []int {
 	var spare []int
-	left := int(workers)
 	for i, c := range cpus {
-		switch {
-		case i == mainCore:
-		case c != 0 && left > 0:
-			left--
-		default:
+		if i != mainCore && !slices.Contains(workers, c) {
 			spare = append(spare, c)
 		}
 	}
@@ -103,7 +94,7 @@ func (d *Driver) place(workers uint32) bool {
 	if len(lc.CPUs) == 0 || lc.MainCore < 0 || lc.MainCore >= len(lc.CPUs) {
 		return false
 	}
-	spare := spareCPUs(lc.CPUs, lc.MainCore, workers)
+	spare := spareCPUs(lc.CPUs, lc.MainCore, d.lifeWorkers(lc.CPUs, workers))
 	to := spare
 	if len(to) == 0 {
 		to = []int{lc.CPUs[lc.MainCore]}

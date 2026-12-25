@@ -102,12 +102,21 @@ module osvbng-user-planes {
        started with it runs. Core placement stays the node's. A UP
        whose dataplane cannot be sized this way refuses the settings.";
     leaf workers {
-      type uint16 { range "0..1024"; }
-      osvbng:help "Forwarding worker threads beside the main thread";
+      type union {
+        type uint16 { range "0..1024"; }
+        type enumeration {
+          enum "AUTO" {
+            description "As many as the UP's CPUs allow, counted at each start of its dataplane: one a core, on the CPU sockets its cards are in, one CPU left to the UP's own program. A machine given more CPUs or fewer needs nothing set again.";
+          }
+        }
+      }
+      osvbng:help "Forwarding worker threads beside the main thread; AUTO, as many as the machine allows";
       description
         "Forwarding worker threads beside the main thread; 0 means the
-         main thread forwards. Unset is 0. Refused by a UP with fewer
-         CPUs than the workers and the main thread need.";
+         main thread forwards. Unset is 0. They run on the CPU sockets
+         the UP's cards are in, while those have CPUs to give (ADR
+         0136). A UP with fewer CPUs than this runs with the workers it
+         can place, and says so in its host-findings.";
     }
     leaf packet-buffers {
       type uint32 { range "1024..4194304"; }
@@ -479,7 +488,9 @@ module osvbng-user-planes {
          (a hyperthread on a worker's core is the host's),
          interrupts-on-cpus (device interrupts are placed on them by
          default), workers-and-ports-on-other-sockets (a worker's CPU
-         socket has none of the UP's cards, or a card's has no worker). A host with
+         socket has none of the UP's cards, or a card's has no worker),
+         fewer-workers-than-configured (the UP has fewer CPUs on its
+         cards' sockets than dataplane/config/workers asks for). A host with
          a finding loses frames under load; `osvbng host prepare` on it
          and a reboot clear them (ADR 0113).";
     }

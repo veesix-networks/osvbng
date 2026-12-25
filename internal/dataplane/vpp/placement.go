@@ -46,7 +46,8 @@ func placeWorkers(h hostprep.Host, cpus []int, main, want int, auto bool, pci []
 	if len(sockets) > 0 {
 		near = make([][]int, len(sockets))
 		for _, c := range free {
-			if at := slices.Index(sockets, node[c]); at >= 0 {
+			if n, known := node[c]; known && slices.Contains(sockets, n) {
+				at := slices.Index(sockets, n)
 				near[at] = append(near[at], c)
 			}
 		}
@@ -54,9 +55,10 @@ func placeWorkers(h hostprep.Host, cpus []int, main, want int, auto bool, pci []
 	total := 0
 	for i := range near {
 		if auto {
-			var taken []int
+			// CPU 0's core is the host's whoever has its other thread
+			taken := h.WithSiblings([]int{0})
 			if main < len(cpus) {
-				taken = h.WithSiblings(cpus[main : main+1])
+				taken = append(taken, h.WithSiblings(cpus[main:main+1])...)
 			}
 			near[i] = slices.DeleteFunc(near[i], func(c int) bool {
 				if slices.Contains(taken, c) {
@@ -97,6 +99,14 @@ func firstWorkers(cpus []int, main, workers int) []int {
 		}
 	}
 	return on
+}
+
+// workersOn is the CPUs a life's workers run on.
+func (ls launchSettings) workersOn(cpus []int, main int) []int {
+	if on, err := hostprep.ParseCPUs(ls.WorkerCPUs); err == nil && len(on) > 0 {
+		return on
+	}
+	return firstWorkers(cpus, main, int(ls.Workers))
 }
 
 // portWorkers is which of the workers, by their place among them, are to
