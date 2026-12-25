@@ -58,6 +58,24 @@ sessions already up, without reconnecting a subscriber. A copy is at
 most 1024 bytes; a longer request keeps its first 1024 and is counted
 in `request-truncated` on the protocol's counters.
 
+## Updating to 1.2.0
+
+- **Check CGNAT's memory first.** A pool now takes all the memory its
+  `max-sessions` can need when the user plane starts, about 440 MB a million,
+  and is refused when the machine has not that much free. Its subscribers then
+  have no NAT, and `osvbng update` does not look for this. Add up the
+  `max-sessions` of every pool a user plane has. In a pair, each box needs the
+  memory for all of its groups' pools. In Kubernetes it comes out of the pod's
+  `memory`, 2 GiB unless you set it.
+- **Where it does not fit, lower `max-sessions` before you update.** The commit
+  clears the pool's sessions, and they come back with the next packets.
+- **The dataplane restarts**, whichever way you update, since the release has new
+  VPP plugins. Forwarding stops while it does: plan a window, or switch the
+  resilience groups away first. The new default of `heap-size` is taken then.
+- **A ConnectX port takes some seconds longer** the first time the user plane
+  starts after a boot, while [RDMA is turned off](host.md#a-connectx-port-and-rdma)
+  on it.
+
 ## One box, Docker Compose
 
 Change both image tags in `.env`, then pull and restart the CP first:
