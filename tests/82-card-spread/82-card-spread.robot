@@ -181,8 +181,9 @@ An Overloaded Worker Is Found From Osvbng's Own State
     ${mac} =    Access Port MAC
     ${losses-before} =    Access Losses
     ${before} =    Access Queues
-    ${flood} =    Start Process    ${peer} flood ${card}.${port} ${mac} 12    shell=True    stderr=STDOUT
-    Sleep    4s    the generator's threads are made
+    ${flood} =    Start Process    ${peer} flood ${card}.${port} ${mac} 30    shell=True    stderr=STDOUT
+    # VPP puts what a worker does in its statistics every ten seconds
+    Sleep    22s    a whole interval is the flood's
     ${workers-table} =    Run CLI    ${cp}    show    workers    -over    3s
     ${rows} =    CLI Table    ${cp}    workers
     Process Should Be Running    ${flood}    the flood ended before it was looked at
@@ -192,7 +193,7 @@ An Overloaded Worker Is Found From Osvbng's Own State
     ${losses} =    Access Losses
     Log    ${sent.stdout} packets sent\n${workers-table}    console=yes
     ${rise} =    Evaluate    {q: ($after[q][1] - $before[q][1], $after[q][0]) for q in $after}
-    ${busiest} =    Evaluate    max($rise, key=lambda q: $rise[q][0])
+    ${busiest} =    Evaluate    max((n, q) for q, (n, w) in $rise.items())[1]
     ${worker} =    Evaluate    int($rise[$busiest][1])
     ${rest} =    Evaluate    sum(n for q, (n, w) in $rise.items() if q != $busiest)
     Should Be True    ${rest} * 1000 < ${rise}[${busiest}][0]    the flow is on more than one queue: ${rise}
@@ -204,6 +205,8 @@ An Overloaded Worker Is Found From Osvbng's Own State
     Should Be Equal    ${full}    ${want}    the state names ${full} as full and queue ${busiest} is worker ${worker}'s: ${rows}
     ${others} =    Evaluate    [r for r in $rows if int(r['index']) != ${worker} and int(r['packets-per-poll']) > 20]
     Should Be Empty    ${others}    other workers were busy: ${others}
+    ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/load/buffer-pools
+    Should Match Regexp    ${out}    "used": "[1-9]    the state has no buffer in use: ${out}
 
 A Support Capture Under Traffic Loses No Packet
     [Documentation]    ADR 0134: the state twice and the user plane's own

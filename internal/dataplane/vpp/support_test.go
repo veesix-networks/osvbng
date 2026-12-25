@@ -57,7 +57,8 @@ func TestSupportShowReadsTheNode(t *testing.T) {
 		{StatIdentifier: adapter.StatIdentifier{Name: []byte("/interfaces/access0/rx")}, Data: adapter.CombinedCounterStat{{{5, 500}}, {{6, 600}}}},
 		{StatIdentifier: adapter.StatIdentifier{Name: []byte("/interfaces/access0/rx-miss")}, Data: adapter.SimpleCounterStat{{0}, {2}}},
 		{StatIdentifier: adapter.StatIdentifier{Name: []byte("/interfaces/access0/punt")}, Data: adapter.SimpleCounterStat{{0}, {0}}},
-		{StatIdentifier: adapter.StatIdentifier{Name: []byte("/sys/heartbeat")}, Data: adapter.ScalarStat(16)}})
+		{StatIdentifier: adapter.StatIdentifier{Name: []byte("/sys/heartbeat")}, Data: adapter.ScalarStat(16)},
+		{StatIdentifier: adapter.StatIdentifier{Name: []byte("/buffer-pools/default-numa-0/used")}, Data: adapter.GaugeStat(77)}})
 	statsClient = func(string) adapter.StatsAPI { return fake }
 	show := func() (s supportShow) {
 		t.Helper()
@@ -78,7 +79,7 @@ func TestSupportShowReadsTheNode(t *testing.T) {
 	if strings.Contains(s.Dataplane.Log, "first") || !strings.HasPrefix(s.Dataplane.Log, "a line of it\n") || len(s.Dataplane.Log) > supportLogTail {
 		t.Errorf("the log's end from the start of a line: %.40q, %d octets", s.Dataplane.Log, len(s.Dataplane.Log))
 	}
-	if len(s.Counters) != 3 || s.Counters["/interfaces/access0/rx"] != 11 || s.Counters["/interfaces/access0/rx-miss"] != 2 || s.Counters["/sys/heartbeat"] != 16 {
+	if len(s.Counters) != 4 || s.Counters["/buffer-pools/default-numa-0/used"] != 77 || s.Counters["/interfaces/access0/rx"] != 11 || s.Counters["/interfaces/access0/rx-miss"] != 2 || s.Counters["/sys/heartbeat"] != 16 {
 		t.Errorf("counters %v", s.Counters)
 	}
 	statsClient = wasStats

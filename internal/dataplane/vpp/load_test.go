@@ -45,8 +45,8 @@ func TestLoadIsReadFromTheStatisticsByRoleName(t *testing.T) {
 	d.circuits.addParent(2, "core0", nil)
 	fake := &fakeStats{StatsAdapter: mock.NewStatsAdapter()}
 	fake.MockStats([]adapter.StatEntry{
-		entry("/sys/vector_rate_per_worker", adapter.SimpleCounterStat{{0}, {7}, {256}}),
-		entry("/sys/loops_per_worker", adapter.SimpleCounterStat{{9}, {4000000}, {90000}}),
+		entry("/sys/vector_rate_per_worker", adapter.SimpleCounterStat{{0, 7, 256}}),
+		entry("/sys/loops_per_worker", adapter.SimpleCounterStat{{9, 4000000, 90000}}),
 		entry("/err/dpdk-spread/spread", adapter.SimpleCounterStat{{0}, {0}, {50}}),
 		entry("/err/bng-l2tp-spread/spread", adapter.SimpleCounterStat{{0}, {0}, {5}}),
 		entry("/err/dpdk-spread/congestion", adapter.SimpleCounterStat{{0}, {0}, {2}}),
@@ -54,12 +54,12 @@ func TestLoadIsReadFromTheStatisticsByRoleName(t *testing.T) {
 		entry("/interfaces/TenGig0/rx-miss", adapter.SimpleCounterStat{{3}, {0}, {1}}),
 		entry("/interfaces/core0-m0/rx", adapter.CombinedCounterStat{rx(0), rx(0), rx(30)}),
 		entry("/interfaces/core0-m1/rx", adapter.CombinedCounterStat{rx(0), rx(40)}),
-		entry("/receive-spread/1/software-mpls", adapter.ScalarStat(1)),
-		entry("/receive-spread/1/software-pppoe", adapter.ScalarStat(1)),
-		entry("/receive-spread/1/software-l2tp", adapter.ScalarStat(0)),
-		entry("/receive-spread/4/rules-refused", adapter.ScalarStat(2)),
-		entry("/buffer-pools/default-numa-1/used", adapter.ScalarStat(100)),
-		entry("/buffer-pools/default-numa-1/available", adapter.ScalarStat(900)),
+		entry("/receive-spread/1/software-mpls", adapter.GaugeStat(1)),
+		entry("/receive-spread/1/software-pppoe", adapter.GaugeStat(1)),
+		entry("/receive-spread/1/software-l2tp", adapter.GaugeStat(0)),
+		entry("/receive-spread/4/rules-refused", adapter.GaugeStat(2)),
+		entry("/buffer-pools/default-numa-1/used", adapter.GaugeStat(100)),
+		entry("/buffer-pools/default-numa-1/available", adapter.GaugeStat(900)),
 	})
 	real := statsClient
 	statsClient = func(string) adapter.StatsAPI { return fake }

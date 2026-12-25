@@ -170,8 +170,8 @@ func renderLoad(l *loadLayout, stats map[string]adapter.Stat) *upv1.DataplaneLoa
 	for i, t := range workers {
 		number[t.Index] = uint32(i)
 		w := &upv1.WorkerLoad{Index: uint32(i), Cpu: t.CPU,
-			PacketsPerPoll: uint32(threadCount(stats["/sys/vector_rate_per_worker"], t.Index)),
-			PollsPerSecond: threadCount(stats["/sys/loops_per_worker"], t.Index)}
+			PacketsPerPoll: uint32(threadValue(stats["/sys/vector_rate_per_worker"], t.Index)),
+			PollsPerSecond: threadValue(stats["/sys/loops_per_worker"], t.Index)}
 		for _, n := range spreadNodes {
 			w.HandedOver += threadCount(stats["/err/"+n+"/spread"], t.Index)
 			w.HandOverDrops += threadCount(stats["/err/"+n+"/congestion"], t.Index)
@@ -209,8 +209,8 @@ func renderLoad(l *loadLayout, stats map[string]adapter.Stat) *upv1.DataplaneLoa
 		if !found || err != nil || what != "used" {
 			continue
 		}
-		used, _ := s.(adapter.ScalarStat)
-		free, _ := stats["/buffer-pools/default-numa-"+node+"/available"].(adapter.ScalarStat)
+		used, _ := s.(adapter.GaugeStat)
+		free, _ := stats["/buffer-pools/default-numa-"+node+"/available"].(adapter.GaugeStat)
 		out.BufferPools = append(out.BufferPools, &upv1.BufferPool{NumaNode: uint32(numa), Used: uint64(used), Available: uint64(free)})
 	}
 	slices.SortFunc(out.BufferPools, func(a, b *upv1.BufferPool) int { return cmp.Compare(a.NumaNode, b.NumaNode) })
@@ -232,7 +232,7 @@ var softwareKinds = []struct {
 
 func receiveSpread(dev loadDevice, stats map[string]adapter.Stat) *upv1.ReceiveSpread {
 	value := func(entry string) uint64 {
-		v, _ := stats[fmt.Sprintf("/receive-spread/%d/%s", dev.index, entry)].(adapter.ScalarStat)
+		v, _ := stats[fmt.Sprintf("/receive-spread/%d/%s", dev.index, entry)].(adapter.GaugeStat)
 		return uint64(v)
 	}
 	s := &upv1.ReceiveSpread{Port: dev.port, Member: dev.member, RulesRefused: value("rules-refused")}
@@ -242,6 +242,17 @@ func receiveSpread(dev loadDevice, stats map[string]adapter.Stat) *upv1.ReceiveS
 		}
 	}
 	return s
+}
+
+// threadValue is one thread's value of a statistic that has one row with a
+// place for each thread, as VPP keeps its own two (vlib/stats/init.c): a
+// counter is the other way round, a row for each thread.
+func threadValue(s adapter.Stat, thread uint32) uint64 {
+	c, ok := s.(adapter.SimpleCounterStat)
+	if !ok || len(c) == 0 || int(thread) >= len(c[0]) {
+		return 0
+	}
+	return uint64(c[0][thread])
 }
 
 // threadCount is one thread's part of a counter, 0 where it has none.
