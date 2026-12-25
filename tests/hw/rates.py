@@ -82,7 +82,17 @@ class Box:
         self.cpus, self.s_tag = cpus, s_tag
         self.run = tempfile.mkdtemp(prefix="osvbng-qualify-")
         # frames that arrived with a wrong checksum, over every start
-        self.damaged = 0
+        self.damaged, self.damaged_before = 0, 0
+
+    def port_damaged(self):
+        """The frames both ports counted as damaged when the user plane has a
+        function of each: the ports stay the kernel's, and a function is told
+        nothing of a frame its port threw away."""
+        counted = 0
+        for port in (0, 1) if self.functions else ():
+            net = os.listdir("/sys/bus/pci/devices/%s.%d/net" % (self.card, port))[0]
+            counted += sum(map(int, re.findall(r"^\s+(?:port\.)?rx_crc_errors: (\d+)", sh("sudo ethtool -S " + net), re.M)))
+        return counted
 
     def take(self):
         # A ConnectX's port is the kernel's as well, and VPP sets its MTU.
@@ -91,6 +101,7 @@ class Box:
         if self.functions:
             made = sh("sudo %s/../vf.sh take %s %d" % (LOAD, self.card, self.functions)).split()[-2:]
             self.inside, self.outside = made[0], self.outside and made[1]
+            self.damaged_before = self.port_damaged()
         else:
             sh("sudo LOAD_CARD=%s %s/node.sh take-card" % (self.card, LOAD))
         sh("sudo %s/node.sh isolate %s" % (LOAD, "%d-%d" % (self.cpus[0], self.cpus[-1])))
@@ -108,6 +119,7 @@ class Box:
                 sh("sudo ip link set %s mtu %s" % (net, mtu), check=False)
         sh("sudo %s/node.sh restore" % LOAD, check=False)
         if self.functions:
+            self.damaged += self.port_damaged() - self.damaged_before
             sh("sudo %s/../vf.sh give %s" % (LOAD, self.card))
         else:
             sh("sudo LOAD_CARD=%s %s/node.sh give-card" % (self.card, LOAD))
