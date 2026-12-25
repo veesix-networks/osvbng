@@ -44,8 +44,8 @@ The report is `qualify/report.md`, and is written again after each part.
 `sizes`, `order`, `limits` and `rates` have the user plane's VPP by itself on
 the card, with 3,840 subscribers of each kind, up and down: IPoE with one tag
 and with two of either type, PPPoE, L2TP as an LNS, MPLS and an L2 gateway
-line, and IPv6 over IPoE, PPPoE and L2TP. So a rate is what the dataplane and the card do. The control plane has
-no part in it, and only `services` has rate limits and shapers.
+line, and IPv6 over IPoE, PPPoE and L2TP. So a rate is what the dataplane and the card
+do. The control plane has no part in it, and only `services` has rate limits and shapers.
 
 For a card with both ports wired, about: `machine` and `links` a minute,
 `spread` one, `functions` two, `sizes` four, `order` three, `limits` one, and

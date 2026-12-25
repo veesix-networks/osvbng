@@ -70,6 +70,9 @@ With a service on every subscriber, the same way on 2026-12-25:
 | To subscribers, a rate limit each: IPoE, one tag | 8.9 | 23.9 |
 | To subscribers, a rate limit each: PPPoE | 9.1 | 23.8 |
 | To subscribers, a rate limit each: L2TP | 7.8 | 22.2 |
+| To subscribers, a shaper each: IPoE, one tag | 6.9 | 19.6 |
+| To subscribers, a shaper each: PPPoE | 6.6 | 19.3 |
+| To subscribers, a shaper each: L2TP | 5.5 | 18.1 |
 | CGNAT, 142,000 flows: IPoE, one tag | 3.8 | 13.0 |
 | To subscribers, CGNAT: IPoE, one tag | 6.1 | 17.2 |
 
