@@ -70,11 +70,28 @@ With a service on every subscriber, the same way on 2026-12-25:
 | To subscribers, a rate limit each: IPoE, one tag | 8.9 | 23.9 |
 | To subscribers, a rate limit each: PPPoE | 9.1 | 23.8 |
 | To subscribers, a rate limit each: L2TP | 7.8 | 22.2 |
+| To subscribers, a shaper each: IPoE, one tag | 6.9 | 19.6 |
+| To subscribers, a shaper each: PPPoE | 6.6 | 19.3 |
+| To subscribers, a shaper each: L2TP | 5.5 | 18.1 |
 | CGNAT, 142,000 flows: IPoE, one tag | 3.8 | 13.0 |
 | To subscribers, CGNAT: IPoE, one tag | 6.1 | 17.2 |
 
 The box stopped each. In the same run packets of every size to 9,000 bytes
 and in fragments left whole, and each subscriber's in the order they came.
+
+Large packets and fragments, in millions of frames a second:
+
+| Traffic | One worker | Eight workers |
+| --- | --- | --- |
+| Packets of 9,000 bytes, IPoE, PPPoE and L2TP, both ways | 0.07 to 0.09 | 1.39, the full 100G port |
+| Subscribers' packets of 2,000 bytes in two fragments, IPoE and PPPoE | 3.8 to 4.2 | 10.7 to 10.9 |
+| The same through CGNAT | 1.3 | 2.0 |
+| An L2TP tunnel's packets in two fragments, put together at the box | 2.7 | 2.4 |
+
+**Do not carry 9,000 byte packets on a ConnectX with one worker.** The card
+hands one queue such packets more slowly than the port brings them, and
+discards the rest itself. With eight queues it lost none at the port's full
+rate. `port-buffer-drops` in `osvbng show workers` counts them.
 
 The same on two 10G cards in the same servers, where a full port is 8.45
 million frames of 128 bytes a second:
@@ -86,6 +103,18 @@ million frames of 128 bytes a second:
 | IPoE, two tags | 6.6 to 6.8 | 6.5 to 6.6 | The full port |
 | PPPoE, one tag | 5.9 | 5.9 | The full port |
 | L2TP, one tunnel to the box as LNS | 5.6 | 5.5 | X520 8.3, X710 the full port |
+
+And with a service on every subscriber, on 2026-12-25:
+
+| Traffic | X520, one worker | X710, one worker | Either, eight workers |
+| --- | --- | --- | --- |
+| A rate limit each: IPoE, one tag | 5.8 | 5.5 | The full port |
+| A rate limit each: PPPoE | 5.2 | 5.1 | The full port |
+| A rate limit each: L2TP, one tunnel to the box as LNS | 4.9 | 4.9 | X520 8.3, X710 the full port |
+| To subscribers, a rate limit each: IPoE and PPPoE | The full port | The full port | The full port |
+| To subscribers, a rate limit each: L2TP | 7.8 | 7.6 | The full port |
+| CGNAT, 142,000 flows: IPoE, one tag | 4.1 | 3.9 | The full port |
+| To subscribers, CGNAT: IPoE, one tag | 6.1 | 5.9 | The full port |
 
 ## Subscribers
 

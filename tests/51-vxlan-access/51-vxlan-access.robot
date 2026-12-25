@@ -131,6 +131,9 @@ The Untagged Circuit's DHCP Is Punted From Its Own Ethernet Header
     ...    Subscriber On Circuit Should Be Bound    ac-ipoe-untagged
 
 Traffic Crosses The Tunnel Both Ways
+    [Documentation]    Each session's small packets and its largest, 1500
+    ...    octets of IP or the 1492 of PPPoE, in a tunnel whose underlay
+    ...    takes 9000 (osvbng #910, rfc7348 4.3).
     Wait Until Keyword Succeeds    60s    2s
     ...    Flows Of Terminated Sessions Should Be Verified
 

@@ -65,6 +65,14 @@ func TestLoadIsReadFromTheStatisticsByRoleName(t *testing.T) {
 	statsClient = func(string) adapter.StatsAPI { return fake }
 	t.Cleanup(func() { statsClient = real })
 	n := func(v uint64) *uint64 { return &v }
+	// access0 is a ConnectX, whose kernel interface counts what the card
+	// itself had no room for, and one that cannot be read says nothing.
+	wasDrops, wasDev := portBufferDrops, pciNetdev
+	t.Cleanup(func() { portBufferDrops, pciNetdev = wasDrops, wasDev })
+	var unread error
+	portBufferDrops = func(ifname string) (uint64, bool, error) { return 77, ifname == "ens1f0np0" && unread == nil, unread }
+	pciNetdev = func(string) string { return "ens1f0np0" }
+	d.cfg.Launch.DPDK = []dpdkPort{{Role: "core0", PCI: "0000:37:00.0", Kernel: "vfio-pci"}, {Role: "access0", PCI: "0000:12:00.0", Kernel: mlx5KernelDriver}}
 	want := &upv1.DataplaneLoad{
 		Workers: []*upv1.WorkerLoad{
 			{Index: 0, Cpu: 3, PacketsPerPoll: 7, PollsPerSecond: 4000000},
@@ -76,7 +84,7 @@ func TestLoadIsReadFromTheStatisticsByRoleName(t *testing.T) {
 			// one worker on two queues: what each received is not known
 			{Port: "core0", Member: 1, Queue: 0, Worker: 0},
 			{Port: "core0", Member: 1, Queue: 1, Worker: 0}},
-		PortLosses:  []*upv1.PortLoss{{Port: "access0", RxMissed: 4}, {Port: "core0"}, {Port: "core0", Member: 1}},
+		PortLosses:  []*upv1.PortLoss{{Port: "access0", RxMissed: 4, RxPortBuffer: n(77)}, {Port: "core0"}, {Port: "core0", Member: 1}},
 		BufferPools: []*upv1.BufferPool{{NumaNode: 1, Used: 100, Available: 900}},
 		ReceiveSpreads: []*upv1.ReceiveSpread{
 			{Port: "access0", Software: []upv1.ReceiveSpread_Kind{upv1.ReceiveSpread_KIND_PPPOE, upv1.ReceiveSpread_KIND_MPLS}},
@@ -89,6 +97,10 @@ func TestLoadIsReadFromTheStatisticsByRoleName(t *testing.T) {
 			t.Fatalf("load %v\nwant %v (%v)", got, want, err)
 		}
 		api.threads, api.placement = nil, nil // asked again it would be empty
+	}
+	unread = errVPP
+	if got, err := d.Load(context.Background()); err != nil || got.GetPortLosses()[0].RxPortBuffer != nil {
+		t.Fatalf("a card that was not read said %v (%v)", got.GetPortLosses()[0], err)
 	}
 	// Another device under a role is another layout.
 	api.ifs[0].Index = 9

@@ -21,7 +21,9 @@ import (
 // make a file named api.sock and cannot bind a socket, and what the
 // launch waits for is a socket's two steps: VPP binds, then listens.
 // how is what the stand-in does after its bind: "listen" after gap,
-// "exit" after gap, "never".
+// "exit" after gap, "never"; and "gone" for one whose file comes and
+// goes, over and over: made once, it had come and gone on a busy machine
+// before the launch watched the directory, which then saw none at all.
 func standInVPP(t *testing.T, dir, how string, gap time.Duration) string {
 	t.Helper()
 	exe, err := os.Executable()
@@ -46,6 +48,11 @@ func TestStandInVPP(t *testing.T) {
 		return
 	}
 	gap, _ := time.ParseDuration(os.Getenv("OSVBNG_STAND_IN_GAP"))
+	for end := time.Now().Add(gap); os.Getenv("OSVBNG_STAND_IN_VPP") == "gone"; {
+		if os.WriteFile(sock, nil, 0o600) != nil || os.Remove(sock) != nil || time.Now().After(end) {
+			os.Exit(0)
+		}
+	}
 	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
 	if err != nil {
 		os.Exit(3)
@@ -130,11 +137,13 @@ func TestLaunchFailsWhenTheApiSocketIsGone(t *testing.T) {
 	dir := t.TempDir()
 	lc := defaultLaunchConfig()
 	lc.RunDir = dir
-	stub := filepath.Join(dir, "vpp")
-	os.WriteFile(stub, []byte("#!/bin/sh\ns=\"$(dirname \"$2\")/api.sock\"\ntouch \"$s\"\nrm \"$s\"\nsleep 5\n"), 0o755)
-	lc.Binary = stub
+	lc.Binary = standInVPP(t, dir, "gone", 30*time.Second)
 	d := New(slog.Default(), Config{Launch: lc}, nil)
 	err := d.launchVPP()
+	d.mu.Lock()
+	reaped := d.reaped
+	d.mu.Unlock()
+	<-reaped // it writes in the directory the test removes
 	if err == nil || !strings.Contains(err.Error(), "no such file or directory") {
 		t.Fatalf("launch with its socket gone = %v, want the connect's error", err)
 	}

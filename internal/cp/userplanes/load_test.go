@@ -24,7 +24,7 @@ func TestLoadIsAskedForWhenItIsRead(t *testing.T) {
 			{Port: "core0", Member: 1, Queue: 0, Worker: 1}},
 		ControlAnswerUs: 90,
 		ReceiveSpreads:  []*upv1.ReceiveSpread{{Port: "access0", Software: []upv1.ReceiveSpread_Kind{upv1.ReceiveSpread_KIND_MPLS, upv1.ReceiveSpread_KIND_L2_LINES}, RulesRefused: 2}, {Port: "core0"}},
-		PortLosses:      []*upv1.PortLoss{{Port: "access0", RxMissed: 4, RxErrors: 1}},
+		PortLosses:      []*upv1.PortLoss{{Port: "access0", RxMissed: 4, RxErrors: 1, RxPortBuffer: &packets}, {Port: "core0"}},
 		BufferPools:     []*upv1.BufferPool{{NumaNode: 1, Used: 100, Available: 900}}}}
 	comp, ctx := start(t, src)
 	up1 := "/user-planes/user-plane[name=up1]"
@@ -42,6 +42,8 @@ func TestLoadIsAskedForWhenItIsRead(t *testing.T) {
 			"/receive-queues/receive-queue[port=access0][member=0][queue=3]/state/counters/in-packets": "20",
 			"/receive-queues/receive-queue[port=core0][member=1][queue=0]/state/counters":              "<absent>",
 			"/port-losses/port-loss[port=access0][member=0]/state/counters/queue-full-drops":           "4",
+			"/port-losses/port-loss[port=access0][member=0]/state/counters/port-buffer-drops":          "20",
+			"/port-losses/port-loss[port=core0][member=0]/state/counters/port-buffer-drops":            "<absent>",
 			"/buffer-pools/buffer-pool[numa-node=1]/state/available":                                   "900",
 			"/state/control-answer-microseconds":                                                       "90",
 			"/receive-spreads/receive-spread[port=access0][member=0]/state/software":                   "L2_LINES MPLS",

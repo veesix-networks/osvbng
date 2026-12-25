@@ -47,8 +47,8 @@ bytes, none lost, in millions a second:
 packets, IPoE from subscribers the most. Eight workers carried 21 to 24
 million from subscribers and 27 to 31 million to them.
 
-**A rate limit on each subscriber costs a third of that or less, and CGNAT
-half.** Every packet of a subscriber then has to reach the one worker that
+**A rate limit on each subscriber costs a third of that or less, a shaper two
+fifths, and CGNAT half.** Every packet of a subscriber then has to reach the one worker that
 holds their limit or their flows, wherever it arrived. IPoE or PPPoE unless
 it says otherwise:
 
@@ -57,13 +57,16 @@ it says otherwise:
 | A rate limit, IPoE | 5.6 | 18 | 8.8 | 23 |
 | A rate limit, PPPoE | 5.4 | 24 | 9 | 23 |
 | A rate limit, L2TP, the box as LNS | 4.7 | 17 | 7.8 | 22 |
+| A shaper, IPoE or PPPoE | - | - | 6.6 | 19 |
+| A shaper, L2TP, the box as LNS | - | - | 5.5 | 18 |
 | CGNAT, IPoE | 3.8 | 12 | 6 | 17 |
 
 That is the dataplane by itself, 3,840 subscribers, one direction at a time.
 Counting each subscriber for accounting is in every figure. **Plan with the
 second table:** a network with paying subscribers has rate limits. Take the
 eight worker figures, divide by eight, and leave a third for the busiest hour:
-2 million a worker, or 1.4 million with CGNAT.
+2 million a worker with a rate limit each, 1.6 million with a shaper each, or
+1.4 million with CGNAT. A shaper is on what goes to the subscriber.
 The box with a control plane and a mix of packet sizes is in
 [Measured throughput](throughput.md).
 
@@ -80,6 +83,7 @@ and 50 up:
 | --- | --- | --- |
 | Packets a second | 49 million | 131 million |
 | Workers with a rate limit each, 2 million | 25 | 66 |
+| Workers with a shaper each, 1.6 million | 31 | 82 |
 | Workers with CGNAT, 1.4 million | 35 | 94 |
 
 Your own average is the figure to find first: read the bytes and the

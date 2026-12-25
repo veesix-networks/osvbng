@@ -158,7 +158,7 @@ for pci in "$@"; do
   ip link set "$dev" master osvbng-lag
   ip link set "$dev" up
 done
-ip link set osvbng-lag up
+ip link set osvbng-lag mtu 9000 up
 ip addr replace "$cidr" dev osvbng-lag
 cat /sys/class/net/osvbng-lag/address
 EOF

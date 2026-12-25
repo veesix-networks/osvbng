@@ -226,8 +226,15 @@ take-card)
     dev=/sys/bus/pci/devices/$pci keep=/run/osvbng-load-$pci
     [ "$(basename "$(readlink "$dev/driver")")" = mlx5_core ] && continue
     [ -e "$keep" ] && continue
+    # each by itself, so that one that cannot be read ends this here: a port
+    # with no driver yet, being given back, was written down as having none
+    # and could not be given back again
+    driver=$(readlink "$dev/driver")
     net=$(ls "$dev/net")
-    echo "$(basename "$(readlink "$dev/driver")") $net $(cat "$dev/sriov_numvfs") $(cat "$dev/net/$net/mtu") $(cat "$dev/net/$net/address")" > "$keep"
+    vfs=$(cat "$dev/sriov_numvfs")
+    mtu=$(cat "$dev/net/$net/mtu")
+    mac=$(cat "$dev/net/$net/address")
+    echo "${driver##*/} $net $vfs $mtu $mac" > "$keep"
     echo 0 > "$dev/sriov_numvfs"
     echo "$pci" > "$dev/driver/unbind"
     echo vfio-pci > "$dev/driver_override"

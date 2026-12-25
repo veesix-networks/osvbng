@@ -16,6 +16,7 @@ import (
 	"go.fd.io/govpp/adapter"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
 // How the dataplane's load is shared (ADR 0134, research/dataplane-load-
@@ -61,6 +62,8 @@ type loadLayout struct {
 // 0023 and the plugins' own); each counts what it gave and what it dropped.
 var spreadNodes = []string{"dpdk-spread", "bng-l2tp-spread", "bng-pppoe-spread"}
 
+var portBufferDrops = kernelnet.PortBufferDrops // a variable for the tests
+
 // Load is the workers, the queues they read and what the ports lost.
 func (d *Driver) Load(ctx context.Context) (*upv1.DataplaneLoad, error) {
 	layout, answered, err := d.loadLayout(ctx)
@@ -82,7 +85,33 @@ func (d *Driver) Load(ctx context.Context) (*upv1.DataplaneLoad, error) {
 	}
 	load := renderLoad(layout, stats)
 	load.ControlAnswerUs = uint64(answered.Microseconds())
+	for i, dev := range layout.devices {
+		load.PortLosses[i].RxPortBuffer = d.cardDrops(dev)
+	}
 	return load, nil
+}
+
+// cardDrops is what a ConnectX port discarded before any queue had it,
+// which its kernel interface counts and the dataplane does not see. nil
+// for a device that has no such count.
+func (d *Driver) cardDrops(dev loadDevice) *uint64 {
+	for _, p := range d.cfg.Launch.DPDK {
+		ifname := ""
+		if (p.Role == dev.name || p.Role == dev.port) && p.mlx5() {
+			ifname = pciNetdev(p.PCI)
+		}
+		if ifname == "" {
+			continue
+		}
+		n, ok, err := portBufferDrops(ifname)
+		if err != nil {
+			d.log.Warn("a port's own discards were not read", "port", dev.port, "err", err)
+		}
+		if ok {
+			return &n
+		}
+	}
+	return nil
 }
 
 // loadPatterns are the statistics a layout's load is made of, anchored: the

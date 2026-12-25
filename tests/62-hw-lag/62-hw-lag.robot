@@ -110,6 +110,16 @@ Both Links Agree LACP With The Peer Node's Kernel Bond
 The Aggregate Forwards
     Wait Until Keyword Succeeds    20s    2s    Far End Should Answer
 
+The Aggregate Carries The Largest Packets
+    [Documentation]    osvbng #910: packets of 9000 octets out of the
+    ...    aggregate and back, whole, both links' ports having the
+    ...    aggregate's MTU of 9000.
+    ${out} =    Execute VPP Command    ${up}    ping ${far} size 8972 repeat 5
+    ${m} =    Get Regexp Matches    ${out}    5 sent, (\\d) received    1
+    Should Be Equal    ${m}    ${{['5']}}    the far end did not answer all of 5: ${out}
+    ${sizes} =    Get Regexp Matches    ${out}    (\\d+) bytes from    1
+    Should Be True    min(int(n) for n in $sizes) >= 8972    the answers were shorter: ${out}
+
 A Carrier Lost On One Link Takes Its Member Out And The Port Stays Up
     [Documentation]    AGG-7: the far end of the first link set down,
     ...    its carrier falls here and the member leaves the aggregate

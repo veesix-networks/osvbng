@@ -1,0 +1,2 @@
+{"name": "IMIX held steady with a rate limit up and a shaper down for each subscriber, 10 Gb/s each way", "profile": "served", "subscribers": 1000, "vlans": [200], "mix": "imix",
+ "phases": [{"name": "served", "gbps": 10, "seconds": 60}]}

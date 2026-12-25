@@ -74,18 +74,36 @@ class Box:
             "pppoe-down": "8100 0064 8864", "l2tp-down": "0800",
             "ipoe6-down": "8100 0066 86dd", "pppoe6-down": "8100 0064 8864", "l2tp6-down": "0800"}
 
-    def __init__(self, card, inside, outside, mlx5, cpus, image, s_tag="0x88a8"):
+    def __init__(self, card, inside, outside, mlx5, cpus, image, s_tag="0x88a8", functions=0):
+        """On the ports themselves, or on the first virtual function of each
+        when each has some."""
+        self.functions = functions
         self.card, self.inside, self.outside, self.mlx5, self.image = card, inside, outside, mlx5, image
         self.cpus, self.s_tag = cpus, s_tag
         self.run = tempfile.mkdtemp(prefix="osvbng-qualify-")
         # frames that arrived with a wrong checksum, over every start
-        self.damaged = 0
+        self.damaged, self.damaged_before = 0, 0
+
+    def port_damaged(self):
+        """The frames both ports counted as damaged when the user plane has a
+        function of each: the ports stay the kernel's, and a function is told
+        nothing of a frame its port threw away."""
+        counted = 0
+        for port in (0, 1) if self.functions else ():
+            net = os.listdir("/sys/bus/pci/devices/%s.%d/net" % (self.card, port))[0]
+            counted += sum(map(int, re.findall(r"^\s+(?:port\.)?rx_crc_errors: (\d+)", sh("sudo ethtool -S " + net), re.M)))
+        return counted
 
     def take(self):
         # A ConnectX's port is the kernel's as well, and VPP sets its MTU.
         self.mtus = {n: sh("cat /sys/class/net/%s/mtu" % n).strip() for p in (self.inside, self.outside) if p and self.mlx5
                      for n in os.listdir("/sys/bus/pci/devices/%s/net" % p)}
-        sh("sudo LOAD_CARD=%s %s/node.sh take-card" % (self.card, LOAD))
+        if self.functions:
+            made = sh("sudo %s/../vf.sh take %s %d" % (LOAD, self.card, self.functions)).split()[-2:]
+            self.inside, self.outside = made[0], self.outside and made[1]
+            self.damaged_before = self.port_damaged()
+        else:
+            sh("sudo LOAD_CARD=%s %s/node.sh take-card" % (self.card, LOAD))
         sh("sudo %s/node.sh isolate %s" % (LOAD, "%d-%d" % (self.cpus[0], self.cpus[-1])))
         if self.mlx5:
             sh("sudo LOAD_CARD=%s %s/node.sh flow-control-off" % (self.card, LOAD))
@@ -100,7 +118,11 @@ class Box:
             for net, mtu in getattr(self, "mtus", {}).items():
                 sh("sudo ip link set %s mtu %s" % (net, mtu), check=False)
         sh("sudo %s/node.sh restore" % LOAD, check=False)
-        sh("sudo LOAD_CARD=%s %s/node.sh give-card" % (self.card, LOAD))
+        if self.functions:
+            self.damaged += self.port_damaged() - self.damaged_before
+            sh("sudo %s/../vf.sh give %s" % (LOAD, self.card))
+        else:
+            sh("sudo LOAD_CARD=%s %s/node.sh give-card" % (self.card, LOAD))
 
     def cli(self, *command):
         return sh("sudo docker exec %s vppctl -s /run/q/cli.sock '%s'" % (NAME, " ".join(command))).replace("\r", "")
@@ -183,12 +205,18 @@ plugins { plugin default { disable } %s }
                        "ip route add 2001:db8:f::/48 via 2001:db8:ff::fe in0"]
         if self.s_tag != "0x88a8":
             self.tell("set interface s-tag-type in0 %s" % self.s_tag)
-        for sub, tags in ((100, "dot1q 100"), (102, "dot1q 102"), (205, "dot1q 201 inner-dot1q 5"), (105, "dot1ad 101 inner-dot1q 5")):
+        # an X710's virtual function takes no circuit behind two tags
+        said = self.cli("create sub-interfaces in0 999 dot1q 999 inner-dot1q 5 exact-match")
+        two = "in0.999" in said
+        if two:
+            self.tell("delete sub-interface in0.999")
+        for sub, tags in ((100, "dot1q 100"), (102, "dot1q 102")) + (((205, "dot1q 201 inner-dot1q 5"), (105, "dot1ad 101 inner-dot1q 5")) if two else ()):
             config += ["create sub-interfaces in0 %d %s exact-match" % (sub, tags), "set interface state in0.%d up" % sub,
                        "set interface unnumbered in0.%d use in0" % sub]
         # what a circuit of IPoE has: a frame of no session's is dropped
-        config += ["bng_ipoe interface in0.%d enable" % sub for sub in (102, 205, 105)]
-        config += ["enable ip6 interface in0.%d" % sub for sub in (100, 102, 205, 105)]
+        tagged = (205, 105) if two else ()
+        config += ["bng_ipoe interface in0.%d enable" % sub for sub in (102,) + tagged]
+        config += ["enable ip6 interface in0.%d" % sub for sub in (100, 102) + tagged]
         config += ["mpls table add 0", "set interface mpls in0 enable", "mpls local-label add eos 80 via ip4-lookup-in-table 0",
                    "bng_l2gw line in0 outer 300 last 300 transparent handoff %s" % self.out,
                    "bng_l2tp tunnel local 198.51.100.1 peer 192.0.2.1 id 564 peer-id 200 peer-port 1701 no-checksum"]
@@ -196,10 +224,12 @@ plugins { plugin default { disable } %s }
         # from before the option has no way to be told an outer type here.
         tpid = "outer-tpid" in self.cli("bng_ipoe session ?")
         self.unable = set() if tpid else {"ipoe-qinq-88a8-down"}
+        if not two:
+            self.unable |= {k for k in KINDS if "qinq" in k}
         for x in WHO:
             mac, low = "02:aa:00:00:%02x:%02x" % (x >> 8, x & 255), "%d.%d" % (x >> 8, x & 255)
             six = lambda net: "delegated-prefix 2001:db8:%d:%x::/64" % (net, x)
-            for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else "")):
+            for sub, net, tags in ((102, 2, "outer-vlan 102"), (205, 3, "outer-vlan 201 inner-vlan 5"), (105, 4, self.TAGS_88A8 % self.s_tag if tpid else ""))[:3 if two else 1]:
                 config.append("bng_ipoe session interface in0.%d %s client-ip 10.%d.%s %s client-mac %s local-mac %s %s" % (sub, tags, net, low, six(net), mac, self.mac, limits))
             config.append("bng_pppoe session id %d client-mac %s local-mac %s interface in0.100 outer-vlan 100 client-ip 10.5.%s %s mtu %d %s" % (x, mac, self.mac, low, six(5), mtu - 8, limits))
             config.append("bng_l2tp session tunnel 0 id %d peer-id %d client-ip 10.6.%s %s mtu %d %s" % (x, x, low, six(6), mtu - ROOM["l2tp"], limits))
@@ -334,14 +364,30 @@ sudo docker logs trex 2>&1 | grep -q 'ERROR\\|Killing' && { sudo docker logs tre
         sh("LOAD_CARD=%s %s/run.sh generator-down" % (self.card, LOAD), check=False)
 
 
-def trial(box, gen, kind, frame, mpps, seconds):
-    """Frames sent and lost at a rate."""
+def discarded(box):
+    """What a ConnectX port had no room to keep until a queue took it: the
+    kernel's count alone, the dataplane has none."""
+    if not box.mlx5 or box.functions:
+        return 0
+    net = os.listdir("/sys/bus/pci/devices/%s/net" % box.inside)[0]
+    m = re.search(r"rx_discards_phy: (\d+)", sh("sudo ethtool -S " + net))
+    return int(m[1]) if m else 0
+
+
+def trial(box, gen, kind, frame, mpps, seconds, halves=False):
+    """Frames sent and lost at a rate; of packets in two halves, 2000 octets
+    each, when they are asked for."""
     before = box.sent_on(kind)
+    if halves:
+        sent = gen.send(kind=kind, mac=box.mac, fragments="in order", mpps=mpps, seconds=seconds)["sent"]
+        # a tunnel's are put together at the box, and leave as one
+        out = (box.sent_on(kind) - before) * (2 if kind == "l2tp" else 1)
+        return sent, max(0, sent - out), 1046
     got = gen.send(kind=kind, mac=box.mac, frame=frame, mpps=mpps, seconds=seconds)
     return got["sent"], max(0, got["sent"] - (box.sent_on(kind) - before)), got["frame"]
 
 
-def highest(box, gen, kind, frame, line, first, seconds=3, check=True):
+def highest(box, gen, kind, frame, line, first, seconds=3, check=True, halves=False):
     """The highest rate at which none is lost, within 3 percent, and what
     stopped it: the box, or the port or the generator with no more to give.
     From a first guess up by halves again until one loses, or down until one
@@ -351,7 +397,8 @@ def highest(box, gen, kind, frame, line, first, seconds=3, check=True):
         box.is_subscribers(kind, gen)
     good, bad, rate, tried, why = 0.0, None, min(first, line), [], "the box"
     while len(tried) < 12:
-        sent, lost, size = trial(box, gen, kind, frame, rate, seconds)
+        full = discarded(box)
+        sent, lost, size = trial(box, gen, kind, frame, rate, seconds, halves)
         real = sent / seconds / 1e6
         tried.append({"mpps": round(real, 2), "lost": lost})
         if lost <= 3:
@@ -360,6 +407,9 @@ def highest(box, gen, kind, frame, line, first, seconds=3, check=True):
                 why = "the port" if real >= 0.97 * line else "the generator"
                 break
         else:
+            # the loss nearest the answer says what stopped it
+            if bad is None or real < bad:
+                why = "the card's buffer" if discarded(box) - full >= 0.9 * lost else "the box"
             bad = min(bad or real, real)
         if bad and good and bad - good <= 0.03 * good:
             break
@@ -422,7 +472,8 @@ def packet_of(f):
 def said(p):
     """What a packet of the generator's says: whose it is, its length, and
     where its number is. None for another's, a neighbour's or an error."""
-    if p[0] == 0x45 and p[12] in (10, 100, 192):
+    # 198: a subscriber behind CGNAT, by the outside address
+    if p[0] == 0x45 and p[12] in (10, 100, 192, 198):
         return p[14:16] + p[18:20], struct.unpack("!H", p[2:4])[0], 28
     if p[0] >> 4 == 6 and p[8:12] == b"\x20\x01\x0d\xb8" and p[6] == 17:
         return p[14:16] + p[30:32], 40 + struct.unpack("!H", p[4:6])[0], 48
@@ -486,18 +537,29 @@ def whole(box, gen, kind, packets, count=256):
 def in_two(box, gen, kind, how, count=1024):
     """Packets that come in two fragments: how many of the first and of the
     second halves left the box, how many packets it had put together left it
-    whole, and what it left changed."""
+    whole, what it left changed, and of how many the halves left from two
+    addresses, which nobody could put together (rfc791 3.2)."""
     box.tell("pcap trace tx max %d intfc %s max-bytes-per-pkt 9000 file q.pcap" % (4 * count, box.way_out(kind)))
     gen.send_all(kind=kind, mac=box.mac, fragments=how, mpps=0.05, numbered=True, burst=count)
     # what it could not put together it holds a while and drops
     box.cli("pcap trace off")
-    got = {"packets": count, "first": 0, "second": 0, "whole": 0, "changed": 0}
+    got = {"packets": count, "first": 0, "second": 0, "whole": 0, "changed": 0, "apart": 0}
+    source = {}
     for f, _ in recorded(box):
         p = packet_of(f)
-        if not p or p[12] not in (10, 100, 192):
+        if p and p[0] >> 4 == 6 and p[8:12] == b"\x20\x01\x0d\xb8" and p[6] == 44:
+            # rfc8200 4.5, the offset and the bit after it as IPv4 has them
+            size = 40 + struct.unpack("!H", p[4:6])[0]
+            at = struct.unpack("!H", p[42:44])[0]
+            at, start, who = at >> 3 | (at & 1) << 13, 48, (p[8:24], p[44:48])
+        elif p and p[0] == 0x45 and p[12] in (10, 100, 192, 198):
+            size, at, start = struct.unpack("!H", p[2:4])[0], struct.unpack("!H", p[6:8])[0], 20
+            who = (p[12:16], p[4:6])
+        else:
             continue
-        size, at = struct.unpack("!H", p[2:4])[0], struct.unpack("!H", p[6:8])[0]
-        body = p[(28 if at & 0x1FFF == 0 else 20):size]
+        if at & 0x3FFF:
+            got["apart"] += source.setdefault(who[1], who[0]) != who[0]
+        body = p[start + (8 if at & 0x1FFF == 0 else 0):size]
         first = 0 if at & 0x1FFF == 0 else (at & 0x1FFF) * 8 - 8
         if body != bytes((n * 7 + (n >> 8)) & 255 for n in range(first, first + len(body))):
             got["changed"] += 1

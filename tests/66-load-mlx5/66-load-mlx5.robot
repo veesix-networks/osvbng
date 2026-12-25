@@ -130,6 +130,34 @@ IMIX Held Steady Loses Nothing
     Trial Should Lose Nothing    ${r}[phases][0]
     Workers Should Share The Load    ${r}
 
+IMIX Held Steady With A Limit And A Shaper On Every Subscriber
+    [Documentation]    osvbng #906: the same thousand subscribers with
+    ...    what a home product has, a rate limit up and a shaper down,
+    ...    given to each by the control plane as it binds them. Every
+    ...    packet is counted, and queued on its way down, by the worker
+    ...    that has the subscriber. Each is far over what the subscriber
+    ...    sends, so nothing is lost here either, and none was dropped
+    ...    for its limit.
+    [Tags]    slow
+    ${path} =    Config With Workers
+    ${doc} =    Evaluate    json.load(open($path))    modules=json
+    Evaluate    $doc.update(qos={'policers': {'policer': [{'config': {'name': 'home-up', 'cir': 1000000000, 'pir': 1000000000, 'bc': 12500000, 'be': 12500000}}]}, 'scheduler-profiles': {'scheduler-profile': [{'config': {'name': 'home-down', 'burst': 1000000, 'queue-limit': 4000000}}]}})
+    Evaluate    [p for p in $doc['subscriber-management']['service-profiles']['service-profile'] if p['config']['name'] == 'basic'][0].update(qos={'config': {'upstream-policer': 'home-up', 'downstream-scheduler': 'home-down', 'downstream-rate': 1000000000}})
+    ${dump} =    Evaluate    json.dumps($doc)    modules=json
+    Create File    ${path}.served    ${dump}
+    Configure CP Should Succeed    ${cp}    ${path}.served
+    ${r} =    Load Run    served
+    ${policers} =    Execute VPP Command    ${up}    show bng_qos policers
+    ${shapers} =    Execute VPP Command    ${up}    show bng_qos schedulers
+    Configure CP Should Succeed    ${cp}    ${path}
+    Trial Should Lose Nothing    ${r}[phases][0]
+    ${counted} =    Evaluate    sum(int(n) for n in re.findall(r'(?:conform|exceed): \\w+, (\\d+) packets', $policers))    modules=re
+    ${refused} =    Evaluate    sum(int(n) for n in re.findall(r'violate: \\w+, (\\d+) packets', $policers))    modules=re
+    ${sent} =    Evaluate    sum(int(n) for n in re.findall(r' dequeued (\\d+)/', $shapers))    modules=re
+    Log    ${counted} packets counted by the limits, ${sent} sent by the shapers    console=yes
+    Should Be True    ${counted} > 100000000 and ${sent} > 100000000    the subscribers had no service: ${counted} counted, ${sent} shaped
+    Should Be Equal As Integers    ${refused}    0    a limit dropped ${refused}
+
 QinQ IMIX Held Steady Loses Nothing And Every Worker Takes Its Share
     [Documentation]    osvbng #726: the same mix behind two tags, on a
     ...    circuit of one S-VLAN and any C-VLAN. A card that does not

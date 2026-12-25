@@ -294,7 +294,7 @@ def kinds_of(rig, box, r):
     """The kinds to measure that the image can be set up for."""
     chosen = rig.get("kinds") or list(bench.KINDS)
     for kind in sorted(box.unable & set(chosen)):
-        r.skip("%s: this image cannot be told such a session by hand" % bench.KINDS[kind])
+        r.skip("%s: neither this image nor this port can be told such a session by hand" % bench.KINDS[kind])
     return [k for k in chosen if k not in box.unable]
 
 
@@ -324,7 +324,7 @@ def on_the_bench(rig, r, measure, mtu=2000):
             continue
         near, far = ends[0], ends[1] if len(ends) > 1 else None
         mlx5, speed = now[near["pci"]]["driver"] == "mlx5_core", now[near["pci"]]["speed"]
-        box = bench.Box(card["card"], near["pci"], far and far["pci"], mlx5, cpus_of(card), rig.get("image", "osvbng-up:local"), rig.get("s_tag", "0x88a8"))
+        box = bench.Box(card["card"], near["pci"], far and far["pci"], mlx5, cpus_of(card), rig.get("image", "osvbng-up:local"), rig.get("s_tag", "0x88a8"), card.get("functions", 0))
         gen = bench.Generator(rig["peer"], near["wired_to"].rsplit(".", 1)[0], near["wired_to"], far and far["wired_to"], mlx5, rig.get("s_tag", "0x88a8"))
         if not far:
             r.finding("%s: one port is wired, so frames go out by the port they came in" % card["card"])
@@ -405,6 +405,31 @@ def services(rig, r):
     on_the_bench(rig, r, measure)
 
 
+@module("large", "the rate of packets of 9000 octets, and of 2000 octets in two fragments, by one worker and by eight")
+def large(rig, r):
+    def measure(card, box, gen, speed):
+        got = {}
+        most = min(rig.get("workers", 8), len(box.cpus) - 1)
+        runs = [(k, None, False) for k in ("ipoe", "pppoe", "l2tp", "ipoe-down", "pppoe-down", "l2tp-down")]
+        runs += [(k, None, True) for k in ("ipoe", "pppoe", "l2tp")] + [("ipoe", "nat", True)]
+        runs = [x for x in runs if x[0] in (rig.get("kinds") or bench.KINDS)]
+        for service in dict.fromkeys(s for _, s, _ in runs):
+            for workers in (1, most):
+                box.start(workers, gen.far_mac(), 9000, service)
+                for kind, _, halves in [x for x in runs if x[1] == service]:
+                    # what a tunnel and its tags leave of the port's 9000
+                    frame = 1046 if halves else 9000 - bench.ROOM.get(kind.replace("-down", ""), 0)
+                    line = line_rate(speed, frame)
+                    name = "%s%s, %s" % (bench.KINDS[kind], ", CGNAT" if service else "", "2000 octets in two" if halves else "%d byte frames" % frame)
+                    found = bench.highest(box, gen, kind, frame, line, first=min(line, 1.0), check=not service, halves=halves)
+                    got.setdefault(name, {})[str(workers)] = found
+                    print("    %-66s %d worker%s  %.2f Mframes/s, stopped by %s" % (name, workers, "" if workers == 1 else "s", found["mpps"], found["stopped_by"]), flush=True)
+        r.ok("%s: %d kinds by 1 and by %d workers" % (card["card"], len(got), most))
+        return got
+
+    on_the_bench(rig, r, measure, mtu=9200)
+
+
 @module("order", "whether each subscriber's frames leave in the order they came, and all of them")
 def order(rig, r):
     def measure(card, box, gen, speed):
@@ -436,24 +461,25 @@ def sizes(rig, r):
     def measure(card, box, gen, speed):
         got = {}
         workers = min(rig.get("workers", 8), len(box.cpus) - 1)
-        for mtu in (1500, 9000):
-            box.start(workers, gen.far_mac(), mtu)
-            for kind in kinds_of(rig, box, r):
+        for mtu, service in ((1500, None), (9000, None), (9000, "nat")):
+            box.start(workers, gen.far_mac(), mtu, service)
+            for kind in kinds_of(rig, box, r) if not service else ["ipoe"]:
                 asked = [n for n in SIZES if n <= mtu and (mtu == 9000 or n > 1000)]
                 by, changed, pieces = bench.whole(box, gen, kind, asked)
-                got.setdefault(kind, {})[str(mtu)] = {"sizes": by, "changed": changed, "fragments": pieces}
+                named = bench.KINDS[kind] + (", CGNAT" if service else "")
+                got.setdefault(kind + (", CGNAT" if service else ""), {})[str(mtu)] = {"sizes": by, "changed": changed, "fragments": pieces}
                 short = [n for n, w in by.items() if w["whole"] < w["sent"]]
                 room = mtu - bench.ROOM.get(kind.replace("-down", ""), 0)
                 lost = [n for n in short if n <= room]
                 if lost:
-                    r.fail("%s, MTU %d: %s: IP packets of %s octets fit and do not leave whole" % (card["card"], mtu, bench.KINDS[kind], ", ".join(map(str, lost))))
+                    r.fail("%s, MTU %d: %s: IP packets of %s octets fit and do not leave whole" % (card["card"], mtu, named, ", ".join(map(str, lost))))
                     short = [n for n in short if n > room]
                 if changed:
-                    r.fail("%s, MTU %d: %s: %d packets left the box changed" % (card["card"], mtu, bench.KINDS[kind], changed))
+                    r.fail("%s, MTU %d: %s: %d packets left the box changed" % (card["card"], mtu, named, changed))
                 if short:
                     r.finding("%s, MTU %d: %s: IP packets of %s octets do not fit, and %s" %
-                              (card["card"], mtu, bench.KINDS[kind], ", ".join(map(str, short)), "%d fragments leave" % pieces if pieces else "are dropped"))
-                print("    %-18s MTU %d  whole: %s%s" % (kind, mtu, " ".join(str(n) for n in by if n not in short + lost), ("  too large: %s" % " ".join(map(str, short)) if short else "") + ("  LOST: %s" % " ".join(map(str, lost)) if lost else "")), flush=True)
+                              (card["card"], mtu, named, ", ".join(map(str, short)), "%d fragments leave" % pieces if pieces else "are dropped"))
+                print("    %-18s MTU %d  whole: %s%s" % (kind + (", CGNAT" if service else ""), mtu, " ".join(str(n) for n in by if n not in short + lost), ("  too large: %s" % " ".join(map(str, short)) if short else "") + ("  LOST: %s" % " ".join(map(str, lost)) if lost else "")), flush=True)
         r.ok("%s: %d kinds at %d sizes" % (card["card"], len(got), len(SIZES)))
         return got
 
@@ -464,21 +490,31 @@ def sizes(rig, r):
 def fragments(rig, r):
     def measure(card, box, gen, speed):
         got = {}
+        # which kinds the image can be told is known once it has started
         box.start(min(rig.get("workers", 8), len(box.cpus) - 1), gen.far_mac(), 9000)
-        for kind in [k for k in kinds_of(rig, box, r) if k != "line" and not k.endswith(("6", "-down"))]:
+        # a tunnel's own fragments are IPv4 whatever is inside it
+        kinds = [(k, None) for k in kinds_of(rig, box, r) if k not in ("line", "l2tp6") and not k.endswith("-down")] + [("ipoe", "nat")]
+        service = None
+        for kind, wanted in kinds:
+            if wanted != service:
+                service = wanted
+                box.start(min(rig.get("workers", 8), len(box.cpus) - 1), gen.far_mac(), 9000, service)
+            shown = kind + (", CGNAT" if service else "")
             for how in ("in order", "reversed", "first only"):
                 w = bench.in_two(box, gen, kind, how)
-                got.setdefault(kind, {})[how] = w
-                n, name = w["packets"], "%s: %s, fragments %s" % (card["card"], bench.KINDS[kind], how)
+                got.setdefault(shown, {})[how] = w
+                n, name = w["packets"], "%s: %s%s, fragments %s" % (card["card"], bench.KINDS[kind], ", CGNAT" if service else "", how)
                 # A tunnel's own fragments end at the box, which puts them
                 # together (rfc791 3.2); a subscriber's pass as they came.
                 good = (w["whole"] if how != "first only" else n - w["whole"] - w["first"]) if kind == "l2tp" else \
                     w["first"] if how == "first only" else min(w["first"], w["second"])
                 if w["changed"]:
                     r.fail("%s: %d left the box changed" % (name, w["changed"]))
+                if w["apart"]:
+                    r.fail("%s: the halves of %d left from two addresses" % (name, w["apart"]))
                 if good < n:
                     r.fail("%s: %d of %d packets are as they should be" % (name, good, n))
-                print("    %-18s %-10s %s" % (kind, how, " ".join("%s %d" % x for x in w.items())), flush=True)
+                print("    %-18s %-10s %s" % (shown, how, " ".join("%s %d" % x for x in w.items())), flush=True)
         if not r.failed:
             r.ok("%s: %d kinds in two fragments, in order, reversed and with the second missing" % (card["card"], len(got)))
         return got

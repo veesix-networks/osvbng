@@ -577,6 +577,9 @@ message PortLoss {
   // Refused as damaged: the cable, the optics or the frame's size.
   uint64 rx_errors = 5;
   uint64 tx_errors = 6;
+  // Contract v0.34. Arrived while the card itself had no room to keep it
+  // until a queue could take it. Absent where the device does not say.
+  optional uint64 rx_port_buffer = 7;
 }
 
 // BufferPool is a NUMA node's packet memory.

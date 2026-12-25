@@ -61,6 +61,7 @@ nav:
     - User planes: config/user-planes.md
     - Network instances: config/network-instances.md
     - Circuits: config/circuits.md
+    - MTU and large packets: config/mtu.md
     - Subscriber and service profiles: config/subscriber-profiles.md
     - Address pools: config/address-pools.md
     - IPoE and DHCP: config/ipoe.md

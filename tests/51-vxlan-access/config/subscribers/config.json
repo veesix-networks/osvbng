@@ -17,13 +17,15 @@
         "type": "ipoe",
         "vlan-mode": "1:1",
         "outer-vlan-min": 100,
-        "outer-vlan-max": 100
+        "outer-vlan-max": 100,
+        "stream-group-id": 1
       },
       {
         "interface": "acc0",
         "network-interface": "eth2",
         "type": "ipoe",
-        "vlan-mode": "N:1"
+        "vlan-mode": "N:1",
+        "stream-group-id": 1
       },
       {
         "interface": "acc0",
@@ -32,6 +34,7 @@
         "vlan-mode": "1:1",
         "outer-vlan-min": 200,
         "outer-vlan-max": 200,
+        "stream-group-id": 2,
         "inner-vlan-min": 7,
         "inner-vlan-max": 7,
         "authentication-protocol": "CHAP"
@@ -49,6 +52,10 @@
       }
     ]
   },
+  "streams": [
+    {"name": "full", "stream-group-id": 1, "type": "ipv4", "direction": "both", "pps": 10, "length": 1500, "network-interface": "eth2"},
+    {"name": "full", "stream-group-id": 2, "type": "ipv4", "direction": "both", "pps": 10, "length": 1492, "network-interface": "eth2"}
+  ],
   "sessions": {
     "count": 4
   },
