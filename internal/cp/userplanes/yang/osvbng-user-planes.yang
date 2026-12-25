@@ -478,7 +478,8 @@ module osvbng-user-planes {
          milliseconds), rcu-callbacks-on-cpus, siblings-not-isolated
          (a hyperthread on a worker's core is the host's),
          interrupts-on-cpus (device interrupts are placed on them by
-         default). A host with
+         default), workers-and-ports-on-other-sockets (a worker's CPU
+         socket has none of the UP's cards, or a card's has no worker). A host with
          a finding loses frames under load; `osvbng host prepare` on it
          and a reboot clear them (ADR 0113).";
     }

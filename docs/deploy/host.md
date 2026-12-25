@@ -74,6 +74,7 @@ state, a column of `osvbng show user-planes`.
 | `rcu-callbacks-on-cpus` | The CPUs run their own RCU callbacks (`rcu_nocbs=`). |
 | `siblings-not-isolated` | A hyperthread on a worker's core is left to the host. |
 | `interrupts-on-cpus` | Device interrupts are placed on the CPUs by default (`irqaffinity=`). |
+| `workers-and-ports-on-other-sockets` | A worker is on a CPU socket that has none of the user plane's cards, or a card is on one that has no worker. `osvbng host prepare` cannot change it: see [CPUs](../hardware/cpus.md). |
 
 ## What it does not set
 

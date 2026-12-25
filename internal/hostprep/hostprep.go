@@ -20,8 +20,10 @@ package hostprep
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -243,7 +245,52 @@ const (
 	RCUOnCPU    = "rcu-callbacks-on-cpus"
 	SiblingBusy = "siblings-not-isolated"
 	Interrupted = "interrupts-on-cpus"
+	// SocketsApart is Sockets' and no part of a host's preparation: the
+	// CPUs a user plane was given and the slots its cards are in.
+	SocketsApart = "workers-and-ports-on-other-sockets"
 )
+
+// Sockets reports the workers whose NUMA node none of the ports' devices
+// is on, and the devices whose node has no worker. A packet of either is
+// read across the link between the sockets, and a subscriber's limit,
+// shaper and CGNAT are always worked on their port's (osvbng #933). Nothing
+// is said of a device that names no node, a kernel interface with none
+// behind it among them, nor where no device names one.
+func (h Host) Sockets(cpus []int, pci []string) []Finding {
+	ports := map[int][]string{}
+	for _, addr := range pci {
+		if n, err := strconv.Atoi(strings.TrimSpace(h.read("/sys/bus/pci/devices/" + addr + "/numa_node"))); err == nil && n >= 0 {
+			ports[n] = append(ports[n], addr)
+		}
+	}
+	if len(cpus) == 0 || len(ports) == 0 {
+		return nil
+	}
+	workers := map[int][]int{}
+	for _, n := range h.cpus("/sys/devices/system/node/online") {
+		on := map[int]bool{}
+		for _, c := range h.cpus(fmt.Sprintf("/sys/devices/system/node/node%d/cpulist", n)) {
+			on[c] = true
+		}
+		for _, c := range cpus {
+			if on[c] {
+				workers[n] = append(workers[n], c)
+			}
+		}
+	}
+	var out []Finding
+	for _, n := range slices.Sorted(maps.Keys(workers)) {
+		if ports[n] == nil {
+			out = append(out, Finding{SocketsApart, fmt.Sprintf("the workers on CPUs %s are on NUMA node %d and no port is: every packet they take crosses between the sockets", FormatCPUs(workers[n]), n)})
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(ports)) {
+		if workers[n] == nil {
+			out = append(out, Finding{SocketsApart, fmt.Sprintf("no worker is on NUMA node %d, which %s is on: every packet of it crosses between the sockets", n, strings.Join(ports[n], ", "))})
+		}
+	}
+	return out
+}
 
 // Check reads the running kernel for the CPUs a user plane polls on
 // and returns what it does not meet (HOST-13), nothing on a prepared
