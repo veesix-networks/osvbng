@@ -37,6 +37,10 @@
 #                                 kind of frame a card has to spread
 #                                 (tests/82-card-spread)
 #   peer.sh flow <pci> <dst-mac> <count>  one flow of the script's out of it
+#   peer.sh flood <pci> <dst-mac> <seconds>  the same flow from the peer's
+#                                 kernel (pktgen, eight threads of the
+#                                 card's NUMA node), more than any worker
+#                                 takes; says how many packets were sent
 #
 # A PCI address names a port on both nodes: the lab's two machines put
 # like cards in like slots (osvbng-dut inventory/lab), so the far end
@@ -191,6 +195,30 @@ EOF
   flow)
     sudo -u "$user" ssh peer "dev=\$(ls /sys/bus/pci/devices/$2/net | head -1); sudo ip link set \$dev up; sudo python3 -I - flow \$dev $3 $4" \
       <"$(dirname "$0")/spread-probe.py"
+    ;;
+  flood)
+    on_peer "$2" "$3" "$4" <<'EOF'
+dev=$(ls /sys/bus/pci/devices/$1/net | head -1)
+node=$(cat /sys/bus/pci/devices/$1/numa_node)
+[ "$node" -ge 0 ] || node=0
+sudo ip link set "$dev" up
+sudo modprobe pktgen
+trap 'sudo rmmod pktgen' EXIT
+set_to() { echo "$2" | sudo tee "/proc/net/pktgen/$1" >/dev/null; }
+i=0 devs=""
+for cpu in $(lscpu -p=CPU,NODE | awk -F, -v n="$node" '$2 == n {print $1}' | head -8); do
+  set_to "kpktgend_$cpu" "add_device $dev@$cpu"
+  for put in "count 0" "delay 0" "clone_skb 100000" "burst 16" "pkt_size 124" "queue_map_min $i" "queue_map_max $i" \
+    "dst_mac $2" "src_mac 02:aa:bb:cc:dd:ee" "src_min 10.9.8.7" "src_max 10.9.8.7" "dst_min 192.0.2.9" "dst_max 192.0.2.9" \
+    "udp_src_min 4000" "udp_src_max 4000" "udp_dst_min 5000" "udp_dst_max 5000"; do
+    set_to "$dev@$cpu" "$put"
+  done
+  devs="$devs $dev@$cpu" i=$((i + 1))
+done
+# the write returns when it is interrupted, or when they are done: never
+sudo timeout -s INT "$3" sh -c 'echo start > /proc/net/pktgen/pgctrl' || true
+for d in $devs; do sudo cat "/proc/net/pktgen/$d"; done | awk '/pkts-sofar/ {n += $2} END {print n}'
+EOF
     ;;
   bond-state)
     on_peer <<'EOF'
