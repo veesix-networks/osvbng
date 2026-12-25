@@ -74,7 +74,10 @@ class Box:
             "pppoe-down": "8100 0064 8864", "l2tp-down": "0800",
             "ipoe6-down": "8100 0066 86dd", "pppoe6-down": "8100 0064 8864", "l2tp6-down": "0800"}
 
-    def __init__(self, card, inside, outside, mlx5, cpus, image, s_tag="0x88a8"):
+    def __init__(self, card, inside, outside, mlx5, cpus, image, s_tag="0x88a8", functions=0):
+        """On the ports themselves, or on the first virtual function of each
+        when each has some."""
+        self.functions = functions
         self.card, self.inside, self.outside, self.mlx5, self.image = card, inside, outside, mlx5, image
         self.cpus, self.s_tag = cpus, s_tag
         self.run = tempfile.mkdtemp(prefix="osvbng-qualify-")
@@ -85,7 +88,11 @@ class Box:
         # A ConnectX's port is the kernel's as well, and VPP sets its MTU.
         self.mtus = {n: sh("cat /sys/class/net/%s/mtu" % n).strip() for p in (self.inside, self.outside) if p and self.mlx5
                      for n in os.listdir("/sys/bus/pci/devices/%s/net" % p)}
-        sh("sudo LOAD_CARD=%s %s/node.sh take-card" % (self.card, LOAD))
+        if self.functions:
+            made = sh("sudo %s/../vf.sh take %s %d" % (LOAD, self.card, self.functions)).split()[-2:]
+            self.inside, self.outside = made[0], self.outside and made[1]
+        else:
+            sh("sudo LOAD_CARD=%s %s/node.sh take-card" % (self.card, LOAD))
         sh("sudo %s/node.sh isolate %s" % (LOAD, "%d-%d" % (self.cpus[0], self.cpus[-1])))
         if self.mlx5:
             sh("sudo LOAD_CARD=%s %s/node.sh flow-control-off" % (self.card, LOAD))
@@ -100,7 +107,10 @@ class Box:
             for net, mtu in getattr(self, "mtus", {}).items():
                 sh("sudo ip link set %s mtu %s" % (net, mtu), check=False)
         sh("sudo %s/node.sh restore" % LOAD, check=False)
-        sh("sudo LOAD_CARD=%s %s/node.sh give-card" % (self.card, LOAD))
+        if self.functions:
+            sh("sudo %s/../vf.sh give %s" % (LOAD, self.card))
+        else:
+            sh("sudo LOAD_CARD=%s %s/node.sh give-card" % (self.card, LOAD))
 
     def cli(self, *command):
         return sh("sudo docker exec %s vppctl -s /run/q/cli.sock '%s'" % (NAME, " ".join(command))).replace("\r", "")

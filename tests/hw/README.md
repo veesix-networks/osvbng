@@ -66,6 +66,10 @@ over one is worth having. `--anyway` goes on with the ports that are.
 | `image` | `osvbng-up:local` | the user plane's image |
 | `s_tag` | `0x88a8` | the outer tag of the QinQ that has not `0x8100`: `0x9100` or `0x9200` for an access network that sends those |
 
+And each card in it may have `functions`, for an Intel card: how many virtual
+functions to make on each port. The user plane then has the first of each and
+not the port, and everything is measured the same way.
+
 ## What fails
 
 A run fails on what is wrong whatever the CPU: traffic that is not spread as
@@ -77,5 +81,6 @@ lost, changed or out of order, one that arrived damaged, a link or an optic that
 - Cards in unlike slots, or wired crosswise: `spread` and `functions` say so
   and leave them out.
 - One machine wired to itself.
-- IPv6 behind two tags, in fragments or beside CGNAT.
-- Shapers, and a control plane beside the rates.
+- IPv6 behind two tags.
+- Virtual functions of a ConnectX.
+- A control plane beside the rates.

@@ -324,7 +324,7 @@ def on_the_bench(rig, r, measure, mtu=2000):
             continue
         near, far = ends[0], ends[1] if len(ends) > 1 else None
         mlx5, speed = now[near["pci"]]["driver"] == "mlx5_core", now[near["pci"]]["speed"]
-        box = bench.Box(card["card"], near["pci"], far and far["pci"], mlx5, cpus_of(card), rig.get("image", "osvbng-up:local"), rig.get("s_tag", "0x88a8"))
+        box = bench.Box(card["card"], near["pci"], far and far["pci"], mlx5, cpus_of(card), rig.get("image", "osvbng-up:local"), rig.get("s_tag", "0x88a8"), card.get("functions", 0))
         gen = bench.Generator(rig["peer"], near["wired_to"].rsplit(".", 1)[0], near["wired_to"], far and far["wired_to"], mlx5, rig.get("s_tag", "0x88a8"))
         if not far:
             r.finding("%s: one port is wired, so frames go out by the port they came in" % card["card"])
