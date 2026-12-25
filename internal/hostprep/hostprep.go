@@ -248,7 +248,28 @@ const (
 	// SocketsApart is Sockets' and no part of a host's preparation: the
 	// CPUs a user plane was given and the slots its cards are in.
 	SocketsApart = "workers-and-ports-on-other-sockets"
+	// FewerWorkers is said by the user plane that has them (ADR 0136).
+	FewerWorkers = "fewer-workers-than-configured"
 )
+
+// CPUNodes is the NUMA node, the CPU socket on most machines, of each CPU.
+// Empty where the kernel does not say.
+func (h Host) CPUNodes() map[int]int {
+	out := map[int]int{}
+	for _, n := range h.cpus("/sys/devices/system/node/online") {
+		for _, c := range h.cpus(fmt.Sprintf("/sys/devices/system/node/node%d/cpulist", n)) {
+			out[c] = n
+		}
+	}
+	return out
+}
+
+// DeviceNode is the NUMA node a PCI device is on, false where it names
+// none: a machine with one, or a guest that is not told.
+func (h Host) DeviceNode(pci string) (int, bool) {
+	n, err := strconv.Atoi(h.read("/sys/bus/pci/devices/" + pci + "/numa_node"))
+	return n, err == nil && n >= 0
+}
 
 // Sockets reports the workers whose NUMA node none of the ports' devices
 // is on, and the devices whose node has no worker. A packet of either is
@@ -259,23 +280,17 @@ const (
 func (h Host) Sockets(cpus []int, pci []string) []Finding {
 	ports := map[int][]string{}
 	for _, addr := range pci {
-		if n, err := strconv.Atoi(strings.TrimSpace(h.read("/sys/bus/pci/devices/" + addr + "/numa_node"))); err == nil && n >= 0 {
+		if n, ok := h.DeviceNode(addr); ok {
 			ports[n] = append(ports[n], addr)
 		}
 	}
 	if len(cpus) == 0 || len(ports) == 0 {
 		return nil
 	}
-	workers := map[int][]int{}
-	for _, n := range h.cpus("/sys/devices/system/node/online") {
-		on := map[int]bool{}
-		for _, c := range h.cpus(fmt.Sprintf("/sys/devices/system/node/node%d/cpulist", n)) {
-			on[c] = true
-		}
-		for _, c := range cpus {
-			if on[c] {
-				workers[n] = append(workers[n], c)
-			}
+	workers, node := map[int][]int{}, h.CPUNodes()
+	for _, c := range cpus {
+		if n, ok := node[c]; ok {
+			workers[n] = append(workers[n], c)
 		}
 	}
 	var out []Finding
