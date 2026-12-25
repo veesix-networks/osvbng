@@ -179,7 +179,7 @@ An Overloaded Worker Is Found From Osvbng's Own State
     ...    and not for want of buffers, which queue and which worker it
     ...    is, and that the others have nothing to do.
     ${mac} =    Access Port MAC
-    ${losses-before} =    Access Losses
+    ${losses_before} =    Access Losses
     ${before} =    Access Queues
     ${flood} =    Start Process    ${peer} flood ${card}.${port} ${mac} 30    shell=True    stderr=STDOUT
     # VPP puts what a worker does in its statistics every ten seconds
@@ -197,9 +197,9 @@ An Overloaded Worker Is Found From Osvbng's Own State
     ${worker} =    Evaluate    int($rise[$busiest][1])
     ${rest} =    Evaluate    sum(n for q, (n, w) in $rise.items() if q != ${busiest})
     Should Be True    ${rest} * 1000 < ${rise}[${busiest}][0]    the flow is on more than one queue: ${rise}
-    ${lost} =    Evaluate    int($losses['queue-full-drops']) - int($losses-before['queue-full-drops'])
+    ${lost} =    Evaluate    int($losses['queue-full-drops']) - int($losses_before['queue-full-drops'])
     Should Be True    ${lost} > 0    no worker was overloaded: ${sent.stdout} packets were sent, ${rise}
-    Should Be Equal As Integers    ${losses}[no-buffer-drops]    ${losses-before}[no-buffer-drops]
+    Should Be Equal As Integers    ${losses}[no-buffer-drops]    ${losses_before}[no-buffer-drops]
     # 119 on a ConnectX-5, where an idle worker has 1
     ${full} =    Evaluate    [int(r['index']) for r in $rows if int(r['packets-per-poll']) >= 64]
     ${want} =    Evaluate    [${worker}]
