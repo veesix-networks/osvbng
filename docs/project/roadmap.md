@@ -9,7 +9,7 @@ next year is.
 
 | Where an issue is | What it means |
 | --- | --- |
-| In a release's milestone, such as [1.2.0](https://github.com/veesix-networks/osvbng/milestone/2) | Confirmed for that release |
+| In a release's milestone, such as [1.3.0](https://github.com/veesix-networks/osvbng/milestone/4) | Confirmed for that release |
 | In [later](https://github.com/veesix-networks/osvbng/milestone/3) | Wanted and not scheduled: a candidate, not a promise |
 | In no milestone | Not decided yet |
 
@@ -36,6 +36,27 @@ and all of them pass. Its notes are on the
 
 ## 1.2.0
 
+Built, and waiting for its release:
+
+- **Traffic over every worker.** The card, or the user plane where the
+  card cannot, shares out QinQ, PPPoE, L2 lines, MPLS and the calls of one
+  L2TP tunnel. [Choosing hardware](../hardware/index.md) says what each
+  card does.
+- **Workers beside the cards.** The user plane works out where its workers
+  run at each start, so a change of CPUs, sockets or cards needs nothing
+  set again. The rates with a card in each of two sockets are not
+  measured yet.
+- **The load of a user plane, shown.** Its workers, queues and losses are
+  in its state, and one command writes a capture for support.
+- **Large packets and more tag types.** Packets over 1500 octets and
+  fragments checked over every access type, and outer tags of 0x9100 and
+  0x9200.
+- **A VM by one script.** A KVM host set up and osvbng installed in its VM.
+- **A test for your own card.** One command measures a server or a network
+  card. It is the one part left: someone who did not write it is to use it.
+
+## 1.3.0
+
 Confirmed:
 
 - **A shell for the CLI.** Tab completion, `?` in place, and edit
@@ -54,6 +75,10 @@ Confirmed:
   and for NICs osvbng does not support under DPDK, where `af_packet`
   is the only choice today. It is measured first, and built if it is
   clearly faster.
+- **One container image.** A whole osvbng in one container, or one role
+  of it.
+- **Two CPU sockets, measured.** The rates with a card in each.
+- **An update proven from the last release.** With subscribers online.
 
 ## Later
 

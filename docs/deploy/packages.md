@@ -66,7 +66,7 @@ the role it leads in and the role it follows in.
 Not proven yet, and so not described here: a physical function bound
 on bare metal (every suite's port is a VF inside a virtual machine),
 the ice family, an update under load, and an update from one
-published release to the next (from 1.2.0, osvbng #855).
+published release to the next (planned for 1.3.0, osvbng #855).
 
 ## What a release publishes
 
