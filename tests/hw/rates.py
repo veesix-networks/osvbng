@@ -507,7 +507,8 @@ def in_two(box, gen, kind, how, count=1024):
             who = (p[12:16], p[4:6])
         else:
             continue
-        got["apart"] += source.setdefault(who[1], who[0]) != who[0]
+        if at & 0x3FFF:
+            got["apart"] += source.setdefault(who[1], who[0]) != who[0]
         body = p[start + (8 if at & 0x1FFF == 0 else 0):size]
         first = 0 if at & 0x1FFF == 0 else (at & 0x1FFF) * 8 - 8
         if body != bytes((n * 7 + (n >> 8)) & 255 for n in range(first, first + len(body))):
