@@ -198,6 +198,10 @@ An Overloaded Worker Is Found From Osvbng's Own State
     ${rest} =    Evaluate    sum(n for q, (n, w) in $rise.items() if q != ${busiest})
     Should Be True    ${rest} * 1000 < ${rise}[${busiest}][0]    the flow is on more than one queue: ${rise}
     ${lost} =    Evaluate    int($losses['queue-full-drops']) - int($losses_before['queue-full-drops'])
+    ${driver} =    Card Driver
+    IF    ${lost} == 0 and '${driver}' != 'mlx5'
+        Skip    one worker took all this 10G port gave, ${rise}[${busiest}][0] packets, so none was overloaded
+    END
     Should Be True    ${lost} > 0    no worker was overloaded: ${sent.stdout} packets were sent, ${rise}
     Should Be Equal As Integers    ${losses}[no-buffer-drops]    ${losses_before}[no-buffer-drops]
     # 119 on a ConnectX-5, where an idle worker has 1

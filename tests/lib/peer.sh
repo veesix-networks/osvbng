@@ -208,7 +208,7 @@ set_to() { echo "$2" | sudo tee "/proc/net/pktgen/$1" >/dev/null; }
 i=0 devs=""
 for cpu in $(lscpu -p=CPU,NODE | awk -F, -v n="$node" '$2 == n {print $1}' | head -8); do
   set_to "kpktgend_$cpu" "add_device $dev@$cpu"
-  for put in "count 0" "delay 0" "clone_skb 100000" "burst 16" "pkt_size 124" "queue_map_min $i" "queue_map_max $i" \
+  for put in "count 0" "delay 0" "clone_skb 100000" "burst 16" "pkt_size 60" "queue_map_min $i" "queue_map_max $i" \
     "dst_mac $2" "src_mac 02:aa:bb:cc:dd:ee" "src_min 10.9.8.7" "src_max 10.9.8.7" "dst_min 192.0.2.9" "dst_max 192.0.2.9" \
     "udp_src_min 4000" "udp_src_max 4000" "udp_dst_min 5000" "udp_dst_max 5000"; do
     set_to "$dev@$cpu" "$put"
