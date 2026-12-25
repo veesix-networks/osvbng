@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -114,14 +115,22 @@ const (
 
 // The defaults of an unset leaf, stated in osvbng-user-planes: no
 // workers, VPP's own buffers-per-numa default (src/vlib/buffer.c
-// VLIB_BUFFER_DEFAULT_BUFFERS_PER_NUMA) and the heap the lab ran with
-// before the settings were the CP's. The statistics memory's default is
+// VLIB_BUFFER_DEFAULT_BUFFERS_PER_NUMA) and a heap of mostHeapSizeMB, or of
+// half the machine's memory where that is less, and never under
+// leastHeapSizeMB. VPP aborts when its heap is full, and the 512 MB it had
+// were nearly full before the first subscriber: 463 MB with two ConnectX
+// ports and eight workers, so that box went down at 14,000 PPPoE
+// subscribers. A heap is address space that VPP takes page by page as it
+// fills it, so a larger one costs nothing until it is used; half the memory
+// is what a kernel that will not promise more than it has still grants. The
+// statistics memory's default is
 // not VPP's: its 32 MB (src/vlib/stats/stats.h STAT_SEGMENT_DEFAULT_SIZE)
 // ran out at about 46,600 IPoE subscribers on tests/55-scale-mlx5, where
 // an adjacency's per-thread counters failed to grow and VPP aborted.
 const (
 	defaultPacketBuffers = 16384
-	defaultHeapSizeMB    = 512
+	mostHeapSizeMB       = 4096
+	leastHeapSizeMB      = 512
 	defaultStatsSizeMB   = 256
 )
 
@@ -151,7 +160,7 @@ func settingsOf(e *upv1.DataplaneLaunch) launchSettings {
 		s.PacketBuffers = defaultPacketBuffers
 	}
 	if s.HeapSizeMB == 0 {
-		s.HeapSizeMB = defaultHeapSizeMB
+		s.HeapSizeMB = defaultHeapSizeMB()
 	}
 	if s.StatsSizeMB == 0 {
 		s.StatsSizeMB = defaultStatsSizeMB
@@ -160,6 +169,20 @@ func settingsOf(e *upv1.DataplaneLaunch) launchSettings {
 		s.Profile = profileCGNAT
 	}
 	return s
+}
+
+// defaultHeapSizeMB is the heap of a launch whose settings name none. It is
+// the same for as long as the machine has the memory it has, so an agent
+// that restarts reads the running VPP's settings as its own.
+func defaultHeapSizeMB() uint32 {
+	for line := range strings.Lines(readSys(filepath.Join(sysRoot, "proc/meminfo"))) {
+		if f := strings.Fields(line); len(f) == 3 && f[0] == "MemTotal:" {
+			if kb, err := strconv.ParseUint(f[1], 10, 64); err == nil {
+				return uint32(min(max(kb/1024/2, leastHeapSizeMB), mostHeapSizeMB))
+			}
+		}
+	}
+	return leastHeapSizeMB
 }
 
 // launchRecord is what a launch wrote beside startup.conf, the

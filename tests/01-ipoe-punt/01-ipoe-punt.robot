@@ -86,7 +86,8 @@ The Buffer Pool Is On The Requested Hugepages
     ...    fallback to normal pages; the default 16384 buffers fit the
     ...    256 MiB budget, so the launch was not refused.
     ${conf} =    Docker Exec Should Succeed    ${up1}    cat /run/vpp/startup.conf
-    Should Contain    ${conf}    memory { main-heap-size 512M default-hugepage-size 2M }
+    # half the machine's memory up to 4 GB; one of the lab's has more
+    Should Contain    ${conf}    memory { main-heap-size 4096M default-hugepage-size 2M }
     ${physmem} =    Execute VPP Command    ${up1}    show physmem
     # 19 pages is the driver's budget arithmetic (bufferPoolBytes).
     Should Contain    ${physmem}    arena 'buffers-numa-0' pages 19 subpage-size 2M
