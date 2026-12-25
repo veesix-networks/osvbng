@@ -13,7 +13,7 @@ import (
 // Fake stands in for NOSaic's daemon on the subscriber socket: it
 // answers every request with success, records what it was asked, and
 // lets a test punt a frame. It speaks the same wire format as
-// subscriber.c, so the driver is proven against the protocol before a
+// appio.c, so the driver is proven against the protocol before a
 // chip is involved.
 type Fake struct {
 	ln net.Listener
@@ -24,6 +24,9 @@ type Fake struct {
 	// Seen is signalled once for every request recorded.
 	Seen chan Request
 }
+
+// FakeMAC is the MAC the fake gives for every port.
+var FakeMAC = []byte{0x02, 0xaa, 0, 0, 0, 0x01}
 
 // Request is one message the driver sent: its op, the interface it
 // names and what followed the name.
@@ -74,7 +77,11 @@ func (f *Fake) serve(conn net.Conn) {
 		f.mu.Lock()
 		f.Requests = append(f.Requests, r)
 		f.mu.Unlock()
-		if r.Op != 'I' {
+		switch r.Op {
+		case 'I':
+		case 'Q':
+			conn.Write(append(message('q', r.Ifce, FakeMAC), 1))
+		default:
 			conn.Write([]byte{'r', r.Op, 0, 0, 0, 0})
 		}
 		f.Seen <- r

@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Command wire stands in for NOSaic's daemon with a kernel interface
-// where the chip would be: DHCP arriving on the interface is punted on
-// the subscriber socket, an inject is written to the interface, and a
-// subscriber add or delete is printed. It lets a real DHCP client drive
-// the real CP through the spike driver with no switch powered on.
-// SPIKE, never merged.
+// where the chip would be: ARP and DHCP arriving on the interface are
+// trapped to the application socket, a frame to send is written to the
+// interface, and a sub-interface or neighbour add is printed. It lets a
+// real DHCP client drive the real CP through the driver with no switch
+// powered on. A proof of concept's test aid.
 package main
 
 import (
@@ -25,7 +25,7 @@ import (
 const nameLen = 16
 
 func main() {
-	sock := flag.String("socket", "/tmp/nosd-sub.sock", "subscriber socket to serve")
+	sock := flag.String("socket", "/tmp/nosd-app.sock", "application socket to serve")
 	ifce := flag.String("interface", "", "kernel interface standing in for the port")
 	name := flag.String("name", "swp1", "the daemon interface name the driver uses")
 	flag.Parse()
@@ -67,7 +67,8 @@ func main() {
 
 func htons(v uint16) uint16 { return v<<8 | v>>8 }
 
-// punts hands DHCP for the server port to the driver, tags intact.
+// punts hands ARP, and DHCP for the server port, to the driver, tags
+// intact, as the chip's traps do.
 func punts(fd int, conn net.Conn, name string, stop chan struct{}) {
 	raw := make([]byte, 4096)
 	oob := make([]byte, 128)
@@ -89,18 +90,21 @@ func punts(fd int, conn net.Conn, name string, stop chan struct{}) {
 			}
 			at += 4
 		}
-		if n < at+2+28 || binary.BigEndian.Uint16(buf[at:]) != 0x0800 || buf[at+2+9] != 17 {
-			continue
-		}
-		udp := at + 2 + int(buf[at+2]&0x0f)*4
-		if n < udp+4 || binary.BigEndian.Uint16(buf[udp+2:]) != 67 {
+		switch et := binary.BigEndian.Uint16(buf[at:]); {
+		case et == 0x0806 && n >= at+2+28:
+		case et == 0x0800 && n >= at+2+28 && buf[at+2+9] == 17:
+			udp := at + 2 + int(buf[at+2]&0x0f)*4
+			if n < udp+4 || binary.BigEndian.Uint16(buf[udp+2:]) != 67 {
+				continue
+			}
+		default:
 			continue
 		}
 		m := make([]byte, 1+nameLen, 1+nameLen+n)
 		m[0] = 'p'
 		copy(m[1:], name)
 		conn.Write(append(m, buf[:n]...))
-		log.Printf("punted %d bytes", n)
+		log.Printf("trapped %d bytes", n)
 	}
 }
 
@@ -156,18 +160,35 @@ func serve(fd int, conn net.Conn, mac net.HardwareAddr) {
 			if _, err := unix.Write(fd, rest); err != nil {
 				log.Printf("inject: %v", err)
 			}
-			log.Printf("injected %d bytes on %s", len(rest), ifce)
+			log.Printf("sent %d bytes on %s", len(rest), ifce)
 			continue
-		case 'A', 'D':
+		case 'Q':
+			q := make([]byte, 1+nameLen, 1+nameLen+7)
+			q[0] = 'q'
+			copy(q[1:], ifce)
+			conn.Write(append(append(q, mac...), 1))
+			continue
+		case 'S', 's':
+			if len(rest) >= 4 {
+				inner := fmt.Sprint(binary.BigEndian.Uint16(rest[2:]))
+				if inner == "0" {
+					inner = "any"
+				}
+				log.Printf("SUBIF %c %s outer %d inner %s", op, ifce, binary.BigEndian.Uint16(rest[0:]), inner)
+			}
+		case 'N':
 			if len(rest) >= 14 {
-				log.Printf("SUBSCRIBER %c %s outer %d inner %d address %s mac %s", op, ifce,
+				log.Printf("NEIGH N %s outer %d inner %d address %s mac %s", ifce,
 					binary.BigEndian.Uint16(rest[0:]), binary.BigEndian.Uint16(rest[2:]),
 					net.IP(rest[4:8]), net.HardwareAddr(rest[8:14]))
 			}
+		case 'n':
+			if len(rest) >= 8 {
+				log.Printf("NEIGH n %s address %s", ifce, net.IP(rest[4:8]))
+			}
 		default:
-			log.Printf("request %c %s", op, ifce)
+			log.Printf("request %c %s % x", op, ifce, rest)
 		}
 		conn.Write([]byte{'r', op, 0, 0, 0, 0})
-		fmt.Fprint(os.Stderr)
 	}
 }

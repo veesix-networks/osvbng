@@ -16,44 +16,35 @@ import (
 )
 
 // ApplyEntity holds every entity in the conformance double and programs
-// the one it can: an IpoeSession with an IPv4 address on a VLAN circuit
-// of a port this UP names. A session it cannot program is refused by
-// name, never held as though it forwarded.
+// the two it can: a VLAN circuit becomes a sub-interface, a session on
+// one becomes a neighbour. An entity it cannot program is refused by
+// name, never held as though it forwarded. Each is one call to the
+// daemon, and none when nothing changed (rule 12).
 func (d *Driver) ApplyEntity(typeName, id string, e *upv1.Entity) error {
 	switch typeName {
 	case "attachment_circuit":
-		if v := vlanOf(e.GetAttachmentCircuit()); v != nil {
-			if _, ok := d.ports[v.GetPort()]; !ok {
-				return fmt.Errorf("nosaic dataplane: attachment_circuit %s: no port named %q on this UP", id, v.GetPort())
-			}
-			d.held.Lock()
-			d.circuits[id] = v
-			d.held.Unlock()
-		}
-	case "ipoe_session":
-		want, err := d.subscriberOf(id, e.GetIpoeSession())
-		if err != nil {
+		if err := d.applyCircuit(id, e.GetAttachmentCircuit()); err != nil {
 			return err
 		}
-		d.held.Lock()
-		have, ok := d.installed[id]
-		d.held.Unlock()
-		if ok && have.equal(want) {
-			break
+	case "ipoe_session":
+		if err := d.applySession(id, e.GetIpoeSession()); err != nil {
+			return err
 		}
-		if ok {
-			if err := d.call('D', have.ifce, have.wire()); err != nil {
-				return fmt.Errorf("nosaic dataplane: ipoe_session %s: %w", id, err)
+	case "core_interface":
+		// Its addresses are what a circuit's subscribers ARP for.
+		var addrs []netip.Addr
+		for _, s := range e.GetCoreInterface().GetIpv4Addresses() {
+			if p, err := netip.ParsePrefix(s); err == nil {
+				addrs = append(addrs, p.Addr())
 			}
 		}
-		if err := d.call('A', want.ifce, want.wire()); err != nil {
-			return fmt.Errorf("nosaic dataplane: ipoe_session %s: %w", id, err)
-		}
 		d.held.Lock()
-		d.installed[id] = want
+		d.coreIfs[id] = addrs
 		d.held.Unlock()
-		d.log.Info("nosaic dataplane installed a subscriber", "session", id,
-			"outer_vlan", want.outer, "inner_vlan", want.inner, "address", want.ip)
+	case "srg":
+		d.held.Lock()
+		d.srgs[id] = e.GetSrg()
+		d.held.Unlock()
 	}
 	return d.Mock.ApplyEntity(typeName, id, e)
 }
@@ -62,27 +53,127 @@ func (d *Driver) DeleteEntity(typeName, id string) error {
 	switch typeName {
 	case "attachment_circuit":
 		d.held.Lock()
-		delete(d.circuits, id)
+		c := d.circuits[id]
 		d.held.Unlock()
+		if c != nil {
+			if err := d.call('s', d.ports[c.port], tags(c.outer, c.ingressInner())); err != nil {
+				return fmt.Errorf("nosaic dataplane: attachment_circuit %s: %w", id, err)
+			}
+			d.held.Lock()
+			delete(d.circuits, id)
+			d.held.Unlock()
+		}
 	case "ipoe_session":
 		d.held.Lock()
-		have, ok := d.installed[id]
+		have, ok := d.sessions[id]
 		d.held.Unlock()
 		if ok {
-			if err := d.call('D', have.ifce, have.wire()); err != nil {
+			if err := d.call('n', have.ifce, have.wire()[:8]); err != nil {
 				return fmt.Errorf("nosaic dataplane: ipoe_session %s: %w", id, err)
 			}
 			d.held.Lock()
-			delete(d.installed, id)
+			delete(d.sessions, id)
 			d.held.Unlock()
 		}
+	case "core_interface":
+		d.held.Lock()
+		delete(d.coreIfs, id)
+		d.held.Unlock()
+	case "srg":
+		d.held.Lock()
+		delete(d.srgs, id)
+		d.held.Unlock()
 	}
 	return d.Mock.DeleteEntity(typeName, id)
 }
 
+// ingressInner is the inner tag the circuit's sub-interface admits: 0,
+// the daemon's "any", for a circuit that takes any inner tag.
+func (c *circuit) ingressInner() uint16 {
+	if c.innerAny {
+		return 0
+	}
+	return c.inner
+}
+
+func tags(outer, inner uint16) []byte {
+	b := make([]byte, 4)
+	binary.BigEndian.PutUint16(b[0:], outer)
+	binary.BigEndian.PutUint16(b[2:], inner)
+	return b
+}
+
+// applyCircuit makes the circuit's sub-interface. A circuit of a
+// transport this driver does not carry is held and not programmed; its
+// sessions are refused when they arrive.
+func (d *Driver) applyCircuit(id string, ac *upv1.AttachmentCircuit) error {
+	v := vlanOf(ac)
+	if v == nil {
+		return nil
+	}
+	ifce, ok := d.ports[v.GetPort()]
+	if !ok {
+		return fmt.Errorf("nosaic dataplane: attachment_circuit %s: no port named %q on this UP", id, v.GetPort())
+	}
+	c := &circuit{port: v.GetPort(), outer: uint16(v.GetOuterVlan()), inner: uint16(v.GetInnerVlan()),
+		innerAny: v.GetInnerVlanAny(), gateway: ac.GetUnnumberedCoreInterfaceId()}
+	if c.outer == 0 || (!c.innerAny && c.inner == 0) {
+		return fmt.Errorf("nosaic dataplane: attachment_circuit %s: only a circuit with an outer VLAN and an inner one, or any inner, is programmed", id)
+	}
+	d.held.Lock()
+	have := d.circuits[id]
+	d.held.Unlock()
+	if have != nil && *have == *c {
+		return nil
+	}
+	if have != nil && (have.port != c.port || have.outer != c.outer || have.ingressInner() != c.ingressInner()) {
+		if err := d.call('s', d.ports[have.port], tags(have.outer, have.ingressInner())); err != nil {
+			return fmt.Errorf("nosaic dataplane: attachment_circuit %s: %w", id, err)
+		}
+	}
+	if err := d.call('S', ifce, tags(c.outer, c.ingressInner())); err != nil {
+		return fmt.Errorf("nosaic dataplane: attachment_circuit %s: %w", id, err)
+	}
+	d.held.Lock()
+	d.circuits[id] = c
+	d.held.Unlock()
+	return nil
+}
+
+// applySession makes or moves the session's neighbour. An add that
+// names an address the daemon already holds is its new shape in that one
+// call, so a session whose MAC or tag changed is never unrouted between
+// a delete and an add.
+func (d *Driver) applySession(id string, s *upv1.IpoeSession) error {
+	want, err := d.neighbourOf(id, s)
+	if err != nil {
+		return err
+	}
+	d.held.Lock()
+	have, ok := d.sessions[id]
+	d.held.Unlock()
+	if ok && have.equal(want) {
+		return nil
+	}
+	if ok && have.ip != want.ip {
+		if err := d.call('n', have.ifce, have.wire()[:8]); err != nil {
+			return fmt.Errorf("nosaic dataplane: ipoe_session %s: %w", id, err)
+		}
+	}
+	if err := d.call('N', want.ifce, want.wire()); err != nil {
+		return fmt.Errorf("nosaic dataplane: ipoe_session %s: %w", id, err)
+	}
+	d.held.Lock()
+	d.sessions[id] = want
+	d.held.Unlock()
+	d.log.Info("nosaic dataplane programmed a subscriber", "session", id,
+		"outer_vlan", want.outer, "inner_vlan", want.inner, "address", want.ip)
+	return nil
+}
+
 // vlanOf is a circuit's port and tags whichever way the contract says
 // them: a VlanTransport, or a Handover on a port with up to two tags.
-// Nil for a transport this spike does not carry.
+// Nil for a transport this driver does not carry.
 func vlanOf(ac *upv1.AttachmentCircuit) *upv1.VlanTransport {
 	if v := ac.GetVlan(); v != nil {
 		return v
@@ -122,62 +213,66 @@ func arrivalOf(ref *cpriv1.CircuitRef) (role string, outer, inner uint16, ok boo
 	return h.GetPort(), outer, inner, true
 }
 
-// subscriberOf is what the daemon is asked to install for a session.
-func (d *Driver) subscriberOf(id string, s *upv1.IpoeSession) (subscriber, error) {
-	refuse := func(why string) (subscriber, error) {
-		return subscriber{}, fmt.Errorf("nosaic dataplane: ipoe_session %s: %s", id, why)
+// neighbourOf is what the daemon is asked to hold for a session. On a
+// circuit that takes any inner tag, the tag is the session's: the one its
+// DHCP exchange arrived with, which the CP learned and sent back.
+func (d *Driver) neighbourOf(id string, s *upv1.IpoeSession) (neighbour, error) {
+	refuse := func(why string) (neighbour, error) {
+		return neighbour{}, fmt.Errorf("nosaic dataplane: ipoe_session %s: %s", id, why)
 	}
 	d.held.Lock()
-	v := d.circuits[s.GetAcId()]
+	c := d.circuits[s.GetAcId()]
 	d.held.Unlock()
-	if v == nil {
-		return refuse(fmt.Sprintf("attachment_circuit %q is not a VLAN circuit applied here", s.GetAcId()))
+	if c == nil {
+		return refuse(fmt.Sprintf("attachment_circuit %q is not a VLAN circuit programmed here", s.GetAcId()))
 	}
-	inner := uint16(v.GetInnerVlan())
-	if v.GetInnerVlanAny() {
+	inner := c.inner
+	if c.innerAny {
 		inner = uint16(s.GetInnerVlan())
 	}
-	if v.GetOuterVlan() == 0 || inner == 0 {
-		return refuse("only a circuit with an outer and an inner VLAN is programmed by this spike")
+	if inner == 0 {
+		return refuse("no inner VLAN: the circuit takes any and the session names none")
 	}
 	ip, err := netip.ParseAddr(s.GetAddressing().GetIpv4Address())
 	if err != nil || !ip.Is4() {
-		return refuse(fmt.Sprintf("no IPv4 address to install (%q)", s.GetAddressing().GetIpv4Address()))
+		return refuse(fmt.Sprintf("no IPv4 address to program (%q)", s.GetAddressing().GetIpv4Address()))
 	}
 	mac, err := net.ParseMAC(s.GetClientMac())
 	if err != nil || len(mac) != 6 {
 		return refuse(fmt.Sprintf("client_mac %q", s.GetClientMac()))
 	}
-	return subscriber{ifce: d.ports[v.GetPort()], outer: uint16(v.GetOuterVlan()), inner: inner, ip: ip, mac: mac}, nil
+	return neighbour{ifce: d.ports[c.port], outer: c.outer, inner: inner, ip: ip, mac: mac}, nil
 }
 
-// wire is the subscriber as the daemon's add and delete carry it.
-func (s subscriber) wire() []byte {
-	b := make([]byte, 4, 14)
-	binary.BigEndian.PutUint16(b[0:], s.outer)
-	binary.BigEndian.PutUint16(b[2:], s.inner)
-	ip := s.ip.As4()
+// wire is the neighbour as the daemon's add carries it; the first eight
+// bytes are its remove.
+func (n neighbour) wire() []byte {
+	b := tags(n.outer, n.inner)
+	ip := n.ip.As4()
 	b = append(b, ip[:]...)
-	return append(b, s.mac...)
+	return append(b, n.mac...)
 }
 
 // Inject frames a CP payload for its circuit and hands it to the daemon
-// to send as given. The source MAC is left zero: the daemon writes the
-// port's own, which this driver never learns.
+// to send as built. The source MAC is left zero: the daemon writes the
+// port's own.
 func (d *Driver) Inject(frame *cpriv1.CpFrame) error {
 	ref := frame.GetCircuit()
 	if ref == nil {
-		return errors.New("nosaic dataplane: only a circuit inject is carried by this spike")
+		return errors.New("nosaic dataplane: only a circuit inject is carried")
 	}
 	role, outer, inner, arrived := arrivalOf(ref)
 	if !arrived {
 		d.held.Lock()
-		v := d.circuits[ref.GetAcId()]
+		c := d.circuits[ref.GetAcId()]
 		d.held.Unlock()
-		if v == nil {
+		if c == nil {
 			return fmt.Errorf("nosaic dataplane: unknown circuit %q", ref.GetAcId())
 		}
-		role, outer, inner = v.GetPort(), uint16(v.GetOuterVlan()), uint16(v.GetInnerVlan())
+		if c.innerAny {
+			return fmt.Errorf("nosaic dataplane: circuit %q takes any inner VLAN and the frame names no arrival", ref.GetAcId())
+		}
+		role, outer, inner = c.port, c.outer, c.inner
 	}
 	ifce, ok := d.ports[role]
 	if !ok {
@@ -187,13 +282,7 @@ func (d *Driver) Inject(frame *cpriv1.CpFrame) error {
 	if err != nil {
 		return fmt.Errorf("nosaic dataplane: %w", err)
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.conn == nil {
-		return errors.New("nosaic dataplane: not attached to the daemon")
-	}
-	_, err = d.conn.Write(message('I', ifce, eth))
-	return err
+	return d.send(ifce, eth)
 }
 
 // buildEthernet puts an IPv4 payload behind an Ethernet header and the
