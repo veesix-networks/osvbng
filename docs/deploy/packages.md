@@ -161,6 +161,11 @@ Reboot this host: the user plane's CPUs and hugepages are on the kernel command 
 | prepare the host | What [`osvbng host prepare`](host.md) does: the user plane's CPUs isolated and hugepages reserved on the kernel command line (`/etc/default/grub.d/osvbng.cfg`), the IOMMU on, and the kernel modules a DPDK port may need (the verbs modules where the host has a ConnectX card, vfio-pci for any other) |
 | start the services | Starts the control plane and waits for it to be healthy; enables the user plane |
 
+You need not say how many workers the user plane has: the installer sets
+`OSVBNG_AUTO_WORKERS=true` in `/etc/osvbng/up.env`, and it takes one for each
+core of the CPUs you gave it. A `workers` in the configuration wins, 0
+included ([Lay out the CPUs](../hardware/cpus.md)).
+
 The user plane is enabled and not started: VPP is launched with the
 workers and buffers of the configuration, so commit one first, then
 reboot when the installer asked for it, or `systemctl start osvbng-up`.

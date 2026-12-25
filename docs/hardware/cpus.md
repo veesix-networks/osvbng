@@ -50,7 +50,8 @@ add a processor, move a card, or give a virtual machine more CPUs or fewer:
 
 1. Give the user plane its CPUs again: `OSVBNG_CPUS`, and `osvbng host prepare`
    with the same list.
-2. Set `workers` to `AUTO` and it counts them itself. With a number, change the
+2. Leave `workers` unset on a host that `osvbng install` set up, or set it to
+   `AUTO` on any other, and it counts them itself. With a number, change the
    number.
 3. Start it. `osvbng show workers` says which CPU each worker is on.
 

@@ -165,6 +165,11 @@ func TestLaunchEntityPlacedPerUP(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "auto placed", func() bool { return p.launch("up1").GetWorkersAuto() && p.launch("up1").GetWorkers() == 0 })
+	// A zero the operator wrote is told from none written (ADR 0137).
+	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"workers":0}}}]}`, config.DataplaneRestart); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "zero placed", func() bool { return p.launch("up1").GetWorkersGiven() && !p.launch("up1").GetWorkersAuto() && !p.launch("up2").GetWorkersGiven() })
 
 	d := comp.Datastore()
 	cand, _ := d.Enter("op")

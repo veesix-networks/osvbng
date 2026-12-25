@@ -157,6 +157,10 @@ message DataplaneLaunch {
   // A UP with fewer CPUs than workers runs with what it has and says so
   // in its host findings, where it refused the settings before.
   bool workers_auto = 8;
+  // Contract v0.36 (ADR 0137): the operator gave workers, zero included.
+  // False with workers zero, it was left unset, and the UP does what its
+  // node says of that: no workers, or as many as with workers_auto.
+  bool workers_given = 9;
 }
 
 message Vrf {

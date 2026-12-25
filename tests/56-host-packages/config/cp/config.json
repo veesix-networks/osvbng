@@ -1,7 +1,6 @@
 {
   "user-planes": {"user-plane": [
     {"config": {"name": "up-vm-1"},
-     "dataplane": {"config": {"workers": 2}},
      "ports": {"port": [{"config": {"name": "access0", "device": ["ens4"]}}, {"config": {"name": "core0", "device": ["ens5"]}}]}}
   ]},
   "network-instances": {"network-instance": [

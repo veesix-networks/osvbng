@@ -254,7 +254,7 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 		}
 		e := &upv1.DataplaneLaunch{Id: name, Profile: profileOf(lc.Profile), JumboFrames: jumbo}
 		if lc.Workers != nil {
-			e.Workers, e.WorkersAuto = lc.Workers.count, lc.Workers.auto
+			e.Workers, e.WorkersAuto, e.WorkersGiven = lc.Workers.count, lc.Workers.auto, true
 		}
 		if lc.PacketBuffers != nil {
 			e.PacketBuffers = *lc.PacketBuffers
