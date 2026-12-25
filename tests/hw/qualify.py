@@ -465,9 +465,11 @@ def sizes(rig, r):
 def fragments(rig, r):
     def measure(card, box, gen, speed):
         got = {}
+        # which kinds the image can be told is known once it has started
+        box.start(min(rig.get("workers", 8), len(box.cpus) - 1), gen.far_mac(), 9000)
         # a tunnel's own fragments are IPv4 whatever is inside it
         kinds = [(k, None) for k in kinds_of(rig, box, r) if k not in ("line", "l2tp6") and not k.endswith("-down")] + [("ipoe", "nat")]
-        service = 0
+        service = None
         for kind, wanted in kinds:
             if wanted != service:
                 service = wanted
