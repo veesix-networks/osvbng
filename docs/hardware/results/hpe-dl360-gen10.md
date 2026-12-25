@@ -87,6 +87,18 @@ million frames of 128 bytes a second:
 | PPPoE, one tag | 5.9 | 5.9 | The full port |
 | L2TP, one tunnel to the box as LNS | 5.6 | 5.5 | X520 8.3, X710 the full port |
 
+And with a service on every subscriber, on 2026-12-25:
+
+| Traffic | X520, one worker | X710, one worker | Either, eight workers |
+| --- | --- | --- | --- |
+| A rate limit each: IPoE, one tag | 5.8 | 5.5 | The full port |
+| A rate limit each: PPPoE | 5.2 | 5.1 | The full port |
+| A rate limit each: L2TP, one tunnel to the box as LNS | 4.9 | 4.9 | X520 8.3, X710 the full port |
+| To subscribers, a rate limit each: IPoE and PPPoE | The full port | The full port | The full port |
+| To subscribers, a rate limit each: L2TP | 7.8 | 7.6 | The full port |
+| CGNAT, 142,000 flows: IPoE, one tag | 4.1 | 3.9 | The full port |
+| To subscribers, CGNAT: IPoE, one tag | 6.1 | 5.9 | The full port |
+
 ## Subscribers
 
 All authenticated and accounted by RADIUS, all logging in at once:
