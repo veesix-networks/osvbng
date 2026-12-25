@@ -14,7 +14,11 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.14.0";
+  osvbng:version "0.14.1";
+  revision 2026-12-25 {
+    description "The dataplane's heap-size, unset, is 4096 or half the machine's memory where it was 512, which eight workers filled at 14,000 PPPoE subscribers.";
+    reference "ADR 0048";
+  }
   revision 2026-12-24 {
     description "ADR 0134: a user plane's load, its workers, the receive queues each reads, what the ports lost and the packet memory.";
     reference "ADR 0134; contract v0.32";
@@ -119,7 +123,11 @@ module osvbng-user-planes {
       type uint32 { range "64..1048576"; }
       units "megabytes";
       osvbng:help "The dataplane's main memory in megabytes";
-      description "The dataplane's main memory. Unset is 512.";
+      description
+        "The dataplane's main memory, which holds the subscribers and
+         CGNAT's flows; the dataplane stops when it is full. Unset is
+         4096, or half the machine's memory where that is less. It is
+         taken from the machine only as it fills.";
     }
     leaf stats-size {
       type uint32 { range "32..65536"; }

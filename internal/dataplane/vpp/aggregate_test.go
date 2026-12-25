@@ -277,7 +277,7 @@ func TestAggregatePortEntity(t *testing.T) {
 	d, api := hostAggDriver(t)
 	d.cfg.LaunchVPP = true
 	d.launchMu.Lock()
-	d.launched = &launchSettings{Workers: 0, PacketBuffers: defaultPacketBuffers, HeapSizeMB: defaultHeapSizeMB,
+	d.launched = &launchSettings{Workers: 0, PacketBuffers: defaultPacketBuffers, HeapSizeMB: defaultHeapSizeMB(),
 		StatsSizeMB: defaultStatsSizeMB, Profile: profileBNG, Aggregations: "access0=" + defaultAgg.String()}
 	d.launchMu.Unlock()
 	var sized []string

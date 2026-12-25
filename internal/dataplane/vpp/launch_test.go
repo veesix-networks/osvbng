@@ -68,13 +68,13 @@ func TestRenderStartupConfLaunchSettings(t *testing.T) {
 	conf := renderStartupConf(lc, settingsOf(nil), "/dev/shm/x", "/run/vpp/x.evt")
 	// The statistics memory's default is 256M, not VPP's 32M, which ran
 	// out at about 46,600 subscribers (tests/55-scale-mlx5).
-	for _, want := range []string{"cpu { relative main-core 0 }", "memory { main-heap-size 512M }", "buffers { buffers-per-numa 16384 }", "size 256M }"} {
+	for _, want := range []string{"cpu { relative main-core 0 }", fmt.Sprintf("memory { main-heap-size %dM }", defaultHeapSizeMB()), "buffers { buffers-per-numa 16384 }", "size 256M }"} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("defaults: missing %q:\n%s", want, conf)
 		}
 	}
 	got := settingsOf(&upv1.DataplaneLaunch{Workers: 2})
-	if got != (launchSettings{Workers: 2, PacketBuffers: 16384, HeapSizeMB: 512, StatsSizeMB: 256, Profile: profileBNG}) {
+	if got != (launchSettings{Workers: 2, PacketBuffers: 16384, HeapSizeMB: defaultHeapSizeMB(), StatsSizeMB: 256, Profile: profileBNG}) {
 		t.Fatalf("workers only = %+v", got)
 	}
 	// ADR 0062 point 13: the CGNAT profile loads no session plugin and
@@ -802,5 +802,28 @@ func TestJumboIsARestartPending(t *testing.T) {
 	conf, err := os.ReadFile(filepath.Join(dir, "startup.conf"))
 	if err != nil || strings.Contains(string(conf), "no-multi-seg") || d.RestartPending() || d.startedSingleSegment() {
 		t.Fatalf("the launch after: %v pending=%v\n%s", err, d.RestartPending(), conf)
+	}
+}
+
+// The heap a launch gets when the settings name none: half the machine's
+// memory, no more than 4 GB and no less than 512 MB, and the least when the
+// machine does not say.
+func TestTheDefaultHeapFollowsTheMachine(t *testing.T) {
+	was := sysRoot
+	t.Cleanup(func() { sysRoot = was })
+	sysRoot = t.TempDir()
+	if got := defaultHeapSizeMB(); got != 512 {
+		t.Fatalf("no meminfo: %d", got)
+	}
+	if err := os.MkdirAll(sysRoot+"/proc", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for total, want := range map[string]uint32{"196608000 kB": 4096, "8388608 kB": 4096, "4194304 kB": 2048, "524288 kB": 512, "x kB": 512} {
+		if err := os.WriteFile(sysRoot+"/proc/meminfo", []byte("MemTotal:       "+total+"\nMemFree: 1 kB\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := defaultHeapSizeMB(); got != want {
+			t.Errorf("%s: %d MB, want %d", total, got, want)
+		}
 	}
 }

@@ -102,8 +102,20 @@ size we have measured, and one that fails takes fewer subscribers with it.
 100,000 subscribers of both kinds need under 3 GB between them. Memory
 for packets comes on top, and sizes itself from the ports and workers.
 
-- **`stats-size`** is the one setting to raise by hand. Its default, 256
-  MB, holds about 300,000 subscribers.
+VPP has memory of its own that it cannot go past: **it stops when either of
+these is full**, and every subscriber on the box with it.
+
+- **`heap-size`** holds the subscribers and CGNAT's flows. Its default is 4
+  GB, or half the machine's memory where that is less. VPP uses about 0.5 GB
+  of it before the first subscriber, on a box with eight workers. Raise it
+  for CGNAT: a million flows take 2 to 3 GB.
+- **`stats-size`** holds their counters. Its default, 256 MB, is enough for
+  about 300,000 subscribers.
+
+`osvbng support-capture` records how much of each is in use. Before 1.2.0
+`heap-size` was 512 MB unless set, which eight workers filled at 14,000 PPPoE
+subscribers: **set it to 4096 on an older version**.
+
 - **Fill every memory channel.** It matters more than the amount: the
   card writes each packet to memory, and loses packets when it cannot.
 
