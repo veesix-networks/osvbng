@@ -76,6 +76,16 @@ With a service on every subscriber, the same way on 2026-12-25:
 | CGNAT, 142,000 flows: IPoE, one tag | 3.8 | 13.0 |
 | To subscribers, CGNAT: IPoE, one tag | 6.1 | 17.2 |
 
+CGNAT for a full box, 61,440 subscribers and eight workers, on 2026-12-25:
+
+| Traffic | 430,080 sessions | 10,014,720 sessions |
+| --- | --- | --- |
+| CGNAT: IPoE, one tag | 10.2 | 10.2 |
+| To subscribers, CGNAT: IPoE, one tag | 12.2 | 12.0 |
+
+Seven million sessions a second were opened with none lost. A pool of 4 million
+sessions that was asked for 10 held 4, and refused and counted the others.
+
 The box stopped each. In the same run packets of every size to 9,000 bytes
 and in fragments left whole, and each subscriber's in the order they came.
 

@@ -40,6 +40,7 @@ The report is `qualify/report.md`, and is written again after each part.
 | `limits` | How many queues, MAC addresses, L2TP tunnel addresses and calls the card takes, and what is past it |
 | `large` | The rate of 9000 byte packets, and of packets that come in two fragments |
 | `services` | The same with a rate limit or a shaper on each subscriber, and with CGNAT |
+| `nat` | CGNAT with 61,440 subscribers: how fast sessions are opened, the rate with 430 thousand and with 10 million of them, and a pool that is full |
 | `rates` | The highest rate without loss of each kind of traffic, by one worker and by eight |
 
 `sizes`, `order`, `limits` and `rates` have the user plane's VPP by itself on
