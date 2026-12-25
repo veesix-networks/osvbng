@@ -251,6 +251,32 @@ Core Route
     ${route} =    Evaluate    next(({"protocol": r.get("protocol"), "installed": bool(r.get("installed")), "nexthop": (next((n for n in r.get("nexthops", []) if n.get("fib")), None) or next((n for n in r.get("nexthops", []) if not n.get("recursive")), {})).get("ip", ""), "interface": (next((n for n in r.get("nexthops", []) if n.get("fib")), None) or {}).get("interfaceName", "")} for r in $t.get($prefix, []) if r.get("selected")), {})
     RETURN    ${route}
 
+The Core Is Told What Fits The Session
+    [Documentation]    A packet of the core's own MTU, 1500 octets, toward
+    ...    each address the first session of the plugin has: IPv4 with DF
+    ...    set and IPv6 are answered with the size the session takes
+    ...    (rfc1191 4, rfc8201 4), and the core's kernel holds that size
+    ...    for the destination afterwards. ${plugin} is bng_pppoe or
+    ...    bng_l2tp; IPv6 is asked where the session has a prefix.
+    [Arguments]    ${core}    ${up}    ${plugin}
+    ${out} =    Execute VPP Command    ${up}    show ${plugin} sessions
+    ${v4} =    Get Regexp Matches    ${out}    (\\d+\\.\\d+\\.\\d+\\.\\d+) vrf \\d+ mtu (\\d+)    1    2
+    Should Not Be Empty    ${v4}    no session with an address on ${up}: ${out}
+    ${mtu} =    Set Variable    ${v4}[0][1]
+    Should Be True    ${mtu} < 1500    the session takes 1500 octets, so nothing is too large: ${out}
+    The Core Learns The Size    ${core}    -4    ${v4}[0][0]    1472    ${mtu}
+    ${v6} =    Get Regexp Matches    ${out}    slaac ([0-9a-f:]+)/64    1
+    Should Not Be Empty    ${v6}    the session has no IPv6 prefix: ${out}
+    The Core Learns The Size    ${core}    -6    ${v6}[0]9    1452    ${mtu}
+
+The Core Learns The Size
+    [Arguments]    ${core}    ${family}    ${address}    ${payload}    ${mtu}
+    Docker Exec Should Succeed    ${core}    ip ${family} route flush cache
+    # nothing need answer: the size is what is asked for
+    Docker Exec    ${core}    ping ${family} -c 3 -i 0.3 -W 1 -s ${payload} ${address}
+    ${route} =    Docker Exec Should Succeed    ${core}    ip ${family} route get ${address}
+    Should Contain    ${route}    mtu ${mtu}    the core was not told that ${address} takes ${mtu} octets: ${route}
+
 Core Route Should Be Via
     [Documentation]    The core's forwarding for a prefix leaves by the
     ...    given next hop with the given protocol and is in the kernel.

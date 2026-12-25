@@ -140,6 +140,12 @@ tc qdisc del dev eno2 clsact
 ip link set eno2 addrgenmode eui64
 ```
 
+The UP sets the interface's MTU to the port's and 8 more, for two
+tags. What the interface is connected to has to take that too: 1508
+for a port of 1500. A veth to a bridge of 1500 loses the largest
+packets of a subscriber behind two tags, and `osvbng show errors`
+counts them as `tx frame refused by the interface`.
+
 ## The settings
 
 Copy `env.example` to `.env` beside the compose file and edit it:

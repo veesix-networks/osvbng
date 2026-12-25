@@ -207,6 +207,20 @@ The Clamp Is On Both Members And The Active Rewrites The SYN
     SYN Should Arrive With MSS    ${subscribers}    up    ${mac}    ${local}    ${ip}    1460    1452    pppoe=${sid}
     SYN Should Arrive With MSS    ${subscribers}    down    ${mac}    ${local}    ${ip}    1460    1452    pppoe=${sid}    extra=--syn-ack
 
+A Packet Too Large For The Session Is Answered With What Fits
+    [Documentation]    osvbng #910 (rfc792, rfc4443 3.2; ADR 0034 point
+    ...    1): the core sends 1500 octets to a session that takes 1492,
+    ...    over IPv4 with DF and over IPv6, and learns 1492 for each. It
+    ...    sends 1492 from then on, a frame of 1522 octets behind two
+    ...    tags, and the bridge of this access network takes 1500: the
+    ...    member's port loses that frame alone and goes on sending. One
+    ...    such frame stopped the port for good (osvbng-vpp patch 0030).
+    The Core Is Told What Fits The Session    ${core}    ${up1}    bng_pppoe
+    ${before} =    Session Downstream Received    ${subscribers}
+    Sleep    3s
+    ${after} =    Session Downstream Received    ${subscribers}
+    Should Be True    ${after} - ${before} >= 20    ten packets a second were sent and ${after} - ${before} arrived in 3 s: ${up1}'s port stopped at a frame its access network refused
+
 Only The Active Member Generates And Answers Echoes
     [Documentation]    R-108, ADR 0032 point 8, ADR 0034 point 4: up1
     ...    answers the client's Echo-Requests and sends its own; up2's
