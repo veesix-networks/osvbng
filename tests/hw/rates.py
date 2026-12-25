@@ -344,6 +344,16 @@ sudo docker logs trex 2>&1 | grep -q 'ERROR\\|Killing' && { sudo docker logs tre
         sh("LOAD_CARD=%s %s/run.sh generator-down" % (self.card, LOAD), check=False)
 
 
+def discarded(box):
+    """What a ConnectX port had no room to keep until a queue took it: the
+    kernel's count alone, the dataplane has none."""
+    if not box.mlx5 or box.functions:
+        return 0
+    net = os.listdir("/sys/bus/pci/devices/%s/net" % box.inside)[0]
+    m = re.search(r"rx_discards_phy: (\d+)", sh("sudo ethtool -S " + net))
+    return int(m[1]) if m else 0
+
+
 def trial(box, gen, kind, frame, mpps, seconds, halves=False):
     """Frames sent and lost at a rate; of packets in two halves, 2000 octets
     each, when they are asked for."""
@@ -367,6 +377,7 @@ def highest(box, gen, kind, frame, line, first, seconds=3, check=True, halves=Fa
         box.is_subscribers(kind, gen)
     good, bad, rate, tried, why = 0.0, None, min(first, line), [], "the box"
     while len(tried) < 12:
+        full = discarded(box)
         sent, lost, size = trial(box, gen, kind, frame, rate, seconds, halves)
         real = sent / seconds / 1e6
         tried.append({"mpps": round(real, 2), "lost": lost})
@@ -376,6 +387,9 @@ def highest(box, gen, kind, frame, line, first, seconds=3, check=True, halves=Fa
                 why = "the port" if real >= 0.97 * line else "the generator"
                 break
         else:
+            # the loss nearest the answer says what stopped it
+            if bad is None or real < bad:
+                why = "the card's buffer" if discarded(box) - full >= 0.9 * lost else "the box"
             bad = min(bad or real, real)
         if bad and good and bad - good <= 0.03 * good:
             break

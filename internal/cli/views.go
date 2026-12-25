@@ -44,7 +44,7 @@ var views = map[string][]viewTable{
 		{path: "/user-planes/user-plane/load/receive-spreads/receive-spread",
 			columns: []string{"user-plane", "port", "member", "software", "counters/rules-refused"}},
 		{path: "/user-planes/user-plane/load/port-losses/port-loss",
-			columns: []string{"user-plane", "port", "member", "counters/queue-full-drops", "counters/no-buffer-drops", "counters/in-errors", "counters/out-errors"}},
+			columns: []string{"user-plane", "port", "member", "counters/queue-full-drops", "counters/no-buffer-drops", "counters/port-buffer-drops", "counters/in-errors", "counters/out-errors"}},
 		{path: "/user-planes/user-plane/load/buffer-pools/buffer-pool",
 			columns: []string{"user-plane", "numa-node", "used", "available"}},
 	},

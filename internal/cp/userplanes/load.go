@@ -88,9 +88,13 @@ func renderLoad(l *upv1.DataplaneLoad) map[string]any {
 		spreads = append(spreads, map[string]any{"port": s.GetPort(), "member": s.GetMember(), "state": st})
 	}
 	for _, p := range l.GetPortLosses() {
+		counters := map[string]any{
+			"queue-full-drops": p.GetRxMissed(), "no-buffer-drops": p.GetRxNoBuffer(), "in-errors": p.GetRxErrors(), "out-errors": p.GetTxErrors()}
+		if p.RxPortBuffer != nil {
+			counters["port-buffer-drops"] = p.GetRxPortBuffer()
+		}
 		losses = append(losses, map[string]any{"port": p.GetPort(), "member": p.GetMember(), "state": map[string]any{
-			"port": p.GetPort(), "member": p.GetMember(), "counters": map[string]any{
-				"queue-full-drops": p.GetRxMissed(), "no-buffer-drops": p.GetRxNoBuffer(), "in-errors": p.GetRxErrors(), "out-errors": p.GetTxErrors()}}})
+			"port": p.GetPort(), "member": p.GetMember(), "counters": counters}})
 	}
 	for _, b := range l.GetBufferPools() {
 		pools = append(pools, map[string]any{"numa-node": b.GetNumaNode(), "state": map[string]any{

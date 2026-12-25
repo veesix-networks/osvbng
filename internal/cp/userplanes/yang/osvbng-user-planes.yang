@@ -17,7 +17,7 @@ module osvbng-user-planes {
   osvbng:version "0.15.0";
   revision 2026-12-25 {
     description "A user plane's load: who shares a port's traffic out over the workers, and how long the dataplane's control thread took to answer. The dataplane's heap-size, unset, is 4096 or half the machine's memory where it was 512, which eight workers filled at 14,000 PPPoE subscribers.";
-    reference "ADR 0134; contract v0.33. ADR 0048";
+    reference "ADR 0134; contract v0.33 and v0.34. ADR 0048";
   }
   revision 2026-12-24 {
     description "ADR 0134: a user plane's load, its workers, the receive queues each reads, what the ports lost and the packet memory.";
@@ -653,6 +653,10 @@ module osvbng-user-planes {
       leaf no-buffer-drops {
         type uint64;
         description "Packets that arrived with no buffer to put them in.";
+      }
+      leaf port-buffer-drops {
+        type uint64;
+        description "Packets the card had no room to keep until a queue could take them, since the card started: large packets in bursts to few queues, or a memory bus something else keeps busy. Absent where the card does not say, which is any but a ConnectX; another counts them as queue-full-drops.";
       }
       leaf in-errors {
         type uint64;

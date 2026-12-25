@@ -90,7 +90,7 @@ $ osvbng show workers -over 10s
 | `worker` | `packets-per-poll`: one or a few when the worker has room, a hundred and more when it is full, as of the last ten seconds. The CPU's own load says nothing, since a worker that polls is always at 100 percent. `handed-over`: packets it received and gave to the worker they belong to, because the card did not |
 | `receive-queue` | Which worker reads each queue, and what came in by it. One queue with everything is traffic the card does not spread: see [Spreading](../hardware/spreading.md) |
 | `receive-spread` | `software`: the traffic of the port that software shares out, which is held to 10 to 12 million packets a second. Empty is the best there is. `rules-refused`: rules the card did not take; the user plane's log says which and why |
-| `port-loss` | `queue-full-drops`: a worker fell behind. `no-buffer-drops`: the packet memory ran out. `in-errors`: frames arrived damaged or too long, so look at the cable, the optics and the other end's MTU |
+| `port-loss` | `queue-full-drops`: a worker fell behind. `no-buffer-drops`: the packet memory ran out. `port-buffer-drops`: a ConnectX had no room to keep a packet until a queue could take it, as with bursts of 9,000 byte packets to one or two workers. `in-errors`: frames arrived damaged or too long, so look at the cable, the optics and the other end's MTU |
 | `buffer-pool` | The packet memory of each NUMA node |
 
 The state is `/user-planes/user-plane[name=...]/load`, over gNMI and NETCONF

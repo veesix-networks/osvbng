@@ -3781,8 +3781,11 @@ type PortLoss struct {
 	// Arrived with no buffer to put it in.
 	RxNoBuffer uint64 `protobuf:"varint,4,opt,name=rx_no_buffer,json=rxNoBuffer,proto3" json:"rx_no_buffer,omitempty"`
 	// Refused as damaged: the cable, the optics or the frame's size.
-	RxErrors      uint64 `protobuf:"varint,5,opt,name=rx_errors,json=rxErrors,proto3" json:"rx_errors,omitempty"`
-	TxErrors      uint64 `protobuf:"varint,6,opt,name=tx_errors,json=txErrors,proto3" json:"tx_errors,omitempty"`
+	RxErrors uint64 `protobuf:"varint,5,opt,name=rx_errors,json=rxErrors,proto3" json:"rx_errors,omitempty"`
+	TxErrors uint64 `protobuf:"varint,6,opt,name=tx_errors,json=txErrors,proto3" json:"tx_errors,omitempty"`
+	// Contract v0.34. Arrived while the card itself had no room to keep it
+	// until a queue could take it. Absent where the device does not say.
+	RxPortBuffer  *uint64 `protobuf:"varint,7,opt,name=rx_port_buffer,json=rxPortBuffer,proto3,oneof" json:"rx_port_buffer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3855,6 +3858,13 @@ func (x *PortLoss) GetRxErrors() uint64 {
 func (x *PortLoss) GetTxErrors() uint64 {
 	if x != nil {
 		return x.TxErrors
+	}
+	return 0
+}
+
+func (x *PortLoss) GetRxPortBuffer() uint64 {
+	if x != nil && x.RxPortBuffer != nil {
+		return *x.RxPortBuffer
 	}
 	return 0
 }
@@ -4254,7 +4264,7 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\trx_octets\x18\x06 \x01(\x04H\x01R\brxOctets\x88\x01\x01B\r\n" +
 	"\v_rx_packetsB\f\n" +
 	"\n" +
-	"_rx_octets\"\xaf\x01\n" +
+	"_rx_octets\"\xed\x01\n" +
 	"\bPortLoss\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\tR\x04port\x12\x16\n" +
 	"\x06member\x18\x02 \x01(\rR\x06member\x12\x1b\n" +
@@ -4262,7 +4272,9 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\frx_no_buffer\x18\x04 \x01(\x04R\n" +
 	"rxNoBuffer\x12\x1b\n" +
 	"\trx_errors\x18\x05 \x01(\x04R\brxErrors\x12\x1b\n" +
-	"\ttx_errors\x18\x06 \x01(\x04R\btxErrors\"[\n" +
+	"\ttx_errors\x18\x06 \x01(\x04R\btxErrors\x12)\n" +
+	"\x0erx_port_buffer\x18\a \x01(\x04H\x00R\frxPortBuffer\x88\x01\x01B\x11\n" +
+	"\x0f_rx_port_buffer\"[\n" +
 	"\n" +
 	"BufferPool\x12\x1b\n" +
 	"\tnuma_node\x18\x01 \x01(\rR\bnumaNode\x12\x12\n" +
@@ -4431,6 +4443,7 @@ func file_osvbng_up_v1_routing_proto_init() {
 		return
 	}
 	file_osvbng_up_v1_routing_proto_msgTypes[32].OneofWrappers = []any{}
+	file_osvbng_up_v1_routing_proto_msgTypes[33].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
