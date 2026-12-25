@@ -35,7 +35,7 @@ func TestOpenSelectsByName(t *testing.T) {
 		t.Fatalf("vpp built %T", d)
 	}
 	_, err = Open(slog.Default(), "linux", "", nil, nil, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), `unknown dataplane "linux" (mock, vpp)`) {
+	if err == nil || !strings.Contains(err.Error(), `unknown dataplane "linux" (mock, vpp, nosaic)`) {
 		t.Fatalf("unknown: %v", err)
 	}
 	_, err = Open(slog.Default(), "mock", "garbage", nil, nil, nil, nil)

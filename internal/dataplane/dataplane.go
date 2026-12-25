@@ -20,6 +20,7 @@ import (
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/agent"
 	"github.com/veesix-networks/osvbng/internal/dataplane/mock"
+	"github.com/veesix-networks/osvbng/internal/dataplane/nosaic"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp"
 	"github.com/veesix-networks/osvbng/internal/settings"
 )
@@ -77,7 +78,10 @@ func Open(log *slog.Logger, name, config string, onEpoch func(identity string), 
 		return mock.Open(log, kv, onEpoch, onSrgChange, onPortChange, onSessionEvent)
 	case "vpp":
 		return vpp.Open(log, kv, onEpoch, onSrgChange, onPortChange, onSessionEvent)
+	case "nosaic":
+		// SPIKE, never merged: a switch chip behind NOSaic's daemon.
+		return nosaic.Open(log, kv, onEpoch, onSrgChange, onPortChange, onSessionEvent)
 	default:
-		return nil, fmt.Errorf("unknown dataplane %q (mock, vpp)", name)
+		return nil, fmt.Errorf("unknown dataplane %q (mock, vpp, nosaic)", name)
 	}
 }
