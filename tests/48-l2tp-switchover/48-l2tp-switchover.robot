@@ -227,6 +227,12 @@ xl2tpd's Call Is Served By The Active Member With Both Holding It
     Should Be Equal As Integers    ${backup-after}[sent]    ${backup}[sent]    the backup member sent echoes
     LAC Pings Through    ${lac}    ppp0    ${core-lo}
 
+A Packet Too Large For The Call Is Answered With What Fits
+    [Documentation]    osvbng #910 (rfc792, rfc4443 3.2): as tests/10 has
+    ...    it for PPPoE, for a call that ends at our LNS.
+    Ensure LAC Call
+    The Core Is Told What Fits The Session    ${core}    ${up3}    bng_l2tp
+
 The LNS Group Switches Over With xl2tpd's Call Up
     [Documentation]    ADR 0069 points 5 and 10, L2TP-TR-10 (TR-459
     ...    R-43), L2TP-TR-23: srg-lns moves to up4 under a 10 pps ping
