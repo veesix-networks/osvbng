@@ -282,6 +282,14 @@ func (d *Driver) natGate(typeName, id string) (*NatCapabilities, error) {
 	return caps, nil
 }
 
+// natPoolTimeout is the ceiling on a pool's upsert: the plugin writes every
+// page of its memory before it answers (ADR 0138), 5.8 s for 40 million
+// sessions on a 2.2 GHz machine from 2017, so a second is given for each
+// million beside every call's own.
+func natPoolTimeout(sessions uint32) time.Duration {
+	return applyTimeout + time.Duration(sessions/1_000_000)*time.Second
+}
+
 func (d *Driver) applyNatPool(id string, p *upv1.NatPool) error {
 	if p == nil {
 		return fmt.Errorf("nat_pool %s: empty entity", id)
@@ -301,7 +309,7 @@ func (d *Driver) applyNatPool(id string, p *upv1.NatPool) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), natPoolTimeout(want.MaxSessions))
 	defer cancel()
 
 	// prev is what the upsert reshapes: the pool this entity sent, or

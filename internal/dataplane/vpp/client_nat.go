@@ -38,10 +38,20 @@ func (c *govppClient) NatPoolUpsert(ctx context.Context, a natPoolArgs) error {
 			// what was refused, not a table error.
 			return fmt.Errorf("cgnat_pool_upsert: max_sessions %d is below the sessions a worker holds, the pool stands as it was", a.MaxSessions)
 		}
+		if errors.Is(err, api.INVALID_MEMORY_SIZE) {
+			// The plugin takes a pool's memory whole when it is made
+			// (ADR 0138); what it needs and what there is are in VPP's log.
+			return fmt.Errorf("cgnat_pool_upsert: the machine has not the memory for %d sessions, about %d MB: lower max-sessions or give the user plane more memory",
+				a.MaxSessions, natPoolMemoryMB(a.MaxSessions))
+		}
 		return fmt.Errorf("cgnat_pool_upsert: %w", err)
 	}
 	return nil
 }
+
+// natPoolMemoryMB is about what the sessions of a pool take, 440 bytes
+// each as measured, and up to 510 where a table's size is rounded up.
+func natPoolMemoryMB(sessions uint32) uint64 { return uint64(sessions) * 440 >> 20 }
 
 // natPoolUpsertAPI is the wire form of a pool: the fixed arrays with
 // their counts in use.

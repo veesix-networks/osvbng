@@ -452,6 +452,9 @@ def nat(rig, r):
                 break
         got["opens"] = good
         print("    sessions opened, none lost: %.2f million a second" % good, flush=True)
+        # A ConnectX keeps what comes for UDP port 4791, its RDMA's (osvbng
+        # #939), so the place that port has in a block is asked by itself.
+        roce = 4791 & 255
         for ports in (7, 163):
             clear(11500000 + ports)
             for _ in range(4):
@@ -461,13 +464,18 @@ def nat(rig, r):
             held = box.sessions()[0]
             if held != ports * many:
                 r.fail("%s: %d sessions are open of %d asked for" % (card["card"], held, ports * many))
-            for kind, beside in (("ipoe", {"sessions": ports}), ("ipoe-down", {"sessions": ports, "slots": bench.slots_in_use(ports)})):
+            for kind, beside in (("ipoe", {"sessions": ports}), ("ipoe-down", {"sessions": ports, "slots": [x for x in bench.slots_in_use(ports) if x != roce]})):
                 gen.beside = beside
                 found = bench.highest(box, gen, kind, frame, line_rate(speed, frame), first=8.0, check=False)
                 gen.beside = {}
                 got["rates"]["%s, %d sessions" % (kind, held)] = found
                 print("    %-12s %8d sessions  %.2f Mpps, stopped by %s" % (kind, held, found["mpps"], found["stopped_by"]), flush=True)
             got["memory"] = box.cli("show memory main-heap").split("total:")[1].split("trimmable")[0].strip()
+        gen.beside = {"sessions": 163, "slots": [roce]}
+        sent, lost, _ = bench.trial(box, gen, "ipoe-down", frame, 1.0, 2)
+        gen.beside = {}
+        if lost > 3:
+            r.finding("%s: UDP port 4791 does not reach the user plane, %d of %d packets to its place in every block were lost: the card keeps it for RDMA (osvbng #939)" % (card["card"], lost, sent))
         got["seconds to clear 10 million and make the pool again"] = clear(12000000)
         clear(4000000)
         got["full"] = open_all(163, max(0.25, 0.7 * good))
