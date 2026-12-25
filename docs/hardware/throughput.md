@@ -133,6 +133,7 @@ worker count below has both.
 | Frames of 1518 octets, past the limit | 50 Gb/s | 13 percent lost, nearly all of it frames the box's ports had no room to transmit: both ports of one card in a PCIe 3.0 slot. Every worker kept forwarding |
 | 65,000 subscribers, the whole address pool | 10 and 20 Gb/s, two minutes each | All bound, at 230 a second; none lost at either rate, delay 12 microseconds on average and 55 at most. Fifteen streams carry them, each listing 16,000 subscribers |
 | While subscribers come and go | 10 Gb/s for a minute, 2,200 other subscribers bound and released meanwhile | Every one bound; the box's ports lost no frame |
+| A rate limit up and a shaper down on every subscriber | 10 Gb/s for a minute, 1,000 subscribers | 196 million packets counted and as many shaped, none lost |
 
 ## Each access protocol, held steady
 

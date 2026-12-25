@@ -84,4 +84,4 @@ lost, changed or out of order, one that arrived damaged, a link or an optic that
 - One machine wired to itself.
 - IPv6 behind two tags.
 - Virtual functions of a ConnectX.
-- A control plane beside the rates.
+- A control plane beside the rates: that is tests/66-load-mlx5, on a ConnectX.
