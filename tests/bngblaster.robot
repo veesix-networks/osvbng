@@ -105,6 +105,16 @@ Session Downstream Loss
     ${loss} =    Evaluate    json.loads($out)["session-info"]["session-traffic"]["downstream-ipv4-loss"]    modules=json
     RETURN    ${loss}
 
+Session Downstream Received
+    [Documentation]    Packets of the session's downstream flow that
+    ...    reached the subscriber. The loss above moves only when a later
+    ...    packet arrives, so it says nothing of a flow that stopped.
+    [Arguments]    ${container}    ${session_id}=1
+    ${rc}    ${out} =    BNG Blaster CLI Command    ${container}    session-info session-id ${session_id}
+    Should Be Equal As Integers    ${rc}    0    session-info failed: ${out}
+    ${n} =    Evaluate    json.loads($out)["session-info"]["session-traffic"]["downstream-ipv4-rx-packets"]    modules=json
+    RETURN    ${n}
+
 ICMP Clients
     [Documentation]    blaster's ICMP clients (one per session when the
     ...    access interface names an icmp-client-group-id), each with
