@@ -5,18 +5,21 @@ argument-hint: "<version>, or nothing for the open Release PR's"
 model: sonnet
 context: fork
 background: false
-disable-model-invocation: true
 allowed-tools: Read, Glob, Grep, Write, Bash(git log:*), Bash(git show:*), Bash(gh pr list:*), Bash(gh pr view:*), Bash(gh issue view:*), Bash(scripts/check-release-notes.sh:*)
 ---
 
-This runs as an agent of its own on a smaller model, so it starts only
-when Brandon asks for it (rule 13). It writes one file and reports. It
+This runs as an agent of its own on a smaller model, and that is the
+point of it: who built a release writes its notes as they would explain
+the work. A session that Brandon asks for release notes starts this and
+never writes them itself; none starts it unasked (rule 13). It writes
+one file and reports. It
 does not commit, open a pull request, or start or merge a release.
 
 ## Read
 
-1. "Release notes" in CONTRIBUTING.md: the form, and what a line is.
-   The newest file in `release-notes/` is the example to match.
+1. "Release notes" in CONTRIBUTING.md: the form, and what a line is. Do
+   not take `release-notes/1.1.0.md` for a model of length: it is from
+   before the limit.
 2. The entries. The version not yet released is the open pull request
    titled `chore(main): release <version>` (`gh pr list --search`, then
    `gh pr view --json body`). A released one is its section of
@@ -34,6 +37,15 @@ does not commit, open a pull request, or start or merge a release.
   seldom calls it that. Search the bodies for "default", "refused",
   "no longer", "restart", "format" and "moved". These come first, under
   `### Before you update`.
+- At most twelve lines under `### What is new`, fewer when fewer matter.
+  When a release has more, choose, and leave the rest to the record. What
+  an operator integrates with, installs or is woken up by makes the cut
+  first; a repair in one protocol's corner is the first to go.
+- Say the outcome, never the mechanism: "Traffic uses every worker, on
+  every supported card", not which header the card reads. No queue, table,
+  heap, rule or library. Name a setting only when the operator types it.
+- Try each line on an operator who never uses that feature. If they would
+  not know why it matters, write it again or leave it out.
 - Several entries that are one change to the operator are one line.
 - A fix for something that never shipped is left out: check that the
   last release had the fault.
@@ -43,7 +55,8 @@ does not commit, open a pull request, or start or merge a release.
   not put in the notes.
 
 Run `scripts/check-release-notes.sh <version>` and correct what it
-prints.
+prints. Then read the file as an operator would, once, top to bottom, and
+cut what made you slow down.
 
 ## Report
 

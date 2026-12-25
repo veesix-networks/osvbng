@@ -159,13 +159,13 @@ How a line is written:
   online", not "two topics hold the newest event of each subject".
 - What must be acted on comes first, under `### Before you update`:
   `Action:` for something to do, `Changed:` for a default that moved.
-- Then short `###` headings by area, the change that matters most first.
-  Five to twelve lines for most releases, up to about fifty for one that
-  gathers months of work.
-- A change nobody running osvbng can notice is left out. The record has
-  it.
-- What the release does not do, where somebody would expect it to, is
-  said at the end.
+  Nothing there is left out for length.
+- Then `### What is new`: at most twelve lines, the change that matters
+  most to an operator's day first. No other headings.
+- The test of a line: would an operator who never uses that feature still
+  know why it matters? If not, it is written again or left out.
+- What does not fit, and what nobody running osvbng can notice, is left
+  out. The record has it.
 
 Detail goes in the docs page of the feature, and a line may link there.
 `make notes-check` holds the form, and a release cycle does not start
