@@ -422,7 +422,8 @@ def packet_of(f):
 def said(p):
     """What a packet of the generator's says: whose it is, its length, and
     where its number is. None for another's, a neighbour's or an error."""
-    if p[0] == 0x45 and p[12] in (10, 100, 192):
+    # 198: a subscriber behind CGNAT, by the outside address
+    if p[0] == 0x45 and p[12] in (10, 100, 192, 198):
         return p[14:16] + p[18:20], struct.unpack("!H", p[2:4])[0], 28
     if p[0] >> 4 == 6 and p[8:12] == b"\x20\x01\x0d\xb8" and p[6] == 17:
         return p[14:16] + p[30:32], 40 + struct.unpack("!H", p[4:6])[0], 48
@@ -486,18 +487,28 @@ def whole(box, gen, kind, packets, count=256):
 def in_two(box, gen, kind, how, count=1024):
     """Packets that come in two fragments: how many of the first and of the
     second halves left the box, how many packets it had put together left it
-    whole, and what it left changed."""
+    whole, what it left changed, and of how many the halves left from two
+    addresses, which nobody could put together (rfc791 3.2)."""
     box.tell("pcap trace tx max %d intfc %s max-bytes-per-pkt 9000 file q.pcap" % (4 * count, box.way_out(kind)))
     gen.send_all(kind=kind, mac=box.mac, fragments=how, mpps=0.05, numbered=True, burst=count)
     # what it could not put together it holds a while and drops
     box.cli("pcap trace off")
-    got = {"packets": count, "first": 0, "second": 0, "whole": 0, "changed": 0}
+    got = {"packets": count, "first": 0, "second": 0, "whole": 0, "changed": 0, "apart": 0}
+    source = {}
     for f, _ in recorded(box):
         p = packet_of(f)
-        if not p or p[12] not in (10, 100, 192):
+        if p and p[0] >> 4 == 6 and p[8:12] == b"\x20\x01\x0d\xb8" and p[6] == 44:
+            # rfc8200 4.5, the offset and the bit after it as IPv4 has them
+            size = 40 + struct.unpack("!H", p[4:6])[0]
+            at = struct.unpack("!H", p[42:44])[0]
+            at, start, who = at >> 3 | (at & 1) << 13, 48, (p[8:24], p[44:48])
+        elif p and p[0] == 0x45 and p[12] in (10, 100, 192, 198):
+            size, at, start = struct.unpack("!H", p[2:4])[0], struct.unpack("!H", p[6:8])[0], 20
+            who = (p[12:16], p[4:6])
+        else:
             continue
-        size, at = struct.unpack("!H", p[2:4])[0], struct.unpack("!H", p[6:8])[0]
-        body = p[(28 if at & 0x1FFF == 0 else 20):size]
+        got["apart"] += source.setdefault(who[1], who[0]) != who[0]
+        body = p[start + (8 if at & 0x1FFF == 0 else 0):size]
         first = 0 if at & 0x1FFF == 0 else (at & 0x1FFF) * 8 - 8
         if body != bytes((n * 7 + (n >> 8)) & 255 for n in range(first, first + len(body))):
             got["changed"] += 1

@@ -149,6 +149,8 @@ def halves(how, packet=2000, cut=1480):
     """A packet of the kind in two, a stream each, sent turn about."""
     frame, places, l3 = build()
     b = bytearray(bytes(frame) + bytes((n * 7 + (n >> 8)) & 255 for n in range(packet - (len(frame) - l3))))
+    if SIX:
+        return apart(how, b, places, l3, packet, cut)
     outer = 14 if kind == "l2tp" else l3
     b[l3 + 2:l3 + 4] = struct.pack("!H", packet)
     b[l3 + 24:l3 + 26] = struct.pack("!H", packet - 20)
@@ -171,6 +173,28 @@ def halves(how, packet=2000, cut=1480):
             vm.append(STLVmFixIpv4(offset=l3))
         vm.append(STLVmFixIpv4(offset=outer))
         out.append((Ether(bytes(head + body)), vm, first))
+    return in_turn(how, out)
+
+
+def apart(how, b, places, l3, packet, cut):
+    """The same of a subscriber's IPv6 packet: its sender alone may cut one,
+    and says so in a header between IPv6's and UDP's (rfc8200 4.5)."""
+    b[l3 + 44:l3 + 46] = struct.pack("!H", packet - 40)
+    out = []
+    for first in (True, False):
+        body = b[l3 + 40:l3 + 40 + cut] if first else b[l3 + 40 + cut:]
+        head = b[:l3 + 40] + struct.pack("!BBHI", 17, 0, 1 if first else cut, 0)
+        head[l3 + 4:l3 + 6], head[l3 + 6] = struct.pack("!H", 8 + len(body)), 44
+        if kind == "pppoe6":
+            head[22:24] = struct.pack("!H", 2 + 48 + len(body))
+        vm = [STLVmFlowVar(name="x", value_list=SOME, size=2, op="inc"),
+              STLVmFlowVar(name="n", min_value=1, max_value=0xFFFF, size=2, op="inc"), STLVmWrFlowVar(fv_name="n", pkt_offset=l3 + 46)]
+        vm += [STLVmWrMaskFlowVar(fv_name="x", pkt_offset=o, pkt_cast_size=2, mask=0xFF0F) for o in places if o < l3 + 40]
+        out.append((Ether(bytes(head + body)), vm, first))
+    return in_turn(how, out)
+
+
+def in_turn(how, out):
     if how == "first only":
         out = out[:1]
     elif how == "reversed":
