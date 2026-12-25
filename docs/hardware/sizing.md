@@ -47,8 +47,8 @@ bytes, none lost, in millions a second:
 packets, IPoE from subscribers the most. Eight workers carried 21 to 24
 million from subscribers and 27 to 31 million to them.
 
-**A rate limit on each subscriber costs a third of that or less, and CGNAT
-half.** Every packet of a subscriber then has to reach the one worker that
+**A rate limit on each subscriber costs a third of that or less, a shaper two
+fifths, and CGNAT half.** Every packet of a subscriber then has to reach the one worker that
 holds their limit or their flows, wherever it arrived. IPoE or PPPoE unless
 it says otherwise:
 
