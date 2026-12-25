@@ -52,6 +52,9 @@ For a card with both ports wired, about: `machine` and `links` a minute,
 `spread` one, `functions` two, `sizes` four, `order` three, `limits` one, and
 `rates` twenty.
 
+A run holds both machines while it lasts, as this repository's labs and builds
+do (`scripts/host-claim.sh show` says who has one). A second run is refused.
+
 A run stops after `links` when a cable is not sound, since nothing measured
 over one is worth having. `--anyway` goes on with the ports that are.
 

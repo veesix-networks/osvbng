@@ -21,7 +21,9 @@ sound. A speed is measured and reported, and fails nothing.
 """
 
 import argparse
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -328,7 +330,12 @@ def on_the_bench(rig, r, measure, mtu=2000):
         gen = bench.Generator(rig["peer"], near["wired_to"].rsplit(".", 1)[0], near["wired_to"], far and far["wired_to"], mlx5, rig.get("s_tag", "0x88a8"))
         if not far:
             r.finding("%s: one port is wired, so frames go out by the port they came in" % card["card"])
+        # peer.sh's name for the other machine: held while its card is ours, so
+        # that a lab there is refused and told by whom
+        held = rig["peer"] == "peer"
         try:
+            if held:
+                bench.sh("%s/../peer.sh take qualify" % bench.LOAD)
             gen.up(mtu)
             box.take()
             r.data[card["card"]] = measure(card, box, gen, speed)
@@ -342,6 +349,8 @@ def on_the_bench(rig, r, measure, mtu=2000):
             if box.damaged:
                 r.fail("%s: %d frames arrived damaged: a cable, an optic or its seat, and what else was lost here may be that" % (card["card"], box.damaged))
             gen.down()
+            if held:
+                bench.sh("%s/../peer.sh release" % bench.LOAD, check=False)
 
 
 def line_rate(speed, frame):
@@ -642,6 +651,30 @@ def run(args):
     sys.exit(1 if failed else 0)
 
 
+@contextlib.contextmanager
+def alone():
+    """This machine held for the run as every lab, build and suite here holds
+    it (scripts/host-claim.sh), and by one run of this at a time: two from one
+    checkout take the card from each other, and both read as losses."""
+    lock = open("/tmp/osvbng-qualify.lock", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("another run is going on this machine: wait for it, or stop it first")
+    claim = os.path.join(REPO, "scripts", "host-claim.sh")
+    if subprocess.run([claim, "take", "hardware qualification"]).returncode not in (0, 3):
+        sys.exit(1)
+    # The checkout may have had it already: from a suite that ended without
+    # giving it back, whose place this takes, or from what runs this, whose it
+    # stays.
+    ours = "pid=%d\n" % os.getpid() in bench.sh("sudo cat ${OSVBNG_HOST_CLAIM:-/run/osvbng-host.claim}")
+    try:
+        yield
+    finally:
+        if ours:
+            subprocess.run([claim, "release"])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("what", choices=("find", "run", "report", "modules"))
@@ -660,7 +693,11 @@ def main():
     else:
         # Told to stop, it gives the cards back all the same.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit("told to stop"))
-        {"find": find, "run": run}[args.what](args)
+        if args.what == "find":
+            find(args)
+        else:
+            with alone():
+                run(args)
 
 
 if __name__ == "__main__":
