@@ -8,6 +8,10 @@ one kind out of its port 0 at a rate, each of a random subscriber of the
 
     send.py '{"kind": ..., "mac": ..., "frame": ..., "mpps": ..., "seconds": ...}'
 
+"sessions" is CGNAT with many: every one of 61,440 subscribers, on that many
+ports each, "every" one of them once from one core, or at random. Going down,
+"slots" are the places in a block of 256 ports that are in use.
+
 With "numbered" and "burst" it sends numbered frames of some 240
 subscribers in turn from one core, for the box to be asked whether each
 one's left it in order. With "packets" it sends those sizes of IP packet
@@ -91,6 +95,27 @@ def build():
 
 
 PARTS = 16 if ask.get("to") else 1
+MANY = 0xF000
+
+
+def many():
+    """A stream of CGNAT's many sessions, one frame of each or at random."""
+    frame, places, l3 = build()
+    raw = frame / Raw(b"n" * max(0, ask["frame"] - 4 - len(frame)))
+    op = "inc" if ask.get("every") else "random"
+    if ask.get("slots"):
+        # 198.18.0.h, a block's 256 ports from b * 256 up, and one in use there
+        raw[IP].dst = "198.18.0.0"
+        vm = [STLVmFlowVar(name="h", min_value=0, max_value=MANY // 252 - 1, size=1, op=op), STLVmWrFlowVar(fv_name="h", pkt_offset=33),
+              STLVmFlowVar(name="b", min_value=4, max_value=255, size=1, op=op), STLVmWrFlowVar(fv_name="b", pkt_offset=36),
+              STLVmFlowVar(name="s", value_list=ask["slots"], size=1, op=op), STLVmWrFlowVar(fv_name="s", pkt_offset=37), STLVmFixIpv4(offset=14)]
+    else:
+        vm = [STLVmFlowVar(name="x", min_value=0x1000, max_value=0xFFFF, size=2, op=op)]
+        vm += [STLVmWrFlowVar(fv_name="x", pkt_offset=o) for o in places]
+        vm += [STLVmFlowVar(name="p", min_value=1025, max_value=1024 + ask["sessions"], size=2, op=op), STLVmWrFlowVar(fv_name="p", pkt_offset=l3 + 20), STLVmFixIpv4(offset=l3)]
+    rate = ask["mpps"] * 1e6
+    mode = STLTXSingleBurst(pps=rate, total_pkts=MANY * ask["sessions"]) if ask.get("every") else STLTXCont(pps=rate)
+    return STLStream(packet=STLPktBuilder(pkt=raw, vm=STLScVmRaw(vm)), mode=mode), len(raw) + 4
 
 
 def stream(packet=None, part=0):
@@ -221,10 +246,11 @@ try:
     for packet in ask.get("packets") or [None]:
         c.reset(ports=[0])
         for part in range(PARTS):
-            one, size = stream(packet, part)
+            one, size = many() if ask.get("sessions") else stream(packet, part)
             c.add_streams(one, ports=[0])
         c.clear_stats()
-        c.start(ports=[0], duration=-1 if ask.get("numbered") else ask["seconds"], force=True, **({"core_mask": [1]} if ask.get("numbered") else {}))
+        once = ask.get("numbered") or ask.get("sessions") and ask.get("every")
+        c.start(ports=[0], duration=-1 if once else ask["seconds"], force=True, **({"core_mask": [1]} if once else {}))
         c.wait_on_traffic(ports=[0])
         time.sleep(0.1 if packet else 0.5)
         print(json.dumps({"sent": c.get_stats()[0]["opackets"], "frame": size, "packet": packet}))
