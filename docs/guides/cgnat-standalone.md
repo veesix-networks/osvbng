@@ -245,8 +245,6 @@ logged to an IPFIX collector.
             "outside-network-instance": "default",
             "block-size": 1024,
             "max-blocks-per-subscriber": 1,
-            "max-sessions-per-subscriber": 2000,
-            "max-sessions": 10000,
             "port-range-start": 1024,
             "port-range-end": 65535,
             "filtering": "ENDPOINT_INDEPENDENT",

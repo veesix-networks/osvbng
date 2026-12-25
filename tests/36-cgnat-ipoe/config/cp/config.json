@@ -349,8 +349,6 @@
       "outside-network-instance": "default",
       "block-size": 16,
       "max-blocks-per-subscriber": 1,
-      "max-sessions-per-subscriber": 2000,
-      "max-sessions": 10000,
       "filtering": "ENDPOINT_INDEPENDENT",
       "resilience-group": "srg-1",
       "active-policy": "pref-high",

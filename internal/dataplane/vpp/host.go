@@ -125,5 +125,9 @@ func (d *Driver) checkHost(workers uint32) {
 func (d *Driver) HostFindings() []string {
 	d.launchMu.Lock()
 	defer d.launchMu.Unlock()
-	return append([]string(nil), d.hostFindings...)
+	out := append([]string(nil), d.hostFindings...)
+	if len(d.natShort) > 0 {
+		out = append(out, hostprep.FewerNATSessions)
+	}
+	return out
 }

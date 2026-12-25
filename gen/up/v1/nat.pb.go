@@ -182,6 +182,10 @@ type NatPool struct {
 	// point 11): the UP divides it across its workers at the upsert; a
 	// change clears the pool's sessions and every flow resumes on its
 	// next packet with the same port (entity-disruptive in the tree).
+	// Contract v0.37 (ADR 0139): 0 is the UP's to size from its memory and
+	// the outside prefixes, and a number it has not the memory for is a
+	// pool of as many as it has, which NatPoolStatus.max_sessions says and
+	// the host findings with it.
 	MaxSessions uint32 `protobuf:"varint,22,opt,name=max_sessions,json=maxSessions,proto3" json:"max_sessions,omitempty"`
 	// New sessions per second one subscriber may create (rfc6888 REQ-4
 	// c; CGN-32); 0 is no limit.

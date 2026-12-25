@@ -5,14 +5,17 @@
 package vpp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/hostprep"
 )
 
 // natCaps is cgnat's capability answer as a test stages it: CP-centric
@@ -692,7 +695,7 @@ func TestNatPoolStatusesFromTheDump(t *testing.T) {
 	}
 	pool, _ := d.circuits.natPool("pool-1")
 	api.natPools = []natPoolDetail{
-		{natPoolArgs: pool, Sessions: 42, Mappings: 3, In2outPackets: 1000, Out2inPackets: 900, SessionsCreated: 50, SessionsExpired: 8,
+		{natPoolArgs: pool, SessionCapacity: 1000000, Sessions: 42, Mappings: 3, In2outPackets: 1000, Out2inPackets: 900, SessionsCreated: 50, SessionsExpired: 8,
 			PortExhaustionDrops: 1, SessionLimitDrops: 2, RateLimitDrops: 3, Handoffs: 4, HandoffCongestionDrops: 5, NoMappingDrops: 6},
 		{natPoolArgs: natPoolArgs{PoolID: 99}, Sessions: 7},
 	}
@@ -716,6 +719,35 @@ func TestNatPoolStatusesFromTheDump(t *testing.T) {
 	d.mu.Unlock()
 	if got := d.NatPoolStatuses(); got != nil {
 		t.Fatalf("without cgnat reported %v", got)
+	}
+}
+
+// ADR 0139: a pool the plugin made for fewer sessions than its max-sessions
+// works, its status has the number, and the host findings and the log say so
+// once; one the plugin sized itself is never short.
+func TestAPoolMadeForFewerSessionsIsSaid(t *testing.T) {
+	d, api := withNat(t)
+	var logged bytes.Buffer
+	d.log = slog.New(slog.NewJSONHandler(&logged, nil))
+	if err := d.ApplyEntity("nat_pool", "pool-1", poolEntity(cgnatPool())); err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := d.circuits.natPool("pool-1")
+	for _, c := range []struct {
+		asked, capacity uint32
+		said            bool
+	}{{1_000_000, 400_000, true}, {1_000_000, 400_000, true}, {1_000_000, 1_000_000, false}, {0, 3_900_000, false}} {
+		pool.MaxSessions = c.asked
+		api.natPools = []natPoolDetail{{natPoolArgs: pool, SessionCapacity: c.capacity}}
+		if s := d.NatPoolStatuses(); len(s) != 1 || s[0].GetMaxSessions() != uint64(c.capacity) {
+			t.Fatalf("%+v: status %v", c, s)
+		}
+		if got := slices.Contains(d.HostFindings(), hostprep.FewerNATSessions); got != c.said {
+			t.Errorf("%+v: findings %v", c, d.HostFindings())
+		}
+	}
+	if n := strings.Count(logged.String(), `"finding":"fewer-nat-sessions-than-configured"`); n != 1 {
+		t.Errorf("%d warnings: %s", n, logged.String())
 	}
 }
 

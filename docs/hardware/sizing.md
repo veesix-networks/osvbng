@@ -126,8 +126,8 @@ Eight workers on our test box, 61,440 subscribers, 128 byte packets, none lost:
 - **Sessions hardly change the speed. Subscribers do.** With 3,840 of them the
   same box carried 13 and 17 million. Plan from the table here for a full box.
 - **New sessions:** 7 million a second were opened with none lost.
-- **`max-sessions`** is yours to choose, up to the memory there is. Read what
-  your present NAT holds at the busiest hour, and leave room.
+- **`max-sessions`** need not be set. For more than 8 million sessions set it, up
+  to the memory there is.
 - **A full pool** refuses new sessions and counts them. The ones that are open
   go on.
 - **Subscribers:** a user plane holds 262,144 behind CGNAT, fewer when each has
@@ -155,9 +155,10 @@ these is full**, and every subscriber on the box with it.
 - **`stats-size`** holds their counters. Its default, 256 MB, is enough for
   about 300,000 subscribers.
 
-CGNAT's sessions have memory of their own, taken when you commit a pool: about
-440 MB for each million of its `max-sessions`, used or not. A pool the machine
-has no room for is refused, and the user plane says so.
+CGNAT's sessions have memory of their own, about 440 MB a million. **It sizes
+itself**: a pool takes up to a quarter of the free memory, and at most enough for
+8 million sessions, when it is made. A user plane with no pool takes none. Set
+`max-sessions` when you want another number.
 
 `osvbng support-capture` records how much of each is in use. Before 1.2.0
 `heap-size` was 512 MB unless set, which eight workers filled at 14,000 PPPoE

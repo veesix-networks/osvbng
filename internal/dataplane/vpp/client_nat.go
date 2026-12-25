@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
 	"go.fd.io/govpp/api"
 
@@ -39,19 +40,15 @@ func (c *govppClient) NatPoolUpsert(ctx context.Context, a natPoolArgs) error {
 			return fmt.Errorf("cgnat_pool_upsert: max_sessions %d is below the sessions a worker holds, the pool stands as it was", a.MaxSessions)
 		}
 		if errors.Is(err, api.INVALID_MEMORY_SIZE) {
-			// The plugin takes a pool's memory whole when it is made
-			// (ADR 0138); what it needs and what there is are in VPP's log.
-			return fmt.Errorf("cgnat_pool_upsert: the machine has not the memory for %d sessions, about %d MB: lower max-sessions or give the user plane more memory",
-				a.MaxSessions, natPoolMemoryMB(a.MaxSessions))
+			// The plugin makes a pool for the sessions there is memory
+			// for (ADR 0139), so this is a machine with none left; the
+			// figures are in VPP's log.
+			return errors.New("cgnat_pool_upsert: the machine has no memory left for a pool's sessions")
 		}
 		return fmt.Errorf("cgnat_pool_upsert: %w", err)
 	}
 	return nil
 }
-
-// natPoolMemoryMB is about what the sessions of a pool take, 440 bytes
-// each as measured, and up to 510 where a table's size is rounded up.
-func natPoolMemoryMB(sessions uint32) uint64 { return uint64(sessions) * 440 >> 20 }
 
 // natPoolUpsertAPI is the wire form of a pool: the fixed arrays with
 // their counts in use.
@@ -102,8 +99,9 @@ func (c *govppClient) NatPoolDump(ctx context.Context) ([]natPoolDetail, error) 
 			return nil, fmt.Errorf("cgnat_pool_dump: %w", err)
 		}
 		detail := natPoolDetail{
-			natPoolArgs: natPoolArgsOf(d),
-			Sessions:    d.Sessions, Mappings: d.Mappings, Bypassed: d.Bypassed,
+			natPoolArgs:     natPoolArgsOf(d),
+			SessionCapacity: d.SessionCapacity,
+			Sessions:        d.Sessions, Mappings: d.Mappings, Bypassed: d.Bypassed,
 			In2outPackets: d.In2outPackets, Out2inPackets: d.Out2inPackets,
 			SessionsCreated: d.SessionsCreated, SessionsExpired: d.SessionsExpired,
 			PortExhaustionDrops: d.PortExhaustionDrops, SessionLimitDrops: d.SessionLimitDrops,
@@ -159,6 +157,7 @@ func natPoolArgsOf(d *cgnat.CgnatPoolDetails) natPoolArgs {
 	for _, p := range d.OutsidePrefixes[:n] {
 		a.OutsidePrefixes = append(a.OutsidePrefixes, p.String())
 	}
+	slices.Sort(a.OutsidePrefixes)
 	return a
 }
 
