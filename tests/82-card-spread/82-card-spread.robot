@@ -202,8 +202,9 @@ An Overloaded Worker Is Found From Osvbng's Own State
     # A ConnectX also discards what it has no room to keep until a queue
     # takes it, which its kernel interface alone counts (osvbng #910).
     IF    '${driver}' == 'mlx5'
-        ${card-says} =    Host Should Succeed    ethtool -S $(ls /sys/bus/pci/devices/${card}.${port}/net) | awk '/ rx_discards_phy:/ {print $2}'
-        Should Be Equal As Integers    ${losses}[port-buffer-drops]    ${card-says}    the state has not the card's own count
+        ${card_says} =    Host Should Succeed    ethtool -S $(ls /sys/bus/pci/devices/${card}.${port}/net) | grep -w rx_discards_phy
+        ${card_says} =    Evaluate    $card_says.split()[-1]
+        Should Be Equal As Integers    ${losses}[port-buffer-drops]    ${card_says}    the state has not the card's own count
     END
     IF    ${lost} == 0 and '${driver}' != 'mlx5'
         Skip    one worker took all this 10G port gave, ${rise}[${busiest}][0] packets, so none was overloaded
