@@ -996,6 +996,7 @@ func (d *Driver) launchVPP() error {
 	d.launchMu.Lock()
 	d.launchedPorts = held
 	d.launchMu.Unlock()
+	d.giveUpRoCE()
 	lc := d.cfg.Launch
 
 	shmPath, eventSocket := d.puntPaths()

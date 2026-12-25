@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/veesix-networks/osvbng/internal/hostprep"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
 // The polling CPUs are the workers', where `cpu { relative }` puts
@@ -99,5 +101,44 @@ func TestTheDriverReportsAnUnpreparedHost(t *testing.T) {
 	}
 	if n := strings.Count(logged.String(), "workers and ports are on different sockets"); n != 2 {
 		t.Fatalf("%d warnings: %s", n, logged.String())
+	}
+}
+
+// osvbng #939: RDMA is turned off on a life's ConnectX ports and on no other
+// device, a port it stays on forwards all the same, and the status says so.
+func TestAConnectXKeepsNoPortForRDMA(t *testing.T) {
+	savedGive, savedKeeps, savedKernel := giveUpRoCE, keepsRoCE, hostKernel
+	t.Cleanup(func() { giveUpRoCE, keepsRoCE, hostKernel = savedGive, savedKeeps, savedKernel })
+	hostKernel = hostprep.Host{Root: t.TempDir()}
+	on := map[string]bool{"0000:12:00.0": true, "0000:12:00.1": true}
+	var asked []string
+	giveUpRoCE = func(pci string) (bool, error) {
+		asked = append(asked, pci)
+		if pci == "0000:12:00.1" {
+			return false, kernelnet.ErrRoCEInUse
+		}
+		on[pci] = false
+		return true, nil
+	}
+	keepsRoCE = func(pci string) (bool, error) { return on[pci], nil }
+
+	var logged bytes.Buffer
+	lc := defaultLaunchConfig()
+	lc.CPUs = []int{1, 2}
+	lc.DPDK = []dpdkPort{{Role: "access0", PCI: "0000:12:00.0", Kernel: mlx5KernelDriver},
+		{Role: "core0", PCI: "0000:12:00.1", Kernel: mlx5KernelDriver}, {Role: "core1", PCI: "0000:37:00.0"}}
+	d := New(slog.New(slog.NewJSONHandler(&logged, nil)), Config{LaunchVPP: true, Launch: lc}, nil)
+	d.giveUpRoCE()
+	if !reflect.DeepEqual(asked, []string{"0000:12:00.0", "0000:12:00.1"}) {
+		t.Errorf("asked of %v", asked)
+	}
+	d.checkHost(1)
+	if !slices.Contains(d.HostFindings(), hostprep.RDMAKeepsPort) || strings.Count(logged.String(), `"finding":"rdma-keeps-udp-4791"`) != 1 {
+		t.Errorf("one port keeps it: %v, %s", d.HostFindings(), logged.String())
+	}
+	on["0000:12:00.1"] = false
+	d.checkHost(1)
+	if slices.Contains(d.HostFindings(), hostprep.RDMAKeepsPort) {
+		t.Errorf("no port keeps it: %v", d.HostFindings())
 	}
 }

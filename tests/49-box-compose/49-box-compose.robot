@@ -51,6 +51,8 @@ Suite Setup         Deploy Box
 Suite Teardown      Destroy Box
 
 *** Variables ***
+# the node's virtual functions of the port, given back at the end
+${cx5-vfs}          ${EMPTY}
 ${lab-name}         osvbng-box-compose
 ${lab-file}         ${CURDIR}/49-box-compose.clab.yml
 ${box}              ${CURDIR}/../../deploy/box
@@ -96,9 +98,32 @@ The ConnectX Port Sends And Obeys Pause Frames Before The UP Takes It
     Host Should Succeed    sudo ethtool -A ${cx5-dev} autoneg off rx on tx on || true
     Port Flow Control Should Be    on
 
+The ConnectX Port Has RDMA On And No Virtual Function Before The UP Takes It
+    [Documentation]    The ground of the RDMA case (osvbng #939): on is how
+    ...    the kernel brings the card up. A port with virtual functions is
+    ...    left alone, so the node's are taken from it for the suite.
+    ${vfs} =    Host Should Succeed    cat /sys/bus/pci/devices/0000:12:00.0/sriov_numvfs
+    Set Suite Variable    ${cx5-vfs}    ${vfs.strip()}
+    Host Should Succeed    echo 0 > /sys/bus/pci/devices/0000:12:00.0/sriov_numvfs
+    Host Should Succeed    devlink dev param set pci/0000:12:00.0 name enable_roce value true cmode driverinit && devlink dev reload pci/0000:12:00.0
+    RDMA Should Be    true
+
 The UP Comes Up And Attaches To Its Dataplane
     Compose Should Succeed    up -d up
     Wait For UP Attached    ${up}    90s
+
+The Card Keeps No UDP Port For RDMA Once The UP Has It
+    [Documentation]    osvbng #939: with RDMA on the card keeps what is sent
+    ...    to UDP port 4791 and the dataplane never has it. The user plane
+    ...    turned it off before VPP opened the port, by the compose file's
+    ...    capabilities, and the status has nothing to say of it.
+    RDMA Should Be    false
+    ${out} =    Compose Should Succeed    logs up
+    ${times} =    Get Count    ${out}    "msg":"rdma turned off"
+    Should Be Equal As Integers    ${times}    1
+    Wait Until Keyword Succeeds    90s    2s    UP Should Be Converged    ${cp}    ${logical-up}
+    ${rows} =    CLI Table    ${cp}    user-planes
+    Should Not Contain    ${rows}[0][host-findings]    rdma-keeps-udp-4791
 
 The UP's Shared Memory Holds Its Punt Region
     [Documentation]    VPP's threads write the punt region a slot at a
@@ -320,6 +345,11 @@ The User Plane Taken Down Leaves No Device Of Its Own On The Host
     Should Not Contain    ${namespaces}    dataplane
 
 *** Keywords ***
+RDMA Should Be
+    [Arguments]    ${want}
+    ${out} =    Host Should Succeed    devlink dev param show pci/0000:12:00.0 name enable_roce
+    Should Contain    ${out}    value ${want}
+
 Port Kernel MTU Should Be
     [Arguments]    ${want}
     ${mtu} =    Host Should Succeed    cat /sys/bus/pci/devices/${port-pci}/net/*/mtu
@@ -390,6 +420,9 @@ Destroy Box
         Run And Return Rc And Output    docker logs ${container} > ${TEST_LOG_DIR}/${lab-name}-${container}.log 2>&1
     END
     IF    not ${keep}    Run And Return Rc And Output    ${compose} down -v
+    IF    not ${keep} and '${cx5-vfs}'
+        Run Keyword And Ignore Error    Host Should Succeed    echo ${cx5-vfs} > /sys/bus/pci/devices/0000:12:00.0/sriov_numvfs
+    END
     Destroy Topology    ${lab-file}
     Delete Host Bridge    ${bridge}
     IF    not ${keep}    Run Keyword And Ignore Error    Host Should Succeed    ${hw} reset
