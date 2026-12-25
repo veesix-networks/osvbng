@@ -38,7 +38,7 @@ func TestGovppClientCgnatUnaryCalls(t *testing.T) {
 		}
 	}
 	c = newGovppClient(&fakeConn{invokeErr: api.INVALID_MEMORY_SIZE})
-	if err := c.NatPoolUpsert(ctx, pool); err == nil || !strings.Contains(err.Error(), "not the memory for 100000 sessions, about 41 MB") {
+	if err := c.NatPoolUpsert(ctx, pool); err == nil || !strings.Contains(err.Error(), "no memory left") {
 		t.Fatalf("a pool with no memory for it: %v", err)
 	}
 	c = newGovppClient(&fakeConn{invokeErr: api.TABLE_TOO_BIG})

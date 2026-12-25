@@ -145,7 +145,9 @@ Both Members Converge And The Pool Reaches Both
     Wait For Core BGP Peer Established    ${core}    ${lo-up2}
     FOR    ${up}    IN    ${up1}    ${up2}
         Wait Until Keyword Succeeds    30s    2s    Pool Should Be In VPP    ${up}    1    ${outside}    ${block}    ${capacity}
-        Pool Should Be In VPP    ${up}    2    ${outside-small}    ${small-block}    10000
+        # No max-sessions: a session a port of its one address (ADR 0139).
+        Pool Should Be In VPP    ${up}    2    ${outside-small}    ${small-block}    ${64512}
+        CGNAT Pool Field Should Be    ${up}    2    max-sessions-per-subscriber    2000
     END
     FOR    ${prefix}    IN    ${outside}    ${outside-small}
         Wait Until Keyword Succeeds    60s    2s    Core Path Count Should Be    ${core}    ${prefix}    2
@@ -526,6 +528,23 @@ No Barrier Was Taken For A Mapping
     Should Be Equal As Integers    ${b1}    ${BARRIERS_UP1}    up1 took ${b1} barriers, had ${BARRIERS_UP1} before the churn
     Should Be Equal As Integers    ${b2}    ${BARRIERS_UP2}    up2 took ${b2} barriers, had ${BARRIERS_UP2} before the churn
 
+An Outside Prefix That Joins A Pool Ends No Session
+    [Documentation]    ADR 0139: the commit is hitless, so it is taken with
+    ...    nothing acknowledged, and it is: both members have the prefix,
+    ...    the pool's sessions are the ones there were and no new one was
+    ...    made in place of any, and every flow moves on.
+    ${created} =    CGNAT Pool Field    ${up1}    1    created
+    ${live} =    CGNAT Pool Field    ${up1}    1    sessions
+    Should Be True    ${live} > 0    the pool has no session to keep
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/prefix-joins.json
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Wait Until Keyword Succeeds    30s    1s    Pool Should Have Prefix    ${up}    1    100.64.2.0/29
+    END
+    Stream Flows Move    ${subscribers}    ${ALL-FLOWS}
+    ${now} =    CGNAT Pool Field    ${up1}    1    created
+    Should Be Equal As Integers    ${now}    ${created}    ${${now} - ${created}} sessions were made again of ${live}
+    CGNAT Mappings In VPP Should Be    ${up1}    ${translated}
+
 A Max-Sessions Shrink Below Live Is Refused And A Raise Is Acknowledged With The Flows Resuming
     [Documentation]    ADR 0062 point 11, CFG-45 (ADR 0022): max-sessions
     ...    is entity-disruptive, so the Set carries the acknowledgement;
@@ -641,6 +660,11 @@ Destroy NAT Lab
     Destroy Topology    ${lab-file}    ${cp}    ${up1}    ${up2}
     Delete Host Bridge    ${bridge}
     Harvest Coverage    36-cgnat-ipoe    ${cover-nodes}
+
+Pool Should Have Prefix
+    [Arguments]    ${up}    ${pool_id}    ${prefix}
+    ${p} =    CGNAT Pool In VPP    ${up}    ${pool_id}
+    Should Contain    ${p}[prefixes]    ${prefix}    pool ${pool_id} on ${up}: ${p}
 
 Pool Should Be In VPP
     [Documentation]    The member's pool by its id carries the outside

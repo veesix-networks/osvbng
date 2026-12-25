@@ -315,6 +315,9 @@ type Driver struct {
 	// hostFindings is what the host lacks for this life's polling
 	// CPUs (host.go, ADR 0113 point 5). Under launchMu.
 	hostFindings []string
+	// natShort is the pools the plugin made for fewer sessions than their
+	// max-sessions, as of the last report (ADR 0139).
+	natShort map[string]bool
 	// desiredAgg is each aggregated role's aggregation as its
 	// DataplanePort last held it, for the next launch (aggregate.go,
 	// ADR 0111 point 4); a role absent from it launches with the

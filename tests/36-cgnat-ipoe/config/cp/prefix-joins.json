@@ -1,0 +1,1 @@
+{"nat": {"pools": {"pool": [{"config": {"name": "cgn-1"}, "outside-prefixes": {"outside-prefix": [{"config": {"prefix": "100.64.2.0/29"}}]}}]}}}

@@ -527,12 +527,12 @@ func dumps(c *govppClient) map[string]func() error {
 // still lacks.
 func TestGovppClientCgnat(t *testing.T) {
 	ctx := context.Background()
-	pool := natPoolArgs{PoolID: 7, Filtering: 2, OutsideTable: 3, InsideTables: []uint32{1, 4}, OutsidePrefixes: []string{"203.0.113.0/24", "198.51.100.0/25"},
+	pool := natPoolArgs{PoolID: 7, Filtering: 2, OutsideTable: 3, InsideTables: []uint32{1, 4}, OutsidePrefixes: []string{"198.51.100.0/25", "203.0.113.0/24"},
 		PortRangeStart: 1024, PortRangeEnd: 65535, BlockSize: 512, MaxBlocksPerSubscriber: 4, MaxSessionsPerSubscriber: 2000,
 		SessionRateLimit: 100, MaxSessions: 1000000, PortReuseTimeout: 120, UDPTimeout: 300, TCPEstablishedTimeout: 7440,
 		TCPTransitoryTimeout: 240, ICMPTimeout: 60, PortKey: 0xfeed}
 	req, err := natPoolUpsertAPI(pool)
-	if err != nil || req.NInsideVrfs != 2 || req.NOutsidePrefixes != 2 || req.OutsidePrefixes[1].String() != "198.51.100.0/25" || req.Filtering != 2 {
+	if err != nil || req.NInsideVrfs != 2 || req.NOutsidePrefixes != 2 || req.OutsidePrefixes[1].String() != "203.0.113.0/24" || req.Filtering != 2 {
 		t.Fatalf("pool wire %+v %v", req, err)
 	}
 	details := &cgnat.CgnatPoolDetails{PoolID: req.PoolID, Filtering: req.Filtering, OutsideVrfID: req.OutsideVrfID,

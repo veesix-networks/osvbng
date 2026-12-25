@@ -28,8 +28,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "cgnat"
-	APIVersion = "1.4.0"
-	VersionCrc = 0xba9091ee
+	APIVersion = "1.5.0"
+	VersionCrc = 0x76f2d182
 )
 
 // CgnatEventReason defines enum 'cgnat_event_reason'.
@@ -1272,6 +1272,8 @@ func (m *CgnatPoolDelReply) Unmarshal(b []byte) error {
 //     reassembly, both directions
 //   - bypassed - (1.2) inside packets to one of the pool's
 //     no-translate destinations, passed untranslated
+//   - session_capacity - (1.5) the sessions the pool was made for,
+//     fewer than max_sessions where memory was short
 //   - n_destinations - (1.2) how many of destinations are set
 //   - destinations - (1.2) the no-translate destination set as
 //     programmed
@@ -1322,13 +1324,14 @@ type CgnatPoolDetails struct {
 	Hairpinned               uint64               `binapi:"u64,name=hairpinned" json:"hairpinned,omitempty"`
 	Fragments                uint64               `binapi:"u64,name=fragments" json:"fragments,omitempty"`
 	Bypassed                 uint64               `binapi:"u64,name=bypassed" json:"bypassed,omitempty"`
+	SessionCapacity          uint32               `binapi:"u32,name=session_capacity" json:"session_capacity,omitempty"`
 	NDestinations            uint8                `binapi:"u8,name=n_destinations" json:"n_destinations,omitempty"`
 	Destinations             [32]CgnatDestination `binapi:"cgnat_destination[32],name=destinations" json:"destinations,omitempty"`
 }
 
 func (m *CgnatPoolDetails) Reset()               { *m = CgnatPoolDetails{} }
 func (*CgnatPoolDetails) GetMessageName() string { return "cgnat_pool_details" }
-func (*CgnatPoolDetails) GetCrcString() string   { return "8f355ed2" }
+func (*CgnatPoolDetails) GetCrcString() string   { return "fee795e9" }
 func (*CgnatPoolDetails) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -1385,6 +1388,7 @@ func (m *CgnatPoolDetails) Size() (size int) {
 	size += 8 // m.Hairpinned
 	size += 8 // m.Fragments
 	size += 8 // m.Bypassed
+	size += 4 // m.SessionCapacity
 	size += 1 // m.NDestinations
 	for j1 := 0; j1 < 32; j1++ {
 		size += 1      // m.Destinations[j1].Prefix.Address.Af
@@ -1454,6 +1458,7 @@ func (m *CgnatPoolDetails) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeUint64(m.Hairpinned)
 	buf.EncodeUint64(m.Fragments)
 	buf.EncodeUint64(m.Bypassed)
+	buf.EncodeUint32(m.SessionCapacity)
 	buf.EncodeUint8(m.NDestinations)
 	for j0 := 0; j0 < 32; j0++ {
 		buf.EncodeUint8(uint8(m.Destinations[j0].Prefix.Address.Af))
@@ -1517,6 +1522,7 @@ func (m *CgnatPoolDetails) Unmarshal(b []byte) error {
 	m.Hairpinned = buf.DecodeUint64()
 	m.Fragments = buf.DecodeUint64()
 	m.Bypassed = buf.DecodeUint64()
+	m.SessionCapacity = buf.DecodeUint32()
 	m.NDestinations = buf.DecodeUint8()
 	for j0 := 0; j0 < 32; j0++ {
 		m.Destinations[j0].Prefix.Address.Af = ip_types.AddressFamily(buf.DecodeUint8())
@@ -1588,7 +1594,11 @@ func (m *CgnatPoolDump) Unmarshal(b []byte) error {
 //	- session_rate_limit - new sessions per second one mapping
 //	       may create (rfc6888 REQ-4 c); 0 for no limit
 //	- max_sessions - translation sessions this pool may hold on
-//	       this instance, divided across the workers at upsert
+//	       this instance, divided across the workers at upsert; (1.5) 0
+//	       for one a port of the outside prefixes, in no more than a
+//	       quarter of the memory there is and at most 8 million. Where
+//	       there is not the memory for the number given, the pool is
+//	       made for as many as there is (the dump's session_capacity)
 //	- port_reuse_timeout - seconds a released UDP or ICMP port
 //	       rests before it is handed out again (rfc6888 REQ-8), and
 //	       every port of the pool's blocks after a state loss (a
@@ -1933,7 +1943,7 @@ func file_cgnat_binapi_init() {
 	api.RegisterMessage((*CgnatMappingUpsertReply)(nil), "cgnat_mapping_upsert_reply_e8d4e804")
 	api.RegisterMessage((*CgnatPoolDel)(nil), "cgnat_pool_del_f797ec5c")
 	api.RegisterMessage((*CgnatPoolDelReply)(nil), "cgnat_pool_del_reply_e8d4e804")
-	api.RegisterMessage((*CgnatPoolDetails)(nil), "cgnat_pool_details_8f355ed2")
+	api.RegisterMessage((*CgnatPoolDetails)(nil), "cgnat_pool_details_fee795e9")
 	api.RegisterMessage((*CgnatPoolDump)(nil), "cgnat_pool_dump_51077d14")
 	api.RegisterMessage((*CgnatPoolUpsert)(nil), "cgnat_pool_upsert_074b19f9")
 	api.RegisterMessage((*CgnatPoolUpsertReply)(nil), "cgnat_pool_upsert_reply_e8d4e804")

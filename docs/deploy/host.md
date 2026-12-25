@@ -76,6 +76,7 @@ state, a column of `osvbng show user-planes`.
 | `interrupts-on-cpus` | Device interrupts are placed on the CPUs by default (`irqaffinity=`). |
 | `workers-and-ports-on-other-sockets` | A worker is on a CPU socket that has none of the user plane's cards, or a card is on one that has no worker. `osvbng host prepare` cannot change it: see [CPUs](../hardware/cpus.md). |
 | `rdma-keeps-udp-4791` | A ConnectX port's card keeps what is sent to UDP port 4791. See [below](#a-connectx-port-and-rdma). |
+| `fewer-nat-sessions-than-configured` | A CGNAT pool's `max-sessions` needs more memory than there is. The pool works, and holds as many sessions as fit. |
 | `fewer-workers-than-configured` | The user plane has fewer CPUs on its cards' sockets, or fewer hugepages, than its `workers` need. It runs with fewer. |
 
 ### A ConnectX port and RDMA

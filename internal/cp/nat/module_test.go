@@ -663,3 +663,20 @@ func TestPoolKeyGeneratedOnceAndJournaled(t *testing.T) {
 		t.Fatalf("refused append: %v, set %v", err, again.Set("b"))
 	}
 }
+
+// ADR 0139: what an operator has to say of a pool is its addresses and its
+// blocks. The user plane sizes it (0 on the wire), and a subscriber's limit is
+// 2000.
+func TestAPoolNeedsNoSessionNumbers(t *testing.T) {
+	ds := start(t)
+	mustCommit(t, ds, base)
+	if err := commit(t, ds, `{"nat": {"pools": {"pool": [{"config": {"name": "a", "id": 1, "outside-network-instance": "default", "block-size": 1024}`+
+		inside("100.64.0.0/24", "default")+`, "outside-prefixes": {"outside-prefix": [{"config": {"prefix": "203.0.113.0/30"}}]}}]}}}`); err != nil {
+		t.Fatal(err)
+	}
+	tree, _ := ds.Running()
+	ps, err := nat.Pools(tree)
+	if err != nil || ps["a"].Entity.GetMaxSessions() != 0 || ps["a"].Entity.GetMaxSessionsPerSubscriber() != 2000 {
+		t.Fatalf("%v %v", ps["a"].Entity, err)
+	}
+}

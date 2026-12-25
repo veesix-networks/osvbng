@@ -40,9 +40,9 @@ module: osvbng-nat
      |     |  +--rw outside-network-instance      leafref
      |     |  +--rw block-size                    uint16
      |     |  +--rw max-blocks-per-subscriber?    uint8
-     |     |  +--rw max-sessions-per-subscriber   uint32
+     |     |  +--rw max-sessions-per-subscriber?  uint32
      |     |  +--rw session-rate-limit?           uint32
-     |     |  +--rw max-sessions                  uint32
+     |     |  +--rw max-sessions?                 uint32
      |     |  +--rw port-reuse-timeout?           uint32
      |     |  +--rw port-range-start?             uint16
      |     |  +--rw port-range-end?               uint16
@@ -125,9 +125,9 @@ module: osvbng-nat
 | `outside-network-instance` | network instance | mandatory | Where the outside prefixes are routed. |
 | `block-size` | 1..64512 | mandatory | Ports per block. Must divide the port range. |
 | `max-blocks-per-subscriber` | 1..16 | 1 | Blocks one subscriber may hold under PBA. The next block comes from the same address. |
-| `max-sessions-per-subscriber` | 1.. | mandatory | Translation sessions one subscriber may hold. The next is dropped and counted; nothing is evicted. |
+| `max-sessions-per-subscriber` | 1.. | 2000 | Translation sessions one subscriber may hold. A stop for a home that misbehaves, not a size for one that does not. The next is dropped and counted; nothing is evicted. |
 | `session-rate-limit` | 1.. per second | - | New sessions per second one subscriber may create. Unset, no limit. |
-| `max-sessions` | 1.. | mandatory | Sessions the pool may hold on one user plane, shared evenly over its workers. **Their memory is taken when you commit the pool, about 440 MB a million**, and a pool the machine has no room for is refused. A change clears the pool's sessions. See [How much memory?](../hardware/sizing.md#2-how-much-memory) |
+| `max-sessions` | 1.. | sized by the user plane | Sessions the pool may hold on one user plane, shared evenly over its workers. **Leave it unset**, and the user plane makes room for one session a public port, in no more than a quarter of its free memory and at most 8 million. Set it for more, or less: a million take about 440 MB. With less memory than your number needs the pool holds what fits, and `host-findings` has `fewer-nat-sessions-than-configured`. A change clears the pool's sessions. |
 | `port-reuse-timeout` | seconds | 120 | How long a released UDP or ICMP port rests before reuse. A TCP port closed by the state machine is reusable at once. |
 | `port-range-start`, `port-range-end` | 1024..65535 | 1024, 65535 | The usable outside ports. |
 | `filtering` | `ENDPOINT_INDEPENDENT`, `ADDRESS_DEPENDENT` | ENDPOINT_INDEPENDENT | Inbound to an open mapping from any remote, or only from a remote address the mapping has a session to. |
@@ -327,8 +327,8 @@ active member. Two IPFIX collectors, one per transport.
   "nat": {
     "pools": {"pool": [
       {"config": {"name": "cgn-pba", "id": 1, "mode": "PBA", "outside-network-instance": "default",
-                  "block-size": 512, "max-blocks-per-subscriber": 4, "max-sessions-per-subscriber": 2000, "session-rate-limit": 200,
-                  "max-sessions": 1000000, "port-range-start": 1024, "port-range-end": 65535, "filtering": "ENDPOINT_INDEPENDENT",
+                  "block-size": 512, "max-blocks-per-subscriber": 4, "session-rate-limit": 200,
+                  "port-range-start": 1024, "port-range-end": 65535, "filtering": "ENDPOINT_INDEPENDENT",
                   "utilisation-alarm-percent": 90, "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"},
        "inside-prefixes": {"inside-prefix": [{"config": {"prefix": "100.64.0.0/21", "network-instance": "default"}}]},
        "outside-prefixes": {"outside-prefix": [{"config": {"prefix": "192.0.2.0/28", "excluded": ["192.0.2.0", "192.0.2.15"]}}]},
@@ -338,7 +338,7 @@ active member. Two IPFIX collectors, one per transport.
          {"config": {"prefix": "198.18.1.0/24", "port-start": 53, "port-end": 53}}
        ]}},
       {"config": {"name": "cgn-det", "id": 2, "mode": "DETERMINISTIC", "outside-network-instance": "default",
-                  "block-size": 64, "max-sessions-per-subscriber": 2000, "max-sessions": 1000000,
+                  "block-size": 64,
                   "resilience-group": "srg-1", "active-policy": "pref-high", "backup-policy": "pref-low"},
        "deterministic": {"config": {"dynamic-factor": 2, "max-ports": 2048, "algorithm": "SEQUENTIAL"}},
        "inside-prefixes": {"inside-prefix": [{"config": {"prefix": "100.64.8.0/24", "network-instance": "default"}}]},

@@ -248,6 +248,9 @@ const (
 	// RDMAKeepsPort is a ConnectX port whose card keeps UDP port 4791 (the
 	// VPP driver's finding, osvbng #939).
 	RDMAKeepsPort = "rdma-keeps-udp-4791"
+	// FewerNATSessions is a CGNAT pool made for fewer sessions than its
+	// max-sessions, for want of memory (the VPP driver's, ADR 0139).
+	FewerNATSessions = "fewer-nat-sessions-than-configured"
 	// SocketsApart is Sockets' and no part of a host's preparation: the
 	// CPUs a user plane was given and the slots its cards are in.
 	SocketsApart = "workers-and-ports-on-other-sockets"

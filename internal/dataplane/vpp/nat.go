@@ -13,6 +13,7 @@ import (
 	"time"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/hostprep"
 )
 
 // The NAT entities (ADR 0062; context/design/cgnat.md, "The capability
@@ -86,6 +87,9 @@ type natDestination struct {
 // and the counters summed over the workers for NatPoolStatus.
 type natPoolDetail struct {
 	natPoolArgs
+	// SessionCapacity is what the pool was made for: MaxSessions, or fewer
+	// for want of memory, or the plugin's own choice (cgnat.api 1.5).
+	SessionCapacity                        uint32
 	Sessions, Mappings                     uint64
 	In2outPackets, Out2inPackets           uint64
 	SessionsCreated, SessionsExpired       uint64
@@ -233,6 +237,9 @@ func natPoolOfEntity(p *upv1.NatPool, caps *NatCapabilities, reg *circuitRegistr
 		}
 		a.OutsidePrefixes = append(a.OutsidePrefixes, n.String())
 	}
+	// Their order says nothing, and the plugin keeps one that joined a
+	// programmed pool at the end.
+	slices.Sort(a.OutsidePrefixes)
 	if p.GetPortRangeStart() > 65535 || p.GetPortRangeEnd() > 65535 || p.GetPortRangeStart() > p.GetPortRangeEnd() {
 		return a, fmt.Errorf("port range %d-%d is not a range within 0 to 65535 in order", p.GetPortRangeStart(), p.GetPortRangeEnd())
 	}
@@ -287,6 +294,9 @@ func (d *Driver) natGate(typeName, id string) (*NatCapabilities, error) {
 // sessions on a 2.2 GHz machine from 2017, so a second is given for each
 // million beside every call's own.
 func natPoolTimeout(sessions uint32) time.Duration {
+	if sessions == 0 {
+		sessions = 8_000_000 // the most the plugin makes one for unasked
+	}
 	return applyTimeout + time.Duration(sessions/1_000_000)*time.Second
 }
 
@@ -780,13 +790,21 @@ func (d *Driver) NatPoolStatuses() []*upv1.NatPoolStatus {
 		return nil
 	}
 	var out []*upv1.NatPoolStatus
+	short := map[string]bool{}
 	for _, p := range pools {
 		id, ok := d.circuits.natPoolEntity(p.PoolID)
 		if !ok {
 			continue
 		}
+		if p.SessionCapacity < p.MaxSessions {
+			short[id] = true
+			if !d.natIsShort(id) {
+				d.log.Warn("fewer nat sessions than configured", "finding", hostprep.FewerNATSessions, "pool", id, "configured", p.MaxSessions, "capacity", p.SessionCapacity,
+					"fix", "lower the pool's max-sessions, leave it unset, or give the user plane more memory")
+			}
+		}
 		out = append(out, &upv1.NatPoolStatus{
-			PoolId: id, Sessions: p.Sessions, MaxSessions: uint64(p.MaxSessions), Mappings: p.Mappings,
+			PoolId: id, Sessions: p.Sessions, MaxSessions: uint64(p.SessionCapacity), Mappings: p.Mappings,
 			TranslationsIn2Out: p.In2outPackets, TranslationsOut2In: p.Out2inPackets,
 			SessionsCreated: p.SessionsCreated, SessionsExpired: p.SessionsExpired,
 			PortExhaustionDrops: p.PortExhaustionDrops, SessionLimitDrops: p.SessionLimitDrops,
@@ -797,8 +815,19 @@ func (d *Driver) NatPoolStatuses() []*upv1.NatPoolStatus {
 			Bypassed: p.Bypassed,
 		})
 	}
+	d.launchMu.Lock()
+	d.natShort = short
+	d.launchMu.Unlock()
 	slices.SortFunc(out, func(a, b *upv1.NatPoolStatus) int { return strings.Compare(a.PoolId, b.PoolId) })
 	return out
+}
+
+// natIsShort is whether the last report found the pool made for fewer
+// sessions than its max-sessions.
+func (d *Driver) natIsShort(id string) bool {
+	d.launchMu.Lock()
+	defer d.launchMu.Unlock()
+	return d.natShort[id]
 }
 
 // natCounters is the NAT counters of the sessions named, for the stats
