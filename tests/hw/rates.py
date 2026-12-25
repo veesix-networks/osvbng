@@ -108,6 +108,8 @@ class Box:
         self.run = tempfile.mkdtemp(prefix="osvbng-qualify-")
         # frames that arrived with a wrong checksum, over every start
         self.damaged, self.damaged_before = 0, 0
+        # how long the card stopped receiving for its L2TP rules (l2tp_rules)
+        self.pause_ms = None
 
     def port_damaged(self):
         """The frames both ports counted as damaged when the user plane has a
@@ -185,6 +187,7 @@ class Box:
         61,440 subscribers and as many sessions as they make."""
         self.stop()
         self.service, self.outside_flows = service, None
+        self.workers, self.warm = workers, False
         limits = {"limits": self.LIMITS, "shaped": self.SHAPED}.get(service, "")
         devices = "dev %s { name in0 }" % self.inside
         if self.outside:
@@ -287,11 +290,42 @@ plugins { plugin default { disable } %s }
         # a ConnectX's and an X710's rules are made beside the traffic
         time.sleep(8 if workers > 1 else 2)
 
+    def rules(self):
+        """How many rules an 82599 was given so far, None for another card."""
+        m = re.search(r"flow_director_added_filters\s+(\d+)", self.cli("show hardware-interfaces in0"))
+        return int(m[1]) if m else None
+
+    def l2tp_rules(self, gen):
+        """An 82599 stops receiving for a moment as it is given its first
+        rules for L2TP calls (osvbng-vpp's patch 0029): whatever is on its way
+        to the port then is lost, once after a start. It is measured here by
+        itself, by numbered frames, and done with before anything else of L2TP
+        is measured: in a trial it read as the box's limit, and as a loss of
+        whatever kind and size happened to be sent then."""
+        if self.warm:
+            return
+        self.warm = True
+        for _ in range(8):
+            before = self.rules()
+            # with nothing sent the counter is not there yet
+            o = order(self, gen, "l2tp", 0.5, known=True)
+            now = self.rules()
+            if not now:
+                return
+            if o["came"] < o["sent"]:
+                self.pause_ms = round((o["sent"] - o["came"]) / 500, 1)
+            if now == before:
+                return
+            time.sleep(1)
+        raise SystemExit("the card is still being given rules for L2TP calls after eight seconds of them")
+
     def is_subscribers(self, kind, gen):
         """Whether a kind's frames go by the node that has its sessions: a
         rate of anything less is another path's, and reads as a better one."""
         if kind in self.unable:
             raise SystemExit("%s: this image cannot be told such a session by hand" % KINDS[kind])
+        if kind in ("l2tp", "l2tp6") and self.workers > 1:
+            self.l2tp_rules(gen)
         if kind in self.WIRE:
             self.tell("pcap trace tx max 1000 intfc in0 max-bytes-per-pkt 128 file q.pcap")
             gen.send(kind=kind, mac=self.mac, frame=128, mpps=0.01, seconds=1, numbered=True, burst=240)
@@ -462,12 +496,13 @@ def highest(box, gen, kind, frame, line, first, seconds=3, check=True, halves=Fa
     return {"mpps": round(good, 2), "frame": size, "stopped_by": why, "tried": tried}
 
 
-def order(box, gen, kind, mpps, burst=48000):
+def order(box, gen, kind, mpps, burst=48000, known=False):
     """Numbered frames of some subscribers taken in turn, written down as the
     box sends them: how many came, and how many behind a later one of the
     same subscriber. The box's own record and not the generator's, whose
     card cannot number every kind."""
-    box.is_subscribers(kind, gen)
+    if not known:
+        box.is_subscribers(kind, gen)
     box.tell("pcap trace tx max %d intfc %s max-bytes-per-pkt 128 file q.pcap" % (2 * burst, box.way_out(kind)))
     sent = gen.send(kind=kind, mac=box.mac, frame=128, mpps=mpps, seconds=1, numbered=True, burst=burst)["sent"]
     box.cli("pcap trace off")

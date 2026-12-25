@@ -6,17 +6,34 @@ have for a day: each part runs by itself and saves its result as it ends.
 
 ## What you need
 
-- Two machines with Debian 13 and the same cards in the same slots, wired to
-  each other port to port: the first port to the first, the second to the
-  second. One runs the user plane, the other sends.
-- This repository on the first, with the images built
-  (`tests/build-images.sh`), and `ssh peer` from it to the second without a
-  password. `sudo` on both without one too.
-- `ethtool` and `lspci` on both.
+- Two machines with Debian 13, wired to each other port to port: the first port
+  of a card to the first, the second to the second. One has the card you want to
+  know about and runs the user plane. The other sends, from a card as fast in
+  the slot of the same number (`lspci`). It need not be the same card.
+- `ssh peer` from the first to the second without a password, and `sudo` on both
+  without one.
+- `git`, `make`, `ethtool` and `lspci` on both, and Docker.
+- 20 GB of disk on the first, for the builds.
+
+Everything below is typed on the first machine, the one with the card.
+
+## Get it ready, once
+
+```
+git clone --recurse-submodules https://github.com/veesix-networks/osvbng.git
+cd osvbng
+sudo make vpp-build          # 6 to 15 minutes
+sudo make frr-build          # 5 minutes
+sudo tests/build-images.sh   # 2 minutes
+```
+
+`sudo` is for Docker: leave it out if you are in the `docker` group. The first
+two can run side by side.
 
 **It takes ports away from the kernel while it runs, and gives them back.**
 It never touches a port that has an address or belongs to a bond or bridge.
-Read `rig.json` before the first run all the same.
+Read `rig.json` before the first run all the same, and **delete from it any card
+you do not want touched**: `find` lists every card of 10G and more.
 
 ## Run it
 
@@ -28,30 +45,33 @@ tests/hw/qualify.py run links     # one part
 
 The report is `qualify/report.md`, and is written again after each part.
 
-| Part | What it answers |
-| --- | --- |
-| `machine` | CPU, memory, slots and hugepages, and what an earlier program left behind |
-| `links` | Whether each cable, its optics, its speed and its wiring are sound |
-| `spread` | Which worker each kind of traffic reaches, on each card |
-| `functions` | How many receive queues a virtual function has, and what reaches them |
-| `sizes` | Whether packets of every size up to 9000 octets leave whole, each compared octet by octet |
-| `fragments` | Packets that come in two: in order, the wrong way round, with one missing. A tunnel's are put together, a subscriber's pass |
-| `order` | Whether each subscriber's packets leave in the order they came, and all of them |
-| `limits` | How many queues, MAC addresses, L2TP tunnel addresses and calls the card takes, and what is past it |
-| `large` | The rate of 9000 byte packets, and of packets that come in two fragments |
-| `services` | The same with a rate limit or a shaper on each subscriber, and with CGNAT |
-| `nat` | CGNAT with 61,440 subscribers: how fast sessions are opened, the rate with 430 thousand and with 10 million of them, and a pool that is full |
-| `rates` | The highest rate without loss of each kind of traffic, by one worker and by eight |
+The parts, in the order they run, and how long each took on a 10G card with both
+ports wired. It was 43 minutes in all. A faster card takes longer where there is
+a rate to find, `rates` and `services` most.
+
+| Part | What it answers | Took |
+| --- | --- | --- |
+| `machine` | CPU, memory, slots and hugepages, and what an earlier program left behind | 2 s |
+| `links` | Whether each cable, its optics, its speed and its wiring are sound | 10 s |
+| `spread` | Which worker each kind of traffic reaches, on each card | 2 min |
+| `functions` | How many receive queues a virtual function has, and what reaches them | 1 min |
+| `rates` | The highest rate without loss of each kind of traffic, by one worker and by eight | 11 min |
+| `services` | The same with a rate limit or a shaper on each subscriber, and with CGNAT | 10 min |
+| `nat` | CGNAT with 61,440 subscribers: how fast sessions are opened, the rate with 430 thousand and with 10 million of them, and a pool that is full | 3 min |
+| `large` | The rate of 9000 byte packets, and of packets that come in two fragments | 5 min |
+| `order` | Whether each subscriber's packets leave in the order they came, and all of them | 3 min |
+| `sizes` | Whether packets of every size up to 9000 octets leave whole, each compared octet by octet | 5 min |
+| `fragments` | Packets that come in two: in order, the wrong way round, with one missing. A tunnel's are put together, a subscriber's pass | 3 min |
+| `limits` | How many queues, MAC addresses, L2TP tunnel addresses and calls the card takes, and what is past it | 2 min |
+
+Leave both machines alone while it runs. A build on the one that sends costs
+frames, and they read as the card's.
 
 `sizes`, `order`, `limits` and `rates` have the user plane's VPP by itself on
 the card, with 3,840 subscribers of each kind, up and down: IPoE with one tag
 and with two of either type, PPPoE, L2TP as an LNS, MPLS and an L2 gateway
 line, and IPv6 over IPoE, PPPoE and L2TP. So a rate is what the dataplane and the card
 do. The control plane has no part in it, and only `services` has rate limits and shapers.
-
-For a card with both ports wired, about: `machine` and `links` a minute,
-`spread` one, `functions` two, `sizes` four, `order` three, `limits` one, and
-`rates` twenty.
 
 A run holds both machines while it lasts, as this repository's labs and builds
 do (`scripts/host-claim.sh show` says who has one). A second run is refused.
@@ -83,7 +103,7 @@ lost, changed or out of order, one that arrived damaged, a link or an optic that
 
 ## Not yet
 
-- Cards in unlike slots, or wired crosswise: `spread` and `functions` say so
+- Cards in slots of unlike numbers, or wired crosswise: `spread` and `functions` say so
   and leave them out.
 - One machine wired to itself.
 - IPv6 behind two tags.

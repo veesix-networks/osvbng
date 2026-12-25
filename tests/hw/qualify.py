@@ -213,7 +213,7 @@ def links(rig, r):
                 r.ok("%s to %s, %d Gb/s, light %s" % (q["pci"], q["wired_to"], p["speed"] // 1000,
                      "sound both ways" if (p.get("optic") or {}).get("rx_dbm") else "not reported by the module"))
             if p.get("pause") and (p["pause"]["rx"] or p["pause"]["tx"]):
-                r.finding("%s has flow control on: a rate measured so is the box's pushing back and not its limit; the rate modules turn it off" % q["pci"])
+                r.ok("%s has flow control on, as the kernel leaves it. There is nothing to do: the parts that measure a rate turn it off, and a user plane does" % q["pci"])
     r.data = {"wires": wires}
 
 
@@ -526,6 +526,8 @@ def order(rig, r):
                     r.fail("%s: %s at %s Mpps: %d of %d frames left behind a later one of the same subscriber" % (card["card"], bench.KINDS[kind], mpps, o["behind"], o["came"]))
                 if o["came"] < o["sent"]:
                     r.fail("%s: %s at %s Mpps: %d of %d frames were lost" % (card["card"], bench.KINDS[kind], mpps, o["sent"] - o["came"], o["sent"]))
+        if box.pause_ms:
+            r.finding("%s: the port stopped receiving for %.1f ms, once, while the card was given its rules for L2TP calls. It does so when L2TP first arrives after each start of the user plane, and what is measured leaves it out" % (card["card"], box.pause_ms))
         if not r.failed:
             r.ok("%s: %d kinds, some 240 subscribers of each and 48,000 numbered frames, at 0.5 and 2 Mpps: none lost, none out of order" % (card["card"], len(got)))
         return got
@@ -678,14 +680,25 @@ def report(out):
             if table:
                 lines += ["", "%s, 128 flows of each kind, by receive queue:" % card, "", "| Kind | Frames on each queue | |", "| --- | --- | --- |"]
                 lines += ["| %s | %s | %s |" % (k, " ".join(map(str, v["queues"])), v["said"].lower()) for k, v in table.items()]
-        for card, table in got["data"].items() if name in ("rates", "services") else []:
+                if name == "functions" and any(v["said"].lower().startswith("lost") for v in table.values()):
+                    lines += ["", "An X520's function is given only the VLANs and the MAC addresses it asks for, and this part asks for none: what is \"lost\" behind a tag, or sent to a subscriber's MAC, says that and no more. A user plane asks for those of its circuits (docs/hardware/virtual-functions.md)."]
+        for card, d in got["data"].items() if name == "nat" else []:
+            if not d.get("rates"):
+                continue
+            lines += ["", "%s, by %d workers, 61,440 subscribers, nothing lost:" % (card, d["workers"]), "", "| | |", "| --- | --- |",
+                      "| New sessions a second | %.1f million |" % d["opens"]]
+            lines += ["| %s | %.1f million packets a second, stopped by %s |" % (k.replace("ipoe-down,", "To subscribers,").replace("ipoe,", "From subscribers,"), v["mpps"], v["stopped_by"])
+                      for k, v in d["rates"].items()]
+            if d.get("full"):
+                lines.append("| A pool of 4 million sessions, asked for %d | %d opened, %d refused |" % (d["full"]["asked"], d["full"]["opened"], d["full"]["refused"]))
+        for card, table in got["data"].items() if name in ("rates", "services", "large") else []:
             many = max((n for by in table.values() for n in by), key=int, default="1")
             if not table:
                 continue
             lines += ["", "%s, millions of frames a second with none lost, and what stopped it:" % card, "",
                       "| Traffic | One worker | %s workers | Gb/s then |" % many, "| --- | --- | --- | --- |"]
             for kind, by in table.items():
-                cell = lambda v: "%.1f, %s" % (v["mpps"], v["stopped_by"])
+                cell = lambda v: "%.*f, %s" % (1 if v["mpps"] >= 1 else 2, v["mpps"], v["stopped_by"])
                 lines.append("| %s | %s | %s | %.1f |" % (bench.KINDS.get(kind, kind), cell(by["1"]), cell(by[many]), by[many]["mpps"] * (by[many]["frame"] + 20) * 8 / 1000))
     path = os.path.join(out, "report.md")
     with open(path, "w") as f:
