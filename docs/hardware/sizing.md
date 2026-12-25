@@ -100,10 +100,10 @@ packets of your present BNG's ports at the busiest hour and divide.
   every kind of traffic we tried: the six on the other socket made the box
   slower. A card and workers in each socket is the way to use both, and we
   have not measured that yet.
-- **Workers do not add up for ever.** With one card, twelve carried between 0
-  and 36 percent more than six, where the traffic had rate limits or CGNAT 5
-  to 36. Counting on a fixed rate a worker is safe to eight, which is where it
-  was measured. Past that, plan for another card, and test it.
+- **Workers do not add up for ever.** With one card, twelve carried 5 to 36
+  percent more than six with a rate limit each or CGNAT, and plain traffic to
+  subscribers no more at all. The rates above are for eight workers: do not
+  multiply them for more on the same card. Plan for another card, and test it.
 - **Cards.** All of the traffic has to be spread by the card. One kind left
   to software is held to 10 to 12 million packets a second a port.
 - **Failure.** In a pair each box carries everything when the other is
