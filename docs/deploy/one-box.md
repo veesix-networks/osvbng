@@ -206,7 +206,9 @@ applied what the CP gave it.
 
 - Logs: `docker compose logs -f cp`, `docker compose logs -f up`. Both
   log JSON lines (see [Monitoring](../manage/monitoring.md)).
-- VPP's own view: `docker compose exec up vppctl show interface`.
+- What the user plane is doing: `docker compose exec cp osvbng show workers`.
+  Do not run `vppctl` on a box with subscribers: most of its commands stop
+  forwarding while they print, and osvbng itself never uses it.
 - The CLI: `docker compose exec cp osvbng <command>`; see
   [The osvbng CLI](../manage/cli.md).
 - A new version: see [Upgrades](upgrades.md).

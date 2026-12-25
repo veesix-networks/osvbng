@@ -40,6 +40,21 @@ ${session-count}    1
 UP Attaches To Its Dataplane
     Wait For UP Attached    ${up1}
 
+No Read The User Plane Makes Holds A Worker
+    [Documentation]    CLAUDE.md rule 16: every message the driver reads
+    ...    with (internal/dataplane/vpp/testdata/reads.txt, which a unit
+    ...    test holds to the code) is marked in the running VPP to be
+    ...    answered beside the workers. A plugin this lab does not load
+    ...    has no messages; the rest are most of them.
+    ${reads} =    Get File    ${CURDIR}/../../internal/dataplane/vpp/testdata/reads.txt
+    ${table} =    Execute VPP Command    ${up1}    show api message-table verbose
+    ${safe} =    Evaluate    {p[1]: p[-1] for p in (l.split() for l in $table.splitlines()) if len(p) == 4}
+    ${there} =    Evaluate    [r for r in $reads.split() if r in $safe]
+    ${n} =    Get Length    ${there}
+    Should Be True    ${n} >= 30    only ${n} of the reads are in the message table: ${table}
+    ${hold} =    Evaluate    [r for r, s in $safe.items() if r in $reads.split() and s != '1']
+    Should Be Empty    ${hold}    these reads stop every worker while VPP answers: ${hold}
+
 VPP Runs Inside The Cpuset With The Agent And FRR On Its Main Core
     [Documentation]    HLM-13, HLM-25 (ADR 0050 point 8): the UP's
     ...    cpuset is three CPUs without CPU 0. The rendered `cpu {

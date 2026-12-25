@@ -257,6 +257,21 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
    change that adds a constant duration to one of these paths says so
    in its first line and does not merge without Brandon's word.
 
+16. **No read ever stops the dataplane** (Brandon, 2026-12-25, mandatory,
+   after an LNS's counters read was found to hold every worker: at 8
+   million packets a second it lost 872,009 of them in ten seconds). Not
+   for a counter, a show, a metric, an adoption or a support capture,
+   not once in a dataplane's life, and not "for a moment". Counters are
+   read from the dataplane's statistics memory or beside its workers. A
+   VPP API message is answered with every worker held unless it is marked
+   thread safe, so each read the driver makes is in
+   `internal/dataplane/vpp/testdata/reads.txt`, which a unit test holds
+   to the code and tests/01-ipoe-punt to the running VPP; osvbng-vpp's
+   `make check` holds our plugins' reads to the same. The product never
+   runs VPP's command line, whose commands hold the workers too. A read
+   that cannot be made so is a design to change, never an exception, and
+   a new dataplane driver answers the same question before it merges.
+
 ## Feature lifecycle (ADR 0024)
 
 1. **Work is an issue before it is a change, and the issues are the

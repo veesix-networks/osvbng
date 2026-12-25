@@ -20,10 +20,10 @@ import (
 // How the dataplane's load is shared (ADR 0134, research/dataplane-load-
 // and-support-capture.md). The counters are read from VPP's statistics
 // memory, which takes no lock and no barrier. Two things are not there,
-// each worker's CPU and the worker of each queue, and asking for them holds
-// every worker for a moment; they are fixed once a port is made, so they
-// are asked for once in a dataplane life and again when an interface of
-// ours has come or gone.
+// each worker's CPU and the worker of each queue. They are fixed once a port
+// is made, so they are asked for once in a dataplane life and again when an
+// interface of ours has come or gone, by messages that hold no worker
+// (CLAUDE.md rule 16).
 
 // threadDetail is one VPP thread: its index, which the statistics' vectors
 // and the queues' placement are by, and its CPU.
