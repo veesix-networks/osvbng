@@ -100,6 +100,7 @@ var sources = []source{
 	// ADR 0134: a scrape asks each user plane once.
 	{path: "/user-planes/user-plane/load/workers/worker", labels: []string{"user_plane", "worker"}, prefix: "osvbng_user_plane_worker", leaves: gauges("packets-per-poll", "polls-per-second")},
 	{path: "/user-planes/user-plane/load/receive-queues/receive-queue", labels: []string{"user_plane", "port", "member", "queue"}, prefix: "osvbng_user_plane_receive_queue", leaves: gauges("worker")},
+	{path: "/user-planes/user-plane/load/receive-spreads/receive-spread", labels: []string{"user_plane", "port", "member"}, prefix: "osvbng_user_plane_receive_spread"},
 	{path: "/user-planes/user-plane/load/port-losses/port-loss", labels: []string{"user_plane", "port", "member"}, prefix: "osvbng_user_plane_port"},
 	{path: "/user-planes/user-plane/load/buffer-pools/buffer-pool", labels: []string{"user_plane", "numa_node"}, prefix: "osvbng_user_plane_buffers", leaves: gauges("used", "available")},
 	{path: "/access/resilience-groups/resilience-group/members/member", labels: []string{"resilience_group", "user_plane"}, prefix: "osvbng_resilience_group_member",
@@ -141,7 +142,7 @@ var prefixes = []string{
 // point 9, Brandon 2026-10-27). subscriber, circuit and the local user
 // list are not here and never will be.
 var allowed = map[string]bool{
-	"component": true, "user-plane": true, "port": true, "worker": true, "receive-queue": true, "port-loss": true, "buffer-pool": true, "resilience-group": true, "member": true,
+	"component": true, "user-plane": true, "port": true, "worker": true, "receive-queue": true, "receive-spread": true, "port-loss": true, "buffer-pool": true, "resilience-group": true, "member": true,
 	"session-count": true, "bfd-session-count": true, "drop": true, "profile": true, "server-group": true, "server": true,
 	"policy": true, "ipv4-pool": true, "ipv6-pool": true, "pd-pool": true,
 }

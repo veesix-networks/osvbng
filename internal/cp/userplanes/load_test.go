@@ -22,8 +22,10 @@ func TestLoadIsAskedForWhenItIsRead(t *testing.T) {
 		Workers: []*upv1.WorkerLoad{{Index: 1, Cpu: 5, PacketsPerPoll: 200, PollsPerSecond: 90000, HandedOver: 55, HandOverDrops: 2}},
 		ReceiveQueues: []*upv1.ReceiveQueue{{Port: "access0", Queue: 3, Worker: 1, RxPackets: &packets, RxOctets: &octets},
 			{Port: "core0", Member: 1, Queue: 0, Worker: 1}},
-		PortLosses:  []*upv1.PortLoss{{Port: "access0", RxMissed: 4, RxErrors: 1}},
-		BufferPools: []*upv1.BufferPool{{NumaNode: 1, Used: 100, Available: 900}}}}
+		ControlAnswerUs: 90,
+		ReceiveSpreads:  []*upv1.ReceiveSpread{{Port: "access0", Software: []upv1.ReceiveSpread_Kind{upv1.ReceiveSpread_KIND_MPLS, upv1.ReceiveSpread_KIND_L2_LINES}, RulesRefused: 2}, {Port: "core0"}},
+		PortLosses:      []*upv1.PortLoss{{Port: "access0", RxMissed: 4, RxErrors: 1}},
+		BufferPools:     []*upv1.BufferPool{{NumaNode: 1, Used: 100, Available: 900}}}}
 	comp, ctx := start(t, src)
 	up1 := "/user-planes/user-plane[name=up1]"
 	for _, asked := range []string{"/user-planes", up1, up1 + "/load"} {
@@ -41,6 +43,10 @@ func TestLoadIsAskedForWhenItIsRead(t *testing.T) {
 			"/receive-queues/receive-queue[port=core0][member=1][queue=0]/state/counters":              "<absent>",
 			"/port-losses/port-loss[port=access0][member=0]/state/counters/queue-full-drops":           "4",
 			"/buffer-pools/buffer-pool[numa-node=1]/state/available":                                   "900",
+			"/state/control-answer-microseconds":                                                       "90",
+			"/receive-spreads/receive-spread[port=access0][member=0]/state/software":                   "L2_LINES MPLS",
+			"/receive-spreads/receive-spread[port=access0][member=0]/state/counters/rules-refused":     "2",
+			"/receive-spreads/receive-spread[port=core0][member=0]/state/software":                     "<absent>",
 			"/state/error": "<absent>",
 		} {
 			if got := leaf(t, tree, up1+"/load"+p); got != want {

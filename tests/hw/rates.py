@@ -129,12 +129,15 @@ class Box:
     # meets every pair.
     LIMITS = "up-policer 1000000 1000000 12500000 12500000 down-policer 1000000 1000000 12500000 12500000"
     NAT_PORTS, NAT_FLOWS = 512, 37
+    # A shaper each on what goes down, four classes, as far over: every
+    # packet is queued and sent by the worker that has the subscriber.
+    SHAPED = "down-scheduler 1000000 12500000 12500000"
 
     def start(self, workers, next_hop, mtu=1500, service=None):
-        """service is None, "limits" or "nat"."""
+        """service is None, "limits", "shaped" or "nat"."""
         self.stop()
         self.service, self.outside_flows = service, None
-        limits = self.LIMITS if service == "limits" else ""
+        limits = {"limits": self.LIMITS, "shaped": self.SHAPED}.get(service, "")
         devices = "dev %s { name in0 }" % self.inside
         if self.outside:
             devices += " dev %s { name out0 }" % self.outside
@@ -268,8 +271,12 @@ plugins { plugin default { disable } %s }
         self.outside_flows = sorted(some.values())
 
     def limited(self):
-        """How many packets the subscribers' limits have counted, and how many
-        of them they dropped."""
+        """How many packets the subscribers' limits or shapers have counted,
+        and how many of them they dropped."""
+        if self.service == "shaped":
+            shown = self.cli("show bng_qos schedulers")
+            count = lambda what: sum(map(int, re.findall(r" %s (\d+)/" % what, shown)))
+            return count("dequeued"), count("overflow") + count("codel")
         shown = self.cli("show bng_qos policers")
         count = lambda what: sum(map(int, re.findall(r"%s: \w+, (\d+) packets" % what, shown)))
         return count("conform") + count("exceed"), count("violate")

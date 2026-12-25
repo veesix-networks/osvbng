@@ -14,10 +14,10 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.14.1";
+  osvbng:version "0.15.0";
   revision 2026-12-25 {
-    description "The dataplane's heap-size, unset, is 4096 or half the machine's memory where it was 512, which eight workers filled at 14,000 PPPoE subscribers.";
-    reference "ADR 0048";
+    description "A user plane's load: who shares a port's traffic out over the workers, and how long the dataplane's control thread took to answer. The dataplane's heap-size, unset, is 4096 or half the machine's memory where it was 512, which eight workers filled at 14,000 PPPoE subscribers.";
+    reference "ADR 0134; contract v0.33. ADR 0048";
   }
   revision 2026-12-24 {
     description "ADR 0134: a user plane's load, its workers, the receive queues each reads, what the ports lost and the packet memory.";
@@ -551,7 +551,7 @@ module osvbng-user-planes {
     }
     leaf packets-per-poll {
       type uint32;
-      description "Packets it takes at a time, over the dataplane's last sampling: a few when it has room, towards 256 when it is full. The CPU's own load says nothing, a worker that polls being always at 100 percent.";
+      description "Packets it takes at a time, over the dataplane's last sampling, every ten seconds: one or a few when it has room, a hundred and more when it is full. The CPU's own load says nothing, a worker that polls being always at 100 percent.";
     }
     leaf polls-per-second {
       type uint64;
@@ -597,6 +597,39 @@ module osvbng-user-planes {
       leaf in-octets {
         type uint64;
         description "Octets received.";
+      }
+    }
+  }
+
+  grouping receive-spread-state {
+    description "Who shares a port's traffic out over the workers (ADR 0134).";
+    leaf port {
+      type string;
+      description "The port's role name.";
+    }
+    leaf member {
+      type uint32;
+      description "The device by its position in the node's binding; 0 for a port of one device.";
+    }
+    leaf-list software {
+      type enumeration {
+        enum TWO_TAGS { description "Circuits of two tags whose addresses the card does not find."; }
+        enum PPPOE { description "PPPoE sessions."; }
+        enum L2TP { description "The calls of L2TP tunnels."; }
+        enum MPLS { description "MPLS from the core."; }
+        enum L2_LINES { description "An L2 gateway's lines."; }
+      }
+      description
+        "The traffic software shares out: one worker receives it and hands
+         it to the others, at 10 to 12 million packets a second for the
+         port. None is the best there is: the card does all of it, or the
+         kernel for a port of its own.";
+    }
+    container counters {
+      description "Cumulative counters.";
+      leaf rules-refused {
+        type uint64;
+        description "Rules asked of the card that it did not take. What such a rule was for is shared out by software or arrives on one worker; the dataplane's log says which and why.";
       }
     }
   }
@@ -741,6 +774,11 @@ module osvbng-user-planes {
               type string;
               description "Why the user plane gave no load in this read; absent when it did.";
             }
+            leaf control-answer-microseconds {
+              type uint64;
+              units "microseconds";
+              description "How long the dataplane's control thread took to answer what this read asked of it: tens to hundreds when it is well. Forwarding does not wait for it; logins and changes do.";
+            }
           }
           container workers {
             description "The CPUs that forward.";
@@ -777,6 +815,25 @@ module osvbng-user-planes {
               container state {
                 description "The queue as read.";
                 uses receive-queue-state;
+              }
+            }
+          }
+          container receive-spreads {
+            description "Who shares each port's traffic out over the workers.";
+            list receive-spread {
+              key "port member";
+              description "One device.";
+              leaf port {
+                type leafref { path "../state/port"; }
+                description "The port's role name.";
+              }
+              leaf member {
+                type leafref { path "../state/member"; }
+                description "The device of an aggregated port by its position in the node's binding.";
+              }
+              container state {
+                description "The device as read.";
+                uses receive-spread-state;
               }
             }
           }

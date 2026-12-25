@@ -41,6 +41,8 @@ var views = map[string][]viewTable{
 			columns: []string{"user-plane", "index", "cpu", "packets-per-poll", "polls-per-second", "counters/handed-over", "counters/hand-over-drops"}},
 		{path: "/user-planes/user-plane/load/receive-queues/receive-queue",
 			columns: []string{"user-plane", "port", "member", "queue", "worker", "counters/in-packets", "counters/in-octets"}},
+		{path: "/user-planes/user-plane/load/receive-spreads/receive-spread",
+			columns: []string{"user-plane", "port", "member", "software", "counters/rules-refused"}},
 		{path: "/user-planes/user-plane/load/port-losses/port-loss",
 			columns: []string{"user-plane", "port", "member", "counters/queue-full-drops", "counters/no-buffer-drops", "counters/in-errors", "counters/out-errors"}},
 		{path: "/user-planes/user-plane/load/buffer-pools/buffer-pool",

@@ -172,6 +172,47 @@ One Flow's Worker Is Found From Osvbng's Own State
     ${want} =    Evaluate    [${worker} + 1]
     Should Be Equal    ${thread}    ${want}    VPP has the queue on another worker: ${placement}
 
+An Overloaded Worker Is Found From Osvbng's Own State
+    [Documentation]    osvbng #912's exit: one flow, which a card can only
+    ...    give to one queue, at more than a worker takes. The state alone
+    ...    says that packets are lost, that they are lost for a full queue
+    ...    and not for want of buffers, which queue and which worker it
+    ...    is, and that the others have nothing to do.
+    ${mac} =    Access Port MAC
+    ${losses_before} =    Access Losses
+    ${before} =    Access Queues
+    ${flood} =    Start Process    ${peer} flood ${card}.${port} ${mac} 30    shell=True    stderr=STDOUT
+    # VPP puts what a worker does in its statistics every ten seconds
+    Sleep    22s    a whole interval is the flood's
+    ${workers-table} =    Run CLI    ${cp}    show    workers    -over    3s
+    ${rows} =    CLI Table    ${cp}    workers
+    Process Should Be Running    ${flood}    the flood ended before it was looked at
+    ${sent} =    Wait For Process    ${flood}    timeout=60s
+    Should Be Equal As Integers    ${sent.rc}    0    ${sent.stdout}
+    ${after} =    Access Queues
+    ${losses} =    Access Losses
+    Log    ${sent.stdout} packets sent\n${workers-table}    console=yes
+    ${rise} =    Evaluate    {q: ($after[q][1] - $before[q][1], $after[q][0]) for q in $after}
+    ${busiest} =    Evaluate    max((n, q) for q, (n, w) in $rise.items())[1]
+    ${worker} =    Evaluate    int($rise[$busiest][1])
+    ${rest} =    Evaluate    sum(n for q, (n, w) in $rise.items() if q != ${busiest})
+    Should Be True    ${rest} * 1000 < ${rise}[${busiest}][0]    the flow is on more than one queue: ${rise}
+    ${lost} =    Evaluate    int($losses['queue-full-drops']) - int($losses_before['queue-full-drops'])
+    ${driver} =    Card Driver
+    IF    ${lost} == 0 and '${driver}' != 'mlx5'
+        Skip    one worker took all this 10G port gave, ${rise}[${busiest}][0] packets, so none was overloaded
+    END
+    Should Be True    ${lost} > 0    no worker was overloaded: ${sent.stdout} packets were sent, ${rise}
+    Should Be Equal As Integers    ${losses}[no-buffer-drops]    ${losses_before}[no-buffer-drops]
+    # 119 on a ConnectX-5, where an idle worker has 1
+    ${full} =    Evaluate    [int(r['index']) for r in $rows if int(r['packets-per-poll']) >= 64]
+    ${want} =    Evaluate    [${worker}]
+    Should Be Equal    ${full}    ${want}    the state names ${full} as full and queue ${busiest} is worker ${worker}'s: ${rows}
+    ${others} =    Evaluate    [r for r in $rows if int(r['index']) != ${worker} and int(r['packets-per-poll']) > 10]
+    Should Be Empty    ${others}    other workers were busy: ${others}
+    ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/load/buffer-pools
+    Should Match Regexp    ${out}    "used": "[1-9]    the state has no buffer in use: ${out}
+
 A Support Capture Under Traffic Loses No Packet
     [Documentation]    ADR 0134: the state twice and the user plane's own
     ...    show, taken while a flow arrives. All of the flow is received
@@ -218,6 +259,8 @@ MPLS Is Shared Out Where The Card Does Not Hash It
         Should Contain    ${features}    dpdk-spread
         Kinds Are Shared Out    'MPLS*'
     END
+    ${want} =    Set Variable If    '${driver}' == 'ixgbe'    ${{ ['MPLS'] }}    ${{ [] }}
+    Software Shares Out    ${want}
     Execute VPP Command    ${up}    set interface mpls access0 disable
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with MPLS off
@@ -234,6 +277,7 @@ Circuits And Lines The Card Cannot Hash Are Shared Out
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Contain    ${features}    dpdk-spread
     Kinds Are Shared Out    'IPoE*two tags 0x88a8'
+    Software Shares Out    ${{ ['TWO_TAGS'] }}
     Execute VPP Command    ${up}    delete sub-interface access0.3999
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with the circuit gone
@@ -241,6 +285,7 @@ Circuits And Lines The Card Cannot Hash Are Shared Out
     ${lines} =    Execute VPP Command    ${up}    show bng_l2gw
     Should Contain    ${lines}    1 line(s)
     Kinds Are Shared Out    'L2 line*tag*' 'One MAC pair*'
+    Software Shares Out    ${{ ['L2_LINES'] }}
     Execute VPP Command    ${up}    bng_l2gw line del access0 outer 101 transparent
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with the line gone
@@ -270,6 +315,15 @@ Card Driver
     ${driver} =    Set Variable If    '${driver}' == 'mlx5_core'    mlx5    ${driver}
     RETURN    ${driver}
 
+Software Shares Out
+    [Documentation]    The state names what software shares out for the
+    ...    access port, and nothing else (ADR 0134).
+    [Arguments]    ${want}
+    ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/load/receive-spreads
+    ${found} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]    modules=json
+    ${kinds} =    Evaluate    [s['state'].get('software', []) for k, l in $found.items() if k.endswith('receive-spread') for s in l if s['port'] == 'access0'][0]
+    Should Be Equal    ${kinds}    ${want}    the state says software shares out ${kinds}
+
 Access Queues
     [Documentation]    The access port's receive queues from the state,
     ...    each with its worker and the packets it received.
@@ -277,6 +331,13 @@ Access Queues
     ${found} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]    modules=json
     ${queues} =    Evaluate    {q['queue']: (q['state']['worker'], int(q['state']['counters']['in-packets'])) for k, l in $found.items() if k.endswith('receive-queue') for q in l if q['port'] == 'access0'}
     RETURN    ${queues}
+
+Access Losses
+    [Documentation]    What the access port lost, by the state's reasons.
+    ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/load/port-losses
+    ${found} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]    modules=json
+    ${losses} =    Evaluate    [p['state']['counters'] for k, l in $found.items() if k.endswith('port-loss') for p in l if p['port'] == 'access0'][0]
+    RETURN    ${losses}
 
 Kinds Are Shared Out
     [Documentation]    The kinds the globs name, sent and traced: each

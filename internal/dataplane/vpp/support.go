@@ -136,6 +136,8 @@ func sum(s adapter.Stat) uint64 {
 	switch v := s.(type) {
 	case adapter.ScalarStat:
 		return uint64(max(v, 0))
+	case adapter.GaugeStat:
+		return uint64(max(v, 0))
 	case adapter.CombinedCounterStat:
 		var n uint64
 		for _, thread := range v {

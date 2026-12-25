@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.fd.io/govpp/adapter"
 
@@ -44,6 +45,7 @@ type loadDevice struct {
 	port   string
 	member uint32
 	name   string // VPP's
+	index  uint32
 	queues []rxPlacement
 }
 
@@ -61,7 +63,7 @@ var spreadNodes = []string{"dpdk-spread", "bng-l2tp-spread", "bng-pppoe-spread"}
 
 // Load is the workers, the queues they read and what the ports lost.
 func (d *Driver) Load(ctx context.Context) (*upv1.DataplaneLoad, error) {
-	layout, err := d.loadLayout(ctx)
+	layout, answered, err := d.loadLayout(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -78,13 +80,15 @@ func (d *Driver) Load(ctx context.Context) (*upv1.DataplaneLoad, error) {
 	for _, e := range entries {
 		stats[string(e.Name)] = e.Data
 	}
-	return renderLoad(layout, stats), nil
+	load := renderLoad(layout, stats)
+	load.ControlAnswerUs = uint64(answered.Microseconds())
+	return load, nil
 }
 
 // loadPatterns are the statistics a layout's load is made of, anchored: the
 // segment has thousands of entries.
 func loadPatterns(l *loadLayout) []string {
-	out := []string{"^/sys/vector_rate_per_worker$", "^/sys/loops_per_worker$", "^/buffer-pools/"}
+	out := []string{"^/sys/vector_rate_per_worker$", "^/sys/loops_per_worker$", "^/buffer-pools/", "^/receive-spread/"}
 	for _, n := range spreadNodes {
 		out = append(out, "^/err/"+n+"/")
 	}
@@ -95,16 +99,20 @@ func loadPatterns(l *loadLayout) []string {
 }
 
 // loadLayout is the workers and the queues' placement, asked of VPP when it
-// is another life or the devices are not those of the last answer.
-func (d *Driver) loadLayout(ctx context.Context) (*loadLayout, error) {
+// is another life or the devices are not those of the last answer; and how
+// long VPP's main thread took over the one thing each read asks it, the
+// interfaces there are.
+func (d *Driver) loadLayout(ctx context.Context) (*loadLayout, time.Duration, error) {
 	api, err := d.api()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	asked := time.Now()
 	ifs, err := api.DumpInterfaces(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	answered := time.Since(asked)
 	next := &loadLayout{api: api}
 	index := map[string]uint32{}
 	for _, i := range ifs {
@@ -124,16 +132,17 @@ func (d *Driver) loadLayout(ctx context.Context) (*loadLayout, error) {
 			}
 		}
 	}
-	for _, dev := range next.devices {
+	for i, dev := range next.devices {
+		next.devices[i].index = index[dev.name]
 		next.key += fmt.Sprintf("%s=%d ", dev.name, index[dev.name])
 	}
 	d.loadMu.Lock()
 	defer d.loadMu.Unlock()
 	if l := d.loadHeld; l != nil && l.api == api && l.key == next.key {
-		return l, nil
+		return l, answered, nil
 	}
 	if next.threads, err = api.ShowThreads(ctx); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for i := range next.devices {
 		sw, ok := index[next.devices[i].name]
@@ -141,11 +150,11 @@ func (d *Driver) loadLayout(ctx context.Context) (*loadLayout, error) {
 			continue // a member VPP did not attach has no queue
 		}
 		if next.devices[i].queues, err = api.RxPlacement(ctx, sw); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
 	d.loadHeld = next
-	return next, nil
+	return next, answered, nil
 }
 
 // renderLoad reads the statistics by the layout. A dataplane that forwards
@@ -161,8 +170,8 @@ func renderLoad(l *loadLayout, stats map[string]adapter.Stat) *upv1.DataplaneLoa
 	for i, t := range workers {
 		number[t.Index] = uint32(i)
 		w := &upv1.WorkerLoad{Index: uint32(i), Cpu: t.CPU,
-			PacketsPerPoll: uint32(threadCount(stats["/sys/vector_rate_per_worker"], t.Index)),
-			PollsPerSecond: threadCount(stats["/sys/loops_per_worker"], t.Index)}
+			PacketsPerPoll: uint32(threadValue(stats["/sys/vector_rate_per_worker"], t.Index)),
+			PollsPerSecond: threadValue(stats["/sys/loops_per_worker"], t.Index)}
 		for _, n := range spreadNodes {
 			w.HandedOver += threadCount(stats["/err/"+n+"/spread"], t.Index)
 			w.HandOverDrops += threadCount(stats["/err/"+n+"/congestion"], t.Index)
@@ -191,6 +200,7 @@ func renderLoad(l *loadLayout, stats map[string]adapter.Stat) *upv1.DataplaneLoa
 		out.PortLosses = append(out.PortLosses, &upv1.PortLoss{Port: dev.port, Member: dev.member,
 			RxMissed: total(of("rx-miss")), RxNoBuffer: total(of("rx-no-buf")),
 			RxErrors: total(of("rx-error")), TxErrors: total(of("tx-error"))})
+		out.ReceiveSpreads = append(out.ReceiveSpreads, receiveSpread(dev, stats))
 	}
 	for name, s := range stats {
 		pool, found := strings.CutPrefix(name, "/buffer-pools/default-numa-")
@@ -199,12 +209,50 @@ func renderLoad(l *loadLayout, stats map[string]adapter.Stat) *upv1.DataplaneLoa
 		if !found || err != nil || what != "used" {
 			continue
 		}
-		used, _ := s.(adapter.ScalarStat)
-		free, _ := stats["/buffer-pools/default-numa-"+node+"/available"].(adapter.ScalarStat)
+		used, _ := s.(adapter.GaugeStat)
+		free, _ := stats["/buffer-pools/default-numa-"+node+"/available"].(adapter.GaugeStat)
 		out.BufferPools = append(out.BufferPools, &upv1.BufferPool{NumaNode: uint32(numa), Used: uint64(used), Available: uint64(free)})
 	}
 	slices.SortFunc(out.BufferPools, func(a, b *upv1.BufferPool) int { return cmp.Compare(a.NumaNode, b.NumaNode) })
 	return out
+}
+
+// softwareKinds are the kinds of traffic osvbng-vpp says a device leaves to
+// software (its patch 0028, bng_l2tp and bng_pppoe), by the entry's name.
+var softwareKinds = []struct {
+	entry string
+	kind  upv1.ReceiveSpread_Kind
+}{
+	{"software-two-tags", upv1.ReceiveSpread_KIND_TWO_TAGS},
+	{"software-pppoe", upv1.ReceiveSpread_KIND_PPPOE},
+	{"software-l2tp", upv1.ReceiveSpread_KIND_L2TP},
+	{"software-mpls", upv1.ReceiveSpread_KIND_MPLS},
+	{"software-lines", upv1.ReceiveSpread_KIND_L2_LINES},
+}
+
+func receiveSpread(dev loadDevice, stats map[string]adapter.Stat) *upv1.ReceiveSpread {
+	value := func(entry string) uint64 {
+		v, _ := stats[fmt.Sprintf("/receive-spread/%d/%s", dev.index, entry)].(adapter.GaugeStat)
+		return uint64(v)
+	}
+	s := &upv1.ReceiveSpread{Port: dev.port, Member: dev.member, RulesRefused: value("rules-refused")}
+	for _, k := range softwareKinds {
+		if value(k.entry) > 0 {
+			s.Software = append(s.Software, k.kind)
+		}
+	}
+	return s
+}
+
+// threadValue is one thread's value of a statistic that has one row with a
+// place for each thread, as VPP keeps its own two (vlib/stats/init.c): a
+// counter is the other way round, a row for each thread.
+func threadValue(s adapter.Stat, thread uint32) uint64 {
+	c, ok := s.(adapter.SimpleCounterStat)
+	if !ok || len(c) == 0 || int(thread) >= len(c[0]) {
+		return 0
+	}
+	return uint64(c[0][thread])
 }
 
 // threadCount is one thread's part of a counter, 0 where it has none.
