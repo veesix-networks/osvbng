@@ -49,6 +49,19 @@ func main() {
 		return
 	}
 
+	// SIGTERM ends the process through main, not through the default
+	// action: the deferred closes run and a coverage-instrumented lab
+	// binary writes its counters (ADR 0027). VPP is not ours to stop
+	// here; it runs detached and the next agent life adopts it (ADR
+	// 0022).
+	//
+	// Taken before anything that has a deferred close, so that it is
+	// given back after them all: a host's unit sends SIGTERM to the
+	// agent and to its supervisor, which sends it on, and the second
+	// one killed the agent in the middle of closing its mirror.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	logger := logging.New(os.Stderr, logLevel)
 	defer logger.Close()
 	log := logger.Logger
@@ -99,14 +112,6 @@ func main() {
 		log.Error("routing", "err", err)
 		return
 	}
-
-	// SIGTERM ends the process through main, not through the default
-	// action: the deferred closes run and a coverage-instrumented lab
-	// binary writes its counters (ADR 0027). VPP is not ours to stop
-	// here; it runs detached and the next agent life adopts it (ADR
-	// 0022).
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	dp := dataplane.Logged(log, driver)
 	a = agent.New(log, *nodeID, *logicalUP, dp, mirror)

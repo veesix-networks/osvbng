@@ -149,10 +149,13 @@ fi
 # mode through every reset short of a power cycle otherwise, and the
 # port's virtual functions then receive no frame with two tags
 # (osvbng #726). It is not this shell's child, so its end is polled.
+#
+# However the agent ended: under `set -e` its status would end this
+# shell here, with VPP not waited for.
 agent_pid=
 stop() {
-  [ -n "$agent_pid" ] && kill -TERM "$agent_pid" 2>/dev/null
-  wait "$agent_pid" 2>/dev/null
+  [ -n "$agent_pid" ] && kill -TERM "$agent_pid" 2>/dev/null || true
+  wait "$agent_pid" 2>/dev/null || true
   pkill -TERM -x vpp_main 2>/dev/null || true
   while pkill -0 -x vpp_main 2>/dev/null; do sleep 0.1; done
   exit 0
