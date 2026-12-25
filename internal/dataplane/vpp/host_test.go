@@ -85,4 +85,19 @@ func TestTheDriverReportsAnUnpreparedHost(t *testing.T) {
 	if got := d.HostFindings(); len(got) != 0 || logged.Len() != 0 {
 		t.Fatalf("a prepared host: findings %v, log %s", got, logged.String())
 	}
+
+	// osvbng #933: the card is in the other socket than the workers, which
+	// is one code however many things are said of it.
+	write("/sys/devices/system/node/online", "0-1")
+	write("/sys/devices/system/node/node0/cpulist", "0-3")
+	write("/sys/devices/system/node/node1/cpulist", "4-7")
+	write("/sys/bus/pci/devices/0000:12:00.0/numa_node", "1")
+	d.cfg.Launch.DPDK = []dpdkPort{{Role: "access0", PCI: "0000:12:00.0"}, {Role: "core0", Iface: "eth1"}}
+	d.checkHost(2)
+	if got := d.HostFindings(); !reflect.DeepEqual(got, []string{hostprep.SocketsApart}) {
+		t.Fatalf("workers and card on two sockets: %v", got)
+	}
+	if n := strings.Count(logged.String(), "workers and ports are on different sockets"); n != 2 {
+		t.Fatalf("%d warnings: %s", n, logged.String())
+	}
 }

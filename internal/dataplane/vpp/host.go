@@ -5,6 +5,8 @@
 package vpp
 
 import (
+	"slices"
+
 	"github.com/veesix-networks/osvbng/internal/hostprep"
 )
 
@@ -49,9 +51,22 @@ func (d *Driver) checkHost(workers uint32) {
 		return
 	}
 	var codes []string
-	for _, f := range hostKernel.Check(pollingCPUs(cpus, d.cfg.Launch.MainCore, workers)) {
+	polling := pollingCPUs(cpus, d.cfg.Launch.MainCore, workers)
+	for _, f := range hostKernel.Check(polling) {
 		d.log.Warn("host not prepared", "finding", f.Code, "detail", f.Detail, "fix", "osvbng host prepare, docs/deploy/host.md")
 		codes = append(codes, f.Code)
+	}
+	var pci []string
+	for _, p := range d.cfg.Launch.DPDK {
+		if p.PCI != "" {
+			pci = append(pci, p.PCI)
+		}
+	}
+	for _, f := range hostKernel.Sockets(polling, pci) {
+		d.log.Warn("workers and ports are on different sockets", "finding", f.Code, "detail", f.Detail, "fix", "give the user plane CPUs of its cards' sockets, docs/hardware/cpus.md")
+		if !slices.Contains(codes, f.Code) {
+			codes = append(codes, f.Code)
+		}
 	}
 	d.launchMu.Lock()
 	d.hostFindings = codes

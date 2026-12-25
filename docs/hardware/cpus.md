@@ -15,8 +15,11 @@ Count in cores, not hyperthreads.
 | Workers | 1 each | Set by `workers` in the configuration. No more than [the card can feed](index.md#how-many-workers-a-card-can-feed) |
 | The agent | 1 | Without one it shares the main thread's, and sessions come up more slowly |
 
-1. **Use the socket the card is in.** A card on one socket and workers
-   on the other makes every packet cross between them.
+1. **Use the socket the card is in, and only that one.** A worker on the
+   other socket makes packets cross between them. Six workers beside the
+   card carried more than those six and six more on the other socket. The
+   user plane says so when it starts, and `osvbng show user-planes` has
+   `workers-and-ports-on-other-sockets` in `host-findings`.
 2. **Leave the second hyperthread of each core idle.** `osvbng host
    prepare` keeps the host off it for you.
 3. **Give the CPUs in order.** The first is the main thread, the next

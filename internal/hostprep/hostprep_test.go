@@ -202,3 +202,51 @@ func TestTheDefaultInterruptAffinityIsReadAcrossItsWords(t *testing.T) {
 		t.Fatalf("a mask that is not one: %v", got)
 	}
 }
+
+// osvbng #933: a worker on a socket with no card and a card on a socket with
+// no worker are each said, and a device that names no node says nothing.
+func TestSocketsApart(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, content string) {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := Host{Root: root}
+	write("/sys/devices/system/node/online", "0-1")
+	write("/sys/devices/system/node/node0/cpulist", "0-3,8-11")
+	write("/sys/devices/system/node/node1/cpulist", "4-7,12-15")
+	for addr, node := range map[string]string{"near": "0", "far": "1", "one-socket": "-1"} {
+		write("/sys/bus/pci/devices/"+addr+"/numa_node", node)
+	}
+	for _, c := range []struct {
+		name string
+		cpus []int
+		pci  []string
+		want []string
+	}{
+		{"one socket", []int{2, 3}, []string{"near"}, nil},
+		{"a card in each and workers on each", []int{2, 3, 4, 5}, []string{"near", "far"}, nil},
+		{"workers on both, the card on one", []int{2, 3, 4, 5}, []string{"near"}, []string{"CPUs 4-5 are on NUMA node 1"}},
+		{"a card in each, workers on one", []int{2, 3}, []string{"near", "far"}, []string{"no worker is on NUMA node 1, which far is on"}},
+		{"apart", []int{2, 3}, []string{"far"}, []string{"CPUs 2-3 are on NUMA node 0", "no worker is on NUMA node 1"}},
+		{"a machine of one socket", []int{2, 3}, []string{"one-socket"}, nil},
+		{"no such device", []int{2, 3}, []string{"gone"}, nil},
+		{"no worker", nil, []string{"near"}, nil},
+	} {
+		got := h.Sockets(c.cpus, c.pci)
+		if len(got) != len(c.want) {
+			t.Errorf("%s: %v", c.name, got)
+			continue
+		}
+		for i, f := range got {
+			if f.Code != SocketsApart || !strings.Contains(f.Detail, c.want[i]) {
+				t.Errorf("%s: %v, want %q", c.name, f, c.want[i])
+			}
+		}
+	}
+}
