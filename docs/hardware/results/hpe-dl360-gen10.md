@@ -79,6 +79,20 @@ With a service on every subscriber, the same way on 2026-12-25:
 The box stopped each. In the same run packets of every size to 9,000 bytes
 and in fragments left whole, and each subscriber's in the order they came.
 
+Large packets and fragments, in millions of frames a second:
+
+| Traffic | One worker | Eight workers |
+| --- | --- | --- |
+| Packets of 9,000 bytes, IPoE, PPPoE and L2TP, both ways | 0.07 to 0.09 | 1.39, the full 100G port |
+| Subscribers' packets of 2,000 bytes in two fragments, IPoE and PPPoE | 3.8 to 4.2 | 10.7 to 10.9 |
+| The same through CGNAT | 1.3 | 2.0 |
+| An L2TP tunnel's packets in two fragments, put together at the box | 2.7 | 2.4 |
+
+**Do not carry 9,000 byte packets on a ConnectX with one worker.** The card
+hands one queue such packets more slowly than the port brings them, and
+discards the rest itself. With eight queues it lost none at the port's full
+rate. `port-buffer-drops` in `osvbng show workers` counts them.
+
 The same on two 10G cards in the same servers, where a full port is 8.45
 million frames of 128 bytes a second:
 
