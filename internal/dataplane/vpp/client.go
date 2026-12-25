@@ -247,8 +247,7 @@ type apiClient interface {
 	// mutations: a test that asserts "nothing was programmed" counts
 	// none of these.
 	DumpInterfaces(ctx context.Context) ([]ifDetail, error)
-	// ShowThreads and RxPlacement hold the workers while VPP answers, so
-	// load.go asks for them once in a dataplane life.
+	// ShowThreads and RxPlacement are load.go's.
 	ShowThreads(ctx context.Context) ([]threadDetail, error)
 	RxPlacement(ctx context.Context, swIfIndex uint32) ([]rxPlacement, error)
 	DumpTables(ctx context.Context) ([]tableDetail, error)

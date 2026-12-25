@@ -161,7 +161,9 @@ What to know:
 ## Day to day
 
 - Logs: `docker compose logs -f cp`, `docker compose logs -f up`.
-- VPP: `docker compose exec up vppctl show interface`.
+- The user plane: `docker compose exec cp osvbng show workers`. Not
+  `vppctl` on a box with subscribers: most of its commands stop forwarding
+  while they print.
 - A new version: change the image tags in `.env`, then `docker compose
   up -d cp` and, in a window, `docker compose up -d up`. The
   configuration, the sessions' journal and the UP's mirror are in the
