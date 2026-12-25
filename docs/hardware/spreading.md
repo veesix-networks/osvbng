@@ -124,11 +124,13 @@ with a ConnectX-5. No packet lost at the rates given:
 ## See which it is on your box
 
 ```
-osvbng show user-planes
+osvbng show workers
 ```
 
-names the driver of each port's card. The dataplane's log says what each
-port was told, for L2TP one of:
+has a table `receive-spread`: `software` names the traffic of each port that
+software shares out, and is empty when the card does all of it. `osvbng show
+user-planes` names each port's card. The user plane's log has more, for each
+port one of:
 
 | Line | Meaning |
 | --- | --- |

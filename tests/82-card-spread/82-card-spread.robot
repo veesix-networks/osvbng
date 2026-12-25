@@ -218,6 +218,8 @@ MPLS Is Shared Out Where The Card Does Not Hash It
         Should Contain    ${features}    dpdk-spread
         Kinds Are Shared Out    'MPLS*'
     END
+    ${want} =    Set Variable If    '${driver}' == 'ixgbe'    ${{ ['MPLS'] }}    ${{ [] }}
+    Software Shares Out    ${want}
     Execute VPP Command    ${up}    set interface mpls access0 disable
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with MPLS off
@@ -234,6 +236,7 @@ Circuits And Lines The Card Cannot Hash Are Shared Out
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Contain    ${features}    dpdk-spread
     Kinds Are Shared Out    'IPoE*two tags 0x88a8'
+    Software Shares Out    ${{ ['TWO_TAGS'] }}
     Execute VPP Command    ${up}    delete sub-interface access0.3999
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with the circuit gone
@@ -241,6 +244,7 @@ Circuits And Lines The Card Cannot Hash Are Shared Out
     ${lines} =    Execute VPP Command    ${up}    show bng_l2gw
     Should Contain    ${lines}    1 line(s)
     Kinds Are Shared Out    'L2 line*tag*' 'One MAC pair*'
+    Software Shares Out    ${{ ['L2_LINES'] }}
     Execute VPP Command    ${up}    bng_l2gw line del access0 outer 101 transparent
     ${features} =    Execute VPP Command    ${up}    show interface access0 features
     Should Not Contain    ${features}    dpdk-spread    the node stayed on the port with the line gone
@@ -269,6 +273,15 @@ Card Driver
     ${driver} =    Host Should Succeed    modprobe -R ${modalias} | head -1
     ${driver} =    Set Variable If    '${driver}' == 'mlx5_core'    mlx5    ${driver}
     RETURN    ${driver}
+
+Software Shares Out
+    [Documentation]    The state names what software shares out for the
+    ...    access port, and nothing else (ADR 0134).
+    [Arguments]    ${want}
+    ${out} =    Get State    ${cp}    /user-planes/user-plane[name=${logical-up}]/load/receive-spreads
+    ${found} =    Evaluate    list(json.loads($out)[0]['updates'][0]['values'].values())[0]    modules=json
+    ${kinds} =    Evaluate    [s['state'].get('software', []) for k, l in $found.items() if k.endswith('receive-spread') for s in l if s['port'] == 'access0'][0]
+    Should Be Equal    ${kinds}    ${want}    the state says software shares out ${kinds}
 
 Access Queues
     [Documentation]    The access port's receive queues from the state,

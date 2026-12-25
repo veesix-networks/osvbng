@@ -54,6 +54,10 @@ func TestLoadIsReadFromTheStatisticsByRoleName(t *testing.T) {
 		entry("/interfaces/TenGig0/rx-miss", adapter.SimpleCounterStat{{3}, {0}, {1}}),
 		entry("/interfaces/core0-m0/rx", adapter.CombinedCounterStat{rx(0), rx(0), rx(30)}),
 		entry("/interfaces/core0-m1/rx", adapter.CombinedCounterStat{rx(0), rx(40)}),
+		entry("/receive-spread/1/software-mpls", adapter.ScalarStat(1)),
+		entry("/receive-spread/1/software-pppoe", adapter.ScalarStat(1)),
+		entry("/receive-spread/1/software-l2tp", adapter.ScalarStat(0)),
+		entry("/receive-spread/4/rules-refused", adapter.ScalarStat(2)),
 		entry("/buffer-pools/default-numa-1/used", adapter.ScalarStat(100)),
 		entry("/buffer-pools/default-numa-1/available", adapter.ScalarStat(900)),
 	})
@@ -74,9 +78,13 @@ func TestLoadIsReadFromTheStatisticsByRoleName(t *testing.T) {
 			{Port: "core0", Member: 1, Queue: 1, Worker: 0}},
 		PortLosses:  []*upv1.PortLoss{{Port: "access0", RxMissed: 4}, {Port: "core0"}, {Port: "core0", Member: 1}},
 		BufferPools: []*upv1.BufferPool{{NumaNode: 1, Used: 100, Available: 900}},
+		ReceiveSpreads: []*upv1.ReceiveSpread{
+			{Port: "access0", Software: []upv1.ReceiveSpread_Kind{upv1.ReceiveSpread_KIND_PPPOE, upv1.ReceiveSpread_KIND_MPLS}},
+			{Port: "core0"}, {Port: "core0", Member: 1, RulesRefused: 2}},
 	}
 	for range 2 {
 		got, err := d.Load(context.Background())
+		want.ControlAnswerUs = got.GetControlAnswerUs() // as long as it took
 		if err != nil || !proto.Equal(got, want) {
 			t.Fatalf("load %v\nwant %v (%v)", got, want, err)
 		}

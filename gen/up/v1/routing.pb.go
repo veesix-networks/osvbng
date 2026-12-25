@@ -750,6 +750,66 @@ func (RoutingShowQuery_Kind) EnumDescriptor() ([]byte, []int) {
 	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{27, 0}
 }
 
+type ReceiveSpread_Kind int32
+
+const (
+	ReceiveSpread_KIND_UNSPECIFIED ReceiveSpread_Kind = 0
+	// Circuits of two tags whose addresses the card does not find.
+	ReceiveSpread_KIND_TWO_TAGS ReceiveSpread_Kind = 1
+	ReceiveSpread_KIND_PPPOE    ReceiveSpread_Kind = 2
+	ReceiveSpread_KIND_L2TP     ReceiveSpread_Kind = 3
+	ReceiveSpread_KIND_MPLS     ReceiveSpread_Kind = 4
+	// An L2 gateway's lines.
+	ReceiveSpread_KIND_L2_LINES ReceiveSpread_Kind = 5
+)
+
+// Enum value maps for ReceiveSpread_Kind.
+var (
+	ReceiveSpread_Kind_name = map[int32]string{
+		0: "KIND_UNSPECIFIED",
+		1: "KIND_TWO_TAGS",
+		2: "KIND_PPPOE",
+		3: "KIND_L2TP",
+		4: "KIND_MPLS",
+		5: "KIND_L2_LINES",
+	}
+	ReceiveSpread_Kind_value = map[string]int32{
+		"KIND_UNSPECIFIED": 0,
+		"KIND_TWO_TAGS":    1,
+		"KIND_PPPOE":       2,
+		"KIND_L2TP":        3,
+		"KIND_MPLS":        4,
+		"KIND_L2_LINES":    5,
+	}
+)
+
+func (x ReceiveSpread_Kind) Enum() *ReceiveSpread_Kind {
+	p := new(ReceiveSpread_Kind)
+	*p = x
+	return p
+}
+
+func (x ReceiveSpread_Kind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ReceiveSpread_Kind) Descriptor() protoreflect.EnumDescriptor {
+	return file_osvbng_up_v1_routing_proto_enumTypes[12].Descriptor()
+}
+
+func (ReceiveSpread_Kind) Type() protoreflect.EnumType {
+	return &file_osvbng_up_v1_routing_proto_enumTypes[12]
+}
+
+func (x ReceiveSpread_Kind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ReceiveSpread_Kind.Descriptor instead.
+func (ReceiveSpread_Kind) EnumDescriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{30, 0}
+}
+
 type Redistribute struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Source RedistributeSource     `protobuf:"varint,1,opt,name=source,proto3,enum=osvbng.up.v1.RedistributeSource" json:"source,omitempty"`
@@ -3375,8 +3435,13 @@ type DataplaneLoad struct {
 	ReceiveQueues []*ReceiveQueue        `protobuf:"bytes,2,rep,name=receive_queues,json=receiveQueues,proto3" json:"receive_queues,omitempty"`
 	PortLosses    []*PortLoss            `protobuf:"bytes,3,rep,name=port_losses,json=portLosses,proto3" json:"port_losses,omitempty"`
 	BufferPools   []*BufferPool          `protobuf:"bytes,4,rep,name=buffer_pools,json=bufferPools,proto3" json:"buffer_pools,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Contract v0.33.
+	ReceiveSpreads []*ReceiveSpread `protobuf:"bytes,5,rep,name=receive_spreads,json=receiveSpreads,proto3" json:"receive_spreads,omitempty"`
+	// How long the dataplane's control thread took to answer what this read
+	// asked of it, in microseconds: tens to hundreds when it is well.
+	ControlAnswerUs uint64 `protobuf:"varint,6,opt,name=control_answer_us,json=controlAnswerUs,proto3" json:"control_answer_us,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DataplaneLoad) Reset() {
@@ -3437,6 +3502,94 @@ func (x *DataplaneLoad) GetBufferPools() []*BufferPool {
 	return nil
 }
 
+func (x *DataplaneLoad) GetReceiveSpreads() []*ReceiveSpread {
+	if x != nil {
+		return x.ReceiveSpreads
+	}
+	return nil
+}
+
+func (x *DataplaneLoad) GetControlAnswerUs() uint64 {
+	if x != nil {
+		return x.ControlAnswerUs
+	}
+	return 0
+}
+
+// ReceiveSpread is who shares a port's traffic out over the workers. What
+// software is not named for, the card does, or the kernel for a port of its
+// own.
+type ReceiveSpread struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Port   string                 `protobuf:"bytes,1,opt,name=port,proto3" json:"port,omitempty"`
+	Member uint32                 `protobuf:"varint,2,opt,name=member,proto3" json:"member,omitempty"`
+	// One worker receives these and hands them to the others, which has a
+	// limit of its own for each port.
+	Software []ReceiveSpread_Kind `protobuf:"varint,3,rep,packed,name=software,proto3,enum=osvbng.up.v1.ReceiveSpread_Kind" json:"software,omitempty"`
+	// Rules asked of the card that it did not take, since it started.
+	RulesRefused  uint64 `protobuf:"varint,4,opt,name=rules_refused,json=rulesRefused,proto3" json:"rules_refused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReceiveSpread) Reset() {
+	*x = ReceiveSpread{}
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReceiveSpread) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReceiveSpread) ProtoMessage() {}
+
+func (x *ReceiveSpread) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReceiveSpread.ProtoReflect.Descriptor instead.
+func (*ReceiveSpread) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ReceiveSpread) GetPort() string {
+	if x != nil {
+		return x.Port
+	}
+	return ""
+}
+
+func (x *ReceiveSpread) GetMember() uint32 {
+	if x != nil {
+		return x.Member
+	}
+	return 0
+}
+
+func (x *ReceiveSpread) GetSoftware() []ReceiveSpread_Kind {
+	if x != nil {
+		return x.Software
+	}
+	return nil
+}
+
+func (x *ReceiveSpread) GetRulesRefused() uint64 {
+	if x != nil {
+		return x.RulesRefused
+	}
+	return 0
+}
+
 // WorkerLoad is one CPU that forwards.
 type WorkerLoad struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3459,7 +3612,7 @@ type WorkerLoad struct {
 
 func (x *WorkerLoad) Reset() {
 	*x = WorkerLoad{}
-	mi := &file_osvbng_up_v1_routing_proto_msgTypes[30]
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3471,7 +3624,7 @@ func (x *WorkerLoad) String() string {
 func (*WorkerLoad) ProtoMessage() {}
 
 func (x *WorkerLoad) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_routing_proto_msgTypes[30]
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3484,7 +3637,7 @@ func (x *WorkerLoad) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerLoad.ProtoReflect.Descriptor instead.
 func (*WorkerLoad) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{30}
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *WorkerLoad) GetIndex() uint32 {
@@ -3548,7 +3701,7 @@ type ReceiveQueue struct {
 
 func (x *ReceiveQueue) Reset() {
 	*x = ReceiveQueue{}
-	mi := &file_osvbng_up_v1_routing_proto_msgTypes[31]
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3560,7 +3713,7 @@ func (x *ReceiveQueue) String() string {
 func (*ReceiveQueue) ProtoMessage() {}
 
 func (x *ReceiveQueue) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_routing_proto_msgTypes[31]
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3573,7 +3726,7 @@ func (x *ReceiveQueue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReceiveQueue.ProtoReflect.Descriptor instead.
 func (*ReceiveQueue) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{31}
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ReceiveQueue) GetPort() string {
@@ -3636,7 +3789,7 @@ type PortLoss struct {
 
 func (x *PortLoss) Reset() {
 	*x = PortLoss{}
-	mi := &file_osvbng_up_v1_routing_proto_msgTypes[32]
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3648,7 +3801,7 @@ func (x *PortLoss) String() string {
 func (*PortLoss) ProtoMessage() {}
 
 func (x *PortLoss) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_routing_proto_msgTypes[32]
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3661,7 +3814,7 @@ func (x *PortLoss) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortLoss.ProtoReflect.Descriptor instead.
 func (*PortLoss) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{32}
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *PortLoss) GetPort() string {
@@ -3718,7 +3871,7 @@ type BufferPool struct {
 
 func (x *BufferPool) Reset() {
 	*x = BufferPool{}
-	mi := &file_osvbng_up_v1_routing_proto_msgTypes[33]
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3730,7 +3883,7 @@ func (x *BufferPool) String() string {
 func (*BufferPool) ProtoMessage() {}
 
 func (x *BufferPool) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_routing_proto_msgTypes[33]
+	mi := &file_osvbng_up_v1_routing_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3743,7 +3896,7 @@ func (x *BufferPool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BufferPool.ProtoReflect.Descriptor instead.
 func (*BufferPool) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{33}
+	return file_osvbng_up_v1_routing_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *BufferPool) GetNumaNode() uint32 {
@@ -4060,13 +4213,28 @@ const file_osvbng_up_v1_routing_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04json\x18\x02 \x01(\tR\x04json\x12\x14\n" +
 	"\x05error\x18\x03 \x01(\tR\x05error\x12/\n" +
-	"\x04load\x18\x04 \x01(\v2\x1b.osvbng.up.v1.DataplaneLoadR\x04load\"\xfc\x01\n" +
+	"\x04load\x18\x04 \x01(\v2\x1b.osvbng.up.v1.DataplaneLoadR\x04load\"\xee\x02\n" +
 	"\rDataplaneLoad\x122\n" +
 	"\aworkers\x18\x01 \x03(\v2\x18.osvbng.up.v1.WorkerLoadR\aworkers\x12A\n" +
 	"\x0ereceive_queues\x18\x02 \x03(\v2\x1a.osvbng.up.v1.ReceiveQueueR\rreceiveQueues\x127\n" +
 	"\vport_losses\x18\x03 \x03(\v2\x16.osvbng.up.v1.PortLossR\n" +
 	"portLosses\x12;\n" +
-	"\fbuffer_pools\x18\x04 \x03(\v2\x18.osvbng.up.v1.BufferPoolR\vbufferPools\"\xd1\x01\n" +
+	"\fbuffer_pools\x18\x04 \x03(\v2\x18.osvbng.up.v1.BufferPoolR\vbufferPools\x12D\n" +
+	"\x0freceive_spreads\x18\x05 \x03(\v2\x1b.osvbng.up.v1.ReceiveSpreadR\x0ereceiveSpreads\x12*\n" +
+	"\x11control_answer_us\x18\x06 \x01(\x04R\x0fcontrolAnswerUs\"\x90\x02\n" +
+	"\rReceiveSpread\x12\x12\n" +
+	"\x04port\x18\x01 \x01(\tR\x04port\x12\x16\n" +
+	"\x06member\x18\x02 \x01(\rR\x06member\x12<\n" +
+	"\bsoftware\x18\x03 \x03(\x0e2 .osvbng.up.v1.ReceiveSpread.KindR\bsoftware\x12#\n" +
+	"\rrules_refused\x18\x04 \x01(\x04R\frulesRefused\"p\n" +
+	"\x04Kind\x12\x14\n" +
+	"\x10KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rKIND_TWO_TAGS\x10\x01\x12\x0e\n" +
+	"\n" +
+	"KIND_PPPOE\x10\x02\x12\r\n" +
+	"\tKIND_L2TP\x10\x03\x12\r\n" +
+	"\tKIND_MPLS\x10\x04\x12\x11\n" +
+	"\rKIND_L2_LINES\x10\x05\"\xd1\x01\n" +
 	"\n" +
 	"WorkerLoad\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\rR\x05index\x12\x10\n" +
@@ -4152,8 +4320,8 @@ func file_osvbng_up_v1_routing_proto_rawDescGZIP() []byte {
 	return file_osvbng_up_v1_routing_proto_rawDescData
 }
 
-var file_osvbng_up_v1_routing_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_osvbng_up_v1_routing_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_osvbng_up_v1_routing_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
+var file_osvbng_up_v1_routing_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_osvbng_up_v1_routing_proto_goTypes = []any{
 	(RoutingProtocol)(0),                 // 0: osvbng.up.v1.RoutingProtocol
 	(AddressFamily)(0),                   // 1: osvbng.up.v1.AddressFamily
@@ -4167,90 +4335,94 @@ var file_osvbng_up_v1_routing_proto_goTypes = []any{
 	(IsisInstance_Level)(0),              // 9: osvbng.up.v1.IsisInstance.Level
 	(IsisInstance_MetricStyle)(0),        // 10: osvbng.up.v1.IsisInstance.MetricStyle
 	(RoutingShowQuery_Kind)(0),           // 11: osvbng.up.v1.RoutingShowQuery.Kind
-	(*Redistribute)(nil),                 // 12: osvbng.up.v1.Redistribute
-	(*RoutingInstance)(nil),              // 13: osvbng.up.v1.RoutingInstance
-	(*Bgp)(nil),                          // 14: osvbng.up.v1.Bgp
-	(*BgpAddressFamily)(nil),             // 15: osvbng.up.v1.BgpAddressFamily
-	(*BgpNeighborFamily)(nil),            // 16: osvbng.up.v1.BgpNeighborFamily
-	(*BgpPeerGroup)(nil),                 // 17: osvbng.up.v1.BgpPeerGroup
-	(*BgpNeighbor)(nil),                  // 18: osvbng.up.v1.BgpNeighbor
-	(*PrefixSet)(nil),                    // 19: osvbng.up.v1.PrefixSet
-	(*PrefixSetEntry)(nil),               // 20: osvbng.up.v1.PrefixSetEntry
-	(*CommunitySet)(nil),                 // 21: osvbng.up.v1.CommunitySet
-	(*AsPathSet)(nil),                    // 22: osvbng.up.v1.AsPathSet
-	(*AsPathSetEntry)(nil),               // 23: osvbng.up.v1.AsPathSetEntry
-	(*RoutePolicy)(nil),                  // 24: osvbng.up.v1.RoutePolicy
-	(*RoutePolicyStatement)(nil),         // 25: osvbng.up.v1.RoutePolicyStatement
-	(*StaticRoute)(nil),                  // 26: osvbng.up.v1.StaticRoute
-	(*OspfInstance)(nil),                 // 27: osvbng.up.v1.OspfInstance
-	(*OspfDefaultInformation)(nil),       // 28: osvbng.up.v1.OspfDefaultInformation
-	(*OspfArea)(nil),                     // 29: osvbng.up.v1.OspfArea
-	(*OspfInterface)(nil),                // 30: osvbng.up.v1.OspfInterface
-	(*Ospf6Instance)(nil),                // 31: osvbng.up.v1.Ospf6Instance
-	(*Ospf6Area)(nil),                    // 32: osvbng.up.v1.Ospf6Area
-	(*Ospf6Interface)(nil),               // 33: osvbng.up.v1.Ospf6Interface
-	(*IsisInstance)(nil),                 // 34: osvbng.up.v1.IsisInstance
-	(*IsisInterface)(nil),                // 35: osvbng.up.v1.IsisInterface
-	(*LdpInstance)(nil),                  // 36: osvbng.up.v1.LdpInstance
-	(*LdpAddressFamily)(nil),             // 37: osvbng.up.v1.LdpAddressFamily
-	(*LdpNeighbor)(nil),                  // 38: osvbng.up.v1.LdpNeighbor
-	(*RoutingShowQuery)(nil),             // 39: osvbng.up.v1.RoutingShowQuery
-	(*RoutingShowReply)(nil),             // 40: osvbng.up.v1.RoutingShowReply
-	(*DataplaneLoad)(nil),                // 41: osvbng.up.v1.DataplaneLoad
-	(*WorkerLoad)(nil),                   // 42: osvbng.up.v1.WorkerLoad
-	(*ReceiveQueue)(nil),                 // 43: osvbng.up.v1.ReceiveQueue
-	(*PortLoss)(nil),                     // 44: osvbng.up.v1.PortLoss
-	(*BufferPool)(nil),                   // 45: osvbng.up.v1.BufferPool
+	(ReceiveSpread_Kind)(0),              // 12: osvbng.up.v1.ReceiveSpread.Kind
+	(*Redistribute)(nil),                 // 13: osvbng.up.v1.Redistribute
+	(*RoutingInstance)(nil),              // 14: osvbng.up.v1.RoutingInstance
+	(*Bgp)(nil),                          // 15: osvbng.up.v1.Bgp
+	(*BgpAddressFamily)(nil),             // 16: osvbng.up.v1.BgpAddressFamily
+	(*BgpNeighborFamily)(nil),            // 17: osvbng.up.v1.BgpNeighborFamily
+	(*BgpPeerGroup)(nil),                 // 18: osvbng.up.v1.BgpPeerGroup
+	(*BgpNeighbor)(nil),                  // 19: osvbng.up.v1.BgpNeighbor
+	(*PrefixSet)(nil),                    // 20: osvbng.up.v1.PrefixSet
+	(*PrefixSetEntry)(nil),               // 21: osvbng.up.v1.PrefixSetEntry
+	(*CommunitySet)(nil),                 // 22: osvbng.up.v1.CommunitySet
+	(*AsPathSet)(nil),                    // 23: osvbng.up.v1.AsPathSet
+	(*AsPathSetEntry)(nil),               // 24: osvbng.up.v1.AsPathSetEntry
+	(*RoutePolicy)(nil),                  // 25: osvbng.up.v1.RoutePolicy
+	(*RoutePolicyStatement)(nil),         // 26: osvbng.up.v1.RoutePolicyStatement
+	(*StaticRoute)(nil),                  // 27: osvbng.up.v1.StaticRoute
+	(*OspfInstance)(nil),                 // 28: osvbng.up.v1.OspfInstance
+	(*OspfDefaultInformation)(nil),       // 29: osvbng.up.v1.OspfDefaultInformation
+	(*OspfArea)(nil),                     // 30: osvbng.up.v1.OspfArea
+	(*OspfInterface)(nil),                // 31: osvbng.up.v1.OspfInterface
+	(*Ospf6Instance)(nil),                // 32: osvbng.up.v1.Ospf6Instance
+	(*Ospf6Area)(nil),                    // 33: osvbng.up.v1.Ospf6Area
+	(*Ospf6Interface)(nil),               // 34: osvbng.up.v1.Ospf6Interface
+	(*IsisInstance)(nil),                 // 35: osvbng.up.v1.IsisInstance
+	(*IsisInterface)(nil),                // 36: osvbng.up.v1.IsisInterface
+	(*LdpInstance)(nil),                  // 37: osvbng.up.v1.LdpInstance
+	(*LdpAddressFamily)(nil),             // 38: osvbng.up.v1.LdpAddressFamily
+	(*LdpNeighbor)(nil),                  // 39: osvbng.up.v1.LdpNeighbor
+	(*RoutingShowQuery)(nil),             // 40: osvbng.up.v1.RoutingShowQuery
+	(*RoutingShowReply)(nil),             // 41: osvbng.up.v1.RoutingShowReply
+	(*DataplaneLoad)(nil),                // 42: osvbng.up.v1.DataplaneLoad
+	(*ReceiveSpread)(nil),                // 43: osvbng.up.v1.ReceiveSpread
+	(*WorkerLoad)(nil),                   // 44: osvbng.up.v1.WorkerLoad
+	(*ReceiveQueue)(nil),                 // 45: osvbng.up.v1.ReceiveQueue
+	(*PortLoss)(nil),                     // 46: osvbng.up.v1.PortLoss
+	(*BufferPool)(nil),                   // 47: osvbng.up.v1.BufferPool
 }
 var file_osvbng_up_v1_routing_proto_depIdxs = []int32{
 	2,  // 0: osvbng.up.v1.Redistribute.source:type_name -> osvbng.up.v1.RedistributeSource
-	14, // 1: osvbng.up.v1.RoutingInstance.bgp:type_name -> osvbng.up.v1.Bgp
-	15, // 2: osvbng.up.v1.Bgp.address_families:type_name -> osvbng.up.v1.BgpAddressFamily
+	15, // 1: osvbng.up.v1.RoutingInstance.bgp:type_name -> osvbng.up.v1.Bgp
+	16, // 2: osvbng.up.v1.Bgp.address_families:type_name -> osvbng.up.v1.BgpAddressFamily
 	1,  // 3: osvbng.up.v1.BgpAddressFamily.family:type_name -> osvbng.up.v1.AddressFamily
-	12, // 4: osvbng.up.v1.BgpAddressFamily.redistribute:type_name -> osvbng.up.v1.Redistribute
+	13, // 4: osvbng.up.v1.BgpAddressFamily.redistribute:type_name -> osvbng.up.v1.Redistribute
 	1,  // 5: osvbng.up.v1.BgpNeighborFamily.family:type_name -> osvbng.up.v1.AddressFamily
 	6,  // 6: osvbng.up.v1.BgpNeighborFamily.send_community:type_name -> osvbng.up.v1.BgpNeighborFamily.SendCommunity
-	16, // 7: osvbng.up.v1.BgpPeerGroup.address_families:type_name -> osvbng.up.v1.BgpNeighborFamily
-	16, // 8: osvbng.up.v1.BgpNeighbor.address_families:type_name -> osvbng.up.v1.BgpNeighborFamily
-	20, // 9: osvbng.up.v1.PrefixSet.entries:type_name -> osvbng.up.v1.PrefixSetEntry
+	17, // 7: osvbng.up.v1.BgpPeerGroup.address_families:type_name -> osvbng.up.v1.BgpNeighborFamily
+	17, // 8: osvbng.up.v1.BgpNeighbor.address_families:type_name -> osvbng.up.v1.BgpNeighborFamily
+	21, // 9: osvbng.up.v1.PrefixSet.entries:type_name -> osvbng.up.v1.PrefixSetEntry
 	3,  // 10: osvbng.up.v1.PrefixSetEntry.action:type_name -> osvbng.up.v1.PolicyAction
 	7,  // 11: osvbng.up.v1.CommunitySet.kind:type_name -> osvbng.up.v1.CommunitySet.Kind
-	23, // 12: osvbng.up.v1.AsPathSet.entries:type_name -> osvbng.up.v1.AsPathSetEntry
+	24, // 12: osvbng.up.v1.AsPathSet.entries:type_name -> osvbng.up.v1.AsPathSetEntry
 	3,  // 13: osvbng.up.v1.AsPathSetEntry.action:type_name -> osvbng.up.v1.PolicyAction
-	25, // 14: osvbng.up.v1.RoutePolicy.statements:type_name -> osvbng.up.v1.RoutePolicyStatement
+	26, // 14: osvbng.up.v1.RoutePolicy.statements:type_name -> osvbng.up.v1.RoutePolicyStatement
 	3,  // 15: osvbng.up.v1.RoutePolicyStatement.action:type_name -> osvbng.up.v1.PolicyAction
 	8,  // 16: osvbng.up.v1.RoutePolicyStatement.set_origin:type_name -> osvbng.up.v1.RoutePolicyStatement.Origin
-	12, // 17: osvbng.up.v1.OspfInstance.redistribute:type_name -> osvbng.up.v1.Redistribute
-	28, // 18: osvbng.up.v1.OspfInstance.default_information:type_name -> osvbng.up.v1.OspfDefaultInformation
-	29, // 19: osvbng.up.v1.OspfInstance.areas:type_name -> osvbng.up.v1.OspfArea
+	13, // 17: osvbng.up.v1.OspfInstance.redistribute:type_name -> osvbng.up.v1.Redistribute
+	29, // 18: osvbng.up.v1.OspfInstance.default_information:type_name -> osvbng.up.v1.OspfDefaultInformation
+	30, // 19: osvbng.up.v1.OspfInstance.areas:type_name -> osvbng.up.v1.OspfArea
 	5,  // 20: osvbng.up.v1.OspfArea.authentication:type_name -> osvbng.up.v1.OspfAuthentication
-	30, // 21: osvbng.up.v1.OspfArea.interfaces:type_name -> osvbng.up.v1.OspfInterface
+	31, // 21: osvbng.up.v1.OspfArea.interfaces:type_name -> osvbng.up.v1.OspfInterface
 	4,  // 22: osvbng.up.v1.OspfInterface.network_type:type_name -> osvbng.up.v1.OspfNetworkType
 	5,  // 23: osvbng.up.v1.OspfInterface.authentication:type_name -> osvbng.up.v1.OspfAuthentication
-	12, // 24: osvbng.up.v1.Ospf6Instance.redistribute:type_name -> osvbng.up.v1.Redistribute
-	28, // 25: osvbng.up.v1.Ospf6Instance.default_information:type_name -> osvbng.up.v1.OspfDefaultInformation
-	32, // 26: osvbng.up.v1.Ospf6Instance.areas:type_name -> osvbng.up.v1.Ospf6Area
-	33, // 27: osvbng.up.v1.Ospf6Area.interfaces:type_name -> osvbng.up.v1.Ospf6Interface
+	13, // 24: osvbng.up.v1.Ospf6Instance.redistribute:type_name -> osvbng.up.v1.Redistribute
+	29, // 25: osvbng.up.v1.Ospf6Instance.default_information:type_name -> osvbng.up.v1.OspfDefaultInformation
+	33, // 26: osvbng.up.v1.Ospf6Instance.areas:type_name -> osvbng.up.v1.Ospf6Area
+	34, // 27: osvbng.up.v1.Ospf6Area.interfaces:type_name -> osvbng.up.v1.Ospf6Interface
 	4,  // 28: osvbng.up.v1.Ospf6Interface.network_type:type_name -> osvbng.up.v1.OspfNetworkType
 	9,  // 29: osvbng.up.v1.IsisInstance.level:type_name -> osvbng.up.v1.IsisInstance.Level
 	10, // 30: osvbng.up.v1.IsisInstance.metric_style:type_name -> osvbng.up.v1.IsisInstance.MetricStyle
-	12, // 31: osvbng.up.v1.IsisInstance.redistribute:type_name -> osvbng.up.v1.Redistribute
-	35, // 32: osvbng.up.v1.IsisInstance.interfaces:type_name -> osvbng.up.v1.IsisInterface
+	13, // 31: osvbng.up.v1.IsisInstance.redistribute:type_name -> osvbng.up.v1.Redistribute
+	36, // 32: osvbng.up.v1.IsisInstance.interfaces:type_name -> osvbng.up.v1.IsisInterface
 	9,  // 33: osvbng.up.v1.IsisInterface.circuit_level:type_name -> osvbng.up.v1.IsisInstance.Level
-	37, // 34: osvbng.up.v1.LdpInstance.address_families:type_name -> osvbng.up.v1.LdpAddressFamily
-	38, // 35: osvbng.up.v1.LdpInstance.neighbors:type_name -> osvbng.up.v1.LdpNeighbor
+	38, // 34: osvbng.up.v1.LdpInstance.address_families:type_name -> osvbng.up.v1.LdpAddressFamily
+	39, // 35: osvbng.up.v1.LdpInstance.neighbors:type_name -> osvbng.up.v1.LdpNeighbor
 	1,  // 36: osvbng.up.v1.LdpAddressFamily.family:type_name -> osvbng.up.v1.AddressFamily
 	11, // 37: osvbng.up.v1.RoutingShowQuery.kind:type_name -> osvbng.up.v1.RoutingShowQuery.Kind
-	41, // 38: osvbng.up.v1.RoutingShowReply.load:type_name -> osvbng.up.v1.DataplaneLoad
-	42, // 39: osvbng.up.v1.DataplaneLoad.workers:type_name -> osvbng.up.v1.WorkerLoad
-	43, // 40: osvbng.up.v1.DataplaneLoad.receive_queues:type_name -> osvbng.up.v1.ReceiveQueue
-	44, // 41: osvbng.up.v1.DataplaneLoad.port_losses:type_name -> osvbng.up.v1.PortLoss
-	45, // 42: osvbng.up.v1.DataplaneLoad.buffer_pools:type_name -> osvbng.up.v1.BufferPool
-	43, // [43:43] is the sub-list for method output_type
-	43, // [43:43] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	42, // 38: osvbng.up.v1.RoutingShowReply.load:type_name -> osvbng.up.v1.DataplaneLoad
+	44, // 39: osvbng.up.v1.DataplaneLoad.workers:type_name -> osvbng.up.v1.WorkerLoad
+	45, // 40: osvbng.up.v1.DataplaneLoad.receive_queues:type_name -> osvbng.up.v1.ReceiveQueue
+	46, // 41: osvbng.up.v1.DataplaneLoad.port_losses:type_name -> osvbng.up.v1.PortLoss
+	47, // 42: osvbng.up.v1.DataplaneLoad.buffer_pools:type_name -> osvbng.up.v1.BufferPool
+	43, // 43: osvbng.up.v1.DataplaneLoad.receive_spreads:type_name -> osvbng.up.v1.ReceiveSpread
+	12, // 44: osvbng.up.v1.ReceiveSpread.software:type_name -> osvbng.up.v1.ReceiveSpread.Kind
+	45, // [45:45] is the sub-list for method output_type
+	45, // [45:45] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_routing_proto_init() }
@@ -4258,14 +4430,14 @@ func file_osvbng_up_v1_routing_proto_init() {
 	if File_osvbng_up_v1_routing_proto != nil {
 		return
 	}
-	file_osvbng_up_v1_routing_proto_msgTypes[31].OneofWrappers = []any{}
+	file_osvbng_up_v1_routing_proto_msgTypes[32].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_routing_proto_rawDesc), len(file_osvbng_up_v1_routing_proto_rawDesc)),
-			NumEnums:      12,
-			NumMessages:   34,
+			NumEnums:      13,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

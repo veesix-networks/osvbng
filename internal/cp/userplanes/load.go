@@ -67,7 +67,7 @@ func (p provider) provideLoad(ctx context.Context, prefix config.Path, v *config
 
 // renderLoad is a dataplane's load as the model has it.
 func renderLoad(l *upv1.DataplaneLoad) map[string]any {
-	var workers, queues, losses, pools []any
+	var workers, queues, spreads, losses, pools []any
 	for _, w := range l.GetWorkers() {
 		workers = append(workers, map[string]any{"index": w.GetIndex(), "state": map[string]any{
 			"index": w.GetIndex(), "cpu": w.GetCpu(), "packets-per-poll": w.GetPacketsPerPoll(), "polls-per-second": w.GetPollsPerSecond(),
@@ -80,6 +80,13 @@ func renderLoad(l *upv1.DataplaneLoad) map[string]any {
 		}
 		queues = append(queues, map[string]any{"port": q.GetPort(), "member": q.GetMember(), "queue": q.GetQueue(), "state": st})
 	}
+	for _, s := range l.GetReceiveSpreads() {
+		st := map[string]any{"port": s.GetPort(), "member": s.GetMember(), "counters": map[string]any{"rules-refused": s.GetRulesRefused()}}
+		if kinds := enumNames(len(s.GetSoftware()), func(i int) string { return s.GetSoftware()[i].String() }, "KIND_"); len(kinds) > 0 {
+			st["software"] = kinds
+		}
+		spreads = append(spreads, map[string]any{"port": s.GetPort(), "member": s.GetMember(), "state": st})
+	}
 	for _, p := range l.GetPortLosses() {
 		losses = append(losses, map[string]any{"port": p.GetPort(), "member": p.GetMember(), "state": map[string]any{
 			"port": p.GetPort(), "member": p.GetMember(), "counters": map[string]any{
@@ -89,9 +96,9 @@ func renderLoad(l *upv1.DataplaneLoad) map[string]any {
 		pools = append(pools, map[string]any{"numa-node": b.GetNumaNode(), "state": map[string]any{
 			"numa-node": b.GetNumaNode(), "used": b.GetUsed(), "available": b.GetAvailable()}})
 	}
-	out := map[string]any{}
+	out := map[string]any{"state": map[string]any{"control-answer-microseconds": l.GetControlAnswerUs()}}
 	for name, list := range map[string][]any{"workers/worker": workers, "receive-queues/receive-queue": queues,
-		"port-losses/port-loss": losses, "buffer-pools/buffer-pool": pools} {
+		"receive-spreads/receive-spread": spreads, "port-losses/port-loss": losses, "buffer-pools/buffer-pool": pools} {
 		if len(list) > 0 {
 			outer, inner, _ := strings.Cut(name, "/")
 			out[outer] = map[string]any{inner: list}

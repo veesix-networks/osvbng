@@ -505,6 +505,34 @@ message DataplaneLoad {
   repeated ReceiveQueue receive_queues = 2;
   repeated PortLoss port_losses = 3;
   repeated BufferPool buffer_pools = 4;
+  // Contract v0.33.
+  repeated ReceiveSpread receive_spreads = 5;
+  // How long the dataplane's control thread took to answer what this read
+  // asked of it, in microseconds: tens to hundreds when it is well.
+  uint64 control_answer_us = 6;
+}
+
+// ReceiveSpread is who shares a port's traffic out over the workers. What
+// software is not named for, the card does, or the kernel for a port of its
+// own.
+message ReceiveSpread {
+  string port = 1;
+  uint32 member = 2;
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // Circuits of two tags whose addresses the card does not find.
+    KIND_TWO_TAGS = 1;
+    KIND_PPPOE = 2;
+    KIND_L2TP = 3;
+    KIND_MPLS = 4;
+    // An L2 gateway's lines.
+    KIND_L2_LINES = 5;
+  }
+  // One worker receives these and hands them to the others, which has a
+  // limit of its own for each port.
+  repeated Kind software = 3;
+  // Rules asked of the card that it did not take, since it started.
+  uint64 rules_refused = 4;
 }
 
 // WorkerLoad is one CPU that forwards.
