@@ -115,6 +115,14 @@ type Driver struct {
 	// bgpRestartUntil is the end of a local bgpd restart's hold under
 	// graceful restart (converge.go, bgpRestarting): zero when none.
 	bgpRestartUntil time.Time
+	// bgpd reads the bgpd process that runs (readBgpd, a test's own), and
+	// bgpdSeen is the one last read.
+	bgpd     func() (bgpdLife, bool)
+	bgpdSeen bgpdLife
+	// bgpAwaited is set by a read in which an instance was held: the hold
+	// ends with the read that has none, never with the first instance
+	// that is back.
+	bgpAwaited bool
 	// readGap is the least time between two reads once every instance
 	// has converged (watchConvergence): one second, ADR 0067 point 6.
 	readGap time.Duration
@@ -140,6 +148,7 @@ func New(log *slog.Logger, cfg Config, onChange func()) *Driver {
 		tracker: kernelnet.NewTracker(), reported: map[string]instanceReport{},
 		evpn:         newEvpnRuntime(),
 		sub:          newSubscriberRoutes(),
+		bgpd:         readBgpd,
 		convKick:     make(chan struct{}, 1),
 		readGap:      time.Second,
 		daemonsEvery: 5 * time.Second,
