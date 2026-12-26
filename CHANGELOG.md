@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.2.0](https://github.com/veesix-networks/osvbng/compare/v1.1.0...v1.2.0) (2026-12-26)
+
+
+### Added
+
+* **access:** an outer tag may be 0x9100 or 0x9200 ([#922](https://github.com/veesix-networks/osvbng/issues/922)) ([48ef3ac](https://github.com/veesix-networks/osvbng/commit/48ef3acb19d5f6909044a7e7c29e211adbebcc2c))
+* **cgnat:** a pool sizes itself, holds what fits, and takes a new prefix without ending a session ([#946](https://github.com/veesix-networks/osvbng/issues/946)) ([f73601d](https://github.com/veesix-networks/osvbng/commit/f73601dde21cf3b23d2896c227b1464a09e2ee2e))
+* **cgnat:** a pool's memory is taken whole at its commit, or the pool is refused ([#940](https://github.com/veesix-networks/osvbng/issues/940)) ([36daa80](https://github.com/veesix-networks/osvbng/commit/36daa80126791c55a1e21047437875dec507e7e7))
+* **cp:** deleting a circuit asks for the entity-disruptive acknowledgement ([#950](https://github.com/veesix-networks/osvbng/issues/950)) ([cd8864d](https://github.com/veesix-networks/osvbng/commit/cd8864d02e6a9d7b5b9ded504e59992a3093de6d))
+* **cp:** what a user plane refuses is shown with its reason ([#953](https://github.com/veesix-networks/osvbng/issues/953)) ([bf4eb4e](https://github.com/veesix-networks/osvbng/commit/bf4eb4e34664a54041c54b17e788cd7711cf60bd))
+* **deploy:** an installed host's user plane counts its own workers ([#936](https://github.com/veesix-networks/osvbng/issues/936)) ([4daed30](https://github.com/veesix-networks/osvbng/commit/4daed3038032e74b3bd55d294ccac0e35a80f6f1))
+* **deploy:** one script installs the VM: it fetches the release, asks in dialog boxes, and ends with a running BNG ([#899](https://github.com/veesix-networks/osvbng/issues/899)) ([9516708](https://github.com/veesix-networks/osvbng/commit/95167081394597613e7f4a719e9c2137f2d03d5e))
+* **l2tp:** one tunnel's calls reach every worker, on every card and in containers ([#905](https://github.com/veesix-networks/osvbng/issues/905)) ([00f93c6](https://github.com/veesix-networks/osvbng/commit/00f93c6da4847f5a0fa431ae5912cdf59e21e99d))
+* **up:** every kind of traffic reaches every worker on an x520 and its virtual functions ([#918](https://github.com/veesix-networks/osvbng/issues/918)) ([a424c67](https://github.com/veesix-networks/osvbng/commit/a424c67a1b2fcbcce16f35d45b6f77e35fc99d66))
+* **up:** mpls from the core reaches every worker on an x520 and in containers ([#914](https://github.com/veesix-networks/osvbng/issues/914)) ([e81b6be](https://github.com/veesix-networks/osvbng/commit/e81b6be840319a8f5332dc94002f3587ad025bbb))
+* **up:** the workers are placed beside the cards and follow the machine at every start ([#935](https://github.com/veesix-networks/osvbng/issues/935)) ([9bf4d6e](https://github.com/veesix-networks/osvbng/commit/9bf4d6ecda97d51c1938f632a5964a732d824e46))
+* **up:** workers on another CPU socket than the cards are said at startup and in the state ([#934](https://github.com/veesix-networks/osvbng/issues/934)) ([0ea3914](https://github.com/veesix-networks/osvbng/commit/0ea3914dbfe5618f478352254884b71d226927ce))
+* **user-planes:** a user plane's workers, queues and losses are in its state, and one command writes a support capture ([#924](https://github.com/veesix-networks/osvbng/issues/924)) ([5ea315b](https://github.com/veesix-networks/osvbng/commit/5ea315ba6095857df70089584f9edf53645bcc01))
+* **user-planes:** packets a card had no room for are counted in the state ([#931](https://github.com/veesix-networks/osvbng/issues/931)) ([01c9501](https://github.com/veesix-networks/osvbng/commit/01c95015a31a5525c0b7bd6917305713e2bd09b9))
+* **user-planes:** the state says which traffic software shares out, and how full each worker is ([#930](https://github.com/veesix-networks/osvbng/issues/930)) ([b25d634](https://github.com/veesix-networks/osvbng/commit/b25d63460e5ccf3f64a34de3ca2c16ee291c7813))
+
+
+### Fixed
+
+* **cli:** a number is taken for the workers of a user plane ([#952](https://github.com/veesix-networks/osvbng/issues/952)) ([3adf16f](https://github.com/veesix-networks/osvbng/commit/3adf16f2741f6487fcf8bd90894c594ed44335ba))
+* **cp:** adding a user plane whose dataplane runs asks for the restart its settings take ([#951](https://github.com/veesix-networks/osvbng/issues/951)) ([33d6021](https://github.com/veesix-networks/osvbng/commit/33d6021fa05588e285d7cc142180f9e269ee62cc))
+* **deploy:** the host says at login how the install ended, the VM takes the host's authorised keys, and the next steps are numbered ([#903](https://github.com/veesix-networks/osvbng/issues/903)) ([9040f5e](https://github.com/veesix-networks/osvbng/commit/9040f5edb246b8a62ba54a0cef637aebcfd922e8))
+* **deploy:** the host script binds no port, and lists the VM's devices for the operator to name ([#901](https://github.com/veesix-networks/osvbng/issues/901)) ([555034f](https://github.com/veesix-networks/osvbng/commit/555034f04659af3e1498cb50d74880ccdbb78515))
+* **deploy:** the host script's defaults give the VM the whole port, the CPUs beside its NICs and the memory free on their node ([#902](https://github.com/veesix-networks/osvbng/issues/902)) ([94dd23d](https://github.com/veesix-networks/osvbng/commit/94dd23d9cb67b50241b375a30dd5b0366d014dc9))
+* **up:** a ConnectX port gives the user plane every UDP port, where its card kept 4791 for RDMA ([#941](https://github.com/veesix-networks/osvbng/issues/941)) ([24e634d](https://github.com/veesix-networks/osvbng/commit/24e634d91f19c77d65a7742ff92fc0aca445a90d))
+* **up:** a container port keeps sending after a frame its interface refuses ([#929](https://github.com/veesix-networks/osvbng/issues/929)) ([e69599b](https://github.com/veesix-networks/osvbng/commit/e69599b0160451dcd98c10d9411e3b7ed084358f))
+* **up:** a dataplane restart that could not start again leaves the running one in place ([#949](https://github.com/veesix-networks/osvbng/issues/949)) ([3a5df25](https://github.com/veesix-networks/osvbng/commit/3a5df2598fbe3379e49f63d3e34f0fcce4d00e53))
+* **up:** a dataplane too busy to answer is not taken for a dead one ([#913](https://github.com/veesix-networks/osvbng/issues/913)) ([3c608d2](https://github.com/veesix-networks/osvbng/commit/3c608d28b7d9f8e450d1f4db3c319fdf2f5beafe))
+* **up:** a port with fewer receive queues than workers uses all it has ([#916](https://github.com/veesix-networks/osvbng/issues/916)) ([a726d87](https://github.com/veesix-networks/osvbng/commit/a726d8761bc6b3fab4fcb120a382b2530e1270d0))
+* **up:** a pppoe subscriber's packets over 2,020 octets are no longer dropped on the way up ([#919](https://github.com/veesix-networks/osvbng/issues/919)) ([8fceff9](https://github.com/veesix-networks/osvbng/commit/8fceff90cd5b1b0e0e6909e4079a02c24127dd1b))
+* **up:** a routing daemon that dies is restarted at once ([#960](https://github.com/veesix-networks/osvbng/issues/960)) ([bc0b8ec](https://github.com/veesix-networks/osvbng/commit/bc0b8ec53fc081dec93287e93b97105cd57bb6ed))
+* **up:** a stopped user plane closes its files and its cards, where a second signal cut it short ([#937](https://github.com/veesix-networks/osvbng/issues/937)) ([0ff1ae7](https://github.com/veesix-networks/osvbng/commit/0ff1ae7f5143f864732dbfb53537a9378fa864e1))
+* **up:** a switchover does not wait for the user plane's disk ([#959](https://github.com/veesix-networks/osvbng/issues/959)) ([8f8f4b7](https://github.com/veesix-networks/osvbng/commit/8f8f4b7241b1a735527f976e447d815db74d2791))
+* **up:** dhcp and pppoe answers on an 0x88a8 circuit are behind 0x88a8, not 0x8100 ([#921](https://github.com/veesix-networks/osvbng/issues/921)) ([46fb02a](https://github.com/veesix-networks/osvbng/commit/46fb02a49e2a07636f8bf3bc70ce49f5d772cae6))
+* **up:** reading a subscriber's counters, or anything else, never stops forwarding ([#925](https://github.com/veesix-networks/osvbng/issues/925)) ([c1b68f5](https://github.com/veesix-networks/osvbng/commit/c1b68f5c4a39f6171f021ca9ceaa9d4343e1a219))
+* **up:** vpp's default memory holds the subscribers a box is sized for ([#926](https://github.com/veesix-networks/osvbng/issues/926)) ([611c6a8](https://github.com/veesix-networks/osvbng/commit/611c6a8d24740f8fc09a50dfa89c52370d5ee1d7))
+
+
+### Performance
+
+* **up:** eight workers carry up to three times the rate limited traffic ([#928](https://github.com/veesix-networks/osvbng/issues/928)) ([db44422](https://github.com/veesix-networks/osvbng/commit/db44422b677c617c08b0d59dfbdfed381a72d8d3))
+
 ## [1.1.0](https://github.com/veesix-networks/osvbng/compare/v1.0.0...v1.1.0) (2026-12-24)
 
 
