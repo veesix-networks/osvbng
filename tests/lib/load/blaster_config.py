@@ -99,6 +99,7 @@ def together(gbps, sessions, kernel=None):
         doc['streams'] += one['streams']
         for key in one:
             doc.setdefault(key, one[key])
+        doc['sessions'].update({k: v for k, v in one['sessions'].items() if k not in doc['sessions']})
     doc['sessions']['count'] = sessions
     return doc, pps
 
@@ -162,6 +163,15 @@ def config(access, gbps, sessions, kernel=None):
     if circuit['type'] == 'pppoe':
         circuit['authentication-protocol'] = 'CHAP'
         doc['pppoe'] = {'reconnect': False, 'discovery-timeout': 5, 'discovery-retry': 10, 'host-uniq': True}
+    if access.startswith('l2tp'):
+        # BNG Blaster 1.3.0 gives a tunnel 30 seconds to close from when
+        # it has ended the last session, clears 16 calls a second of what
+        # still waits by then, and leaves without its StopCCN when that is
+        # not enough. At its own 400 a second a tunnel of a thousand calls
+        # was left with 296, and the next run's tunnel, with the same id,
+        # was a duplicate to the box until its hellos went unanswered
+        # (osvbng #891). At 50 the clears keep up with the ends.
+        doc['sessions']['stop-rate'] = 50
     # The tunnels' names and addresses are the configuration's: its
     # tunnel set lns-scale for the LAC, the peers of its tunnel group
     # tg-scale at srg-lns's local address for the LNS.
