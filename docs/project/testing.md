@@ -155,6 +155,7 @@ up.
 | 83-vf-queues | A user plane on virtual functions receives on every queue a function has, whatever its workers |
 | 84-outer-tag-types | Outer tags of the types used before 802.1ad, 0x9100 and 0x9200, beside 0x88a8 and 0x8100 |
 | 85-session-churn | 400 limited and shaped PPPoE sessions ended under traffic on four workers, at random and all at once, and a download accounted once and to the octet |
+| 86-release-update | The last published release, installed from its own image, updated to this one and rolled back, with IPoE, PPPoE and L2TP subscribers online, renewed and accounted throughout |
 
 The guides' suites (71 to 78) each follow one page of
 [Guides](../guides/index.md): the configuration is read out of the
