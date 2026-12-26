@@ -327,3 +327,27 @@ func (ca *testCA) issueFiles(t *testing.T, dir, name string) (certFile, keyFile 
 	os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600)
 	return certFile, keyFile
 }
+
+// A union's value is sent as the JSON of the member that takes it: sent
+// as a string, `workers 2` was refused by the CP as not AUTO.
+func TestAUnionIsSentAsTheMemberThatTakesIt(t *testing.T) {
+	s := builtinSchema(t)
+	for _, tc := range []struct{ path, value, want string }{
+		{"/user-planes/user-plane[name=up1]/dataplane/config/workers", "2", "2"},
+		{"/user-planes/user-plane[name=up1]/dataplane/config/workers", "AUTO", `"AUTO"`},
+		{"/access/vxlan-terminators/vxlan-terminator[name=vx1]/config/local-address", "192.0.2.1", `"192.0.2.1"`},
+		{"/access/vxlan-terminators/vxlan-terminator[name=vx1]/config/local-address", "2001:db8::1", `"2001:db8::1"`},
+	} {
+		e, err := s.Resolve(mustPath(t, tc.path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if js, err := jsonValue(s, e, tc.value); err != nil || js != tc.want {
+			t.Errorf("%s as %s = %s, %v, want %s", tc.value, tc.path, js, err, tc.want)
+		}
+	}
+	e, _ := s.Resolve(mustPath(t, "/user-planes/user-plane[name=up1]/dataplane/config/workers"))
+	if _, err := jsonValue(s, e, "many"); err == nil || !strings.Contains(err.Error(), "many is none of") {
+		t.Errorf("a value no member takes: %v", err)
+	}
+}
