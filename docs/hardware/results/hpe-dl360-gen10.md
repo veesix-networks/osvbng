@@ -125,7 +125,7 @@ million frames of 128 bytes a second:
 | IPoE, one tag | 6.6 | 6.5 | The full port |
 | IPoE, two tags | 6.6 to 6.8 | 6.5 to 6.6 | The full port |
 | PPPoE, one tag | 5.9 | 5.9 | The full port |
-| L2TP, one tunnel to the box as LNS | 5.6 | 5.5 | X520 8.3, X710 the full port |
+| L2TP, one tunnel to the box as LNS | 5.6 | 5.5 | The full port |
 
 And with a service on every subscriber, on 2026-12-25:
 
