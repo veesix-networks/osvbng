@@ -95,7 +95,7 @@ var sources = []source{
 	{path: "/system/components/component", labels: []string{"component"}, prefix: "osvbng_component",
 		leaves: append(gauges("applied-generation", "desired-generation", "last-diff-size", "last-run-at"), leaf{"runs", "runs", true}, leaf{"failures", "failures", true})},
 	{path: "/user-planes/user-plane", labels: []string{"user_plane"}, prefix: "osvbng_user_plane",
-		leaves: gauges("associated", "association-epoch", "applied-generation", "dataplane-epoch", "mirror-generation", "desired-generation", "last-audit-clean", "last-audit-at", "pending-dataplane-restart")},
+		leaves: gauges("associated", "association-epoch", "applied-generation", "dataplane-epoch", "mirror-generation", "desired-generation", "last-audit-clean", "last-audit-at", "pending-dataplane-restart", "refused-entities")},
 	{path: "/user-planes/user-plane/ports/port", labels: []string{"user_plane", "port"}, prefix: "osvbng_user_plane_port", leaves: gauges("link-up", "speed-mbps")},
 	// ADR 0134: a scrape asks each user plane once.
 	{path: "/user-planes/user-plane/load/workers/worker", labels: []string{"user_plane", "worker"}, prefix: "osvbng_user_plane_worker", leaves: gauges("packets-per-poll", "polls-per-second")},

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
@@ -22,6 +23,7 @@ type fakeSource struct {
 	status  *upv1.StatusReport
 	auditAt time.Time
 	auditOK bool
+	refused []contract.Refusal
 	load    *upv1.DataplaneLoad
 	loadErr error
 	asked   int
@@ -46,7 +48,8 @@ func (f *fakeSource) LastAudit(up string) (time.Time, []string) {
 	}
 	return f.auditAt, []string{"vrf"}
 }
-func (f *fakeSource) DesiredGeneration() uint64 { return 9 }
+func (f *fakeSource) Refusals(string) []contract.Refusal { return f.refused }
+func (f *fakeSource) DesiredGeneration() uint64          { return 9 }
 func (f *fakeSource) Load(context.Context, string) (*upv1.DataplaneLoad, error) {
 	f.asked++
 	return f.load, f.loadErr
@@ -129,6 +132,7 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 				{Index: 0, LinkUp: true, InAggregate: true, PartnerSystemId: "02:00:00:00:00:09", PartnerKey: 15},
 				{Index: 1, LinkUp: true}}}}},
 		auditAt: time.Now(), auditOK: true,
+		refused: []contract.Refusal{{Type: "dataplane_port", ID: "spare0", Reason: "this node has no interface ens9", Since: time.Now()}},
 	}
 	comp, ctx := start(t, src)
 	tree, err := comp.State(ctx, nil, []config.Path{root})
@@ -143,6 +147,8 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 		"capabilities/access-technology": "IPOE PPPOE", "capabilities/routing-protocol": "BGP", "capabilities/transport": "QINQ",
 		"applied-generation": "7", "mirror-generation": "7", "desired-generation": "9", "dataplane-epoch": "2",
 		"last-audit-clean": "true", "pending-dataplane-restart": "false",
+		"refused-entities": "1",
+		"refusals/refusal[type=dataplane_port][id=spare0]/state/reason": "this node has no interface ens9",
 		"last-dataplane-exit": "vpp died (signal: aborted)",
 		"host-findings":       "cpus-not-adaptive-tick siblings-not-isolated",
 	} {

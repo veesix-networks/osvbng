@@ -261,7 +261,12 @@ osvbng commit -m "stats-size" -acknowledge dataplane-restart
 update /user-planes/user-plane[name=up-1]/dataplane/config/stats-size = 1024 (was 512)  [dataplane-restart: user-plane up-1]
 ```
 
-Without `-acknowledge dataplane-restart` the commit is refused. After
+Without `-acknowledge dataplane-restart` the commit is refused. The same
+holds for a commit that adds or removes a whole user plane, or one of
+its ports, with such a setting in it, while the user plane is
+associated: its dataplane already runs, without the setting. A user
+plane that is configured before it first starts needs no
+acknowledgement, since its dataplane starts with the settings. After
 the commit the user plane holds the new setting and reports
 `pending-dataplane-restart: true` until its dataplane restarts.
 
@@ -292,8 +297,20 @@ A user plane that is not associated has no state container. Once it
 is, `osvbng show user-planes` prints one row a user plane:
 
 ```text
-name      associated  dataplane  applied-generation  mirror-generation  desired-generation  last-audit-clean  pending-dataplane-restart
+name      associated  dataplane  applied-generation  mirror-generation  desired-generation  last-audit-clean  pending-dataplane-restart  refused-entities  host-findings
 ```
+
+Under it is a row for each thing the user plane refuses of what the
+configuration and the sessions placed on it, with its latest reason and
+since when:
+
+```text
+user-plane  type            id      reason                                                        since
+up-1        dataplane_port  spare0  dataplane_port spare0: this node has no interface ens9        2026-12-26T09:59:00Z
+```
+
+The user plane tries each again by itself. A row goes when the user
+plane takes the thing, or when the configuration no longer has it.
 
 `osvbng show /user-planes/user-plane[name=up-1]/state` adds:
 
@@ -313,6 +330,8 @@ name      associated  dataplane  applied-generation  mirror-generation  desired-
   `vpp died (signal: aborted)`). A dataplane that keeps dying shows its
   epoch climbing; the user plane waits longer between each restart, up
   to 30 seconds;
+- `refused-entities`, how many things it refuses, and `refusals`, each
+  with its reason;
 - `host-findings`, what the host under the user plane lacks for the
   CPUs its dataplane polls on, read when the dataplane started and
   empty on a [prepared host](../deploy/host.md). A user plane with a

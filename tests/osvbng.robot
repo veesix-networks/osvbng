@@ -65,6 +65,13 @@ Delete CP Config Should Succeed
     ${result} =    Run Process    ${CONFIGURE_CP}    ${cp}    --delete    ${path}    stderr=STDOUT
     Should Be Equal As Integers    ${result.rc}    0    gNMI delete of ${path} refused: ${result.stdout}
 
+Delete CP Config Acknowledging Should Succeed
+    [Documentation]    The same delete with the impact acknowledgement,
+    ...    for a path whose going drops sessions: a circuit (ADR 0110).
+    [Arguments]    ${cp}    ${path}    ${impact}
+    ${result} =    Run Process    ${CONFIGURE_CP}    ${cp}    --acknowledge    ${impact}    --delete    ${path}    stderr=STDOUT
+    Should Be Equal As Integers    ${result.rc}    0    acknowledged gNMI delete of ${path} refused: ${result.stdout}
+
 SRG Lifetime Counters
     [Documentation]    The group's counters bng_srg zeroes when it
     ...    creates the group (the virtual MAC's adds to and removals
@@ -102,7 +109,7 @@ A Circuit Joins And Leaves The Group In Place
     Wait Until Keyword Succeeds    60s    2s    SRG Interfaces Should Be    ${cp}    ${backup}    ${joined}
     Group Counters Should Be Unchanged    ${cp}    ${active}    ${adds}    ${removes}    ${announced}    ${True}
     Group Counters Should Be Unchanged    ${cp}    ${backup}    ${b-adds}    ${b-removes}    ${b-announced}    ${False}
-    Delete CP Config Should Succeed    ${cp}    ${path}
+    Delete CP Config Acknowledging Should Succeed    ${cp}    ${path}    entity-disruptive
     Wait Until Keyword Succeeds    60s    2s    SRG Interfaces Should Be    ${cp}    ${active}    ${ifs}
     Wait Until Keyword Succeeds    60s    2s    SRG Interfaces Should Be    ${cp}    ${backup}    ${ifs}
     Group Counters Should Be Unchanged    ${cp}    ${active}    ${adds}    ${removes}    ${announced}    ${True}
@@ -946,6 +953,21 @@ Kill FRR Daemon
     ...    reloads the integrated configuration into it.
     [Arguments]    ${up}    ${daemon}
     Docker Exec Should Succeed    ${up}    pkill -9 -x ${daemon}
+
+A Dead Daemon Was Restarted At Once
+    [Documentation]    ADR 0140: watchfrr starts the restart when it sees
+    ...    the daemon gone, not at its next poll, which came up to five
+    ...    and a half seconds later. Both lines are watchfrr's own, on
+    ...    the clock the container's log puts on them.
+    [Arguments]    ${up}    ${daemon}
+    ${result} =    Run Process    docker    logs    -t    ${up}    stderr=STDOUT
+    ${seen} =    Evaluate    [l.split()[0] for l in $result.stdout.splitlines() if '${daemon} state -> down : read returned EOF' in l]
+    Should Not Be Empty    ${seen}    watchfrr never saw ${daemon} go on ${up}
+    ${restarts} =    Evaluate    [l.split()[0] for l in $result.stdout.splitlines() if 'Forked background command' in l and l.split()[0] >= $seen[-1]]
+    Should Not Be Empty    ${restarts}    ${up} has not restarted ${daemon}
+    ${ms} =    Evaluate    round((datetime.datetime.fromisoformat($restarts[0][:26]) - datetime.datetime.fromisoformat($seen[-1][:26])).total_seconds() * 1000)    modules=datetime
+    Log    ${daemon} on ${up} was restarted ${ms} ms after it was seen dead    console=yes
+    Should Be True    ${ms} < 500    ${daemon} on ${up} waited ${ms} ms for its restart
 
 Subscriber Kernel Routes
     [Documentation]    The kernel routes of the subscriber route protocol

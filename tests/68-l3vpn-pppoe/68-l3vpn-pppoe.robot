@@ -186,6 +186,7 @@ bgpd Killed On The Active Member Keeps Every Session And The Routes Return
     ...    running; watchfrr restarts bgpd and the group goes home.
     Kill FRR Daemon    ${up1}    bgpd
     The Group Moves The Sessions Ride It Out And It Goes Home
+    A Dead Daemon Was Restarted At Once    ${up1}    bgpd
 
 zebra Killed On The Active Member Keeps Every Session And The Routes Return
     [Documentation]    The reporter's row "kill -9 zebra": watchfrr
@@ -194,6 +195,7 @@ zebra Killed On The Active Member Keeps Every Session And The Routes Return
     ...    and the CP promotes up2; the sessions never notice.
     Kill FRR Daemon    ${up1}    zebra
     The Group Moves The Sessions Ride It Out And It Goes Home
+    A Dead Daemon Was Restarted At Once    ${up1}    zebra
 
 VPP Killed On The Active Member Keeps Every Session And The Group
     [Documentation]    The defect of osvbng #585's report, and ADR 0120:

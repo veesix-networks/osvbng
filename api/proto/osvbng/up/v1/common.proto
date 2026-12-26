@@ -50,6 +50,10 @@ message EntityStatus {
   ApplyResult result = 2;
   string detail = 3;
   Generation applied_generation = 4;
+  // entity_type names the entity together with entity_id, an id being
+  // one within its type only: the type's name in a Deletion. Empty from
+  // an agent older than the field.
+  string entity_type = 5;
 }
 
 // Digest supports audit: a deterministic hash over the canonical encoding of

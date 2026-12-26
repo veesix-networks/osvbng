@@ -190,6 +190,32 @@ func classify(c config.Change) (config.Impact, string) {
 	return config.Hitless, ""
 }
 
+// classifier is classify, and for an entry that comes or goes whole, a
+// user plane or one of its ports, the worst of what it holds: the diff
+// has one change for it, at its own path (osvbng #799). A user plane
+// that is not associated has no running dataplane as far as anyone
+// knows, and takes the settings when it starts, so configuring one
+// before it exists asks for nothing.
+func classifier(src Source) config.Classifier {
+	return func(c config.Change) (config.Impact, string) {
+		impact, what := classify(c)
+		p := c.Path
+		if len(p) < 2 || p[0].Name != "user-planes" || p[1].Name != "user-plane" ||
+			src == nil || !src.Associated(p[1].Keys["name"]) {
+			return impact, what
+		}
+		for _, held := range c.Content() {
+			// A port that comes with its user plane is an entry too.
+			for _, h := range append(held.Content(), held) {
+				if i, w := classify(h); i > impact {
+					impact, what = i, w
+				}
+			}
+		}
+		return impact, what
+	}
+}
+
 type reconciler struct{ placer Placer }
 
 func (r *reconciler) Name() string  { return "sci-render" }

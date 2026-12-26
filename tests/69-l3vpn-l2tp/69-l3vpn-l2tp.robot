@@ -209,6 +209,7 @@ bgpd Killed On The Active Member Moves The Group And Drops No Call
     ...    promotes up2 (ADR 0066, TR-459 4.4.5 trigger 7).
     Kill FRR Daemon    ${up1}    bgpd
     The Group Moves The Calls Ride It Out And It Goes Home
+    A Dead Daemon Was Restarted At Once    ${up1}    bgpd
 
 zebra Killed On The Active Member Moves The Group And Drops No Call
     [Documentation]    The kernel keeps zebra's routes and up1 forwards
@@ -216,6 +217,7 @@ zebra Killed On The Active Member Moves The Group And Drops No Call
     ...    routes go with that restart and the CP promotes up2.
     Kill FRR Daemon    ${up1}    zebra
     The Group Moves The Calls Ride It Out And It Goes Home
+    A Dead Daemon Was Restarted At Once    ${up1}    zebra
 
 VPP Killed On The Active Member Keeps The Group And Drops No Call
     [Documentation]    The defect of osvbng #585's report, and ADR 0120:

@@ -29,7 +29,10 @@ var views = map[string][]viewTable{
 	}},
 	"user-planes": {
 		{path: "/user-planes/user-plane",
-			columns: []string{"name", "associated", "dataplane", "applied-generation", "mirror-generation", "desired-generation", "last-audit-clean", "pending-dataplane-restart", "host-findings"}},
+			columns: []string{"name", "associated", "dataplane", "applied-generation", "mirror-generation", "desired-generation", "last-audit-clean", "pending-dataplane-restart", "refused-entities", "host-findings"}},
+		// What it does not hold of what was placed on it, and why.
+		{path: "/user-planes/user-plane/state/refusals/refusal",
+			columns: []string{"user-plane", "type", "id", "reason", "since"}},
 		// What each user plane could carry a port on (ADR 0127 point 4).
 		{path: "/user-planes/user-plane/state/devices/device",
 			columns: []string{"user-plane", "name", "kernel-name", "driver", "mac", "link-up", "numa-node", "port"}},
