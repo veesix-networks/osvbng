@@ -75,7 +75,7 @@ func (h restartAction) Invoke(ctx context.Context, call config.ActionCall) (map[
 	for {
 		select {
 		case <-ctx.Done():
-			return nil, status.Errorf(codes.DeadlineExceeded, "%s reported no new dataplane life after epoch %d", name, before)
+			return nil, status.Errorf(codes.DeadlineExceeded, "%s reported no new dataplane life after epoch %d: its log says what it refused, or what the new dataplane failed at", name, before)
 		case <-tick.C:
 		}
 		if st := h.r.UpStatus(name); st.GetDataplaneEpoch() > before {
