@@ -20,6 +20,7 @@ import (
 	"go.fd.io/govpp/api"
 	"golang.org/x/sys/unix"
 
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/bng_punt"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/memclnt"
 )
@@ -147,6 +148,23 @@ func TestRestartDataplaneKillsAVPPThatIgnoresSigterm(t *testing.T) {
 	}
 	if !ended || !waitExit(context.Background(), pid, 0) {
 		t.Fatalf("ended %v, the stand-in still running", ended)
+	}
+}
+
+// A VPP there is no room to start stops none that runs: four workers in
+// a container's 64 MB of shared memory.
+func TestRestartDataplaneKeepsTheRunningVPPWhenTheNextWouldNotStart(t *testing.T) {
+	realRoom := roomFor
+	t.Cleanup(func() { roomFor = realRoom })
+	roomFor = func(string) (uint64, error) { return 64 << 20, nil }
+	pid := standIn(t, "exec sleep 60")
+	d := New(slog.Default(), Config{LaunchVPP: true}, nil)
+	ended := false
+	d.vppPID, d.endAttach = pid, func() { ended = true }
+	d.desired = &upv1.DataplaneLaunch{Workers: 4}
+	mustFail(t, d.RestartDataplane(context.Background()), "left as it is: punt region refused")
+	if ended || waitExit(context.Background(), pid, 0) {
+		t.Fatal("the running vpp was stopped for one that cannot start")
 	}
 }
 
