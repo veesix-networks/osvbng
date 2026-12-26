@@ -62,6 +62,8 @@ generator-up)
     # else uses the memory of the node TRex receives on (node.sh
     # memory-away): a churn run lost 26 frames at the generator's own
     # port that way. Its CPUs are the trex_cfg.yaml's, 1 to 13.
+    # Nothing else runs on them either (cpus-away).
+    sudo bash load/node.sh cpus-away 1-13
     sudo bash load/node.sh memory-away 1-13
     sudo docker run -d --name trex --privileged --network host \
       -v /srv/trex/$TREX_VERSION:/opt/trex -v /srv/trex/trex_cfg.yaml:/etc/trex_cfg.yaml:ro -v /srv/trex/load:/opt/load:ro \

@@ -14,6 +14,7 @@
 # timer tick stay, which a run's context records as "runtime".
 #
 #   node.sh isolate <cpulist> [siblings-off]     e.g. 1-13, before the user plane starts
+#   node.sh cpus-away <cpulist>                  the rest of the host off those CPUs, on a host isolated at boot
 #   node.sh memory-away <cpulist>                the rest of the host's memory off the user plane's node
 #   node.sh restore
 #   node.sh context               the node's facts for a result file, as JSON
@@ -32,7 +33,52 @@ units() { # every running service and scope but the user plane's own
   systemctl list-units --type=service,scope --state=running --no-legend --plain | awk '{print $1}' | grep -v -F "$1" || true
 }
 
+ranges() { # a list of CPUs as the kernel and systemd write one
+  python3 -c '
+import sys
+out = []
+for c in sorted(int(c) for c in sys.argv[1].split(",")):
+    if out and out[-1][1] == c - 1:
+        out[-1][1] = c
+    else:
+        out.append([c, c])
+print(",".join(str(a) if a == b else "%d-%d" % (a, b) for a, b in out))' "$1"
+}
+
+around() { # the CPUs that are neither in a list nor beside one that is
+  local all sibs
+  all=$(cat /sys/devices/system/cpu/online)
+  sibs=$(for c in $(expand "$1"); do expand "$(cat /sys/devices/system/cpu/cpu"$c"/topology/thread_siblings_list 2>/dev/null || echo "$c")"; done | sort -un | paste -sd,)
+  comm -23 <(expand "$all" | sort) <(expand "$sibs" | sort) | sort -n | paste -sd,
+}
+
 case "${1:-}" in
+cpus-away)
+  # A host isolated on its kernel command line (isolcpus) keeps its
+  # processes off those CPUs only for as long as nothing sets their
+  # affinity, and a unit given a cpuset has every CPU in it, isolated
+  # or not. Docker's daemons then ran on the polling CPUs of both lab
+  # nodes, and what each command left the kernel to do ran there after
+  # it (osvbng #891, 2026-12-26): containerd took the first worker's
+  # CPU for up to 2.3 ms at a time, and a receive thread of the
+  # generator lost its own for 12.5 ms, 14,916 frames that no port
+  # counts. So a run says where everything else may be, before what
+  # polls is started.
+  want=$2
+  rest=$(around "$want")
+  [ -n "$rest" ] || { echo "no CPU would be left for the system" >&2; exit 1; }
+  echo "$rest" > "$state.rest"
+  for unit in $(units none) user.slice; do
+    # A container that was given CPUs of its own keeps them: the user
+    # plane's, standing from an earlier run, has these.
+    if [ "${unit#docker-}" != "$unit" ]; then
+      has=$(cat /sys/fs/cgroup/system.slice/"$unit"/cpuset.cpus 2>/dev/null)
+      [ -z "$has" ] || [ "$has" = "$(cat /sys/devices/system/cpu/online)" ] || continue
+    fi
+    systemctl set-property --runtime "$unit" AllowedCPUs="$rest" 2>/dev/null || true
+  done
+  echo "everything but what has CPUs of its own on cpus $rest"
+  ;;
 isolate)
   want=$2
   all=$(cat /sys/devices/system/cpu/online)
@@ -42,6 +88,7 @@ isolate)
   rest=$(comm -23 <(expand "$all" | sort) <(expand "$sibs" | sort) | sort -n | paste -sd,)
   [ -n "$rest" ] || { echo "no CPU would be left for the system" >&2; exit 1; }
   echo "$want" > "$state"
+  echo "$rest" > "$state.rest"
   # Unit by unit, never the slice: the user plane's container will be
   # a scope of system.slice, and a limit on the slice would take its
   # threads off the very CPUs being cleared for them. This runs
@@ -143,9 +190,25 @@ restore)
     [ "$(cat "$f")" = 1 ] || echo 1 > "$f"
   done
   all=$(cat /sys/devices/system/cpu/online)
-  for unit in $(units none) user.slice system.slice init.scope; do
-    systemctl set-property --runtime "$unit" AllowedCPUs="$all" 2>/dev/null || true
+  # The CPUs a host keeps from its processes at boot are not given to
+  # them here: a unit whose cpuset names one runs on it, which undid
+  # both lab nodes' isolation until their next boot (cpus-away). The
+  # slice the containers are in has them all, for the one that polls.
+  isolated=$(cat /sys/devices/system/cpu/isolated)
+  rest=$all
+  [ -z "$isolated" ] || rest=$(around "$isolated")
+  for unit in $(units none) user.slice init.scope; do
+    if [ "${unit#docker-}" != "$unit" ]; then
+      # A container is given back what a run took from it, no more.
+      taken=$(systemctl show -p AllowedCPUs --value "$unit" | tr ' ' ',')
+      [ -f "$state.rest" ] && [ "$taken" = "$(ranges "$(cat "$state.rest")")" ] || continue
+      systemctl set-property --runtime "$unit" AllowedCPUs="$all" 2>/dev/null || true
+      continue
+    fi
+    systemctl set-property --runtime "$unit" AllowedCPUs="$rest" 2>/dev/null || true
   done
+  rm -f "$state.rest"
+  systemctl set-property --runtime system.slice AllowedCPUs="$all" 2>/dev/null || true
   for irq in /proc/irq/[0-9]*; do
     echo "$all" > "$irq/smp_affinity_list" 2>/dev/null || true
   done
@@ -317,7 +380,7 @@ print(json.dumps(out))
 PY
   ;;
 *)
-  echo "usage: $0 isolate <cpulist> [siblings-off] | memory-away <cpulist> | restore | take-card | give-card | card-macs | context | flow-control-off | pause" >&2
+  echo "usage: $0 isolate <cpulist> [siblings-off] | cpus-away <cpulist> | memory-away <cpulist> | restore | take-card | give-card | card-macs | context | flow-control-off | pause" >&2
   exit 1
   ;;
 esac
