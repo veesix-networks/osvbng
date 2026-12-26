@@ -132,9 +132,9 @@ Flow Should Have Received
 Downloads Should Be
     [Arguments]    ${id}    ${packets}
     ${state} =    Subscriber State    ${cp}    ${id}
-    ${acct} =    Evaluate    next(v for k, v in $state.items() if k.split(':')[-1] == 'accounting')
-    ${octets} =    Evaluate    int(next(v for k, v in $acct['counters'].items() if k == 'out-octets'))
-    ${got} =    Evaluate    int(next(v for k, v in $acct['counters'].items() if k == 'out-packets'))
+    ${counters} =    Evaluate    next((v for k, v in $state.items() if k.split(':')[-1] == 'counters'), {})
+    ${octets} =    Evaluate    int($counters.get('out-octets', 0))
+    ${got} =    Evaluate    int($counters.get('out-packets', 0))
     Should Be Equal As Integers    ${got}    ${packets}    the control plane has ${got} packets, the subscriber received ${packets}
     Should Be Equal As Integers    ${octets}    ${${packets} * 1000}
 
