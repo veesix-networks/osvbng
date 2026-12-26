@@ -100,6 +100,10 @@ The Box Comes Up On Both Ports
     Configure CP Should Succeed    ${cp}    ${config}
     IF    '${prepare}' == 'yes'
         Host Should Succeed    ${load}/node.sh isolate ${cpus}
+    ELSE
+        # Isolated at boot: what the kernel command line cannot keep
+        # off those CPUs is moved by the run (node.sh cpus-away).
+        Host Should Succeed    ${load}/node.sh cpus-away ${cpus}
     END
     # Whatever isolated the CPUs, nothing else's memory shares the
     # user plane's node while a run lasts (node.sh memory-away).

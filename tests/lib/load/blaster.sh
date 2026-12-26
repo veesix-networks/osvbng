@@ -57,11 +57,13 @@ run)
   # has them for TRex and for the same reason: the generator's ports
   # here, the box's by the user plane itself (ADR 0115).
   peer 'sudo bash /srv/trex/blaster/node.sh flow-control-off'
+  # Nothing else on the CPUs its threads poll on, those of
+  # blaster_config.py's cpusets, 1 to 12 (node.sh cpus-away).
+  peer 'sudo bash /srv/trex/blaster/node.sh cpus-away 1-13' > /dev/null
   # Nothing else's memory on the node the generator receives on, as
   # run.sh has it for TRex: a ConnectX port discards what it cannot
   # write to the host when something else uses that node's memory
-  # (node.sh memory-away). Its CPUs are the cpusets of
-  # blaster_config.py, 1 to 13.
+  # (node.sh memory-away).
   peer 'sudo bash /srv/trex/blaster/node.sh memory-away 1-13' > /dev/null
   "$here/node.sh" pause > "$out/pause-box-before.json"
   peer 'sudo bash /srv/trex/blaster/node.sh pause' > "$out/pause-generator-before.json"
