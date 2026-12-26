@@ -31,7 +31,12 @@ sys.path.insert(0, '/opt/load')
 from trex.stl.api import *                                    # noqa: E402,F401,F403
 from trex.common.services.trex_service_int import ServiceCtx  # noqa: E402
 
+import vpp_sampler                                            # noqa: E402
 from trex_ipoe import IPoE, Release                           # noqa: E402
+
+# The box's statistics, through the port run.sh's ssh carries here. They
+# are shared memory: a read costs the box's workers nothing.
+vpp_sampler.URL = 'http://127.0.0.1:19482/metrics'
 
 ACCESS, CORE = 0, 1
 FAR_FIRST, FAR_LAST = '48.0.0.1', '48.0.255.254'
@@ -230,6 +235,7 @@ class Rig(object):
                 stop.wait(1.0)
 
         th = threading.Thread(target=sampler)
+        box = vpp_sampler.scrape()['interfaces']
         t0 = time.time()
         c.start(ports=[ACCESS, CORE], mult=str(mult), duration=seconds, force=True)
         if sample:
@@ -241,6 +247,8 @@ class Rig(object):
             th.join()
         time.sleep(2)                                         # rfc2544 section 23 d: residual frames
         st = c.get_stats()
+        now = vpp_sampler.scrape()['interfaces']
+        crossed = {port: {k: now[port].get(k, 0) - box[port].get(k, 0) for k in now[port]} for port in now}
         phase = {'name': name, 'offered_gbps': gbps, 'offered_pps': round(pps), 'seconds': seconds,
                  't_start': t0, 't_end': t1, 'samples': samples,
                  'generator': {'cpu_util': st['global']['cpu_util'], 'queue_full': st['global']['queue_full']}}
@@ -253,6 +261,15 @@ class Rig(object):
                    # The generator's octets include the FCS; the wire adds
                    # the preamble and the gap, 20 octets a frame.
                    'gbps_l1': round((st[a]['obytes'] + 20.0 * tx) * 8 / 1e9 / seconds, 3)}
+            # The ports count every frame, the control ones too: one the
+            # box took for itself reads as lost, and one it sent of its
+            # own reads as gained and hides a loss (osvbng #832). The box
+            # counts both, so what the streams lost is what is left.
+            inn, out = (crossed['access0'], crossed['core0']) if a == ACCESS else (crossed['core0'], crossed['access0'])
+            consumed = inn['punt']
+            originated = max(0, out['tx_packets'] - (inn['rx_packets'] - consumed - inn['drops']))
+            ent['consumed'], ent['originated'] = consumed, originated
+            ent['streams_lost'] = ent['lost'] - consumed + originated
             fs = st.get('flow_stats', {}).get(pg)
             lat = st.get('latency', {}).get(pg)
             if fs:
@@ -338,13 +355,14 @@ class Rig(object):
             lo, hi, trials = 0.0, float(s['max_gbps']), []
 
             def ok(p):
-                return all(p[d]['loss_ratio'] is not None and p[d]['loss_ratio'] <= goal and p[d]['lost'] >= -1000
+                return all(p[d]['tx'] and p[d]['streams_lost'] <= goal * p[d]['tx'] and p[d]['lost'] >= -1000
                            for d in ('upstream', 'downstream')) and not p['generator']['short']
 
             rate = hi
             while True:
                 p = self.trial('search goal %g at %.2fG' % (goal, rate), rate, s.get('trial_seconds', 10), sample=False)
-                trials.append({'gbps': rate, 'passed': ok(p), 'generator_short': p['generator']['short']})
+                trials.append({'gbps': rate, 'passed': ok(p), 'generator_short': p['generator']['short'],
+                               'streams_lost': [p[d]['streams_lost'] for d in ('upstream', 'downstream')]})
                 if ok(p):
                     lo = rate
                 else:
