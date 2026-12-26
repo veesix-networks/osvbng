@@ -209,7 +209,11 @@ func TestOneInterimGenerationInFlight(t *testing.T) {
 		defer func() { recover() }()
 		close(release)
 	})
-	pr, a, _ := newProvider(t, acctJSON("HTTP", srv))
+	// The server holds each answer until the case releases it, so the
+	// attempt has the whole second and not accounting's 20 ms: on a busy
+	// runner the TLS exchange alone overran those, and an attempt that
+	// times out waits for a Pass this case does not make.
+	pr, a, _ := newProvider(t, strings.Replace(acctJSON("HTTP", srv), shortTimeout, "", 1))
 	sc := acctContext()
 	pr.Interim(sc, &upv1.SessionCounters{Ipv4RxBytes: 1})
 	pr.Interim(sc, &upv1.SessionCounters{Ipv4RxBytes: 2})
