@@ -42,7 +42,7 @@ peer() { as_user ssh -o BatchMode=yes "$PEER" "$@"; }
 push() { # the rig's files to the peer and into the container
   # Written on the peer as root: whoever ran the rig there last, a
   # session's user or a runner's, owns what is in the directory.
-  tar -C "$here" -cf - loadrig.py trex_ipoe.py trex.Dockerfile trex_cfg.yaml node.sh |
+  tar -C "$here" -cf - loadrig.py trex_ipoe.py vpp_sampler.py trex.Dockerfile trex_cfg.yaml node.sh |
     peer 'sudo mkdir -p /srv/trex/load && sudo tar -C /srv/trex/load -xf - --no-same-owner'
 }
 
@@ -100,7 +100,11 @@ run)
   trap 'kill $sampler 2>/dev/null || true' EXIT
   sleep 4
   rc=0
-  peer 'sudo docker exec trex python3 -W ignore /opt/load/loadrig.py /opt/load/spec.json' > "$out/generator.json" 2> "$out/generator.log" || rc=$?
+  # The box's statistics are on its loopback (vpp_sampler.py); the
+  # generator reads them there through this connection, to tell the
+  # control frames of a trial from its traffic.
+  as_user ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -R 127.0.0.1:19482:127.0.0.1:9482 "$PEER" \
+    'sudo docker exec trex python3 -W ignore /opt/load/loadrig.py /opt/load/spec.json' > "$out/generator.json" 2> "$out/generator.log" || rc=$?
   sleep 6
   kill "$sampler" 2>/dev/null || true
   wait "$sampler" 2>/dev/null || true
