@@ -44,8 +44,8 @@ holds only when the server logged one Start and one Stop per
 subscriber, and each wave records the counts.
 
 As it stands the suite is what a minor or a major release is held to
-(osvbng #827), run by hand before one: one wave of 50,000 of each
-protocol, offered at 5,000 a second, which is what
+(osvbng #827), in the release cycle's load leg (hw.yml): one wave of
+50,000 of each protocol, offered at 5,000 a second, which is what
 docs/hardware/scale.md says the box holds. How fast it brought them up
 is recorded and not judged. With other waves it finds a ceiling:
 make lab suite=55-scale-mlx5 ROBOT_ARGS="-v

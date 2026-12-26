@@ -76,7 +76,8 @@ if [ -n "${number:-}" ] || number=$(gh pr list -R "$repo" --state open --head "$
 fi
 # The load leg (ADR 0116 point 2): a patch release holds each access
 # protocol steady under traffic; a minor or a major one, and any ref
-# named by hand, runs the limits and the soak as well. Which it is is
+# named by hand, runs the subscribers a box holds (tests/55-scale-mlx5),
+# the limits and the soak as well. Which it is is
 # read from the Release PR's title against the last tag.
 load=full
 if [ -n "${number:-}" ] || number=$(gh pr list -R "$repo" --state open --head "$ref" --json number -q '.[0].number') && [ -n "$number" ]; then

@@ -53,12 +53,12 @@ Intel X520 and a Mellanox ConnectX-5 (see
   an installed pair, and last a load leg on two hosts joined by 100G
   links: each access protocol held under traffic for five minutes
   with no packet lost for a patch release
-  (`tests/67-load-steady`), and the limits and a half-hour soak as
-  well for a minor or a major one (`tests/66-load-mlx5`). A release
-  is not published unless all of it passed on that commit. Nothing
-  runs on a schedule. The scale suite (`tests/55-scale-mlx5`) is run
-  by hand before a minor or a major release: 50,000 subscribers of
-  each protocol, and 100,000 of two together.
+  (`tests/67-load-steady`), and for a minor or a major one as well
+  50,000 subscribers of each protocol held on one box, and 100,000
+  of two together (`tests/55-scale-mlx5`), then the limits and a
+  half-hour soak (`tests/66-load-mlx5`). A release is not published
+  unless all of it passed on that commit. No suite is outside the
+  cycle, and nothing runs on a schedule.
 - On a release tag: the dataplane performance build on the hardware
   hosts.
 
