@@ -148,7 +148,9 @@ def config(access, gbps, sessions, kernel=None):
         'streams': [{'name': '%s-%d%s' % (t, n, '' if d == 'both' else '-' + d), 'stream-group-id': 1, 'type': t, 'direction': d,
                      'pps': round(pps * r / sessions * w / total * share, 2), 'length': n, 'network-interface': CORE}
                     for n, w in zip(lengths, WEIGHTS) for t, share in types for d, r in rates],
-        'dhcpv6': {'enable': v6}}
+        'dhcpv6': {'enable': v6},
+        # blaster.sh starts the traffic when every session is up.
+        'traffic': {'autostart': False}}
     if not kernel:
         doc['interfaces'].update({'io-slots': 32768, 'links': [link(ACCESS, [1, 2, 3], [4, 5, 6]),
                                                              link(CORE, [7, 8, 9], [10, 11, 12])]})

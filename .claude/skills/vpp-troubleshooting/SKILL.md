@@ -112,6 +112,11 @@ found to matter:
    rest, at 10 Gb/s, with testpmd as with osvbng. Rate and frame size
    are not the trigger, burst size is. `tests/lib/load/loadrig.py`
    splits the lists between cores now; check any new stream does.
+   The box makes the same burst towards the generator when its workers
+   are held (a session changed, a CLI read that stops them): it sends
+   what its rings kept at line rate out of both ports, and the
+   generator's card discards (#891). `event-logger trace barrier` has
+   each hold's length beside the discards.
 2. **The port's receive buffer.** `dcb buffer show dev <interface>`.
    A ConnectX card cuts buffer 0 from the whole (262,016 bytes on a
    ConnectX-5) to 20,352 when pause is turned off; the user plane
