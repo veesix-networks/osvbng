@@ -158,7 +158,7 @@ func TestACommitThatRemovesACircuitEndsItsSessions(t *testing.T) {
 	if len(r.fe.endings) != 0 || len(cf.cleared) != 0 {
 		t.Fatalf("a commit that removed nothing ended %+v and cleared %v", r.fe.endings, cf.cleared)
 	}
-	if _, err := r.ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+	if _, err := r.ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: []config.Impact{config.EntityDisruptive}}, func(tree *config.Tree) error {
 		return tree.Delete(config.MustParsePath("/access/circuits/circuit[id=ac-1]"))
 	}); err != nil {
 		t.Fatal(err)

@@ -122,7 +122,7 @@ func TestATunnelGroupsCircuitIsPlacedOnEveryMemberOfItsGroup(t *testing.T) {
 
 	// The default instance is the empty Vrf id, an IPv6 peer takes the
 	// group's IPv6 address there, and no setup pair is no limit.
-	_, err := comp.Datastore().Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+	_, err := comp.Datastore().Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: []config.Impact{config.EntityDisruptive}}, func(tree *config.Tree) error {
 		return tree.Delete(config.MustParsePath("/access/circuits/circuit[id=tg-1]"))
 	})
 	if err != nil {

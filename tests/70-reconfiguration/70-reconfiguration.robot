@@ -218,6 +218,28 @@ A Commit That Breaks A Dependency Is Refused Whole
     Device Should Be    ${up1}    ci-core-1    present
     Nothing Was Refused Or Repaired
 
+A Circuit Is Deleted Only When Its Going Is Acknowledged
+    [Documentation]    ADR 0110 as amended (#808): deleting a circuit
+    ...    ends its sessions, so the commit is entity-disruptive and
+    ...    refused naming the circuit until the class is acknowledged.
+    ...    Acknowledged, it leaves the group on both members, and it
+    ...    comes back with no acknowledgement.
+    ${circuit} =    Set Variable    /access/circuits/circuit[id=ac-dot1q]
+    ${held}    ${adds}    ${removes}    ${announced}    ${active} =    SRG Lifetime Counters    ${cp}    up-lab-1
+    Refused    ${circuit} (entity-disruptive: circuit ac-dot1q)    delete    ${circuit}
+    Run CLI    ${cp}    configure
+    Edit The Candidate    delete    ${circuit}
+    Run CLI    ${cp}    commit    -acknowledge    entity-disruptive    -m    the circuit is gone
+    ${left} =    Evaluate    ${held} - 1
+    FOR    ${up}    IN    up-lab-1    up-lab-2
+        Wait Until Keyword Succeeds    20s    1s    SRG Interfaces Should Be    ${cp}    ${up}    ${left}
+    END
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json
+    FOR    ${up}    IN    up-lab-1    up-lab-2
+        Wait Until Keyword Succeeds    20s    1s    SRG Interfaces Should Be    ${cp}    ${up}    ${held}
+    END
+    Nothing Was Refused Or Repaired
+
 The Members And The CP Agree At The End
     Commit    the suite's loopback gone    delete    ${default}/interfaces/interface[id=ci-lo-x]
     Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up1}    ci-lo-x    absent

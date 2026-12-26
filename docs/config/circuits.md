@@ -235,6 +235,14 @@ Reset, as `osvbng clear circuit` does: the accounting Stops are sent,
 the addresses and prefixes return to their pools, and the user planes
 drop the sessions with the circuit. A circuit renamed in one commit is
 a delete and an add, so its subscribers reconnect on the new name.
+Deleting a circuit is classed `entity-disruptive` as well, sessions on
+it or none, so the commit is refused without the acknowledgement:
+
+```bash
+osvbng configure
+osvbng delete '/access/circuits/circuit[id=olt1-shared]'
+osvbng commit -m "olt1 is gone" -acknowledge entity-disruptive
+```
 
 ## State and actions
 
