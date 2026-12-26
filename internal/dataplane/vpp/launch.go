@@ -610,11 +610,21 @@ func (d *Driver) learnPID(ctx context.Context, conn api.Connection) {
 // still alive after stopTimeout; then the attachment ends at once
 // rather than on the liveness poll, so the caller's next Run launches
 // a VPP with the settings held (ADR 0048 point 4). Refused with launch
-// off, since something else owns the process, and with no VPP
-// attached.
+// off, since something else owns the process, with no VPP attached, and
+// with no room for the shared memory of the VPP that would follow: the
+// one that runs is stopped only for one that can start.
 func (d *Driver) RestartDataplane(ctx context.Context) error {
 	if !d.cfg.LaunchVPP {
 		return fmt.Errorf("dataplane restart refused: this driver attaches to a vpp it does not launch")
+	}
+	// The rings are checked as the settings arrive (applyLaunch); the
+	// room for them is the machine's, so it is asked now.
+	d.launchMu.Lock()
+	workers := d.desiredSettings().Workers
+	d.launchMu.Unlock()
+	shmPath, _ := d.puntPaths()
+	if err := checkPuntRegion(shmPath, workers); err != nil {
+		return fmt.Errorf("dataplane restart refused, the running dataplane is left as it is: %w", err)
 	}
 	d.mu.Lock()
 	pid, end := d.vppPID, d.endAttach
