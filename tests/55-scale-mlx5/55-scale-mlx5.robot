@@ -308,9 +308,17 @@ Releases End Their Sessions While Starts Are Offered Above The Rate
     Execute VPP Command    ${up}    bng_punt policer protocol dhcpv4 rate ${rate} burst ${burst}
     ${leaving} =    Docker Exec Should Succeed    ${subscribers}    pidof bngblaster
     Start BNG Blaster In Background    ${subscribers}    /waves/churn-arriving.json
+    # bngblaster 1.3.0 opens its control socket before it has made its
+    # interfaces and sessions, answers session-counters from then on
+    # and refuses session-start with a 503 warning, which its CLI
+    # exits 0 on, until its main loop runs. Given in that gap, a few
+    # hundred milliseconds here, the start was refused unseen and the
+    # arriving population stayed terminated: 0 of ${churn}.
+    Wait Until Keyword Succeeds    30s    200ms    Arriving Population Should Take Commands
     # One shell, so the stop and the start are the same instant.
-    Docker Exec Should Succeed    ${subscribers}
+    ${started} =    Docker Exec Should Succeed    ${subscribers}
     ...    kill -INT ${leaving.strip()} && bngblaster-cli ${BLASTER_SOCKET} session-start session-group-id 1
+    Should Contain    ${started}    "code": 200    the arriving population's session-start was refused: ${started}
     Wait Until Keyword Succeeds    ${window}s    1s
     ...    Docker Exec Should Succeed    ${subscribers}    test -f /tmp/leaving.json
     Wait For Sessions Established    ${subscribers}    ${churn}    timeout=${window}s
@@ -546,6 +554,15 @@ Write Churn Config
     ${config} =    Replace String    ${config}    @MACMOD@    ${macmod}
     ${config} =    Replace String    ${config}    @AUTOSTART@    ${autostart}
     Create File    ${CURDIR}/waves/churn-${name}.json    ${config}
+
+Arriving Population Should Take Commands
+    [Documentation]    The arriving bngblaster is past its start-up:
+    ...    test-info says running once its main loop does, which is
+    ...    when it takes a command that changes sessions.
+    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    test-info
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    ${status} =    Evaluate    json.loads($out)["test-info"]["status"]    modules=json
+    Should Be Equal    ${status}    running    the arriving bngblaster is ${status}
 
 Leaving Population Should Be Established
     ${out} =    Docker Exec Should Succeed    ${subscribers}    bngblaster-cli /tmp/leaving.sock session-counters
