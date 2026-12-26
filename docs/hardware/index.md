@@ -88,6 +88,16 @@ card. No worker receives it first and shares it out.
   outer tag type. One worker a port receives those and shares them out to
   the others, and does nothing else with them. That is enough for 10G. A
   faster port needs a ConnectX.
+- **An X520 port with a dual-rate optic can lose its link until the
+  optic is pulled and put back.** Seen three times in two days on one
+  lab port whose optic is dual-rate (it reports 1000BASE-LX as well as
+  10G LR), after DPDK had started and stopped on the port many times;
+  the other port of the same card, with a 10G-only optic, never did
+  it. The optic reports a transmit fault and its laser bias reads
+  0 mA (`ethtool -m` on the port's interface), and a link restart, a
+  driver rebind and a PCI reset do not clear it. Use 10G-only optics
+  in an X520. The cause is not yet known
+  ([#886](https://github.com/veesix-networks/osvbng/issues/886)).
 - **A ConnectX needs the `SYS_RAWIO` capability to spread by both MAC
   addresses.** The compose file and the chart give it. Without it the
   card spreads by the sender's address alone, and what an L2 gateway
