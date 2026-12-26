@@ -127,7 +127,9 @@ class Walk:
             self.open = True
 
     def commit(self, message):
-        out = self.e.ok("commit", "-m", message)
+        # The box runs already, so a guide's launch settings wait for a
+        # restart, which the commit is told it knows.
+        out = self.e.ok("commit", "-m", message, "-acknowledge", "dataplane-restart")
         if not re.match(r"^(committed generation \d+|nothing to commit)", out):
             raise Wrong(f"commit answered: {out}")
         self.open = False

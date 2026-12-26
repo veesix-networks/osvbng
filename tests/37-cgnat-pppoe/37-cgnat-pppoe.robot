@@ -79,7 +79,7 @@ Both Members Advertise The Address-Seeded Owner
     Wait For Log Line    ${up2}    "msg":"cgnat capabilities"    60s    "fragments":true
 
 Configuration With A Nat Pool Commits Over gNMI
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json
+    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json    dataplane-restart
 
 Both Dataplanes Restart With Two Workers
     [Documentation]    The tree's dataplane.workers is a launch setting,
