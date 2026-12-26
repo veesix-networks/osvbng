@@ -24,6 +24,7 @@ them:
 | Peer | Image | Plays |
 | --- | --- | --- |
 | BNG Blaster 0.9.30 | `veesixnetworks/bngblaster` | IPoE, PPPoE and L2TP subscribers, an L2TP LAC and LNS, wholesale handoffs, traffic |
+| BNG Blaster 1.3.0 | `veesixnetworks/bngblaster:1.3.0-dpdk` | the subscribers of the scale and load suites, on real ports |
 | FRR 10.7.1 | `quay.io/frrouting/frr` | core routers, a P router, an EVPN leaf |
 | FreeRADIUS 3.2.7 | `freeradius/freeradius-server` | authentication, accounting, CoA and Disconnect |
 | ISC Kea | built in `tests/kea` | the DHCPv4 and DHCPv6 servers behind a relay |
