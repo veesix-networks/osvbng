@@ -87,6 +87,25 @@ lawful intercept, 464XLAT for IPv6-only subscribers, authentication
 driven by DHCP options, and the distribution work of the plan's last
 milestone (one control plane cluster over user planes at many sites).
 
+## Being researched
+
+Not a feature and not a promise: a question being answered beside the
+1.x releases, which it does not delay.
+
+- **User planes without VPP.** osvbng's user plane is an agent beside
+  a dataplane, and VPP is the only dataplane today. Two others are
+  being looked at: the Linux kernel with eBPF, for cloud instances and
+  small machines where VPP and DPDK fit poorly, and a switch chip
+  under a network operating system (NOSaic first, Broadcom in
+  general), for a BNG on the switch that already faces the access
+  network. A first experiment forwarded an IPoE subscriber in hardware
+  on a Broadcom switch with the control plane unchanged. The question
+  is whether building these properly is worth it, and it is answered
+  by getting the Linux one close to what VPP does and measuring it.
+  VPP stays the reference. What has been found, the code of the
+  experiment and where it stands are in
+  [#943](https://github.com/veesix-networks/osvbng/issues/943).
+
 ## Asking for something
 
 Open an issue from the feature template with the problem an operator
