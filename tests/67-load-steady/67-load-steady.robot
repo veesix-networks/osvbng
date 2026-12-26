@@ -13,7 +13,8 @@ one of them in both directions and counts loss a flow at a time.
 
 The rate is well inside the box's limit, which is tests/66's to find:
 a case says that a protocol's subscribers forward under load with
-nothing lost, not how much they could. It passes when every session
+nothing lost, not how much they could. The traffic starts when every
+session is up (blaster.sh says why). It passes when every session
 came up, every flow was verified, no flow lost a packet, and neither
 the box's ports nor the generator's own discarded a frame: a frame
 the generator's port discarded would read as the box's loss.
@@ -99,6 +100,10 @@ The Box Comes Up On Both Ports
     Configure CP Should Succeed    ${cp}    ${config}
     IF    '${prepare}' == 'yes'
         Host Should Succeed    ${load}/node.sh isolate ${cpus}
+    ELSE
+        # Isolated at boot: what the kernel command line cannot keep
+        # off those CPUs is moved by the run (node.sh cpus-away).
+        Host Should Succeed    ${load}/node.sh cpus-away ${cpus}
     END
     # Whatever isolated the CPUs, nothing else's memory shares the
     # user plane's node while a run lasts (node.sh memory-away).
@@ -246,6 +251,10 @@ Protocol Should Hold Steady
         ${after} =    Discarded    ${out}/pause-${node}-after.json
         Should Be Equal As Integers    ${after}    ${before}    the ${node}'s ports discarded ${{ $after - $before }} frames
     END
+    # What its card took and its receive threads were too late for is
+    # no port's discard, and BNG Blaster counts it on the interface.
+    ${late} =    Evaluate    sum(i.get("rx-hw-missed", 0) for i in $r["interfaces"])
+    Should Be Equal As Integers    ${late}    0    the generator's receive threads missed ${late} frames
     ${flows} =    Set Variable    ${r}[traffic-streams]
     Should Be Equal As Integers    ${flows}[verified-flows]    ${flows}[total-flows]
     Should Be Equal As Integers    ${flows}[flow-rx-packet-loss-max]    0    a flow lost ${flows}[flow-rx-packet-loss-max] packets

@@ -57,11 +57,13 @@ run)
   # has them for TRex and for the same reason: the generator's ports
   # here, the box's by the user plane itself (ADR 0115).
   peer 'sudo bash /srv/trex/blaster/node.sh flow-control-off'
+  # Nothing else on the CPUs its threads poll on, those of
+  # blaster_config.py's cpusets, 1 to 12 (node.sh cpus-away).
+  peer 'sudo bash /srv/trex/blaster/node.sh cpus-away 1-13' > /dev/null
   # Nothing else's memory on the node the generator receives on, as
   # run.sh has it for TRex: a ConnectX port discards what it cannot
   # write to the host when something else uses that node's memory
-  # (node.sh memory-away). Its CPUs are the cpusets of
-  # blaster_config.py, 1 to 13.
+  # (node.sh memory-away).
   peer 'sudo bash /srv/trex/blaster/node.sh memory-away 1-13' > /dev/null
   "$here/node.sh" pause > "$out/pause-box-before.json"
   peer 'sudo bash /srv/trex/blaster/node.sh pause' > "$out/pause-generator-before.json"
@@ -71,12 +73,29 @@ run)
     sudo docker run -d --name blaster --privileged --network host \
       -v /dev/hugepages:/dev/hugepages -v /sys:/sys -v /dev/infiniband:/dev/infiniband -v /srv/trex/blaster:/work \
       $IMAGE bngblaster -C /work/blaster.json -S /run/blaster.sock -J /work/report.json -L /work/blaster.log -l info >/dev/null"
+  # Whether BNG Blaster logged a line within three minutes, and lives.
+  logged() {
+    for _ in $(seq 1 90); do
+      if peer "grep -q '$1' /srv/trex/blaster/blaster.log 2>/dev/null"; then return 0; fi
+      peer 'sudo docker inspect -f "{{.State.Running}}" blaster 2>/dev/null | grep -q true' || return 1
+      sleep 2
+    done
+    return 1
+  }
+  # The traffic starts when every session is up (osvbng #891). The box
+  # holds its workers for each change of a session, up to 0.7 ms on a
+  # ConnectX-5, and drops nothing: its rings keep what arrives. It then
+  # sends what it kept at line rate out of both ports, 200 Gb/s into a
+  # generator whose two ports share one PCIe 3.0 slot, and the
+  # generator's card discards what it cannot write to its host. With
+  # sessions coming up under traffic that was 50 to 6,600 frames a run,
+  # all in the first three seconds, and with traffic after them none;
+  # the workers held 4 ms by hand, no session changing, was 33,000 a
+  # port.
   up=0
-  for _ in $(seq 1 90); do
-    if peer 'grep -q "ALL STREAM TRAFFIC FLOWS VERIFIED" /srv/trex/blaster/blaster.log 2>/dev/null'; then up=1; break; fi
-    peer 'sudo docker inspect -f "{{.State.Running}}" blaster 2>/dev/null | grep -q true' || break
-    sleep 2
-  done
+  if logged 'ALL SESSIONS ESTABLISHED' && cli traffic-start > /dev/null && logged 'ALL STREAM TRAFFIC FLOWS VERIFIED'; then
+    up=1
+  fi
   if [ "$up" = 1 ]; then
     sleep "$seconds"
     # Traffic first, then the sessions: BNG Blaster otherwise sends
