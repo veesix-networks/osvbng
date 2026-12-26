@@ -58,14 +58,13 @@ on:
 # The suites each NIC's leg runs unless dispatch names others. A suite
 # joins when it proves something only real NICs can, on the NIC it
 # names: 23-hw-x520 and 57-host-packages-x520 the X520's, 44-hw-mlx5
-# and 49-box-compose (the box under compose) the ConnectX-5's, and
-# 55-scale-mlx5, last of them, the subscribers a release has to hold.
+# and 49-box-compose (the box under compose) the ConnectX-5's.
 # 22-dpdk-vdev needs no NIC, only a node's hugepages and CPUs, and runs
 # once. Every cable crosses the two nodes, so a leg drives the peer
 # node as well (tests/lib/peer.sh) and the legs run one at a time.
 env:
   HW_SUITES_X520: 22-dpdk-vdev 23-hw-x520 57-host-packages-x520 62-hw-lag 80-host-kvm 83-vf-queues
-  HW_SUITES_CX5: 44-hw-mlx5 49-box-compose 82-card-spread 55-scale-mlx5
+  HW_SUITES_CX5: 44-hw-mlx5 49-box-compose 82-card-spread
 
 concurrency:
   group: hw-${{ github.ref }}

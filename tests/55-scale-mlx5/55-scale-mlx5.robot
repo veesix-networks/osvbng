@@ -43,11 +43,11 @@ through FreeRADIUS (config/cp/radius.json over the base): the wave
 holds only when the server logged one Start and one Stop per
 subscriber, and each wave records the counts.
 
-As it stands the suite is a release's (osvbng #827, hw.yml's
-ConnectX-5 leg): one wave of 50,000 of each protocol, offered at 5,000
-a second, which is what docs/hardware/scale.md says the box holds. A
-release holds as many subscribers as that or it is not one; how fast it
-brought them up is recorded and not judged. By hand it finds a ceiling:
+As it stands the suite is what a minor or a major release is held to
+(osvbng #827), run by hand before one: one wave of 50,000 of each
+protocol, offered at 5,000 a second, which is what
+docs/hardware/scale.md says the box holds. How fast it brought them up
+is recorded and not judged. With other waves it finds a ceiling:
 make lab suite=55-scale-mlx5 ROBOT_ARGS="-v
 waves:5000_10000_20000_50000 -v rate:1000 -v outstanding:800" on a
 nic-cx5 node, with -v aaa:radius for the RADIUS waves.

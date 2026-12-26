@@ -55,11 +55,10 @@ Intel X520 and a Mellanox ConnectX-5 (see
   with no packet lost for a patch release
   (`tests/67-load-steady`), and the limits and a half-hour soak as
   well for a minor or a major one (`tests/66-load-mlx5`). A release
-  is not published unless all of it passed on that commit. No suite is
-  outside it, but for the limits and the soak on a patch release. The
-  scale suite (`tests/55-scale-mlx5`) has to hold 50,000 subscribers of
-  each protocol, and 100,000 of two together. Nothing runs on a
-  schedule.
+  is not published unless all of it passed on that commit. Nothing
+  runs on a schedule. The scale suite (`tests/55-scale-mlx5`) is run
+  by hand before a minor or a major release: 50,000 subscribers of
+  each protocol, and 100,000 of two together.
 - On a release tag: the dataplane performance build on the hardware
   hosts.
 

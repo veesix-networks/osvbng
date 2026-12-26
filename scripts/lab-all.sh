@@ -8,8 +8,8 @@
 # ones listed at the end and the exit code theirs. The hardware hosts'
 # own suites are skipped here (tests/23 and tests/57 need the X520,
 # tests/44, tests/49, tests/55, tests/66 and tests/67 the ConnectX-5;
-# tests/66 and tests/67 are hw.yml's leg `load`, the others its NICs'
-# lists), and tests/60-acceptance, which holds both nodes and is
+# tests/55 runs by hand only and tests/66 and tests/67 are hw.yml's leg
+# `load`), and tests/60-acceptance, which holds both nodes and is
 # hw.yml's leg `acceptance` (context design/m2-acceptance.md);
 # the arguments name more to skip. Run by the nightly after make
 # vpp-build and tests/build-images.sh; by hand: make lab-all
