@@ -321,8 +321,11 @@ plane takes the thing, or when the configuration no longer has it.
   virtual MAC per group, VXLAN with EVPN, port aggregation and a
   dataplane restart, and `max-sessions`;
 - `applied-generation`, `mirror-generation` and `desired-generation`:
-  the generation it has applied, the newest it holds, and the
-  generation every user plane of the shard is driven towards;
+  the generation it has applied, the one its stored copy of what
+  the control plane placed has reached (equal to the applied one
+  once it has converged, ahead of it while a change is being
+  applied), and the generation every user plane of the shard is
+  driven towards;
 - `last-audit-clean` and `last-audit-at`, the last digest audit of the
   association;
 - `dataplane-epoch`, a count of dataplane lives, and

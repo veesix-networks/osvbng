@@ -18,6 +18,54 @@ import (
 	"github.com/veesix-networks/osvbng/internal/contract"
 )
 
+// UPS-15, osvbng #965: a converged user plane reports a mirror
+// generation equal to its applied one after deletions as after puts,
+// live and across a reopen. A deletion leaves no record, so the
+// applied generation is what carries it.
+func TestMirrorGenerationFollowsAppliedDeletions(t *testing.T) {
+	dir := t.TempDir()
+	m, err := OpenMirror(slog.Default(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Put("vrf", "vrf-1", vrfEntity("vrf-1"), 5, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetApplied(5); err != nil {
+		t.Fatal(err)
+	}
+	// Generation 7 deletes the entity and is applied.
+	if err := m.Delete("vrf", "vrf-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.StageApplied(7); err != nil {
+		t.Fatal(err)
+	}
+	if m.Generation() != m.Applied() || m.Generation() != 7 {
+		t.Fatalf("after an applied deletion the mirror is at %d and applied is %d, want 7 and 7", m.Generation(), m.Applied())
+	}
+	if err := m.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	m, err = OpenMirror(slog.Default(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if m.Generation() != 7 {
+		t.Fatalf("reopened, the mirror is at %d with nothing in it and 7 applied", m.Generation())
+	}
+	// A batch mirrored and not yet applied is ahead of the applied
+	// generation: that is the gap the two leaves show.
+	if err := m.Put("vrf", "vrf-2", vrfEntity("vrf-2"), 9, 1); err != nil {
+		t.Fatal(err)
+	}
+	if m.Generation() != 9 || m.Applied() != 7 {
+		t.Fatalf("a mirrored batch not yet applied: mirror %d, applied %d, want 9 and 7", m.Generation(), m.Applied())
+	}
+}
+
 // UPS-5, UPS-6, UPS-7: records survive a reopen, carry generation and
 // epoch, decode back to the contract entity, and delete cleanly.
 func TestMirrorPutListDeleteAcrossReopen(t *testing.T) {

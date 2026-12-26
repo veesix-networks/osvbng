@@ -118,6 +118,10 @@ Nothing Is Left Behind
     ${out} =    Execute VPP Command    ${up1}    show bng_qos schedulers
     Should Not Contain    ${out}    dequeued    a shaper outlived its session: ${out}
     The Dataplane Is The One It Was
+    # osvbng #965: the last thing applied here is every session's
+    # deletion, and a deletion leaves the mirror no record to take a
+    # generation from. The user plane reads converged all the same.
+    Wait Until Keyword Succeeds    30s    1s    UP Should Be Converged    ${cp}    up-lab-1
 
 *** Keywords ***
 Four Workers Should Run
