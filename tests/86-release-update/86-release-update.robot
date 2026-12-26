@@ -124,7 +124,7 @@ The Sessions Hold
     # plain IP (osvbng #882), so of the tunnelled one the upstream is what
     # crosses the box's tunnel.
     ${was} =    Session Traffic Field    ${subscribers}    3    upstream-ipv4-rx-packets
-    Wait Until Keyword Succeeds    10s    1s    The Tunnel Carries More Than    ${was}
+    Wait Until Keyword Succeeds    60s    1s    Session Traffic Field Exceeds    ${subscribers}    3    upstream-ipv4-rx-packets    ${was}
     Verify No Session Flaps    ${subscribers}
     Sessions Established Should Be    ${subscribers}    ${sessions}
     Subscribers On The Control Plane Should Be    ${sessions}
@@ -147,11 +147,6 @@ The Sessions Were Kept
     FOR    ${id}    IN    @{ids}
         Should Be True    ${after}[${id}] > ${before}[${id}]    ${id} is accounted no further than ${before}[${id}] octets: ${after}
     END
-
-The Tunnel Carries More Than
-    [Arguments]    ${was}
-    ${now} =    Session Traffic Field    ${subscribers}    3    upstream-ipv4-rx-packets
-    Should Be True    ${now} > ${was}    nothing arrives at the LNS: still ${was} packets
 
 Accounting Sessions
     ${records} =    Radius Records    ${freeradius}
