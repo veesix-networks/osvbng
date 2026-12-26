@@ -88,7 +88,7 @@ func TestDataplaneProfileRefusedUnderACircuit(t *testing.T) {
 	if err := commitDoc(t, ds, cgnat("up2"), config.DataplaneRestart); err != nil {
 		t.Fatalf("a user plane without a circuit: %v", err)
 	}
-	_, err = ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+	_, err = ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: []config.Impact{config.EntityDisruptive}}, func(tree *config.Tree) error {
 		return tree.Delete(config.MustParsePath("/access/circuits/circuit[id=ac-1]"))
 	})
 	if err != nil {

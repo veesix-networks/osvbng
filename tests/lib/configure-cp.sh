@@ -17,6 +17,7 @@
 #   configure-cp.sh <cp container> <config.json>
 #   configure-cp.sh <cp container> --delete <path>
 #   configure-cp.sh <cp container> --acknowledge <impact class> <config.json>
+#   configure-cp.sh <cp container> --acknowledge <impact class> --delete <path>
 
 set -euo pipefail
 
@@ -35,14 +36,22 @@ if [ "$2" = "--acknowledge" ]; then
   # SetOptions{acknowledge_impact: [class]} is field 1, wire type 2:
   # the tag octet 0x0a, the length, the class. json_val is what
   # --update-file sends.
-  python3 -I - "$3" "$4" >"$request" <<'EOF'
-import sys
-cls, path = sys.argv[1], sys.argv[2]
+  python3 -I - "${@:3}" >"$request" <<'EOF'
+import re, sys
+cls, path = sys.argv[1], sys.argv[-1]
 def esc(b):
     return "".join(chr(c) if 32 <= c < 127 and c not in (34, 92) else "\\%03o" % c for c in b)
-doc = open(path, "rb").read()
 msg = bytes([0x0A, len(cls)]) + cls.encode()
-print('update { path { } val { json_val: "%s" } }' % esc(doc))
+if sys.argv[2] == "--delete":
+    elems = ""
+    for name, keys in re.findall(r"/([^/\[]+)((?:\[[^\]]*\])*)", path):
+        elems += ' elem { name: "%s"' % name
+        for k, v in re.findall(r"\[([^=]+)=([^\]]*)\]", keys):
+            elems += ' key { key: "%s" value: "%s" }' % (k, v)
+        elems += " }"
+    print("delete {%s }" % elems)
+else:
+    print('update { path { } val { json_val: "%s" } }' % esc(open(path, "rb").read()))
 print('extension { registered_ext { id: EID_EXPERIMENTAL msg: "%s" } }' % esc(msg))
 EOF
   chmod 644 "$request"

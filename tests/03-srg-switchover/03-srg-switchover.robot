@@ -1068,7 +1068,7 @@ A Circuit Removed By A Commit Takes Its Session With It On Both Members
     ${refused1} =    Count Log Lines    ${up1}    "msg":"sweep delete failed"
     ${refused2} =    Count Log Lines    ${up2}    "msg":"sweep delete failed"
     ${cleared} =    Count Log Lines    ${cp}    "msg":"circuit cleared by the operator"    "circuit":"ac-rs","sessions_ended":1
-    Delete CP Config Should Succeed    ${cp}    /access/circuits/circuit[id=ac-rs]
+    Delete CP Config Acknowledging Should Succeed    ${cp}    /access/circuits/circuit[id=ac-rs]    entity-disruptive
     Wait Until Keyword Succeeds    10s    0.5s
     ...    Log Count Exceeds    ${cp}    "msg":"circuit cleared by the operator","circuit":"ac-rs","sessions_ended":1    ${cleared}
     FOR    ${up}    IN    ${up1}    ${up2}
@@ -1151,7 +1151,7 @@ Remove The RS Circuit
     ...    the circuit taken out of the group again: the cases before
     ...    this one count three encapsulations in its announce.
     Docker Exec    ${subscribers}    touch ${rs-stop}
-    Delete CP Config Should Succeed    ${cp}    /access/circuits/circuit[id=ac-rs]
+    Delete CP Config Acknowledging Should Succeed    ${cp}    /access/circuits/circuit[id=ac-rs]    entity-disruptive
 
 Sessions In VPP Should Be Exactly
     [Arguments]    ${up}    ${expected}
