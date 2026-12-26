@@ -395,8 +395,9 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
      (nightly.yml on the lab runner, hw.yml on the nodes by NIC
      label, then hw.yml's `acceptance` leg on both nodes and its
      `load` leg last: each access protocol held steady under traffic
-     for a patch release, the limits and the soak as well for a minor
-     or a major one, ADR 0116). The load leg holds osvbng to zero
+     for a patch release, tests/55-scale-mlx5 (50,000 subscribers of
+     each protocol held on one box, #827), the limits and the soak as
+     well for a minor or a major one, ADR 0116). The load leg holds osvbng to zero
      loss only where the platform carries the traffic with room and
      to no regression against testpmd and the last release; limits
      are reported, not gated, and what a customer's box carries is a

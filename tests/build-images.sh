@@ -91,6 +91,7 @@ FRR_CORE_IMAGE=quay.io/frrouting/frr:10.7.1
 # images the node runs inside (Multus, the device plugin) it pulls
 # itself.
 for image in "$FRR_CORE_IMAGE" alpine:3.20 redis:7-alpine freeradius/freeradius-server:3.2.7 python:3.12-alpine \
+  veesixnetworks/bngblaster:1.3.0-dpdk \
   rancher/k3s:v1.36.5-k3s1 registry:2.8.3; do
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     docker pull "$image"

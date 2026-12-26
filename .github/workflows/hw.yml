@@ -46,7 +46,7 @@ on:
         type: boolean
         default: false
       load:
-        description: The load leg after the others, which sets its release status; steady is each protocol held under traffic, full adds the limits and the soak
+        description: The load leg after the others, which sets its release status; steady is each protocol held under traffic, full adds the subscribers a box holds, the limits and the soak
         type: choice
         options: [none, steady, full]
         default: none
@@ -287,8 +287,10 @@ jobs:
   # both nodes and its figures are a quiet machine's. `steady` is
   # tests/67-load-steady, a patch release's: each access protocol held
   # under traffic for five minutes with no flow losing a packet. `full`
-  # is a minor or major release's and adds tests/66-load-mlx5 with its
-  # soak: the limits, the ramp past them, the large population. Either
+  # is a minor or major release's and adds tests/55-scale-mlx5, 50,000
+  # subscribers of each protocol held on the box (osvbng #827), and
+  # tests/66-load-mlx5 with its soak: the limits, the ramp past them,
+  # the large population. Either
   # sets the status `release-cycle/load`, the fifth that
   # scripts/release-gate.sh and release.yml's gate read. A figure means
   # nothing on a node whose kernel shares the user plane's CPUs, so the
@@ -346,6 +348,12 @@ jobs:
       # ports' counters and reach the peer as the user who ran sudo.
       - name: Each protocol held steady
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=67-load-steady ROBOT_ARGS="-v workers:8 -v prepare:no"
+      # Before the limits: forty minutes that fail a release sooner
+      # than the soak would. What a wave must hold is the suite's own
+      # statement; how fast it came up is recorded and not judged.
+      - name: The subscribers a box holds
+        if: inputs.load == 'full'
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=55-scale-mlx5
       - name: The limits and the soak
         if: inputs.load == 'full'
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=66-load-mlx5 ROBOT_ARGS="-v workers:8 -v prepare:no -v soak:yes"
@@ -360,6 +368,7 @@ jobs:
         if: always() && steps.claim.outcome == 'success'
         run: |
           sudo -E env "PATH=$PATH" "HOME=$HOME" make lab-down suite=67-load-steady || true
+          sudo -E env "PATH=$PATH" "HOME=$HOME" make lab-down suite=55-scale-mlx5 || true
           sudo -E env "PATH=$PATH" "HOME=$HOME" make lab-down suite=66-load-mlx5 || true
       - name: Give the Go caches back
         if: always()

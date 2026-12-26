@@ -24,6 +24,7 @@ them:
 | Peer | Image | Plays |
 | --- | --- | --- |
 | BNG Blaster 0.9.30 | `veesixnetworks/bngblaster` | IPoE, PPPoE and L2TP subscribers, an L2TP LAC and LNS, wholesale handoffs, traffic |
+| BNG Blaster 1.3.0 | `veesixnetworks/bngblaster:1.3.0-dpdk` | the subscribers of the scale and load suites, on real ports |
 | FRR 10.7.1 | `quay.io/frrouting/frr` | core routers, a P router, an EVPN leaf |
 | FreeRADIUS 3.2.7 | `freeradius/freeradius-server` | authentication, accounting, CoA and Disconnect |
 | ISC Kea | built in `tests/kea` | the DHCPv4 and DHCPv6 servers behind a relay |
@@ -52,10 +53,12 @@ Intel X520 and a Mellanox ConnectX-5 (see
   an installed pair, and last a load leg on two hosts joined by 100G
   links: each access protocol held under traffic for five minutes
   with no packet lost for a patch release
-  (`tests/67-load-steady`), and the limits and a half-hour soak as
-  well for a minor or a major one (`tests/66-load-mlx5`). A release
-  is not published unless all of it passed on that commit. Nothing
-  runs on a schedule.
+  (`tests/67-load-steady`), and for a minor or a major one as well
+  50,000 subscribers of each protocol held on one box, and 100,000
+  of two together (`tests/55-scale-mlx5`), then the limits and a
+  half-hour soak (`tests/66-load-mlx5`). A release is not published
+  unless all of it passed on that commit. No suite is outside the
+  cycle, and nothing runs on a schedule.
 - On a release tag: the dataplane performance build on the hardware
   hosts.
 

@@ -43,8 +43,13 @@ through FreeRADIUS (config/cp/radius.json over the base): the wave
 holds only when the server logged one Start and one Stop per
 subscriber, and each wave records the counts.
 
-Run by hand, never by a schedule: make lab suite=55-scale-mlx5
-ROBOT_ARGS="-v waves:5000_10000_20000_50000 -v rate:1000" on a
+As it stands the suite is what a minor or a major release is held to
+(osvbng #827), in the release cycle's load leg (hw.yml): one wave of
+50,000 of each protocol, offered at 5,000 a second, which is what
+docs/hardware/scale.md says the box holds. How fast it brought them up
+is recorded and not judged. With other waves it finds a ceiling:
+make lab suite=55-scale-mlx5 ROBOT_ARGS="-v
+waves:5000_10000_20000_50000 -v rate:1000 -v outstanding:800" on a
 nic-cx5 node, with -v aaa:radius for the RADIUS waves.
 
 *** Settings ***
@@ -74,8 +79,8 @@ ${hw}               ${CURDIR}/../lib/hw-mlx5.sh
 ${sample}           ${CURDIR}/../lib/scale-memory.sh
 ${show-cost}        ${CURDIR}/../lib/show-cost.py
 ${logical-up}       up-box-1
-${waves}            5000 10000 20000 50000
-${rate}             1000
+${waves}            50000
+${rate}             5000
 # IPoE and PPPoE together: bngblaster shares the sessions between its
 # two access interfaces, so 100000 is 50,000 of each held at once.
 ${mixed}            100000
@@ -87,7 +92,7 @@ ${aaa}              local
 # bngblaster's sessions in setup at once (its own default, 800): the
 # setup rate is at most this over one session's setup time, so a wave
 # that should find the box's ceiling and not the tool's raises it.
-${outstanding}      800
+${outstanding}      10000
 ${freeradius}       clab-${lab-name}-freeradius
 # The soak: ${soak} subscribers, half IPoE and half PPPoE, under
 # bngblaster's monkey testing for ${soak-minutes} minutes, sampled
@@ -176,13 +181,33 @@ PPP Subscribers Called In By Four LACs Ramp Until A Wave Does Not Hold
     ...    alternative not taken), and each call then waits bngblaster's
     ...    own five second Restart timer, which is the tester's bound
     ...    and not the box's.
-    ...    Skipped on the topology's bngblaster 0.9.30, which has no LAC
-    ...    mode: the wave was measured with the subscribers' image a
-    ...    local build of 1.0.0, since the published 1.0.0 image has no
-    ...    python3 and its bngblaster-cli does not start.
+    ...    The suite's bngblaster is 1.3.0 for this wave: 0.9.30, the
+    ...    other suites', has no LAC mode, and skipping the wave on it
+    ...    let a release pass with no LNS measured (osvbng #827).
+    ...    This wave keeps bngblaster's own 800 sessions in setup at
+    ...    once, whatever ${outstanding} is. A call in setup is an ICCN
+    ...    in its LAC's control channel queue, and bngblaster 1.3.0
+    ...    does not send from that queue on a ZLB (bbl_l2tp.c: only a
+    ...    message that is not a ZLB starts its transmit job, which
+    ...    otherwise runs once a second). When the wave's last ICRQs
+    ...    are answered nothing but ZLBs acknowledges it, so it sends
+    ...    one window a second, about 21 ICCNs a second a tunnel where
+    ...    it sent 93. With 10,000 in setup that is 2,500 ICCNs queued
+    ...    a tunnel, two minutes of sending, and the box clears a call
+    ...    whose ICCN has not come one retransmission cycle after its
+    ...    ICRP was acknowledged (ADR 0087 point 13, 47 s at the
+    ...    defaults): 3,745 and 4,144 of 50,000 were cleared that way
+    ...    in two runs, each of the second run's 47.0 to 47.2 s after
+    ...    the acknowledgement in a capture at the core.
+    ...    With 800 the queue is 200 a tunnel, about ten seconds.
+    ...    It is offered at 1,000 a second, as docs/hardware/scale.md
+    ...    measured it, whatever ${rate} is: the control channels carry
+    ...    about 350 calls a second between them (osvbng #964), so a
+    ...    wave of 50,000 takes 150 to 165 s, and the window a wave is
+    ...    given is sized from its offer, 180 s at 5,000 a second.
     [Tags]    slow
-    ${version} =    Docker Exec Should Succeed    ${subscribers}    bngblaster -v
-    Skip If    'Version: 0.' in $version    the LNS wave needs BNG Blaster 1.0.0 or later as the subscribers' image
+    Set Test Variable    ${outstanding}    800
+    Set Test Variable    ${rate}    1000
     Ramp    lns
 
 IPoE And PPPoE Subscribers Inside A VXLAN Tunnel Ramp Until A Wave Does Not Hold
@@ -290,9 +315,17 @@ Releases End Their Sessions While Starts Are Offered Above The Rate
     Execute VPP Command    ${up}    bng_punt policer protocol dhcpv4 rate ${rate} burst ${burst}
     ${leaving} =    Docker Exec Should Succeed    ${subscribers}    pidof bngblaster
     Start BNG Blaster In Background    ${subscribers}    /waves/churn-arriving.json
+    # bngblaster 1.3.0 opens its control socket before it has made its
+    # interfaces and sessions, answers session-counters from then on
+    # and refuses session-start with a 503 warning, which its CLI
+    # exits 0 on, until its main loop runs. Given in that gap, a few
+    # hundred milliseconds here, the start was refused unseen and the
+    # arriving population stayed terminated: 0 of ${churn}.
+    Wait Until Keyword Succeeds    30s    200ms    Arriving Population Should Take Commands
     # One shell, so the stop and the start are the same instant.
-    Docker Exec Should Succeed    ${subscribers}
+    ${started} =    Docker Exec Should Succeed    ${subscribers}
     ...    kill -INT ${leaving.strip()} && bngblaster-cli ${BLASTER_SOCKET} session-start session-group-id 1
+    Should Contain    ${started}    "code": 200    the arriving population's session-start was refused: ${started}
     Wait Until Keyword Succeeds    ${window}s    1s
     ...    Docker Exec Should Succeed    ${subscribers}    test -f /tmp/leaving.json
     Wait For Sessions Established    ${subscribers}    ${churn}    timeout=${window}s
@@ -528,6 +561,15 @@ Write Churn Config
     ${config} =    Replace String    ${config}    @MACMOD@    ${macmod}
     ${config} =    Replace String    ${config}    @AUTOSTART@    ${autostart}
     Create File    ${CURDIR}/waves/churn-${name}.json    ${config}
+
+Arriving Population Should Take Commands
+    [Documentation]    The arriving bngblaster is past its start-up:
+    ...    test-info says running once its main loop does, which is
+    ...    when it takes a command that changes sessions.
+    ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    test-info
+    Should Be Equal As Integers    ${rc}    0    ${out}
+    ${status} =    Evaluate    json.loads($out)["test-info"]["status"]    modules=json
+    Should Be Equal    ${status}    running    the arriving bngblaster is ${status}
 
 Leaving Population Should Be Established
     ${out} =    Docker Exec Should Succeed    ${subscribers}    bngblaster-cli /tmp/leaving.sock session-counters

@@ -236,17 +236,19 @@ port. `show bng_ipoe sessions summary` prints the count alone.
 
 ## Running it yourself
 
-The suite runs by hand, never on a schedule, on a host with a
-ConnectX port:
+The suite needs a host with a ConnectX port:
+
+    make lab suite=55-scale-mlx5
+
+That is the second table, 50,000 of each protocol offered at 5,000 a
+second, which the release cycle runs before a minor or a major
+release. The first table looks for the ceiling:
 
     make lab suite=55-scale-mlx5 \
-      ROBOT_ARGS="-v waves:5000_10000_20000_50000 -v rate:1000"
+      ROBOT_ARGS="-v waves:5000_10000_20000_50000 -v rate:1000 -v outstanding:800"
 
-The second table is `-v waves:50000 -v rate:5000 -v outstanding:10000`.
 `-v aaa:radius` adds RADIUS and accounting. The soak is asked for by
 name, `-v soak-minutes:120 -v soak:20000`, and is skipped otherwise.
-The LNS wave needs BNG Blaster 1.0.0 or later as the suite's
-subscribers image and is skipped on an older one.
 
 Each wave's figures are written to `scale-results.json` beside the
 log.
