@@ -19,6 +19,7 @@ import (
 	"go.fd.io/govpp/api"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/hostprep"
 )
 
 // fakeEnv stands in for the pod's environment for the test.
@@ -107,10 +108,20 @@ func TestMlx5PortGetsItsReceiveRing(t *testing.T) {
 // defaults are not held against the rings when the agent opens
 // (osvbng #689). The launch is where a pool the rings fill is refused.
 func TestTwoMlx5PortsOpenWithTheDefaultPool(t *testing.T) {
-	saved, savedCPU := bufferNodes, cpuNodes
-	t.Cleanup(func() { bufferNodes, cpuNodes = saved, savedCPU })
+	saved, savedCPU, savedAffinity, savedKernel := bufferNodes, cpuNodes, agentAffinity, hostKernel
+	t.Cleanup(func() { bufferNodes, cpuNodes, agentAffinity, hostKernel = saved, savedCPU, savedAffinity, savedKernel })
 	bufferNodes = func() int { return 1 }
 	cpuNodes = func() int { return 1 }
+	// The machine is the test's own, CPUs and cards. Workers are placed
+	// beside the cards from the host's sysfs and the process's CPU set,
+	// and on a lab node 0000:12:00.0 is a real ConnectX on NUMA node 0
+	// while the runner is held to the other node's CPUs: four workers
+	// asked for were none placed, and the pool was the one with no
+	// workers (36864 for 92160). The gate did not show it, having
+	// served this package's result from Go's test cache since the
+	// runner's CPU set changed (osvbng #970 ended that).
+	agentAffinity = func() ([]int, error) { return []int{0, 1, 2, 3, 4, 5, 6, 7}, nil }
+	hostKernel = hostprep.Host{Root: t.TempDir()}
 	fakeKernelDrivers(t, map[string]string{"0000:12:00.0": "mlx5_core", "0000:12:00.1": "mlx5_core"})
 	d, err := open(t, "launch=true,dpdk-ports=access0:0000:12:00.0;core0:0000:12:00.1,hugepage-size=2M,hugepages=1G")
 	if err != nil {
