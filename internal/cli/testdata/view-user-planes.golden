@@ -1,6 +1,10 @@
 user-plane
-name  associated  dataplane  applied-generation  mirror-generation  desired-generation  last-audit-clean  pending-dataplane-restart  host-findings
-up-1  true        vpp        7                   7                  7                   true              false                      cpus-not-adaptive-tick,siblings-not-isolated
+name  associated  dataplane  applied-generation  mirror-generation  desired-generation  last-audit-clean  pending-dataplane-restart  refused-entities  host-findings
+up-1  true        vpp        7                   7                  7                   true              false                      1                 cpus-not-adaptive-tick,siblings-not-isolated
+
+refusal
+user-plane  type            id      reason                           since
+up-1        dataplane_port  spare0  this node has no interface ens9  2026-12-26T09:59:00Z
 
 device
 user-plane  name          kernel-name  driver     mac                link-up  numa-node  port

@@ -195,8 +195,12 @@ type EntityStatus struct {
 	Result            ApplyResult            `protobuf:"varint,2,opt,name=result,proto3,enum=osvbng.up.v1.ApplyResult" json:"result,omitempty"`
 	Detail            string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	AppliedGeneration *Generation            `protobuf:"bytes,4,opt,name=applied_generation,json=appliedGeneration,proto3" json:"applied_generation,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// entity_type names the entity together with entity_id, an id being
+	// one within its type only: the type's name in a Deletion. Empty from
+	// an agent older than the field.
+	EntityType    string `protobuf:"bytes,5,opt,name=entity_type,json=entityType,proto3" json:"entity_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EntityStatus) Reset() {
@@ -255,6 +259,13 @@ func (x *EntityStatus) GetAppliedGeneration() *Generation {
 		return x.AppliedGeneration
 	}
 	return nil
+}
+
+func (x *EntityStatus) GetEntityType() string {
+	if x != nil {
+		return x.EntityType
+	}
+	return ""
 }
 
 // Digest supports audit: a deterministic hash over the canonical encoding of
@@ -337,12 +348,14 @@ const file_osvbng_up_v1_common_proto_rawDesc = "" +
 	"Generation\x12\x14\n" +
 	"\x05value\x18\x01 \x01(\x04R\x05value\"\x17\n" +
 	"\x05Shard\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\xbf\x01\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\xe0\x01\n" +
 	"\fEntityStatus\x12\x1b\n" +
 	"\tentity_id\x18\x01 \x01(\tR\bentityId\x121\n" +
 	"\x06result\x18\x02 \x01(\x0e2\x19.osvbng.up.v1.ApplyResultR\x06result\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12G\n" +
-	"\x12applied_generation\x18\x04 \x01(\v2\x18.osvbng.up.v1.GenerationR\x11appliedGeneration\"\x9e\x01\n" +
+	"\x12applied_generation\x18\x04 \x01(\v2\x18.osvbng.up.v1.GenerationR\x11appliedGeneration\x12\x1f\n" +
+	"\ventity_type\x18\x05 \x01(\tR\n" +
+	"entityType\"\x9e\x01\n" +
 	"\x06Digest\x12\x1f\n" +
 	"\ventity_type\x18\x01 \x01(\tR\n" +
 	"entityType\x128\n" +
