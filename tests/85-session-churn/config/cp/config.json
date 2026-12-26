@@ -1,0 +1,310 @@
+{
+  "user-planes": {
+    "user-plane": [
+      {
+        "config": {
+          "name": "up-lab-1"
+        },
+        "ports": {
+          "port": [
+            {
+              "config": {
+                "name": "access0"
+              }
+            },
+            {
+              "config": {
+                "name": "core0"
+              }
+            }
+          ]
+        },
+        "dataplane": {
+          "config": {
+            "workers": 4
+          }
+        }
+      }
+    ]
+  },
+  "network-instances": {
+    "network-instance": [
+      {
+        "config": {
+          "name": "default",
+          "type": "DEFAULT_INSTANCE"
+        },
+        "interfaces": {
+          "interface": [
+            {
+              "config": {
+                "id": "ci-lo0",
+                "user-plane": "up-lab-1",
+                "type": "LOOPBACK",
+                "ipv4-address": [
+                  "10.1.0.1/20"
+                ]
+              }
+            },
+            {
+              "config": {
+                "id": "ci-core0",
+                "user-plane": "up-lab-1",
+                "type": "UPLINK",
+                "port": "core0",
+                "ipv4-address": [
+                  "10.100.0.1/24"
+                ],
+                "ipv6-address": [
+                  "2001:db8:ffff::1/64"
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "subscriber-management": {
+    "service-profiles": {
+      "service-profile": [
+        {
+          "config": {
+            "name": "limited"
+          },
+          "qos": {
+            "config": {
+              "upstream-policer": "up",
+              "downstream-policer": "down"
+            }
+          }
+        },
+        {
+          "config": {
+            "name": "shaped"
+          },
+          "qos": {
+            "config": {
+              "upstream-policer": "up",
+              "downstream-scheduler": "shaped",
+              "downstream-rate": 200000
+            }
+          }
+        }
+      ]
+    },
+    "ipv4-pools": {
+      "ipv4-pool": [
+        {
+          "config": {
+            "name": "homes",
+            "prefix": "10.1.0.0/20",
+            "range-start": "10.1.0.10",
+            "range-end": "10.1.15.250",
+            "dns-server": [
+              "9.9.9.9",
+              "149.112.112.112"
+            ]
+          }
+        }
+      ]
+    },
+    "aaa": {
+      "policies": {
+        "policy": [
+          {
+            "config": {
+              "name": "local",
+              "authentication-provider": "LOCAL",
+              "username-format": "$peer-id$"
+            }
+          }
+        ]
+      },
+      "users": {
+        "user": [
+          {
+            "config": {
+              "username": "user1",
+              "enabled": true,
+              "password": "test"
+            }
+          }
+        ]
+      }
+    },
+    "subscriber-profiles": {
+      "subscriber-profile": [
+        {
+          "config": {
+            "name": "limited",
+            "aaa-policy": "local",
+            "service-profile": "limited",
+            "ipv4-pool": [
+              "homes"
+            ]
+          }
+        },
+        {
+          "config": {
+            "name": "shaped",
+            "aaa-policy": "local",
+            "service-profile": "shaped",
+            "ipv4-pool": [
+              "homes"
+            ]
+          }
+        }
+      ]
+    },
+    "pppoe": {
+      "profiles": {
+        "profile": [
+          {
+            "config": {
+              "name": "ppp-std",
+              "ac-name": "vbng-lab",
+              "echo-interval": 5,
+              "echo-misses": 3
+            }
+          }
+        ]
+      }
+    }
+  },
+  "access": {
+    "circuits": {
+      "circuit": [
+        {
+          "config": {
+            "id": "limited",
+            "punt-protocol": [
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "limited",
+            "pppoe-profile": "ppp-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 101,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "any": true
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "config": {
+            "id": "shaped",
+            "punt-protocol": [
+              "PPPOE_DISCOVERY",
+              "PPPOE_SESSION"
+            ],
+            "unnumbered-interface": "ci-lo0",
+            "subscriber-profile": "shaped",
+            "pppoe-profile": "ppp-std"
+          },
+          "handover": {
+            "config": {
+              "parent-type": "PORT",
+              "port": "access0"
+            },
+            "tags": {
+              "tag": [
+                {
+                  "config": {
+                    "position": 1,
+                    "vid": 102,
+                    "tpid": "DOT1Q"
+                  }
+                },
+                {
+                  "config": {
+                    "position": 2,
+                    "any": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "resilience-groups": {
+      "resilience-group": [
+        {
+          "config": {
+            "name": "srg-1",
+            "virtual-mac": "02:00:5e:00:01:01",
+            "gateway-ipv4-address": [
+              "10.1.0.1"
+            ],
+            "active-member": "up-lab-1"
+          },
+          "members": {
+            "member": [
+              {
+                "config": {
+                  "user-plane": "up-lab-1",
+                  "logical-port": [
+                    "access0"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "qos": {
+    "policers": {
+      "policer": [
+        {
+          "config": {
+            "name": "up",
+            "type": "ONE_RATE_TWO_COLOR",
+            "cir": 200000,
+            "bc": 16000
+          }
+        },
+        {
+          "config": {
+            "name": "down",
+            "type": "ONE_RATE_TWO_COLOR",
+            "cir": 200000,
+            "bc": 16000
+          }
+        }
+      ]
+    },
+    "scheduler-profiles": {
+      "scheduler-profile": [
+        {
+          "config": {
+            "name": "shaped",
+            "burst": 16000,
+            "queue-limit": 64000
+          }
+        }
+      ]
+    }
+  }
+}
