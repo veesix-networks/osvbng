@@ -196,7 +196,7 @@ func TestATerminatorChangesInPlace(t *testing.T) {
 	// A terminator and its circuit taken out of the tree leave in one
 	// batch, the circuit first (deletes in the reverse of the order).
 	mark = p.batchCount()
-	_, err := comp.Datastore().Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+	_, err := comp.Datastore().Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: []config.Impact{config.EntityDisruptive}}, func(tree *config.Tree) error {
 		for _, path := range []string{"/access/circuits/circuit[id=ac-vx]", "/access/vxlan-terminators/vxlan-terminator[name=vx1]",
 			"/access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=up1]/config/logical-port",
 			"/access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=up2]/config/logical-port"} {

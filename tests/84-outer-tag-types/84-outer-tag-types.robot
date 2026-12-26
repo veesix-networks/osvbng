@@ -109,7 +109,7 @@ A Line Is Given Another Type On Its Way Through
     Wait For New Audit Clean    ${cp}    ${audits}    60s
     Raw Frames Leave As    9100:500,8100:7    9200    600    02:c1:00:00:00:05    02:c2:00:00:00:05
     Raw Frames Leave As    9200:600,8100:7    9100    500    02:c2:00:00:00:05    02:c1:00:00:00:05
-    Delete CP Config Should Succeed    ${cp}    /access/circuits/circuit[id=wholesale]
+    Delete CP Config Acknowledging Should Succeed    ${cp}    /access/circuits/circuit[id=wholesale]    entity-disruptive
     # the handoff's own type is not the access network's
     Docker Exec Should Succeed    ${subscribers}    kill -USR1 $(cat /tmp/old-olt.pid)
     Verify No Session Flaps    ${subscribers}
