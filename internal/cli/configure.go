@@ -107,14 +107,21 @@ func scalarJSON(s *config.Schema, e *yang.Entry, value string) (string, error) {
 		return value, nil
 	case yang.Yempty:
 		return "[null]", nil
+	case yang.Yunion:
+		// The JSON type says which members the CP tries (RFC 7951
+		// 6.10): a number sent as a string is none of the numeric ones.
+		v, err := s.LexicalJSON(e, value)
+		if err != nil {
+			return "", err
+		}
+		out, err := json.Marshal(v)
+		return string(out), err
 	}
 	b, _ := json.Marshal(value) // a string marshals
 	return string(b), nil
 }
 
-// leafKind follows a leafref to the kind the value is typed as; a
-// union is sent as a string, which every member the CP admits as a
-// string accepts (RFC 7951 6.10).
+// leafKind follows a leafref to the kind the value is typed as.
 func leafKind(s *config.Schema, e *yang.Entry) yang.TypeKind {
 	for e.Type.Kind == yang.Yleafref {
 		target := s.LeafrefTarget(e)
