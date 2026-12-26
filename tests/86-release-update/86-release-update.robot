@@ -43,6 +43,8 @@ ${lab-name}         osvbng-release-update
 ${lab-file}         ${CURDIR}/86-release-update.clab.yml
 ${subscribers}      clab-${lab-name}-subscribers
 ${freeradius}       clab-${lab-name}-freeradius
+# One directory a client: the host, whose address the guest's requests have.
+${RADIUS_DETAIL}    /var/log/freeradius/radacct/*/detail-*
 ${acc-bridge}       osvbng-acc-upd
 ${core-bridge}      osvbng-core-upd
 ${files}            ${HOST_WORK}/release-update
