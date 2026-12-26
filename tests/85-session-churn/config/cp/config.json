@@ -70,7 +70,8 @@
       "service-profile": [
         {
           "config": {
-            "name": "limited"
+            "name": "limited",
+            "stats-interval": 10
           },
           "qos": {
             "config": {

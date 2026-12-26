@@ -65,7 +65,7 @@ A Download Is Counted Once And To The Octet
     Sleep    1s    the last packets on their way arrive
     ${got} =    Stream Flow RX Packets    ${subscribers}    ${flows}[down]
     ${id} =    Subscriber IDs Over gNMI    ${cp}
-    Wait Until Keyword Succeeds    45s    2s    Downloads Should Be    ${id}[0]    ${got}
+    Wait Until Keyword Succeeds    15s    1s    Downloads Should Be    ${id}[0]    ${got}
     Stop BNG Blaster    ${subscribers}
     Wait Until Keyword Succeeds    30s    1s    PPPoE Sessions In VPP Should Be    ${up1}    0
 
