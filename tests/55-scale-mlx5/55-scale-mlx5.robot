@@ -184,7 +184,23 @@ PPP Subscribers Called In By Four LACs Ramp Until A Wave Does Not Hold
     ...    The suite's bngblaster is 1.3.0 for this wave: 0.9.30, the
     ...    other suites', has no LAC mode, and skipping the wave on it
     ...    let a release pass with no LNS measured (osvbng #827).
+    ...    This wave keeps bngblaster's own 800 sessions in setup at
+    ...    once, whatever ${outstanding} is. A call in setup is an ICCN
+    ...    in its LAC's control channel queue, and bngblaster 1.3.0
+    ...    does not send from that queue on a ZLB (bbl_l2tp.c: only a
+    ...    message that is not a ZLB starts its transmit job, which
+    ...    otherwise runs once a second). When the wave's last ICRQs
+    ...    are answered nothing but ZLBs acknowledges it, so it sends
+    ...    one window a second, about 21 ICCNs a second a tunnel where
+    ...    it sent 93. With 10,000 in setup that is 2,500 ICCNs queued
+    ...    a tunnel, two minutes of sending, and the box clears a call
+    ...    whose ICCN has not come one retransmission cycle after its
+    ...    ICRP was acknowledged (ADR 0087 point 13, 47 s at the
+    ...    defaults): 3,745 and 4,144 of 50,000 were cleared that way
+    ...    in two runs, every one 47.0 s after the acknowledgement.
+    ...    With 800 the queue is 200 a tunnel, about ten seconds.
     [Tags]    slow
+    Set Test Variable    ${outstanding}    800
     Ramp    lns
 
 IPoE And PPPoE Subscribers Inside A VXLAN Tunnel Ramp Until A Wave Does Not Hold
