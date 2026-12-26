@@ -249,8 +249,6 @@ them is not published. The first table looks for the ceiling:
 
 `-v aaa:radius` adds RADIUS and accounting. The soak is asked for by
 name, `-v soak-minutes:120 -v soak:20000`, and is skipped otherwise.
-The LNS wave needs BNG Blaster 1.0.0 or later as the suite's
-subscribers image and is skipped on an older one.
 
 Each wave's figures are written to `scale-results.json` beside the
 log.

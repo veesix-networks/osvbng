@@ -19,7 +19,7 @@ topology:
   nodes:
     subscribers:
       kind: linux
-      image: veesixnetworks/bngblaster:0.9.30
+      image: veesixnetworks/bngblaster:1.3.0-dpdk
       image-pull-policy: Never
       cap-add: [NET_ADMIN]
       binds:

@@ -181,13 +181,10 @@ PPP Subscribers Called In By Four LACs Ramp Until A Wave Does Not Hold
     ...    alternative not taken), and each call then waits bngblaster's
     ...    own five second Restart timer, which is the tester's bound
     ...    and not the box's.
-    ...    Skipped on the topology's bngblaster 0.9.30, which has no LAC
-    ...    mode: the wave was measured with the subscribers' image a
-    ...    local build of 1.0.0, since the published 1.0.0 image has no
-    ...    python3 and its bngblaster-cli does not start.
+    ...    The suite's bngblaster is 1.3.0 for this wave: 0.9.30, the
+    ...    other suites', has no LAC mode, and skipping the wave on it
+    ...    let a release pass with no LNS measured (osvbng #827).
     [Tags]    slow
-    ${version} =    Docker Exec Should Succeed    ${subscribers}    bngblaster -v
-    Skip If    'Version: 0.' in $version    the LNS wave needs BNG Blaster 1.0.0 or later as the subscribers' image
     Ramp    lns
 
 IPoE And PPPoE Subscribers Inside A VXLAN Tunnel Ramp Until A Wave Does Not Hold
