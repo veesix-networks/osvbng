@@ -101,6 +101,21 @@ A run fails on what is wrong whatever the CPU: traffic that is not spread as
 [the docs](../../docs/hardware/spreading.md) say, a frame
 lost, changed or out of order, one that arrived damaged, a link or an optic that is not sound. Speed is reported and fails nothing.
 
+When a part fails, run it again by itself, with its results in a directory of
+their own:
+
+```
+tests/hw/qualify.py run order --out qualify-again
+```
+
+The same count lost each time points to one cause, and the report says which kind of
+traffic and at what rate. A loss that does not come back is still worth writing
+down with its count.
+
+Without `--out` the new result takes the place of the first in `qualify/`. The
+exit status is for every result in the directory, not only the part just run:
+it is 1 while any of them is a failure.
+
 ## Not yet
 
 - Cards in slots of unlike numbers, or wired crosswise: `spread` and `functions` say so
