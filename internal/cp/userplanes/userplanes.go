@@ -52,7 +52,7 @@ func Registration(src Source) config.Registration {
 		Component:   "user-planes",
 		Modules:     []config.Module{Module},
 		Verifiers:   map[string]config.Verifier{"dataplane-profile": verifyProfile},
-		Classifiers: []config.Classifier{classify},
+		Classifiers: []config.Classifier{classifier(src)},
 		State:       []config.StateProvider{provider{src: src}},
 	}
 	if p, ok := src.(Placer); ok {

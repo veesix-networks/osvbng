@@ -912,6 +912,27 @@ type Change struct {
 	Op   ChangeOp
 	Old  string
 	New  string
+	// entry is the list entry a Create or Delete is of, for Content.
+	entry *Node
+}
+
+// Content lists what a list entry's Create or Delete brings or takes,
+// a leaf or a nested entry at a time, as a change to an entry that
+// stays would have it. Any other change has none. A classifier asks
+// where an entry's own path does not say what its going or coming
+// disturbs.
+func (c Change) Content() []Change {
+	if c.entry == nil {
+		return nil
+	}
+	none := &Node{entry: c.entry.entry, children: map[string]*Node{}}
+	var out []Change
+	if c.Op == ChangeCreate {
+		diffNodes(none, c.entry, c.Path, &out)
+	} else {
+		diffNodes(c.entry, none, c.Path, &out)
+	}
+	return out
 }
 
 // Diff lists the changes that turn t into o, in path order.
@@ -1003,7 +1024,7 @@ func diffNodes(a, b *Node, at Path, out *[]Change) {
 		case e != nil && e.IsList() && src.entries == nil:
 			// A list entry present on one side only is one change at
 			// its own path; reconcilers read the tree for its content.
-			*out = append(*out, Change{Path: at, Op: op})
+			*out = append(*out, Change{Path: at, Op: op, entry: src})
 			return
 		default:
 			// A container or list node is structure, not a value: the

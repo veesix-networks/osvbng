@@ -655,7 +655,8 @@ func verifyGateways6(t *config.Tree) error {
 	return nil
 }
 
-// classify: a handover change rebuilds the circuit and drops its
+// classify: a circuit's deletion ends its sessions and brings nothing
+// back (ADR 0110); a handover change rebuilds the circuit and drops its
 // sessions; a virtual MAC change recreates the group on every member
 // (6.7.6.1). Everything else, the switchover included, is hitless.
 //
@@ -667,6 +668,9 @@ func verifyGateways6(t *config.Tree) error {
 // answer wins, so an answer here would decide it for them.
 func classify(c config.Change) (config.Impact, string) {
 	p := c.Path
+	if len(p) == 3 && p[0].Name == "access" && p[1].Name == "circuits" && c.Op == config.ChangeDelete {
+		return config.EntityDisruptive, "circuit " + p[2].Keys["id"]
+	}
 	if len(p) >= 4 && p[0].Name == "access" && p[1].Name == "circuits" && p[3].Name == "handover" && ownHandover(p[4:]) {
 		return config.EntityDisruptive, "circuit " + p[2].Keys["id"]
 	}

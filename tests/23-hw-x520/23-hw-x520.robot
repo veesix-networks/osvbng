@@ -322,12 +322,12 @@ A Circuit Leaving Keeps Its Sibling's Outer VID And The Last Releases It
     ...    again. The sessions never notice.
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/qinq-sibling.json
     Wait Until Keyword Succeeds    30s    1s    Interface Should Exist    ${up1}    access0.409608
-    Delete CP Config Should Succeed    ${cp}    /access/circuits/circuit[id=ac-qinq-8]
+    Delete CP Config Acknowledging Should Succeed    ${cp}    /access/circuits/circuit[id=ac-qinq-8]    entity-disruptive
     Wait Until Keyword Succeeds    30s    1s    Interface Should Not Exist    ${up1}    access0.409608
     ${unknown0} =    Unknown VLAN Frames    ${up1}
     Send Frames    ${virtual-mac}    8100:100,8100:99    100
     Wait Until Keyword Succeeds    5s    0.5s    Unknown VLAN Frames Should Reach    ${up1}    ${unknown0 + 100}
-    Delete CP Config Should Succeed    ${cp}    /access/circuits/circuit[id=ac-inner-any]
+    Delete CP Config Acknowledging Should Succeed    ${cp}    /access/circuits/circuit[id=ac-inner-any]    entity-disruptive
     Wait Until Keyword Succeeds    30s    1s    Interface Should Not Exist    ${up1}    ${sub-inner-any}
     ${unknown1} =    Unknown VLAN Frames    ${up1}
     Send Frames    ${virtual-mac}    8100:101,8100:5    100

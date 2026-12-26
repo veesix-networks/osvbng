@@ -94,7 +94,7 @@ osvbng Installs In The VM And Asks For No Port
     # plane its units start answers too.
     Wait Until Keyword Succeeds    300s    5s    The VM Has Booted Again    ${boot}
     Wait Until Keyword Succeeds    120s    2s    In The VM Should Succeed    osvbng show /system/state/converged
-    In The VM Should Succeed    osvbng configure && osvbng set / "$(cat /home/osvbng/config.json)" && osvbng commit -m lab
+    In The VM Should Succeed    osvbng configure && osvbng set / "$(cat /home/osvbng/config.json)" && osvbng commit -m lab -acknowledge dataplane-restart
 
 The Ports Are Bound From The Devices The User Plane Lists
     [Documentation]    docs/deploy/vm.md's step 4: the X520 VF is on

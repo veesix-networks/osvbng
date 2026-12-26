@@ -7,6 +7,8 @@ package frr
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -197,6 +199,9 @@ func (d *Driver) watchConvergence(ctx context.Context) {
 // never flaps a group's readiness.
 func (d *Driver) readConvergence() {
 	want := d.dynamicProtocols()
+	d.mu.Lock()
+	d.bgpAwaited = false
+	d.mu.Unlock()
 	got := make(map[string]string, len(want))
 	for _, vrf := range sortedKeys(want) {
 		reason, ok := d.vrfConvergence(vrf, want[vrf])
@@ -214,6 +219,10 @@ func (d *Driver) readConvergence() {
 	}
 	d.mu.Lock()
 	d.conv, d.convKnown = got, true
+	if !d.bgpRestartUntil.IsZero() && !d.bgpAwaited {
+		d.bgpRestartUntil = time.Time{}
+		d.log.Info("bgp converged after the restart, hold ended")
+	}
 	d.mu.Unlock()
 }
 
@@ -252,13 +261,7 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 	since := d.dataplaneSince
 	d.mu.Unlock()
 	bgpOrHeld := func(out string) bool {
-		if bgpConverged(out, since, time.Now()) {
-			d.mu.Lock()
-			if !d.bgpRestartUntil.IsZero() {
-				d.bgpRestartUntil = time.Time{}
-				d.log.Info("bgp converged after the restart, hold ended")
-			}
-			d.mu.Unlock()
+		if renewed := d.noteBgpd(); !renewed && bgpConverged(out, since, time.Now()) {
 			return true
 		}
 		return d.bgpRestartHeld(vrf)
@@ -280,11 +283,66 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 // upstream a second or more (tests/52's bgpd kill, whenever the read
 // landed after bgpd was back and before its sessions sent End-of-RIB).
 // So from the moment this UP's bgpd is seen gone (the daemon watch, or
-// vtysh saying it is not running) the BGP part of an instance with
-// graceful restart on is held converged, until the sessions converge
-// again or the restart time FRR advertises has passed, after which the
-// routes are gone and the reason stands. A failure on the far side
-// leaves this bgpd running and is never held.
+// vtysh saying it is not running) or is seen to be another process than
+// the one last read, the BGP part of an instance with graceful restart
+// on is held converged, until the sessions converge again or the restart
+// time FRR advertises has passed, after which the routes are gone and
+// the reason stands. A failure on the far side leaves this bgpd running
+// and is never held.
+//
+// The process is what says it for certain: watchfrr restarts a bgpd at
+// its death (ADR 0140), so it is back in a few hundred milliseconds and
+// no poll need ever see it gone. A read that met the new bgpd alone took
+// the member for isolated and moved the group (tests/52, 4.7 s of
+// upstream lost).
+
+// bgpdLife is one bgpd process: its pid, and whether it was started to
+// take over forwarding that was preserved. docker/frr-restart.sh gives
+// FRR's -K to a bgpd that follows one that died by itself, whose routes
+// zebra kept, and to no other: after zebra's death the routes went with
+// it, and nothing is held for the bgpd that follows.
+type bgpdLife struct {
+	pid       string
+	preserved bool
+}
+
+// readBgpd reads the bgpd that runs; false when there is none.
+func readBgpd() (bgpdLife, bool) {
+	pid, err := os.ReadFile("/var/run/frr/bgpd.pid")
+	if err != nil {
+		return bgpdLife{}, false
+	}
+	l := bgpdLife{pid: strings.TrimSpace(string(pid))}
+	args, err := os.ReadFile("/proc/" + l.pid + "/cmdline")
+	if err != nil {
+		return bgpdLife{}, false
+	}
+	l.preserved = slices.Contains(strings.Split(string(args), "\x00"), "-K")
+	return l, true
+}
+
+// noteBgpd starts the hold when the bgpd that runs is not the one last
+// read, or ends it when the new one took over nothing. It reports whether
+// it is a new one: what a show said just before may be the old one's.
+func (d *Driver) noteBgpd() bool {
+	now, ok := d.bgpd()
+	if !ok {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	was := d.bgpdSeen
+	d.bgpdSeen = now
+	if was.pid == "" || was.pid == now.pid {
+		return false
+	}
+	if !now.preserved {
+		d.bgpRestartUntil = time.Time{}
+	} else if d.bgpRestartUntil.IsZero() {
+		d.bgpdGoneLocked()
+	}
+	return true
+}
 
 // bgpdGoneLocked starts the hold when an instance has graceful restart
 // on. Called under d.mu.
@@ -308,6 +366,7 @@ func (d *Driver) bgpRestartHeld(vrf string) bool {
 	}
 	for _, inst := range d.st.instances {
 		if inst.GetVrfId() == vrf && inst.GetBgp().GetGracefulRestart() {
+			d.bgpAwaited = true
 			return true
 		}
 	}

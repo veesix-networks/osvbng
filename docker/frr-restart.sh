@@ -26,11 +26,24 @@
 
 set -u
 
+# still_runs: the process exists and has not begun to exit. watchfrr
+# starts this at a daemon's death (ADR 0140), which it learns from the
+# closed connection, and the kernel closes a dying process's files before
+# the process is gone: the pid alone would take a killed bgpd for a
+# running one. Field 9 of /proc/<pid>/stat is the task's flags, counted
+# from after the name, and 0x4 is PF_EXITING.
+still_runs() {
+  local stat fields
+  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  read -ra fields <<< "${stat##*) }"
+  [ "${fields[0]}" != Z ] && (( (fields[6] & 4) == 0 ))
+}
+
 daemon=$1
 if [ "$daemon" = bgpd ]; then
   run=/var/run/frr
   pid=$(cat "$run/bgpd.pid" 2>/dev/null || true)
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+  if [ -n "$pid" ] && still_runs "$pid"; then
     echo "$pid" > "$run/bgpd.signalled"
   elif [ -n "$pid" ] && [ "$pid" != "$(cat "$run/bgpd.signalled" 2>/dev/null || true)" ]; then
     # docker/frr-daemons starts this bgpd with -K.

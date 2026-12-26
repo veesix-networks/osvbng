@@ -10,6 +10,7 @@
 package cp
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -76,6 +77,10 @@ type association struct {
 	// types disagreed (none means clean).
 	auditAt  time.Time
 	auditBad []string
+	// refused is what the UP does not hold of what is placed on it, and
+	// why (Refusals). A new association starts with none: its full sync
+	// asserts everything and is answered for everything.
+	refused map[entityKey]contract.Refusal
 }
 
 type Server struct {
@@ -900,6 +905,7 @@ func (s *Server) ApplyTo(logicalUP string, upserts []*upv1.Entity, deletions []*
 				continue
 			}
 			wire.Deletions = append(wire.Deletions, del)
+			delete(a.refused, entityKey{del.GetEntityType(), del.GetEntityId()})
 		}
 		if len(wire.Upserts) == 0 && len(wire.Deletions) == 0 {
 			continue
@@ -1149,8 +1155,11 @@ func (s *Server) Associate(stream grpc.BidiStreamingServer[upv1.UpMessage, upv1.
 			heard.Store(time.Now().UnixNano())
 			switch k := msg.GetKind().(type) {
 			case *upv1.UpMessage_EntityStatus:
+				s.noteRefusal(a, k.EntityStatus)
 				if k.EntityStatus.GetResult() != upv1.ApplyResult_APPLY_RESULT_OK {
 					s.sample.Warn("entity status",
+						"logical_up", logicalUP,
+						"type", k.EntityStatus.GetEntityType(),
 						"entity", k.EntityStatus.GetEntityId(),
 						"result", k.EntityStatus.GetResult(),
 						"detail", k.EntityStatus.GetDetail())
@@ -1413,6 +1422,55 @@ func (s *Server) checkAudit(logicalUP string, a *association, report *upv1.Audit
 	}
 	s.log.Info("audit clean", "logical_up", logicalUP, "generation", gen)
 	return false
+}
+
+// noteRefusal keeps an entity's refusal while it stands: the reason is
+// the latest, since is when the refusals began, and the entity taken
+// ends it. An agent older than the status's type names no entity.
+func (s *Server) noteRefusal(a *association, st *upv1.EntityStatus) {
+	if st.GetEntityType() == "" {
+		return
+	}
+	key := entityKey{st.GetEntityType(), st.GetEntityId()}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st.GetResult() == upv1.ApplyResult_APPLY_RESULT_OK {
+		delete(a.refused, key)
+		return
+	}
+	since := time.Now()
+	if was, ok := a.refused[key]; ok {
+		since = was.Since
+	}
+	if a.refused == nil {
+		a.refused = map[entityKey]contract.Refusal{}
+	}
+	a.refused[key] = contract.Refusal{Type: key.typeName, ID: key.id, Reason: st.GetDetail(), Since: since}
+}
+
+// Refusals lists what the UP refuses of what is placed on it, by type and
+// id; none for a UP that is not associated.
+func (s *Server) Refusals(logicalUP string) []contract.Refusal {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.assoc[logicalUP]
+	if !ok {
+		return nil
+	}
+	out := make([]contract.Refusal, 0, len(a.refused))
+	for key, r := range a.refused {
+		// A status can cross the entity's deletion on the stream.
+		_, own := s.perUP[logicalUP][key]
+		if _, shared := s.state[key]; !own && !shared {
+			delete(a.refused, key)
+			continue
+		}
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(x, y contract.Refusal) int {
+		return cmp.Or(strings.Compare(x.Type, y.Type), strings.Compare(x.ID, y.ID))
+	})
+	return out
 }
 
 // UpStatus is the connected UP's latest StatusReport, nil when it has

@@ -152,6 +152,12 @@ up.
 | 77-guide-routing-policy | The routing policy guide followed as written: what the import policy accepts, tags and denies, what the export and redistribution policies let out |
 | 78-guide-resilient-pair | The resilient pair guide followed as written: the group placed, the pools on the core with each member's preference, a switchover and back as the page types it with no session renegotiating |
 | 79-radius-attribute-maps | The shipped Cisco and Juniper attribute maps imported with the CLI: a RADIUS server answering in Cisco-AVPairs only gives the mapped pool, DNS server and profile on both members, a mapped pool the configuration lacks is refused, a vrf-id with the VRF's pool and the named policers on both members and a vrf-id the pool is not in refused, the requests and records carry the mapped AVPairs, a CoA through the map matched by vrf-id and the address, and the values hold across a switchover both ways |
+| 80-host-kvm | A VM made on a prepared host from the release's image with `osvbng vm create`, its ports two NICs' virtual functions, an IPoE and a PPPoE subscriber through it |
+| 81-any-inner-vlan | One circuit for every C-VLAN of an S-VLAN: homes on C-VLANs nobody configured, IPoE and PPPoE, through a switchover and restarts |
+| 82-card-spread | A card gives each kind of frame to every worker by itself |
+| 83-vf-queues | A user plane on virtual functions receives on every queue a function has, whatever its workers |
+| 84-outer-tag-types | Outer tags of the types used before 802.1ad, 0x9100 and 0x9200, beside 0x88a8 and 0x8100 |
+| 85-session-churn | 400 limited and shaped PPPoE sessions ended under traffic on four workers, at random and all at once, and a download accounted once and to the octet |
 
 The guides' suites (71 to 78) each follow one page of
 [Guides](../guides/index.md): the configuration is read out of the

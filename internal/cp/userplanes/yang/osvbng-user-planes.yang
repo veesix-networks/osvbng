@@ -497,6 +497,34 @@ module osvbng-user-planes {
          a finding loses frames under load; `osvbng host prepare` on it
          and a reboot clear them (ADR 0113).";
     }
+    leaf refused-entities {
+      type uint32;
+      description "How many of the things the CP placed on the UP it does not hold; refusals lists them. 0 on a UP that took everything.";
+    }
+    container refusals {
+      description
+        "What the UP refuses of what the CP placed on it, with its latest
+         reason: a port whose device the box does not have, a session
+         past the dataplane's limits. The UP tries each again by itself,
+         and one leaves the list when the UP takes it or the
+         configuration drops it (osvbng #857).";
+      list refusal {
+        key "type id";
+        description "One entity the UP does not hold.";
+        leaf type {
+          type leafref { path "../state/type"; }
+          description "The entity's type, by the contract's name (dataplane_port, attachment_circuit).";
+        }
+        leaf id {
+          type leafref { path "../state/id"; }
+          description "The entity's id within its type.";
+        }
+        container state {
+          description "The refusal.";
+          uses refusal-state;
+        }
+      }
+    }
     container devices {
       description
         "The network devices the UP could carry a port on, as it last
@@ -515,6 +543,26 @@ module osvbng-user-planes {
           uses host-device-state;
         }
       }
+    }
+  }
+
+  grouping refusal-state {
+    description "One entity a user plane refuses (osvbng #857).";
+    leaf type {
+      type string;
+      description "The entity's type, by the contract's name.";
+    }
+    leaf id {
+      type string;
+      description "The entity's id within its type.";
+    }
+    leaf reason {
+      type string;
+      description "The UP's latest reason.";
+    }
+    leaf since {
+      type vt:timestamp;
+      description "When the CP was first told of the refusal that stands.";
     }
   }
 
