@@ -146,7 +146,7 @@ ACC-2 The Two Boxes Run As A Pair With The Witness Voting
     Should Contain    ${replica}    follower[name=${address}[${FOLLOWER}]]
     On Box Should Succeed    ${LEADER}    ${cli} configure
     On Box Should Succeed    ${LEADER}    ${cli} set / "$(cat /root/config.json)"
-    On Box Should Succeed    ${LEADER}    ${cli} commit -m "the acceptance rig's configuration"
+    On Box Should Succeed    ${LEADER}    ${cli} commit -m "the acceptance rig's configuration" -acknowledge dataplane-restart
     Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
     FOR    ${box}    IN    @{boxes}
         Wait Until Keyword Succeeds    120s    2s    User Plane Should Be Converged    up-${box}

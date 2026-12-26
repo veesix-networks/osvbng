@@ -1228,8 +1228,10 @@ Activate Member And Time The Move
     Wait Until Keyword Succeeds    30s    0.2s
     ...    SRG State In VPP Should Be    ${up}    active
     ${t0} =    Evaluate    time.time()    modules=time
-    ${result} =    Wait For Process    ${set}    timeout=60s
-    Should Be Equal As Integers    ${result.rc}    0    gNMI Set refused: ${result.stdout}
+    # The Set's process is waited for once everything is timed: it is a
+    # container whose end takes seconds on a node with a slow disk, and
+    # waited for here it was counted as the upstream's (5.2 s and 12.9 s
+    # beside an announce of 0.3 s).
     Wait Until Keyword Succeeds    10s    0.1s
     ...    IPoE Sessions RX Packets Exceed    ${up}    ${rx0}
     ${elapsed} =    Evaluate    round(time.time() - $t0, 2)    modules=time
@@ -1247,6 +1249,8 @@ Activate Member And Time The Move
     Wait Until Keyword Succeeds    10s    0.1s
     ...    IPoE Sessions TX Packets Exceed    ${up}    ${tx0}
     ${downstream} =    Evaluate    round(time.time() - $t0, 2)    modules=time
+    ${result} =    Wait For Process    ${set}    timeout=60s
+    Should Be Equal As Integers    ${result.rc}    0    gNMI Set refused: ${result.stdout}
     # The counters are read after the second the capture waits, as the
     # capture is: the closing announce (ADR 0083) can leave after the
     # downstream is first counted (the nightly of 2026-12-08 read 3 of

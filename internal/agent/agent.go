@@ -152,6 +152,9 @@ type pendingEntity struct {
 	entity *upv1.Entity
 	gen    *upv1.Generation
 	seen   bool // was part of the current sync window
+	// told is the reason the CP was last given for the refusal, so a
+	// retry refused for another says so (osvbng #857).
+	told string
 }
 
 // New builds an agent over its mirror. The mirror's applied generation
@@ -963,10 +966,12 @@ func (a *Agent) serve(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.CpMes
 		}
 		// A live Apply is programmed at once, behind any flush in
 		// flight (liveAcks); a heartbeat answers nothing, nor does a
-		// flush returning, which must not wait for the next one.
-		// Everything else is answered after the acks the applied
-		// batches are owed.
-		settle := retryDue || statusDue
+		// flush returning, which must not wait for the next one. Nor
+		// does a report the dataplane asked for, a port or a group that
+		// changed state: a failover starts from it, and the disk has no
+		// part in what it says. Everything else is answered after the
+		// acks the applied batches are owed.
+		settle := retryDue
 		switch msg.GetKind().(type) {
 		case nil, *upv1.CpMessage_Heartbeat:
 		case *upv1.CpMessage_Apply:
@@ -1408,6 +1413,22 @@ func (a *Agent) applyLive(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.C
 			a.log.Error("mirror applied generation", "err", err)
 		}
 	}
+	// A group's state is told now and not behind the flush: the CP
+	// stands the old active member down on the new one's word (TR-459
+	// 4.5.47.2), and until then both answer for the group, for as long
+	// as this UP's disk takes. A sync of 1.05 s on each member made a
+	// switchover of 0.3 s one of 2.1 s (tests/03). The report claims no
+	// more than the dataplane did: the applied generation in it is the
+	// durable one, and the acks still wait for the disk (UPS-5).
+	for _, apply := range applies {
+		if slices.ContainsFunc(apply.GetUpserts(), func(e *upv1.Entity) bool { return e.GetSrg() != nil }) {
+			if err := a.sendStatus(stream); err != nil {
+				// The stream is ending; the loop learns it from its Recv.
+				a.log.Debug("group state not sent", "err", err)
+			}
+			break
+		}
+	}
 	return g
 }
 
@@ -1600,7 +1621,7 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 			status.Detail = err.Error()
 			failed++
 		} else {
-			status.EntityId = id
+			status.EntityType, status.EntityId = typeName, id
 			key := [2]string{typeName, id}
 			a.mu.Lock()
 			delete(a.unwanted, key) // asserted again
@@ -1633,7 +1654,7 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 				status.Detail = applyErr.Error()
 				failed++
 				a.mu.Lock()
-				a.pending[key] = &pendingEntity{entity: e, gen: gen, seen: inSync}
+				a.pending[key] = &pendingEntity{entity: e, gen: gen, seen: inSync, told: status.Detail}
 				a.mu.Unlock()
 				// Asserted is seen, applied or not: the sweep deletes
 				// what the sync did not assert, and an entity the
@@ -1727,7 +1748,7 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 	if routingTouched || (a.routing != nil && a.routing.Dirty()) {
 		commitErr := a.commitRouting()
 		for _, r := range held {
-			status := &upv1.EntityStatus{EntityId: r.key[1], Result: upv1.ApplyResult_APPLY_RESULT_OK, AppliedGeneration: gen}
+			status := &upv1.EntityStatus{EntityType: r.key[0], EntityId: r.key[1], Result: upv1.ApplyResult_APPLY_RESULT_OK, AppliedGeneration: gen}
 			err := commitErr
 			if err == nil {
 				err = a.mirror.Stage(r.key[0], r.key[1], r.entity, gen.GetValue(), epoch)
@@ -1736,7 +1757,7 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 			if err != nil {
 				status.Result = upv1.ApplyResult_APPLY_RESULT_ERROR
 				status.Detail = err.Error()
-				a.pending[r.key] = &pendingEntity{entity: r.entity, gen: gen, seen: inSync}
+				a.pending[r.key] = &pendingEntity{entity: r.entity, gen: gen, seen: inSync, told: status.Detail}
 				failed++
 			} else {
 				a.known[r.key] = true
@@ -1869,6 +1890,7 @@ func (a *Agent) retryPending(stream grpc.BidiStreamingClient[upv1.UpMessage, upv
 	for _, key := range keys {
 		p := batch[key]
 		if err := a.applyEntity(key[0], key[1], p.entity); err != nil {
+			a.stillRefused(stream, key, p, err)
 			continue // still not ready; next tick
 		}
 		if contract.IsRoutingClass(key[0]) {
@@ -1881,10 +1903,13 @@ func (a *Agent) retryPending(stream grpc.BidiStreamingClient[upv1.UpMessage, upv
 	r := a.routing
 	a.mu.Unlock()
 	if r != nil && (len(routed) > 0 || r.Dirty()) {
-		if err := a.commitRouting(); err == nil {
-			for _, key := range routed {
-				moved = a.converged(stream, key, batch[key], epoch) || moved
+		err := a.commitRouting()
+		for _, key := range routed {
+			if err != nil {
+				a.stillRefused(stream, key, batch[key], err)
+				continue
 			}
+			moved = a.converged(stream, key, batch[key], epoch) || moved
 		}
 	}
 	if moved {
@@ -1896,6 +1921,26 @@ func (a *Agent) retryPending(stream grpc.BidiStreamingClient[upv1.UpMessage, upv
 		}
 	}
 	return moved
+}
+
+// stillRefused tells the CP the reason a pending entity is refused for
+// now, when it is not the one it was last told.
+func (a *Agent) stillRefused(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.CpMessage], key [2]string, p *pendingEntity, err error) {
+	a.mu.Lock()
+	same := p.told == err.Error()
+	p.told = err.Error()
+	a.mu.Unlock()
+	if same {
+		return
+	}
+	_ = stream.Send(&upv1.UpMessage{Kind: &upv1.UpMessage_EntityStatus{
+		EntityStatus: &upv1.EntityStatus{
+			EntityType:        key[0],
+			EntityId:          key[1],
+			Result:            upv1.ApplyResult_APPLY_RESULT_ERROR,
+			Detail:            err.Error(),
+			AppliedGeneration: p.gen,
+		}}})
 }
 
 // converged records a pending entity the dataplane or the stack took
@@ -1916,6 +1961,7 @@ func (a *Agent) converged(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.C
 	}
 	_ = stream.Send(&upv1.UpMessage{Kind: &upv1.UpMessage_EntityStatus{
 		EntityStatus: &upv1.EntityStatus{
+			EntityType:        key[0],
 			EntityId:          key[1],
 			Result:            upv1.ApplyResult_APPLY_RESULT_OK,
 			AppliedGeneration: p.gen,

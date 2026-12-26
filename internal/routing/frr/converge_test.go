@@ -416,6 +416,56 @@ func TestALocalBgpdRestartUnderGracefulRestartIsNotIsolation(t *testing.T) {
 	}
 }
 
+// tests/52 again, with bgpd restarted at its death (ADR 0140): it is back
+// before any poll sees it gone, and the read that meets the new process
+// holds the instance all the same. A bgpd that took over nothing, which
+// is what follows zebra's death, is not held, and ends a hold begun when
+// it was seen gone.
+func TestABgpdReplacedBetweenTwoReadsIsARestart(t *testing.T) {
+	for _, preserved := range []bool{true, false} {
+		d, f, _ := testDriver(t)
+		d.st = labState(t)
+		mustApply(t, d.st, "routing_instance", "default", &upv1.RoutingInstance{Id: "default", RouterId: "10.254.0.1",
+			Bgp: &upv1.Bgp{Asn: 65000, GracefulRestart: true}})
+		d.kn = vrfList{vrfs: map[string]uint32{"internet": 3}}
+		for _, table := range []uint32{kernelnet.MainTable, 3} {
+			d.tracker.Apply(kernelnet.RouteEvent{Table: table, Dst: "0.0.0.0/0", Protocol: unix.RTPROT_OSPF, Add: true})
+		}
+		running := bgpdLife{pid: "10"}
+		d.bgpd = func() (bgpdLife, bool) { return running, true }
+		reason := func() string {
+			d.readConvergence()
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			return d.conv[""]
+		}
+		f.answers["vtysh show daemons"] = " zebra bgpd ospfd staticd\n"
+		d.checkDaemons()
+		converge(t, f)
+		if got := reason(); got != "" {
+			t.Fatalf("converged: %q", got)
+		}
+		running = bgpdLife{pid: "20", preserved: preserved}
+		// The show was the old bgpd's last answer: it ends no hold.
+		if got := reason(); (got == "") != preserved {
+			t.Fatalf("preserved %v, the first read of the new bgpd: %q", preserved, got)
+		}
+		f.answers["vtysh show bgp neighbors json"] = `{}`
+		if got := reason(); (got == "") != preserved {
+			t.Fatalf("preserved %v, its sessions not back: %q", preserved, got)
+		}
+		converge(t, f)
+		if got := reason(); got != "" || !d.bgpRestartUntil.IsZero() {
+			t.Fatalf("preserved %v, converged again: %q, hold %v", preserved, got, d.bgpRestartUntil)
+		}
+		// Lost with the same bgpd running: the far side's.
+		f.answers["vtysh show bgp neighbors json"] = `{}`
+		if reason() == "" {
+			t.Fatalf("preserved %v: a session lost with bgpd running was held", preserved)
+		}
+	}
+}
+
 // ADR 0067 point 6: a converged driver's reads are held readGap apart,
 // so a table's churn costs a read per gap; the second kick waits.
 func TestAConvergedDriversReadsAreHeldApart(t *testing.T) {

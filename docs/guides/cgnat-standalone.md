@@ -292,10 +292,11 @@ logged to an IPFIX collector.
 ```
 osvbng configure
 osvbng set / "$(cat cgnat-standalone.json)"
-osvbng commit -m "standalone cgnat"
+osvbng commit -m "standalone cgnat" -acknowledge dataplane-restart
 ```
 
-The dataplane profile is a startup setting. After the commit, each
+The dataplane profile is a startup setting, so the commit acknowledges
+that it takes a dataplane restart. After the commit, each
 user plane shows `pending-dataplane-restart` in
 `osvbng show user-planes` until its dataplane restarts; restart it
 (see [user planes](../config/user-planes.md)) and it comes back

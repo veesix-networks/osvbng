@@ -147,7 +147,7 @@ A view is a list printed with chosen columns:
 | --- | --- | --- |
 | `subscribers` | `/subscriber-management/subscribers/subscriber` | id, access-protocol, status, circuit, username, mac-address, ipv4-address, resilience-group, forwarding-member, established-at |
 | `srg` | `/access/resilience-groups/resilience-group/members/member` | resilience-group, user-plane, requested-state, operational-state, condition, detail |
-| `user-planes` | `/user-planes/user-plane` | name, associated, dataplane, applied-generation, mirror-generation, desired-generation, last-audit-clean, pending-dataplane-restart |
+| `user-planes` | `/user-planes/user-plane` | name, associated, dataplane, applied-generation, mirror-generation, desired-generation, last-audit-clean, pending-dataplane-restart, refused-entities, host-findings; then each thing a user plane refuses with its reason, and the devices it can carry a port on |
 | `workers` | `/user-planes/user-plane/load` | each worker, each receive queue, what each port lost and the packet memory: see [Monitoring](monitoring.md#how-a-user-plane-shares-its-work) |
 | `pools` | the IPv4, IPv6 and PD pools | name, prefix, network-instance, resilience-group, allocated, free |
 | `radius` | the RADIUS servers of every server group | the server, its ports, dead-since and its request counters |
