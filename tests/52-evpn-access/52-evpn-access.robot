@@ -297,7 +297,7 @@ A bgpd Restart Under Graceful Restart Keeps The Remote
     VXLAN Tunnel Should Be    ${up1}    ${vtep}    ${leaf-vtep}
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     ${now} =    Count Log Lines    ${up1}    "msg":"bgpd restarting under graceful restart, connectivity held"
-    Should Be Equal As Integers    ${now}    ${holds + 1}    bgpd's restart was not taken for one
+    Should Be Equal As Integers    ${now}    ${${holds} + 1}    bgpd's restart was not taken for one
     ${now} =    Count Log Lines    ${cp}    the default network instance lost its connectivity
     Should Be Equal As Integers    ${now}    ${lost}    a member was reported isolated while its bgpd restarted
     Verify No Session Flaps    ${subscribers}
