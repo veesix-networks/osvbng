@@ -68,6 +68,36 @@ func TestLiveGroupAnswersEachBatchInOrderAfterOneFlush(t *testing.T) {
 	}
 }
 
+// A batch with a group in it is reported before its flush, with the
+// generation that is durable then, and answered after it as any other.
+func TestAGroupsStateIsReportedBeforeTheDisk(t *testing.T) {
+	dp := NewMock()
+	dp.SetSrgStatuses([]*upv1.SrgStatus{{SrgId: "srg-1", OperationalState: upv1.SrgStatus_OPERATIONAL_STATE_ACTIVE}})
+	a := New(slog.Default(), "node-1", "up-lab-1", dp, testMirror(t))
+	st := &scriptedStream{ctx: context.Background()}
+	live := newLiveAcks(a)
+	srg := &upv1.Entity{Kind: &upv1.Entity_Srg{Srg: &upv1.Srg{Id: "srg-1", RequestedState: upv1.Srg_REQUESTED_STATE_ACTIVE}}}
+	g := a.applyLive(st, []*upv1.Apply{{Generation: gen(2), Upserts: []*upv1.Entity{srg}}})
+	sent := st.sentCopy()
+	if len(sent) != 1 || sent[0].GetStatusReport() == nil {
+		t.Fatalf("before the flush: %v, want one report", sent)
+	}
+	r := sent[0].GetStatusReport()
+	if r.GetAppliedGeneration().GetValue() != 0 || len(r.GetSrgs()) != 1 ||
+		r.GetSrgs()[0].GetOperationalState() != upv1.SrgStatus_OPERATIONAL_STATE_ACTIVE {
+		t.Fatalf("the report before the flush: %v", r)
+	}
+	live.add(g)
+	live.settle(st)
+	if live.err != nil {
+		t.Fatal(live.err)
+	}
+	last := st.sentCopy()
+	if got := last[len(last)-1].GetStatusReport().GetAppliedGeneration().GetValue(); got != 2 {
+		t.Fatalf("the report after the flush has generation %d, want 2", got)
+	}
+}
+
 // A refused ack ends the group's answer with the send error; what the
 // group applied stays applied and durable.
 func TestLiveGroupReturnsAFailedAck(t *testing.T) {
