@@ -44,7 +44,7 @@ ${teardowns}        5
 *** Test Cases ***
 The User Plane Runs Four Workers
     Wait For UP Attached    ${up1}
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json
+    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json    dataplane-restart
     ${threads} =    Execute VPP Command    ${up1}    show threads
     IF    'vpp_wk_3' not in $threads
         ${out} =    Run CLI    ${cp}    request    user-planes    user-plane    up-lab-1    restart-dataplane    acknowledge-disruption    true    -m    four workers

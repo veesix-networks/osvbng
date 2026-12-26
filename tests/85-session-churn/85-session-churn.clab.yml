@@ -43,6 +43,8 @@ topology:
         OSVBNG_HOST_PORTS: eth1:access0;eth2:core0
         OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
+      # The punt region of four workers does not fit Docker's 64 MB.
+      shm-size: 256m
       binds:
         - /tmp/vbng-lab/cover/up1:/cover
 
