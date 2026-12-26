@@ -133,7 +133,7 @@ And with a service on every subscriber, on 2026-12-25:
 | --- | --- | --- | --- |
 | A rate limit each: IPoE, one tag | 5.8 | 5.5 | The full port |
 | A rate limit each: PPPoE | 5.2 | 5.1 | The full port |
-| A rate limit each: L2TP, one tunnel to the box as LNS | 4.9 | 4.9 | X520 8.3, X710 the full port |
+| A rate limit each: L2TP, one tunnel to the box as LNS | 4.9 | 4.9 | The full port |
 | To subscribers, a rate limit each: IPoE and PPPoE | The full port | The full port | The full port |
 | To subscribers, a rate limit each: L2TP | 7.8 | 7.6 | The full port |
 | CGNAT, 142,000 flows: IPoE, one tag | 4.1 | 3.9 | The full port |
