@@ -966,10 +966,12 @@ func (a *Agent) serve(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.CpMes
 		}
 		// A live Apply is programmed at once, behind any flush in
 		// flight (liveAcks); a heartbeat answers nothing, nor does a
-		// flush returning, which must not wait for the next one.
-		// Everything else is answered after the acks the applied
-		// batches are owed.
-		settle := retryDue || statusDue
+		// flush returning, which must not wait for the next one. Nor
+		// does a report the dataplane asked for, a port or a group that
+		// changed state: a failover starts from it, and the disk has no
+		// part in what it says. Everything else is answered after the
+		// acks the applied batches are owed.
+		settle := retryDue
 		switch msg.GetKind().(type) {
 		case nil, *upv1.CpMessage_Heartbeat:
 		case *upv1.CpMessage_Apply:
@@ -1409,6 +1411,22 @@ func (a *Agent) applyLive(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.C
 	if g.gen != nil {
 		if err := a.mirror.StageApplied(g.gen.GetValue()); err != nil {
 			a.log.Error("mirror applied generation", "err", err)
+		}
+	}
+	// A group's state is told now and not behind the flush: the CP
+	// stands the old active member down on the new one's word (TR-459
+	// 4.5.47.2), and until then both answer for the group, for as long
+	// as this UP's disk takes. A sync of 1.05 s on each member made a
+	// switchover of 0.3 s one of 2.1 s (tests/03). The report claims no
+	// more than the dataplane did: the applied generation in it is the
+	// durable one, and the acks still wait for the disk (UPS-5).
+	for _, apply := range applies {
+		if slices.ContainsFunc(apply.GetUpserts(), func(e *upv1.Entity) bool { return e.GetSrg() != nil }) {
+			if err := a.sendStatus(stream); err != nil {
+				// The stream is ending; the loop learns it from its Recv.
+				a.log.Debug("group state not sent", "err", err)
+			}
+			break
 		}
 	}
 	return g

@@ -1,0 +1,61 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# What stands around the box of tests/86-release-update, which is a
+# guest under KVM as in tests/56-host-packages: bngblaster on its access
+# port, a core router on the other with bngblaster's network side and
+# its LNS behind it, and the RADIUS server on the management network,
+# which the guest reaches through QEMU's user network.
+
+name: osvbng-release-update
+
+mgmt:
+  network: osvbng-clab
+  ipv4-subnet: 172.31.100.0/24
+
+topology:
+  nodes:
+    subscribers:
+      kind: linux
+      image: veesixnetworks/bngblaster:0.9.30
+      image-pull-policy: Never
+      binds:
+        - config/subscribers/config.json:/config/config.json:ro
+
+    freeradius:
+      kind: linux
+      image: freeradius/freeradius-server:3.2.7
+      mgmt-ipv4: 172.31.100.20
+      cmd: -X
+      binds:
+        - config/freeradius/clients.conf:/etc/freeradius/clients.conf:ro
+        - config/freeradius/authorize:/etc/freeradius/mods-config/files/authorize:ro
+        - config/freeradius/dictionary:/etc/freeradius/dictionary:ro
+
+    core:
+      kind: linux
+      image: quay.io/frrouting/frr:10.7.1
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, SYS_ADMIN]
+      env:
+        CORE_LINKS: eth1 eth2
+      binds:
+        - ../lib/frr-core.sh:/lib/frr-core.sh:ro
+        - ../lib/frr-core-daemons:/etc/frr/daemons:ro
+        - config/core/frr.conf:/etc/frr/frr.conf:ro
+      cmd: /lib/frr-core.sh
+
+    osvbng-acc-upd:
+      kind: bridge
+
+    osvbng-core-upd:
+      kind: bridge
+
+  links:
+    - endpoints: [subscribers:eth1, osvbng-acc-upd:upd-acc-sub]
+      mtu: 1500
+    - endpoints: [core:eth1, osvbng-core-upd:upd-core-rtr]
+      mtu: 1500
+    - endpoints: [subscribers:eth2, core:eth2]
+      mtu: 1500

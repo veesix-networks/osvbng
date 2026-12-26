@@ -1,0 +1,4 @@
+# Every subscriber: the IPoE one by its MAC address with the policy's
+# password, the PPPoE and the tunnelled one by CHAP. The pools are the
+# box's own.
+DEFAULT	Cleartext-Password := "test"
