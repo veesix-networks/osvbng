@@ -110,7 +110,7 @@ func (v *Voter) Register(g *grpc.Server) { leasev1.RegisterLeaseVoteServiceServe
 // Vote grants the lease when nobody holds it, the holder's grant has
 // expired, or the candidate is the holder; otherwise it names the
 // holder. A request's term above the stored one is stored first.
-func (v *Voter) Vote(_ context.Context, req *leasev1.VoteRequest) (*leasev1.VoteReply, error) {
+func (v *Voter) Vote(ctx context.Context, req *leasev1.VoteRequest) (*leasev1.VoteReply, error) {
 	if req.GetLease() == "" || req.GetCandidate() == "" || req.GetDurationMs() == 0 {
 		return nil, status.Error(codes.InvalidArgument, "lease, candidate and duration are required")
 	}
@@ -118,6 +118,18 @@ func (v *Voter) Vote(_ context.Context, req *leasev1.VoteRequest) (*leasev1.Vote
 	now := v.now()
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	// CPP-7: a vote whose round has ended grants nothing. A round ends
+	// at its majority or its wait and cancels the votes still on their
+	// way before the candidate releases, so a vote that takes the lock
+	// after that release finds its context ended; one that took it
+	// before is given back by the release. Read under the lock, or a
+	// vote could pass the check, wait behind the release and grant
+	// after it: the grant then holds this voter for a whole lease with
+	// no candidate behind it (osvbng #782, the peer refused for
+	// LeaseDuration after a short second round).
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
 	cur := v.grants[req.GetLease()]
 	if cur.holder != "" && !now.Before(cur.expires) {
 		cur = grant{}

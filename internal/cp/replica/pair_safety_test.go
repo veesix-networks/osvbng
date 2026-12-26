@@ -173,6 +173,49 @@ func TestShortSecondRoundReleases(t *testing.T) {
 	}
 }
 
+// late is a voter client whose first-round vote reaches its voter only
+// after the round has ended and the release that follows has been
+// answered: the order a loaded host gave osvbng #782, where the vote's
+// goroutine had not run when a majority of the others ended the round.
+type late struct {
+	leasev1.LeaseVoteServiceClient
+	released chan struct{}
+}
+
+func (l late) Vote(ctx context.Context, in *leasev1.VoteRequest, o ...grpc.CallOption) (*leasev1.VoteReply, error) {
+	if in.GetTerm() > 0 {
+		return &leasev1.VoteReply{}, nil
+	}
+	<-ctx.Done()
+	<-l.released
+	return l.LeaseVoteServiceClient.Vote(ctx, in, o...)
+}
+
+func (l late) Release(ctx context.Context, in *leasev1.ReleaseRequest, o ...grpc.CallOption) (*leasev1.ReleaseReply, error) {
+	r, err := l.LeaseVoteServiceClient.Release(ctx, in, o...)
+	close(l.released)
+	return r, err
+}
+
+// CPP-7: a first-round vote still on its way when the round ended at
+// its majority grants nothing once it arrives. The release that
+// followed the short second round found no grant on that voter to
+// give back, so a vote granted after it would hold the peer's voter
+// for a whole lease with no candidate behind it.
+func TestAVoteThatArrivesAfterItsRoundGrantsNothing(t *testing.T) {
+	tr := newTrio(t)
+	a := tr.pair(t, "cp-a")
+	a.voters[1] = late{LeaseVoteServiceClient: a.voters[1], released: make(chan struct{})}
+	a.voters[2] = shaped{LeaseVoteServiceClient: a.voters[2], refuseTerms: true}
+	if a.tryAcquire(context.Background()) {
+		t.Fatal("led on one vote of the second round")
+	}
+	a.asking.Wait()
+	if r := vote(t, tr.b, "cp-b", 0, pairOpts.LeaseDuration); !r.Granted {
+		t.Fatalf("the peer's voter granted a vote that arrived after its round and the release: %v", r)
+	}
+}
+
 // A stop is no loss: Renew returns nil when its context ends before a
 // round, past the deadline or not, and when it ends during one.
 func TestRenewStopsCleanly(t *testing.T) {
@@ -187,7 +230,19 @@ func TestRenewStopsCleanly(t *testing.T) {
 	if err := a.Renew(ctx); err != nil {
 		t.Fatalf("a stopped renew past the deadline %v", err)
 	}
-	a.now = time.Now
+	// The pair's clock stands at the instant the lease is held from.
+	// The renew deadline is 750 ms after that instant, the start of
+	// the acquisition's second round, and that round's three voters
+	// each sync a terms file before they answer. On a host whose disk
+	// is busy (every package's tests at once, osvbng #782) the round
+	// took 0.8 to 1.5 s, measured from the candidate's own log: the
+	// lease was past its renew deadline when it was acquired, and
+	// Renew rightly reported it lost in the same millisecond. The stop
+	// is what is tested here, so no deadline runs beside it.
+	a.mu.Lock()
+	held := a.heldFrom
+	a.mu.Unlock()
+	a.now = func() time.Time { return held }
 	// Stopped once a round's votes are in flight, not after a sleep: on
 	// a loaded runner the sleeper woke past the renew deadline and the
 	// renew had lost the lease by then, which is not a stop mid-round.
