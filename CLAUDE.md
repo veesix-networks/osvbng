@@ -612,6 +612,12 @@ live in `api/proto/osvbng/{up,cpri}/v1` (buf-canonical layout); generated Go
 is COMMITTED under `gen/` so builds never require buf. Make targets:
 
 - `make build` / `make test`: the Go tree (cmd/osvbng-cp, cmd/osvbng-up stubs).
+  `make test` keeps the tests' temporary directories in memory
+  (`/dev/shm`, #970): on a real disk every package's journals, mirrors
+  and voters sync at once, a full run takes four times as long and a
+  test with a millisecond deadline measures the host (#782). To repeat
+  one test beside a loaded run, set `TMPDIR` to a short directory
+  under `/dev/shm` yourself.
 - `make proto`: regenerate `gen/` after editing protos; commit the result
   (CI fails on drift via `make proto-drift`).
 - `make proto-lint` / `make proto-breaking`: buf lint and breaking-change

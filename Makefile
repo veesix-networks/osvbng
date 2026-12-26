@@ -12,8 +12,26 @@ export PATH := $(PATH):$(GOBIN)
 build:
 	go build ./...
 
+# The tests' temporary directories are in memory where the host has
+# /dev/shm (osvbng #970). 48 test files open a real journal, mirror or
+# lease voter under t.TempDir(), which sync on every write as they do
+# in production, and every package runs at once: on a real disk a
+# lease round of three small syncs took 0.8 to 1.5 s in a full run
+# (osvbng #782) and tests with millisecond deadlines measured the
+# host. A sync there returns at once, so no unit test proves anything
+# about power loss; none did, and what a restart finds is the lab
+# suites' to prove. The compiler's own work stays on disk (GOTMPDIR).
+# The directory's name is short on purpose: the dataplane tests bind
+# unix sockets under t.TempDir(), whose path holds the test's name,
+# and a socket's path is 107 octets at most. Under a name twelve
+# octets longer two of them could not bind.
 test:
-	go test ./...
+	@if [ -d /dev/shm ] && [ -w /dev/shm ]; then \
+		dir=$$(mktemp -d /dev/shm/ot.XXXXXX) && trap 'rm -rf "$$dir"' EXIT && \
+		GOTMPDIR="$${GOTMPDIR:-$${TMPDIR:-/tmp}}" TMPDIR="$$dir" go test ./...; \
+	else \
+		go test ./...; \
+	fi
 
 # Dead code never merges (ADR 0027): deadcode plus staticcheck U1000,
 # zero findings. Both pinned in `tools`.
