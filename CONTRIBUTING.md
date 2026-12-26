@@ -101,7 +101,12 @@ can do work of the same standard without it:
 - `make ci` runs what the pull request gate runs: lint, protobuf drift,
   build, unit tests, dead code, the design memory checks. Run it
   before you push. It needs Go (the version in `go.mod`); `make tools`
-  installs the pinned buf, protoc plugins and dead-code tools.
+  installs the pinned buf, protoc plugins and dead-code tools. The
+  unit tests keep their temporary directories in memory where the
+  host has `/dev/shm`, so run them through `make test`: a bare
+  `go test ./...` puts every package's journals and mirrors on your
+  disk at once, takes four times as long, and tests with short
+  deadlines can then fail for the disk's reasons.
 - `make up` starts the compose rig (`deploy/compose/`): a control plane
   and a mock user plane talking over the SCi, for control plane work
   without a dataplane.
