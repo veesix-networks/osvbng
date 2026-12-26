@@ -199,8 +199,14 @@ PPP Subscribers Called In By Four LACs Ramp Until A Wave Does Not Hold
     ...    defaults): 3,745 and 4,144 of 50,000 were cleared that way
     ...    in two runs, every one 47.0 s after the acknowledgement.
     ...    With 800 the queue is 200 a tunnel, about ten seconds.
+    ...    It is offered at 1,000 a second, as docs/hardware/scale.md
+    ...    measured it, whatever ${rate} is: the control channels carry
+    ...    about 350 calls a second between them (osvbng #964), so a
+    ...    wave of 50,000 takes 150 to 165 s, and the window a wave is
+    ...    given is sized from its offer, 180 s at 5,000 a second.
     [Tags]    slow
     Set Test Variable    ${outstanding}    800
+    Set Test Variable    ${rate}    1000
     Ramp    lns
 
 IPoE And PPPoE Subscribers Inside A VXLAN Tunnel Ramp Until A Wave Does Not Hold
