@@ -25,12 +25,17 @@ build:
 # unix sockets under t.TempDir(), whose path holds the test's name,
 # and a socket's path is 107 octets at most. Under a name twelve
 # octets longer two of them could not bind.
+# Every test runs every time (-count=1). Go's test cache keys on the
+# files and the environment variables a test read, not on the machine:
+# a lab runner served internal/dataplane/vpp's pass from before its
+# CPU set changed, 56 of 61 packages cached in one gate run, and a
+# test that read the host had been failing there unseen.
 test:
 	@if [ -d /dev/shm ] && [ -w /dev/shm ]; then \
 		dir=$$(mktemp -d /dev/shm/ot.XXXXXX) && trap 'rm -rf "$$dir"' EXIT && \
-		GOTMPDIR="$${GOTMPDIR:-$${TMPDIR:-/tmp}}" TMPDIR="$$dir" go test ./...; \
+		GOTMPDIR="$${GOTMPDIR:-$${TMPDIR:-/tmp}}" TMPDIR="$$dir" go test -count=1 ./...; \
 	else \
-		go test ./...; \
+		go test -count=1 ./...; \
 	fi
 
 # Dead code never merges (ADR 0027): deadcode plus staticcheck U1000,
