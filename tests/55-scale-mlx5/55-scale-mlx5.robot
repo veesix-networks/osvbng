@@ -43,8 +43,13 @@ through FreeRADIUS (config/cp/radius.json over the base): the wave
 holds only when the server logged one Start and one Stop per
 subscriber, and each wave records the counts.
 
-Run by hand, never by a schedule: make lab suite=55-scale-mlx5
-ROBOT_ARGS="-v waves:5000_10000_20000_50000 -v rate:1000" on a
+As it stands the suite is a release's (osvbng #827, hw.yml's
+ConnectX-5 leg): one wave of 50,000 of each protocol, offered at 5,000
+a second, which is what docs/hardware/scale.md says the box holds. A
+release holds as many subscribers as that or it is not one; how fast it
+brought them up is recorded and not judged. By hand it finds a ceiling:
+make lab suite=55-scale-mlx5 ROBOT_ARGS="-v
+waves:5000_10000_20000_50000 -v rate:1000 -v outstanding:800" on a
 nic-cx5 node, with -v aaa:radius for the RADIUS waves.
 
 *** Settings ***
@@ -74,8 +79,8 @@ ${hw}               ${CURDIR}/../lib/hw-mlx5.sh
 ${sample}           ${CURDIR}/../lib/scale-memory.sh
 ${show-cost}        ${CURDIR}/../lib/show-cost.py
 ${logical-up}       up-box-1
-${waves}            5000 10000 20000 50000
-${rate}             1000
+${waves}            50000
+${rate}             5000
 # IPoE and PPPoE together: bngblaster shares the sessions between its
 # two access interfaces, so 100000 is 50,000 of each held at once.
 ${mixed}            100000
@@ -87,7 +92,7 @@ ${aaa}              local
 # bngblaster's sessions in setup at once (its own default, 800): the
 # setup rate is at most this over one session's setup time, so a wave
 # that should find the box's ceiling and not the tool's raises it.
-${outstanding}      800
+${outstanding}      10000
 ${freeradius}       clab-${lab-name}-freeradius
 # The soak: ${soak} subscribers, half IPoE and half PPPoE, under
 # bngblaster's monkey testing for ${soak-minutes} minutes, sampled
