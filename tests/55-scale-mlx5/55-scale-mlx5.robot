@@ -197,7 +197,8 @@ PPP Subscribers Called In By Four LACs Ramp Until A Wave Does Not Hold
     ...    whose ICCN has not come one retransmission cycle after its
     ...    ICRP was acknowledged (ADR 0087 point 13, 47 s at the
     ...    defaults): 3,745 and 4,144 of 50,000 were cleared that way
-    ...    in two runs, every one 47.0 s after the acknowledgement.
+    ...    in two runs, each of the second run's 47.0 to 47.2 s after
+    ...    the acknowledgement in a capture at the core.
     ...    With 800 the queue is 200 a tunnel, about ten seconds.
     ...    It is offered at 1,000 a second, as docs/hardware/scale.md
     ...    measured it, whatever ${rate} is: the control channels carry
