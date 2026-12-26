@@ -293,7 +293,7 @@ func TestRemovalUnplaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "initial", func() bool { return p.circuit("up2", "ac-1") != nil })
-	_, err := comp.Datastore().Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+	_, err := comp.Datastore().Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: []config.Impact{config.EntityDisruptive}}, func(tree *config.Tree) error {
 		return tree.Delete(config.MustParsePath("/access/circuits/circuit[id=ac-1]"))
 	})
 	if err != nil {
@@ -447,6 +447,13 @@ func TestImpactClasses(t *testing.T) {
 		if impact, _ := classify(config.Change{Path: config.MustParsePath(s), Op: config.ChangeUpdate}); impact != config.EntityDisruptive {
 			t.Fatalf("%s classified %v", s, impact)
 		}
+	}
+	circuit := config.MustParsePath("/access/circuits/circuit[id=ac-1]")
+	if impact, what := classify(config.Change{Path: circuit, Op: config.ChangeDelete}); impact != config.EntityDisruptive || what != "circuit ac-1" {
+		t.Fatalf("a circuit's deletion classified %v %q", impact, what)
+	}
+	if impact, _ := classify(config.Change{Path: circuit, Op: config.ChangeCreate}); impact != config.Hitless {
+		t.Fatalf("a new circuit classified %v", impact)
 	}
 	for _, s := range []string{"/access/resilience-groups/resilience-group[name=g]/config/active-member", "/access/circuits/circuit[id=ac-1]/config/punt-protocol",
 		"/access/circuits/circuit[id=ac-1]/handover/config/setup-rate", "/access/circuits/circuit[id=ac-1]/handover/peers"} {

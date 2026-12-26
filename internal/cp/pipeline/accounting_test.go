@@ -387,7 +387,7 @@ func TestStopFromTheBaselineAfterTenSeconds(t *testing.T) {
 	// to wait for.
 	r.p.AccountingAcked(AccountingAck{Kind: AckStop, SubscriberKey: key1, AcctSessionID: sc.GetAccountingSessionId()})
 	sc = r.online(t, "ac-1", key1, AuthResult{})
-	if _, err := r.ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+	if _, err := r.ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: []config.Impact{config.EntityDisruptive}}, func(tree *config.Tree) error {
 		return tree.Delete(config.MustParsePath("/access/circuits/circuit[id=ac-1]"))
 	}); err != nil {
 		t.Fatal(err)
