@@ -190,7 +190,14 @@ func (c cut) Release(ctx context.Context, in *leasev1.ReleaseRequest, o ...grpc.
 
 func (tr *trio) pair(t *testing.T, name string) *Pair {
 	t.Helper()
-	log, _ := logger(t)
+	log, buf := logger(t)
+	// A failed test shows what its candidate logged: which round fell
+	// short and why a lease was lost are in no error it returns.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Log(buf.String())
+		}
+	})
 	opts := pairOpts
 	opts.Identity = name
 	voters := []leasev1.LeaseVoteServiceClient{
