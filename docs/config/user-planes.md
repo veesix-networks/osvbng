@@ -261,7 +261,12 @@ osvbng commit -m "stats-size" -acknowledge dataplane-restart
 update /user-planes/user-plane[name=up-1]/dataplane/config/stats-size = 1024 (was 512)  [dataplane-restart: user-plane up-1]
 ```
 
-Without `-acknowledge dataplane-restart` the commit is refused. After
+Without `-acknowledge dataplane-restart` the commit is refused. The same
+holds for a commit that adds or removes a whole user plane, or one of
+its ports, with such a setting in it, while the user plane is
+associated: its dataplane already runs, without the setting. A user
+plane that is configured before it first starts needs no
+acknowledgement, since its dataplane starts with the settings. After
 the commit the user plane holds the new setting and reports
 `pending-dataplane-restart: true` until its dataplane restarts.
 
