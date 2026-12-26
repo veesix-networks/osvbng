@@ -4,7 +4,19 @@
 
 package contract
 
-import upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+import (
+	"time"
+
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+)
+
+// Refusal is one entity placed on a user plane that it does not hold: the
+// latest reason it gave, and since when it has refused it.
+type Refusal struct {
+	Type, ID string
+	Reason   string
+	Since    time.Time
+}
 
 // Orders is the CP's own orders: one placed entity by key (cp.Server).
 // A member's Srg entity carries the state the CP last requested of it.

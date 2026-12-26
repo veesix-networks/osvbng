@@ -65,6 +65,13 @@ Delete CP Config Should Succeed
     ${result} =    Run Process    ${CONFIGURE_CP}    ${cp}    --delete    ${path}    stderr=STDOUT
     Should Be Equal As Integers    ${result.rc}    0    gNMI delete of ${path} refused: ${result.stdout}
 
+Delete CP Config Acknowledging Should Succeed
+    [Documentation]    The same delete with the impact acknowledgement,
+    ...    for a path whose going drops sessions: a circuit (ADR 0110).
+    [Arguments]    ${cp}    ${path}    ${impact}
+    ${result} =    Run Process    ${CONFIGURE_CP}    ${cp}    --acknowledge    ${impact}    --delete    ${path}    stderr=STDOUT
+    Should Be Equal As Integers    ${result.rc}    0    acknowledged gNMI delete of ${path} refused: ${result.stdout}
+
 SRG Lifetime Counters
     [Documentation]    The group's counters bng_srg zeroes when it
     ...    creates the group (the virtual MAC's adds to and removals
@@ -102,7 +109,7 @@ A Circuit Joins And Leaves The Group In Place
     Wait Until Keyword Succeeds    60s    2s    SRG Interfaces Should Be    ${cp}    ${backup}    ${joined}
     Group Counters Should Be Unchanged    ${cp}    ${active}    ${adds}    ${removes}    ${announced}    ${True}
     Group Counters Should Be Unchanged    ${cp}    ${backup}    ${b-adds}    ${b-removes}    ${b-announced}    ${False}
-    Delete CP Config Should Succeed    ${cp}    ${path}
+    Delete CP Config Acknowledging Should Succeed    ${cp}    ${path}    entity-disruptive
     Wait Until Keyword Succeeds    60s    2s    SRG Interfaces Should Be    ${cp}    ${active}    ${ifs}
     Wait Until Keyword Succeeds    60s    2s    SRG Interfaces Should Be    ${cp}    ${backup}    ${ifs}
     Group Counters Should Be Unchanged    ${cp}    ${active}    ${adds}    ${removes}    ${announced}    ${True}

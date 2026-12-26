@@ -48,6 +48,16 @@ func (s *Schema) parseLexical(e *yang.Entry, lex string) (string, int, error) {
 	return s.canon(e, e.Type, input{lex: lex})
 }
 
+// LexicalJSON is a value typed as text for leaf e, as the plain JSON the
+// CP takes it in: what a client with only the text (the CLI) sends.
+func (s *Schema) LexicalJSON(e *yang.Entry, lex string) (any, error) {
+	canon, member, err := s.parseLexical(e, lex)
+	if err != nil {
+		return nil, err
+	}
+	return s.encodeValue(e, e.Type, canon, member, false), nil
+}
+
 func (s *Schema) canon(e *yang.Entry, t *yang.YangType, in input) (string, int, error) {
 	fail := func(format string, args ...any) (string, int, error) {
 		return "", 0, fmt.Errorf("%s: %s", e.Path(), fmt.Sprintf(format, args...))

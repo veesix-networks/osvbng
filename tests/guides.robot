@@ -38,11 +38,14 @@ Empty The Box
 Commit The Guide
     [Documentation]    The three commands under the guide's
     ...    configuration: configure, set / with the document, commit.
+    ...    The box runs already, where a guide's launch settings are for
+    ...    one that is about to start, so the restart they would take is
+    ...    acknowledged; a guide with none has nothing of the class.
     [Arguments]    ${cp}    ${guide}    ${message}
     ${document} =    Guide Configuration    ${guide}
     Run CLI    ${cp}    configure
     Run CLI    ${cp}    set    /    ${document}
-    ${out} =    Run CLI    ${cp}    commit    -m    ${message}
+    ${out} =    Run CLI    ${cp}    commit    -m    ${message}    -acknowledge    dataplane-restart
     Should Match Regexp    ${out}    ^committed generation \\d+$
 
 The User Plane Applied It

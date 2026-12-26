@@ -72,6 +72,72 @@ func (f *fakePlacer) launch(up string) *upv1.DataplaneLaunch {
 	return f.byUP[up]["dataplane_launch/"+up].GetDataplaneLaunch()
 }
 
+// A user plane's entry, or a port's, that comes or goes whole is classed
+// by what it holds when the user plane is running, and asks for nothing
+// before it exists (osvbng #799).
+func TestAnEntryIsClassedByWhatItHolds(t *testing.T) {
+	const launch = `"dataplane": {"config": {"workers": 2}}`
+	const device = `"ports": {"port": [{"config": {"name": "access0", "device": ["0000:01:00.0"]}}]}`
+	const plain = `"ports": {"port": [{"config": {"name": "access0", "mtu": 1600}}]}`
+	entry := func(up, holds string) string {
+		return `{"user-planes": {"user-plane": [{"config": {"name": "` + up + `"}, ` + holds + `}]}}`
+	}
+	for _, tc := range []struct {
+		name, before, after string
+		want                string
+	}{
+		{"launch settings on a running user plane", "", entry("up1", launch), "user-plane up1"},
+		{"a port's device on a running user plane", "", entry("up1", device), "user-plane up1 port access0"},
+		{"a port added with its device", entry("up1", plain), entry("up1", `"ports": {"port": [{"config": {"name": "core0", "device": ["0000:01:00.1"]}}]}`), "user-plane up1 port core0"},
+		{"nothing a restart takes", "", entry("up1", plain), ""},
+		{"a user plane that does not run yet", "", entry("up2", launch), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp, err := config.New(slog.Default(), nil, config.ComponentOptions{}, Registration(&fakeSource{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ds := comp.Datastore()
+			put := func(doc string, ack ...config.Impact) error {
+				_, err := ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: ack}, func(tree *config.Tree) error {
+					return tree.MergeJSON(config.Path{}, mustJSON(t, doc), false)
+				})
+				return err
+			}
+			if tc.before != "" {
+				if err := put(tc.before); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = put(tc.after)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "(dataplane-restart: "+tc.want+")") {
+				t.Fatalf("unacknowledged: %v", err)
+			}
+			if err := put(tc.after, config.DataplaneRestart); err != nil {
+				t.Fatalf("acknowledged: %v", err)
+			}
+			remove := func(ack ...config.Impact) error {
+				_, err := ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: ack}, func(tree *config.Tree) error {
+					return tree.Delete(config.MustParsePath("/user-planes/user-plane[name=up1]"))
+				})
+				return err
+			}
+			if err := remove(); err == nil || !strings.Contains(err.Error(), "dataplane-restart") {
+				t.Fatalf("its removal, unacknowledged: %v", err)
+			}
+			if err := remove(config.DataplaneRestart); err != nil {
+				t.Fatalf("its removal, acknowledged: %v", err)
+			}
+		})
+	}
+}
+
 // placingSource is the server as main hands it over: the source of
 // the UPs' state and the placer of their entities.
 type placingSource struct {
