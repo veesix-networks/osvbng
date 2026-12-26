@@ -217,6 +217,8 @@ A Port Added On A Device The Box Lacks Is Held, Then Refused, Then Removed
     # Refused, with no device to carry it: the port has no link.
     ${link} =    In The Guest    osvbng show "/user-planes/user-plane[name=${logical-up}]/ports/port[name=spare0]/state/link-up"
     Should Not Contain    ${link}[1]    true
+    # And the operator reads why, for as long as it stands (#857).
+    Wait Until Keyword Succeeds    20s    1s    In The Guest Should Succeed    osvbng show user-planes | grep "spare0 .*no interface ens9"
     The Sessions Held
     In The Guest Should Succeed    osvbng configure
     In The Guest Should Succeed    osvbng delete '/user-planes/user-plane[name=${logical-up}]/ports/port[name=spare0]'
@@ -224,6 +226,7 @@ A Port Added On A Device The Box Lacks Is Held, Then Refused, Then Removed
     Wait Until Keyword Succeeds    30s    1s    Restart Should Be Pending    true
     Restart The Dataplane    no spare0
     Restart Should Be Pending    false
+    In The Guest Should Succeed    ! osvbng show user-planes | grep "spare0"
     The Sessions Held
 
 A Bundle That Was Altered Is Refused And Nothing Changes

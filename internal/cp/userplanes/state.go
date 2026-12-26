@@ -11,6 +11,7 @@ import (
 	"time"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
@@ -24,6 +25,8 @@ type Source interface {
 	Capabilities(logicalUP string) (*upv1.Capabilities, bool)
 	UpStatus(logicalUP string) *upv1.StatusReport
 	LastAudit(logicalUP string) (at time.Time, mismatched []string)
+	// Refusals is what the UP does not hold of what is placed on it.
+	Refusals(logicalUP string) []contract.Refusal
 	// DesiredGeneration is the shard's SCi generation, the newest
 	// Apply journaled for any UP of the shard: what every associated
 	// UP is driven towards (design/operational-state.md "The
@@ -114,6 +117,11 @@ func (p provider) upState(name string) map[string]any {
 		obj["last-audit-at"] = at.UnixNano()
 		obj["last-audit-clean"] = len(mismatched) == 0
 	}
+	refused := p.src.Refusals(name)
+	obj["refused-entities"] = len(refused)
+	if len(refused) > 0 {
+		obj["refusals"] = map[string]any{"refusal": refusals(refused)}
+	}
 	return obj
 }
 
@@ -156,6 +164,15 @@ func hostDevices(devs []*upv1.HostDevice) []map[string]any {
 			}
 		}
 		out = append(out, map[string]any{"name": name, "state": st})
+	}
+	return out
+}
+
+func refusals(refused []contract.Refusal) []map[string]any {
+	out := make([]map[string]any, 0, len(refused))
+	for _, r := range refused {
+		out = append(out, map[string]any{"type": r.Type, "id": r.ID, "state": map[string]any{
+			"type": r.Type, "id": r.ID, "reason": r.Reason, "since": r.Since.UnixNano()}})
 	}
 	return out
 }
