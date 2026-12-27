@@ -239,11 +239,13 @@ A Support Capture Under Traffic Loses No Packet
     Should Be True    ${rise} >= 2000000    ${rise} of 2000000 were received
     ${dir} =    Set Variable    ${TEST_LOG_DIR}/${lab-name}-capture
     Host Should Succeed    rm -rf ${dir} && mkdir -p ${dir} && docker cp ${cp}:/data/capture-${lab-name}.tar.gz ${dir}/c.tar.gz && tar xzf ${dir}/c.tar.gz -C ${dir}
-    ${up-show} =    Get File    ${dir}/osvbng-support/${logical-up}/support.json
+    # A capture's files are their owner's alone (mode 0600), and root
+    # extracted them: they are read as root, whoever runs the suite.
+    ${up-show} =    Host Should Succeed    cat ${dir}/osvbng-support/${logical-up}/support.json
     FOR    ${want}    IN    startup_conf    firmware    slot_most    /interfaces/access0/rx
         Should Contain    ${up-show}    ${want}
     END
-    ${rc}    ${found} =    Run And Return Rc And Output    grep -rlE '"(secret-key|password)": "[^(]' ${dir}/osvbng-support
+    ${rc}    ${found} =    Run And Return Rc And Output    sudo grep -rlE '"(secret-key|password)": "[^(]' ${dir}/osvbng-support
     Should Be Equal As Integers    ${rc}    1    a secret is in ${found}
     Should Contain    ${said}    Nothing was sent
 
