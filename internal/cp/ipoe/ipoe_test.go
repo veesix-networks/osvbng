@@ -52,6 +52,9 @@ type clientFrame struct {
 	short bool
 	// xid when the exchange needs one other than the default.
 	xid uint32
+	// vendor is octets of vendor-specific information (option 43),
+	// 255 an option, for a request longer than a session keeps.
+	vendor int
 }
 
 func (c clientFrame) build(t *testing.T) []byte {
@@ -107,6 +110,11 @@ func (c clientFrame) build(t *testing.T) []byte {
 	}
 	if c.maxSize != 0 {
 		dhcp = append(dhcp, dhcpv4.OptMaxMessageSize, 2, byte(c.maxSize>>8), byte(c.maxSize))
+	}
+	for left := c.vendor; left > 0; left -= 255 {
+		n := min(left, 255)
+		dhcp = append(dhcp, 43, byte(n))
+		dhcp = append(dhcp, make([]byte, n)...)
 	}
 	dhcp = append(dhcp, dhcpv4.OptEnd)
 	// Clients pad to the BOOTP minimum (rfc951, rfc1542 2.1); a relay
