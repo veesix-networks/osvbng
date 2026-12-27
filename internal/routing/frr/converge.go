@@ -359,9 +359,12 @@ type bgpdLife struct {
 	preserved bool
 }
 
+// bgpdPidFile is where FRR's bgpd writes its pid; a test's own.
+var bgpdPidFile = "/var/run/frr/bgpd.pid"
+
 // readBgpd reads the bgpd that runs; false when there is none.
 func readBgpd() (bgpdLife, bool) {
-	pid, err := os.ReadFile("/var/run/frr/bgpd.pid")
+	pid, err := os.ReadFile(bgpdPidFile)
 	if err != nil {
 		return bgpdLife{}, false
 	}
