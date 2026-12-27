@@ -553,3 +553,95 @@ func TestBgpdNotRunningOnAReadStartsTheHold(t *testing.T) {
 		}
 	}
 }
+
+// osvbng #830: a read that finds a daemon not running is an answer, its
+// neighbors are gone, and the read from before it died does not stand.
+// A bgpd with nothing preserved is the same; one under graceful restart
+// is held (TestBgpdNotRunningOnAReadStartsTheHold).
+func TestADaemonThatIsNotRunningHasNoNeighbors(t *testing.T) {
+	d, f, _ := testDriver(t)
+	d.st = labState(t)
+	d.kn = vrfList{vrfs: map[string]uint32{"internet": 3}}
+	for _, table := range []uint32{kernelnet.MainTable, 3} {
+		d.tracker.Apply(kernelnet.RouteEvent{Table: table, Dst: "0.0.0.0/0", Protocol: unix.RTPROT_OSPF, Add: true})
+	}
+	def := func() *upv1.NetworkInstanceStatus {
+		for _, s := range d.InstanceStatuses() {
+			if s.GetVrfId() == "" {
+				return s
+			}
+		}
+		t.Fatal("no default instance")
+		return nil
+	}
+	converge(t, f)
+	d.readConvergence()
+	if !def().GetHealthy() {
+		t.Fatalf("converged instance: %v", def())
+	}
+
+	f.failOutput = map[string]string{
+		"vtysh show ip ospf neighbor json": "ospfd is not running",
+		"vtysh show bgp neighbors json":    "bgpd is not running",
+	}
+	f.fail["vtysh show ip ospf neighbor json"] = true
+	d.readConvergence()
+	if s := def(); s.GetHealthy() || !strings.Contains(s.GetDetail(), "ospfd is not running") {
+		t.Fatalf("ospfd gone, the route still in the table: %v", s)
+	}
+	f.fail["vtysh show ip ospf neighbor json"] = false
+	d.readConvergence()
+	if !def().GetHealthy() {
+		t.Fatalf("ospfd back and Full: %v", def())
+	}
+	f.fail["vtysh show bgp neighbors json"] = true
+	d.readConvergence()
+	if s := def(); s.GetHealthy() || !strings.Contains(s.GetDetail(), "bgpd is not running") {
+		t.Fatalf("bgpd gone with nothing preserved: %v", s)
+	}
+}
+
+// osvbng #830: a table that lost its last dynamic route has its
+// instance's neighbors read again before it is connected. The route
+// that comes back first after a zebra restart is FRR's own static one
+// (kernel protocol 196, above RTPROT_STATIC), which says nothing of a
+// neighbor; another instance's reading is left alone.
+func TestATableThatEmptiedIsNotConnectedOnWhatWasReadBefore(t *testing.T) {
+	d, f, _ := testDriver(t)
+	d.st = labState(t)
+	d.kn = vrfList{vrfs: map[string]uint32{"internet": 3}}
+	ospf := func(table uint32, add bool) kernelnet.RouteEvent {
+		return kernelnet.RouteEvent{Table: table, Dst: "10.100.0.0/24", Protocol: unix.RTPROT_OSPF, Add: add}
+	}
+	d.onRoute(ospf(kernelnet.MainTable, true))
+	d.onRoute(ospf(3, true))
+	byVrf := func() map[string]*upv1.NetworkInstanceStatus {
+		out := map[string]*upv1.NetworkInstanceStatus{}
+		for _, s := range d.InstanceStatuses() {
+			out[s.GetVrfId()] = s
+		}
+		return out
+	}
+	converge(t, f)
+	d.readConvergence()
+	if st := byVrf(); !st[""].GetHealthy() || !st["internet"].GetHealthy() {
+		t.Fatalf("converged instances: %v", st)
+	}
+
+	d.onRoute(ospf(kernelnet.MainTable, false))
+	d.onRoute(kernelnet.RouteEvent{Table: kernelnet.MainTable, Dst: "10.1.3.0/24", Protocol: 196, Add: true})
+	st := byVrf()
+	if s := st[""]; s.GetHealthy() || s.GetDetail() != unreadSinceEmptied {
+		t.Fatalf("default instance on a static route, its neighbors not read since: %v", s)
+	}
+	if !st["internet"].GetHealthy() {
+		t.Fatalf("the other instance lost its reading: %v", st["internet"])
+	}
+	if !d.waiting() {
+		t.Fatal("the read that would connect it is not asked for at once")
+	}
+	d.readConvergence()
+	if !byVrf()[""].GetHealthy() {
+		t.Fatalf("default instance read again and converged: %v", byVrf()[""])
+	}
+}

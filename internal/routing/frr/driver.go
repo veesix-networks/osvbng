@@ -780,6 +780,9 @@ func (d *Driver) onRoute(ev kernelnet.RouteEvent) {
 	}
 	edge := d.tracker.Apply(ev)
 	if edge {
+		if !d.tracker.Connected(ev.Table) {
+			d.tableEmptied(ev.Table)
+		}
 		d.reportIfChanged()
 	}
 	// A dynamic route arriving is the moment a protocol may have
