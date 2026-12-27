@@ -61,3 +61,43 @@ func TestARelayRecordThatIsNotOneIsAStoreError(t *testing.T) {
 		t.Fatalf("no record: %v", err)
 	}
 }
+
+// rfc8106 5.1: an RA's RDNSS addresses are IPv6. An IPv4 address
+// written as IPv6 is an ipv6-address to the schema's type and no
+// recursive server a host on the link could use.
+func TestAnRAsDnsServerIsAnIPv6Address(t *testing.T) {
+	if err := VerifyRA("profile dual", RAConfig{RaInterval: 6, DNSServer: []string{"2001:db8::53"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"::ffff:192.0.2.53", "192.0.2.53", "dns.example"} {
+		err := VerifyRA("profile dual", RAConfig{RaInterval: 6, DNSServer: []string{bad}})
+		if err == nil || !strings.Contains(err.Error(), `profile dual: dns-server "`+bad+`" is not an IPv6 address`) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+// rfc4649 3 and rfc4580 2: the Remote-ID and Subscriber-ID are opaque
+// values a server matches exactly, expanded from the session's own
+// facts. A tag the circuit does not carry expands to nothing, and no
+// format is no option.
+func TestARelayFormatExpandsFromTheSessionsFacts(t *testing.T) {
+	v := RelayVars{Circuit: "ac-relay", Port: "access0", MAC: "02:00:00:00:00:07", SVLAN: 100, CVLAN: 7}
+	for format, want := range map[string]string{
+		"":                       "",
+		"$circuit$:$svlan$":      "ac-relay:100",
+		"$port$/$svlan$.$cvlan$": "access0/100.7",
+		"$mac-address$":          "02:00:00:00:00:07",
+	} {
+		if got := RenderRelay(format, v); got != want {
+			t.Errorf("%q: %q, want %q", format, got, want)
+		}
+	}
+	v.SVLAN, v.CVLAN = 0, 0
+	if got := RenderRelay("$port$", v); got != "access0" {
+		t.Errorf("an untagged circuit's port: %q", got)
+	}
+	if got := RenderRelay("$svlan$$cvlan$", v); strings.ContainsAny(got, "0123456789") {
+		t.Errorf("tags of an untagged circuit expanded to %q", got)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
+	"github.com/veesix-networks/osvbng/internal/cp/lock"
 	"github.com/veesix-networks/osvbng/internal/journal"
 )
 
@@ -325,5 +326,105 @@ func TestALongDhcpv6RequestServedInBandIsCutAndCounted(t *testing.T) {
 	rs := c.pppRaw(protoIP6, dhcpv6.Datagram(lifecyclePeer, dhcpv6.AllRelayAgentsAndServers, dhcpv6.ClientPort, dhcpv6.ServerPort, msg))
 	if len(rs) != 1 || serverDatagram(t, rs[0].raw).Type != dhcpv6.TypeReply || l.counter("request-truncated") != 1 {
 		t.Fatalf("a long solicit: %s, counted %d", describe(rs), l.counter("request-truncated"))
+	}
+}
+
+// A server's reply reaches its session under the session's key, on
+// the group the session is in, and only while the link still carries
+// IPv6: one whose key cannot be had, whose group the circuit left, or
+// whose IPv6CP closed since the forward, is dropped and counted.
+func TestAPppoeRelayDropsAReplyItsSessionCannotTake(t *testing.T) {
+	advertise := func(xid uint32) []byte { return serverMessage(dhcpv6.TypeAdvertise, xid, lifecycleDUID, 3600, 7200) }
+
+	// The key held elsewhere for longer than the lock waits.
+	l, c := relayRig(t, "ac-relay")
+	forward6(t, c.send6(clientMessage(dhcpv6.TypeSolicit, 0x000e01, nil, false)))
+	elsewhere := lock.New(l.redis, "shard-test")
+	t.Cleanup(func() { elsewhere.Close() })
+	unlock, err := elsewhere.Lock(context.Background(), c.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.locker.Acquire = 20 * time.Millisecond
+	if out := l.fromServer(advertise(0x000e01), lifecyclePeer); len(out) != 0 || l.dropped("refused: lock") != 1 {
+		t.Fatalf("the key held elsewhere: %d frames, dropped %d", len(out), l.dropped("refused: lock"))
+	}
+	unlock()
+
+	// IPv6CP closed between the forward and the reply.
+	l, c = relayRig(t, "ac-relay")
+	forward6(t, c.send6(clientMessage(dhcpv6.TypeSolicit, 0x000e02, nil, false)))
+	if rs := c.ppp(protoIPV6CP, packet{code: codeTermReq, id: 0x21}); !hasControl(rs, protoIPV6CP, codeTermAck) {
+		t.Fatalf("ipv6cp terminate-ack: %s", describe(rs))
+	}
+	if out := l.fromServer(advertise(0x000e02), lifecyclePeer); len(out) != 0 || l.dropped("dhcpv6 relay dropped: reply for a link without ipv6") != 1 {
+		t.Fatalf("a link without ipv6: %d frames, dropped %d", len(out), l.dropped("dhcpv6 relay dropped: reply for a link without ipv6"))
+	}
+
+	// The circuit narrowed to two groups, neither the one the session
+	// was placed in (ADR 0065 point 3).
+	l, c = relayRig(t, "ac-relay")
+	forward6(t, c.send6(clientMessage(dhcpv6.TypeSolicit, 0x000e03, nil, false)))
+	if err := commit(t, l.ds, twoGroups); err != nil {
+		t.Fatal(err)
+	}
+	if err := commit(t, l.ds, `{"access": {"resilience-groups": {"resilience-group": [
+	  {"config": {"name": "srg-3", "virtual-mac": "02:00:5e:00:01:03", "active-member": "up2"},
+	   "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access2"]}}, {"config": {"user-plane": "up2", "logical-port": ["access2"]}}]}}]},
+	  "circuits": {"circuit": [{"config": {"id": "ac-relay", "resilience-groups": ["srg-2", "srg-3"]}}]}}}`); err != nil {
+		t.Fatal(err)
+	}
+	before := l.dropped("refused: placement")
+	if out := l.fromServer(advertise(0x000e03), lifecyclePeer); len(out) != 0 || l.dropped("refused: placement") != before+1 {
+		t.Fatalf("a group the circuit left: %d frames, dropped %d", len(out), l.dropped("refused: placement")-before)
+	}
+}
+
+// ADR 0128 for PPPoE: the session keeps its PADR's tags, the first
+// octets of them where they are longer than a session keeps, counted
+// as cut, and the PADS is sent all the same.
+func TestALongPadrIsCutAndCounted(t *testing.T) {
+	l := rig(t)
+	c := newClient(t, l, "ac-1", 1)
+	rs := c.padi()
+	if len(rs) != 1 || rs[0].fr.Code != codePADO {
+		t.Fatalf("pado: %s", describe(rs))
+	}
+	c.cookie, _ = rs[0].fr.Tag(tagACCookie)
+	// rfc2516 App A 0x0105, Vendor-Specific: octets an AC may ignore.
+	c.tags = []Tag{{Type: 0x0105, Value: make([]byte, 1100)}}
+	if rs = c.padr(); len(rs) == 0 || rs[0].fr.Code != codePADS || l.counter("request-truncated") != 1 {
+		t.Fatalf("a long padr: %s, counted %d", describe(rs), l.counter("request-truncated"))
+	}
+}
+
+// ADR 0106 point 1: a relayed message leaves in the network instance
+// of the circuit's unnumbered interface, from that interface's first
+// IPv6 address: a loopback in an L3VRF forwards in the VRF.
+func TestAPppoeRelayForwardsInTheCircuitsNetworkInstance(t *testing.T) {
+	l := rig(t)
+	if err := commit(t, l.ds, relayDocument); err != nil {
+		t.Fatal(err)
+	}
+	if err := commit(t, l.ds, `{
+	  "network-instances": {"network-instance": [{"config": {"name": "cust", "type": "L3VRF"}, "interfaces": {"interface": [
+	    {"config": {"id": "ci-lo7", "type": "LOOPBACK", "ipv4-address": ["10.7.0.1/24"], "ipv6-address": ["2001:db8:7::1/128"]}}]}}]},
+	  "access": {"circuits": {"circuit": [
+	    {"config": {"id": "ac-relayvrf", "punt-protocol": ["PPPOE_DISCOVERY", "PPPOE_SESSION"], "unnumbered-interface": "ci-lo7", "subscriber-profile": "dual6", "pppoe-profile": "v6relay"},
+	     "handover": {"config": {"parent-type": "PORT", "port": "access2"}, "tags": {"tag": [{"config": {"position": 1, "vid": 213}}]}}}]}}}`); err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(t, l, "ac-relayvrf", 1)
+	ipcpReq, ipv6cpReq := openDual(t, c)
+	openIPv6CP(t, c, ipv6cpReq)
+	c.ipcp(ipcpReq)
+	out := c.send6(clientMessage(dhcpv6.TypeSolicit, 0x000f01, nil, false))
+	if len(out) != 1 {
+		t.Fatalf("%d frames, want the one forward", len(out))
+	}
+	ni, routed := out[0].frame.GetTarget().(*cpriv1.CpFrame_NetworkInstance)
+	p := out[0].frame.GetPayload()
+	if !routed || ni.NetworkInstance != "cust" || len(p) < 40 || !net.IP(p[8:24]).Equal(net.ParseIP("2001:db8:7::1")) {
+		t.Fatalf("forwarded in %v from %s", out[0].frame.GetTarget(), net.IP(p[8:24]))
 	}
 }
