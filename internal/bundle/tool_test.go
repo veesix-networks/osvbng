@@ -182,8 +182,9 @@ func TestTheToolRefusesAndLeavesNoBundle(t *testing.T) {
 		{"a signing key that is not one", "garbage", append(base, in.Debs[0].Path), 1},
 		{"a file that is no deb", priv, append(base, in.Pre), 1},
 		{"a deb without a version", priv, append(base, noVersion), 1},
-		{"a manifest that does not hold", priv, append([]string{"create", "-out", out}, in.Debs[0].Path), 1},
-		{"an out that cannot be created", priv, append([]string{"create", "-out", filepath.Join(dir, "absent", "b")}, in.Debs[0].Path), 1},
+		{"a manifest that does not hold", priv, append([]string{"create", "-packages", base[10], "-out", out}, in.Debs[0].Path), 1},
+		{"an out that cannot be created", priv, append([]string{"create", "-version", "1.2.0", "-base", "debian13", "-arch", "amd64",
+			"-data-format", "1", "-packages", base[10], "-out", filepath.Join(dir, "absent", "b")}, in.Debs[0].Path), 1},
 	}
 	for _, c := range cases {
 		t.Setenv(SigningKeyEnv, c.key)

@@ -108,6 +108,13 @@ func TestBackConvertsOneFormatAtATimeAndStampsBehindEachStep(t *testing.T) {
 		t.Fatalf("stamp %q after a failed step", got)
 	}
 
+	// A step that converted and a stamp that cannot follow it: the
+	// error is the stamp's, since the data is no longer what it says.
+	if err := Back(dir, 1, func(int) error { os.Remove(path); return os.Mkdir(path, 0o755) }); err == nil || !strings.Contains(err.Error(), File) {
+		t.Fatalf("a stamp that could not be written: %v", err)
+	}
+	os.Remove(path)
+
 	for _, to := range []int{0, 3} {
 		if err := Back(dir, to, func(int) error { return nil }); err == nil || !strings.Contains(err.Error(), "converts to formats 1 to 2") {
 			t.Errorf("to format %d: %v", to, err)

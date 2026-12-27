@@ -326,6 +326,9 @@ func TestVerifiersRefuse(t *testing.T) {
 		{"active not a member", group(`"active-member": "up9"}, "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}`), "not a member"},
 		{"member port missing", group(`"active-member": "up1"}, "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access7"]}}]}`), "has no port"},
 		{"unnumbered not a loopback", `{` + oneUP + `, "access": {"circuits": {"circuit": [{"config": {"id": "ac-9", "unnumbered-interface": "nope"}, "handover": {"config": {"parent-type": "PORT", "port": "access0"}}}]}}}`, "not a LOOPBACK"},
+		// An IPv4 address written as IPv6 is an ipv6-address to the
+		// schema's type and no IPv6 gateway.
+		{"an ipv4-mapped ipv6 gateway", group(`"gateway-ipv6-address": ["::ffff:10.1.1.1"], "active-member": "up1"}, "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}`), `gateway-ipv6-address "::ffff:10.1.1.1" is not an IPv6 address`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
