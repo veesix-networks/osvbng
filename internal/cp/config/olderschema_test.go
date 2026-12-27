@@ -5,9 +5,12 @@
 package config
 
 import (
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/openconfig/goyang/pkg/yang"
 )
 
 // #860: a release older than the one that wrote the store. A history
@@ -68,5 +71,44 @@ func TestAnOlderSchemaOpensOnAHistoryItCannotReadAndChecksTheRunningOne(t *testi
 	}
 	if _, err := Open(slog.Default(), older, DatastoreOptions{Persistence: p}); err == nil {
 		t.Fatal("a running generation the schema cannot read was opened")
+	}
+}
+
+// CheckStored answers for a store before anything is started on it: a
+// store that holds no generation, or a generation with no tree, has
+// nothing a schema could fail to read, and one that cannot be loaded
+// is said as that.
+func TestCheckStoredOnAStoreWithNothingToCheck(t *testing.T) {
+	s := loadTest(t)
+	if err := CheckStored(s, NewMemory(10)); err != nil {
+		t.Fatalf("an empty store: %v", err)
+	}
+	p := NewMemory(10)
+	if err := p.Save(Record{Number: 1, Principal: "op"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckStored(s, p); err != nil {
+		t.Fatalf("a generation with no tree: %v", err)
+	}
+	if err := CheckStored(s, unreadable{}); err == nil || !strings.Contains(err.Error(), "load generations: disk gone") {
+		t.Fatalf("a store that cannot be loaded: %v", err)
+	}
+}
+
+// unreadable is a store whose generations cannot be loaded.
+type unreadable struct{ Persistence }
+
+func (unreadable) Load() ([]Record, error) { return nil, errors.New("disk gone") }
+
+// A type named through another module's prefix is known by its own
+// name: the structure of an address is checked whichever module the
+// leaf that uses it is in.
+func TestAPrefixedTypeNameIsCheckedAsItsOwn(t *testing.T) {
+	typ := &yang.YangType{Name: "vt:ipv6-address"}
+	if err := structure(typ, "2001:db8::1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := structure(typ, "1:::2"); err == nil || !strings.Contains(err.Error(), "is not an IPv6 address") {
+		t.Fatalf("err %v", err)
 	}
 }
