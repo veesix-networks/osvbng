@@ -199,7 +199,7 @@ jobs:
   # and the rig's machinery here and box B on the peer, with L4 in a
   # bridge, so it runs after the NIC legs and never beside one. Node A
   # is the node with the X520 (ADR 0107): the rig names its ports from
-  # that side. Its one runner is also the lab runner, so nightly.yml's
+  # that side. Its one runner is also the lab runner, so lab.yml's
   # suites and this leg queue for it. The suite has no partial form
   # here, so every run sets the status `release-cycle/acceptance`,
   # the fourth that scripts/release-gate.sh and release.yml's gate

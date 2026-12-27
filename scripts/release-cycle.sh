@@ -87,7 +87,7 @@ if [ -n "${number:-}" ] || number=$(gh pr list -R "$repo" --state open --head "$
     load=steady
   fi
 fi
-gh workflow run nightly.yml -R "$repo" --ref "$ref"
+gh workflow run lab.yml -R "$repo" --ref "$ref"
 gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites=all -f acceptance=true -f load="$load"
 echo "the load leg is $load"
 echo "release cycle started on $ref: gh run list -R $repo --branch $ref"
