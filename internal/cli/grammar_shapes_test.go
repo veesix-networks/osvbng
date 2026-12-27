@@ -139,3 +139,18 @@ func TestTheModelsOwnWordsSayWhatTheyAre(t *testing.T) {
 		t.Errorf("no leaf of a circuit says its values: %v", at)
 	}
 }
+
+// A leaf of an enumeration says its values to `?`.
+func TestAnEnumerationSaysItsValues(t *testing.T) {
+	s, err := config.Load([]config.Module{{Name: "enum", YANG: `module enum {
+  namespace "urn:enum"; prefix en;
+  container box { container config { leaf colour { type enumeration { enum RED; enum GREEN; } } } }
+}`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := candidates(s, nil, false, []string{"box", "colour"})
+	if err != nil || len(c) != 1 || c[0].what != "one of RED, GREEN" && c[0].what != "one of GREEN, RED" {
+		t.Fatalf("? at an enumeration: %+v %v", c, err)
+	}
+}

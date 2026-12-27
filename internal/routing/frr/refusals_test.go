@@ -172,3 +172,13 @@ func TestAnLdpFamilyWithNoInterfaceHasNoInterfaceBlock(t *testing.T) {
 		t.Fatalf("the IPv6 family's transport address is not written:\n%s", conf)
 	}
 }
+
+// A host with no bgpd running has no bgpd to note: nothing is held for
+// one and nothing said of a new one.
+func TestNoBgpdIsNoNewBgpd(t *testing.T) {
+	d, _, _ := testDriver(t)
+	d.bgpd = func() (bgpdLife, bool) { return bgpdLife{}, false }
+	if d.noteBgpd() {
+		t.Fatal("no bgpd was noted as a new one")
+	}
+}

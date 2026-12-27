@@ -198,6 +198,14 @@ func TestWatchL2tpKeepalives(t *testing.T) {
 func TestTheCardsAreGivenL2tpsPortOnceWhereAPortIsAConnectX(t *testing.T) {
 	was := registerL2TPPort
 	t.Cleanup(func() { registerL2TPPort = was })
+	// The sysfs and the kernel's call are the test's from its first
+	// line: the addresses below are real cards' on a lab node, and none
+	// of them is asked anything.
+	wasRoot, wasOff := sysRoot, tunnelPortOffloadOff
+	t.Cleanup(func() { sysRoot, tunnelPortOffloadOff = wasRoot, wasOff })
+	root := t.TempDir()
+	sysRoot = root
+	tunnelPortOffloadOff = func(string) error { return nil }
 	asked := 0
 	var refuse error
 	registerL2TPPort = func() error { asked++; return refuse }
@@ -229,10 +237,6 @@ func TestTheCardsAreGivenL2tpsPortOnceWhereAPortIsAConnectX(t *testing.T) {
 
 	// Its Intel card's other port, on the kernel's driver, is told to
 	// take no tunnel port before the port is given.
-	root := t.TempDir()
-	wasRoot, wasOff := sysRoot, tunnelPortOffloadOff
-	t.Cleanup(func() { sysRoot, tunnelPortOffloadOff = wasRoot, wasOff })
-	sysRoot = root
 	for _, dir := range []string{"0000:37:00.0", "0000:37:00.1/net/ens2f1np1", "0000:12:00.1/net/ens1f1np1"} {
 		if err := os.MkdirAll(filepath.Join(root, "sys/bus/pci/devices", dir), 0o755); err != nil {
 			t.Fatal(err)
@@ -253,6 +257,17 @@ func TestTheCardsAreGivenL2tpsPortOnceWhereAPortIsAConnectX(t *testing.T) {
 	d.l2tpMu.Unlock()
 	if len(off) != 1 || off[0] != "ens2f1np1" {
 		t.Errorf("told %v to take no tunnel port, want the Intel card's other port alone", off)
+	}
+	// A card that will not be told is said, and the port is given all
+	// the same: the tunnel arrives on one queue and a worker spreads it.
+	tunnelPortOffloadOff = func(string) error { return errors.New("operation not permitted") }
+	asked = 0
+	d = with(intel, connectx)
+	d.l2tpMu.Lock()
+	d.cardsReadL2TP()
+	d.l2tpMu.Unlock()
+	if asked != 1 {
+		t.Errorf("the port was asked for %d times behind a card that refused, want once", asked)
 	}
 
 	asked = 0
