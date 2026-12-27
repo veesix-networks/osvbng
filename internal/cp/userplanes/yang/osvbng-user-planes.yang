@@ -441,7 +441,7 @@ module osvbng-user-planes {
     }
     leaf mirror-generation {
       type vt:generation;
-      description "The highest generation the UP's desired-state mirror holds.";
+      description "The generation the UP's desired-state mirror has been brought to: the highest an entity was written at, or the applied generation when that is later, as after a deletion. Ahead of applied-generation while a batch is mirrored and not yet applied; equal to it on a converged user plane.";
     }
     leaf desired-generation {
       type vt:generation;

@@ -111,6 +111,9 @@ func OpenMirror(log *slog.Logger, dir string) (*Mirror, error) {
 			m.noteGeneration(r.Generation)
 		}
 	}
+	// What was applied had been mirrored first, deletions included,
+	// which leave no record to scan (Generation).
+	m.noteGeneration(m.Applied())
 	// A store without an epoch is a new UP state (fresh or moved
 	// aside): the CP sees a changed epoch and treats the sessions it
 	// placed here as lost (R-174).
@@ -266,13 +269,19 @@ func decodeRecords(iter *pebble.Iterator) ([]Record, int) {
 	return out, bad
 }
 
-// Generation is the highest generation any entity was mirrored at,
+// Generation is the generation the mirror has been brought to,
 // reported as mirror_generation in StatusReport (UPS-15) after every
-// batch. It is kept as the writes land (the store's scan at open, then
-// each put) rather than read back: a decode of every record per report
-// made each batch cost the whole mirror, two fifths of the agent's CPU
-// at 4000 sessions in vbng #279's storm. A deletion leaves it where it
-// is; the generation the deletion came in is at least as high.
+// batch: the highest an entity was mirrored at, or the highest applied
+// when that is later. It is kept as the writes land (the store's scan
+// at open, then each put) rather than read back: a decode of every
+// record per report made each batch cost the whole mirror, two fifths
+// of the agent's CPU at 4000 sessions in vbng #279's storm. A deletion
+// writes no record to take a generation from, so the applied
+// generation carries it: a batch is applied only once it was mirrored,
+// its deletions with it. Left to the puts alone, the mirror's
+// generation stayed below the applied one for good once sessions had
+// gone, on a user plane that was converged, where an operator is told
+// to read the two as equal (osvbng #965).
 func (m *Mirror) Generation() uint64 { return m.top.Load() }
 
 // noteGeneration raises the top generation to gen.
@@ -327,13 +336,19 @@ func (m *Mirror) getString(key string) string {
 // advertises (ADR 0010).
 func (m *Mirror) Applied() uint64 { return m.getUint(metaApplied) }
 
-func (m *Mirror) SetApplied(gen uint64) error { return m.setUint(metaApplied, gen) }
+func (m *Mirror) SetApplied(gen uint64) error {
+	m.noteGeneration(gen)
+	return m.setUint(metaApplied, gen)
+}
 
 // StageApplied records the applied generation like SetApplied without
 // waiting for the disk; the Flush of the batches it covers makes it
 // durable with them. A synced write of its own after every live batch
 // was half of the agent's time in a release wave (vbng #287).
-func (m *Mirror) StageApplied(gen uint64) error { return m.putUint(metaApplied, gen, pebble.NoSync) }
+func (m *Mirror) StageApplied(gen uint64) error {
+	m.noteGeneration(gen)
+	return m.putUint(metaApplied, gen, pebble.NoSync)
+}
 
 // AssociationEpoch is the CP's epoch from the last Welcome.
 func (m *Mirror) AssociationEpoch() uint64 { return m.getUint(metaAssocEpoch) }
