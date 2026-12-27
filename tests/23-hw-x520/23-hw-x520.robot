@@ -526,6 +526,11 @@ A PF Notice Lost To A Busy VF Is Made Up At The VF's Next Request
     ...    refusal of the next request is the notice, so every ping ends
     ...    in a restart.
     [Teardown]    Stop The Mailbox Load    ${up2}
+    # What this case does to up2's VF is done to a backup: twenty
+    # restarts in six seconds on the member that carries the subscribers
+    # is past a PPPoE client's keepalive when a reset case's cut came
+    # just before (osvbng #989).
+    The Group Starts The Case On up1
     Start The Mailbox Load    ${up2}
     FOR    ${round}    IN RANGE    20
         ${b0} =    Port Restarts In VPP    ${up2}
@@ -553,15 +558,7 @@ A Full Filter Pool Refuses The Activation On up2 By Name
     ...    up2's VF: the activation is refused naming up2's port and the
     ...    group stays active on up1, its subscribers forwarding.
     [Teardown]    Run Keyword If Test Failed    Host Should Succeed    ${hw} unfill 62
-    # The reset cases leave the group where the CP's promote-on-port-down
-    # put it, since each PF reset takes both members' ports down at once;
-    # this case starts from up1 active with both ports up, whatever ran
-    # before it.
-    Wait For Port Link    ${cp}    up-lab-1    access0    up    60s
-    Wait For Port Link    ${cp}    up-lab-2    access0    up    60s
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
-    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
-    Wait For SRG State    ${cp}    up-lab-2    BACKUP
+    The Group Starts The Case On up1
     ${spare} =    Evaluate    ${mac-pool} - 1
     Host Should Succeed    dmesg -C
     Host Should Succeed    ${hw} fill 62 ${spare}
@@ -663,6 +660,18 @@ Capture On The Far Port
     ...    sudo ${hw} far ${subscribers} timeout 3 tcpdump -nn -e -c ${count} -i ens2f1 '${filter}' 2>/dev/null
     Log    ${out}
     RETURN    ${out}
+
+The Group Starts The Case On up1
+    [Documentation]    The reset cases leave the group where the CP's
+    ...    promote-on-port-down put it, since each PF reset takes both
+    ...    members' ports down at once and either may report first. A
+    ...    case that acts on up2 as the backup starts from up1 active
+    ...    with both ports up, whatever ran before it.
+    Wait For Port Link    ${cp}    up-lab-1    access0    up    60s
+    Wait For Port Link    ${cp}    up-lab-2    access0    up    60s
+    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
+    Wait For SRG State    ${cp}    up-lab-1    ACTIVE
+    Wait For SRG State    ${cp}    up-lab-2    BACKUP
 
 PF Starts The Case At MTU
     [Documentation]    ens2f0 at the MTU a reset case changes it from
