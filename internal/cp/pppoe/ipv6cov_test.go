@@ -24,11 +24,17 @@ import (
 type flakyJournal struct {
 	*journal.Journal
 	failKind journalv1.Kind
+	// pass is how many records of failKind are taken before one is
+	// refused: the second of two writes of one kind.
+	pass int
 }
 
 func (f *flakyJournal) Append(rec *journalv1.Record) (uint64, error) {
 	if f.failKind != journalv1.Kind_KIND_UNSPECIFIED && rec.GetKind() == f.failKind {
-		return 0, errInject
+		if f.pass == 0 {
+			return 0, errInject
+		}
+		f.pass--
 	}
 	return f.Journal.Append(rec)
 }
