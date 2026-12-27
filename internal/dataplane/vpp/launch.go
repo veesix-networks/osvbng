@@ -1103,7 +1103,7 @@ func (d *Driver) launchVPP() error {
 	stop := make(chan struct{})
 	defer close(stop)
 	appeared, err := fileAppears(apiSock, stop)
-	if err != nil {
+	if err != nil { // covskip: the run directory holds startup.conf by here, so only a kernel out of inotify instances refuses the watch
 		_ = cmd.Process.Kill()
 		return fmt.Errorf("launch: %w", err)
 	}
