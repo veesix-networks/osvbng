@@ -303,6 +303,12 @@ The Session Runs On While The Control Plane Is Away
     ...    return is no Down either.
     [Teardown]    Start CP    ${cp}
     Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
+    # The gateway renews thirty seconds after its last ACK and gives
+    # its address up ten seconds into a renewal nobody answers (udhcpc,
+    # -t 10 -T 2), which takes its BFD session Down by itself. Its
+    # renewal is put behind the stop, where no control plane answers
+    # (#997).
+    Gateway Renews
     ${downs} =    Gateway Session Downs
     ${discriminator} =    BFD Leaf    local-discriminator
     ${member-downs} =    Member BFD Downs    ${up1}
@@ -351,6 +357,10 @@ A Dataplane Restart Is A Down With Diag 4 And A Recovery
     Wait For State Leaf    ${cp}    /access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=up-lab-1]/state/operational-state    ACTIVE    60s
     Wait Until Keyword Succeeds    30s    1s    Gateway Peer Should Be    up
     Wait Until Keyword Succeeds    30s    1s    Member BFD Should Be    ${up1}    bfd Up diag 0, remote Up
+    # The gateway's renewal is put behind the stop, as in the case
+    # above (#997): a lease lost with the control plane away is a
+    # second Down, with Diag 1, inside the capture.
+    Gateway Renews
     ${shown} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
     ${m} =    Should Match Regexp    ${shown}    discriminator (\\d+) remote
     ${discriminator} =    Set Variable    ${m}[1]
