@@ -74,7 +74,7 @@ func offers(s *config.Schema, e *yang.Entry, show bool) (out map[string]offer, c
 			continue
 		}
 		if _, taken := out[name]; taken {
-			if !show {
+			if !show { // covskip: TestNoWordNamesTwoNodes holds every node of the model to no such word
 				clash = append(clash, name)
 			}
 			continue
@@ -254,10 +254,7 @@ func showTarget(s *config.Schema, place config.Path, words []string) (config.Pat
 
 // typeHint says what a leaf's value may be, for a refusal and for `?`.
 func typeHint(s *config.Schema, e *yang.Entry) string {
-	if e == nil || e.Type == nil {
-		return "a value"
-	}
-	t := e.Type
+	t := e.Type // a leaf's or a leaf-list's, which every caller hands over
 	if t.Kind == yang.Yleafref {
 		target := s.LeafrefTarget(e)
 		if target == nil || target.Parent == nil || target.Parent.Parent == nil { // covskip: Load resolves every leafref or refuses the schema, and a leafref here points at a list's config leaf

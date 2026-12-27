@@ -10,12 +10,14 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	gpb "github.com/openconfig/gnmi/proto/gnmi"
 	"github.com/openconfig/goyang/pkg/yang"
@@ -238,5 +240,78 @@ func TestSupportStateIsInTheSchema(t *testing.T) {
 		if _, err := parse(strings.Fields(args)); (err == nil) != ok {
 			t.Errorf("%s: %v", args, err)
 		}
+	}
+}
+
+// failsAt takes its first n writes and refuses the rest.
+type failsAt struct{ n, writes int }
+
+func (f *failsAt) Write(p []byte) (int, error) {
+	f.writes++
+	if f.writes > f.n {
+		return 0, errors.New("no space left on device")
+	}
+	return len(p), nil
+}
+
+// SUP-1: a capture that cannot be written whole is an error, at
+// whichever of its files the disk stopped taking: nobody is handed
+// half a capture as if it were one.
+func TestACaptureTheDiskStopsTakingFails(t *testing.T) {
+	s, err := builtin.Schema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &cpStub{
+		configuration: map[string]string{"/system": `{"config":{"name":"bng-1"}}`},
+		// A member beside the list is not a user plane.
+		state: map[string]string{
+			"/user-planes": `{"count":1,"user-plane":[{"name":"up-1","state":{"associated":true}}]}`,
+			"/subscriber-management/subscribers/subscriber[id=sess-1]": `{"id":"sess-1","state":{"username":"bob"}}`},
+		shows: map[string]string{"/support[user-plane=up-1]": `{}`},
+	}
+	log := filepath.Join(t.TempDir(), "cp.log")
+	// A name that is empty is nobody's and stays as it is.
+	if err := os.WriteFile(log, []byte(`{"username":"","user":"alice"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ask := captureAsk{logs: []string{log}, subscriber: "sess-1", times: 2, every: time.Millisecond}
+	refused := 0
+	for n := 0; ; n++ {
+		if n > 200 {
+			t.Fatal("the capture never ran out of writes")
+		}
+		disk := &failsAt{n: n}
+		a := &archive{tar: tar.NewWriter(disk), at: time.Now()}
+		err := a.fill(context.Background(), c, s, ask, io.Discard)
+		if disk.writes <= n {
+			if err != nil {
+				t.Fatalf("with every write taken: %v", err)
+			}
+			break
+		}
+		if err == nil || !strings.Contains(err.Error(), "no space left on device") {
+			t.Fatalf("write %d refused: %v", n, err)
+		}
+		refused++
+	}
+	// The configuration, two states, three shows, the subscriber, the
+	// log and the README: each has a header and a body to refuse.
+	if refused < 9 {
+		t.Fatalf("only %d writes were refused", refused)
+	}
+	if out := string(scrub([]byte(`{"username":"","user":"alice"}`))); !strings.Contains(out, `"username":""`) || strings.Contains(out, "alice") {
+		t.Fatalf("an empty name beside a name: %s", out)
+	}
+
+	// A capture cut short between two reads of the state leaves no file.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	file := filepath.Join(t.TempDir(), "cut.tar.gz")
+	if err := capture(ctx, c, s, captureAsk{file: file, times: 2, every: time.Hour}, io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a capture cut short: %v", err)
+	}
+	if _, err := os.Stat(file); err == nil {
+		t.Fatal("a capture cut short left its file")
 	}
 }
