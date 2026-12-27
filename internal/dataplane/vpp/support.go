@@ -62,7 +62,7 @@ type supportDevice struct {
 // firmware; a variable since a test has no such interface.
 var driverInfo = func(ifname string) (version, firmware string) {
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
+	if err != nil { // covskip: the kernel refuses a datagram socket only for want of descriptors or memory
 		return "", ""
 	}
 	defer unix.Close(fd)
