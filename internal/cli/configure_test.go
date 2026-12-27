@@ -93,6 +93,9 @@ func (f *fake) Commit(ctx context.Context, req *miv1.CommitRequest) (*miv1.Commi
 	defer f.mu.Unlock()
 	f.seen(ctx)
 	f.commits = append(f.commits, req)
+	if f.commitErr != nil {
+		return nil, f.commitErr
+	}
 	return &miv1.CommitResponse{Generation: 8}, f.txErr
 }
 
@@ -349,5 +352,23 @@ func TestAUnionIsSentAsTheMemberThatTakesIt(t *testing.T) {
 	e, _ := s.Resolve(mustPath(t, "/user-planes/user-plane[name=up1]/dataplane/config/workers"))
 	if _, err := jsonValue(s, e, "many"); err == nil || !strings.Contains(err.Error(), "many is none of") {
 		t.Errorf("a value no member takes: %v", err)
+	}
+}
+
+// GL-17: a commit of a candidate that changes nothing says so with the
+// generation that stands, and a commit the CP refuses after its diff
+// was read is the command's error.
+func TestACommitOfNothingAndARefusedCommit(t *testing.T) {
+	f := &fake{}
+	addr := serve(t, f, nil)
+	out, errw, code := run(t, context.Background(), "-addr", addr, "commit")
+	if code != 0 || out != "nothing to commit: generation 8 is unchanged\n" {
+		t.Fatalf("a commit of nothing: %d %q %s", code, out, errw)
+	}
+	f.mu.Lock()
+	f.commitErr = status.Error(codes.FailedPrecondition, "the candidate is another session's")
+	f.mu.Unlock()
+	if _, errw, code := run(t, context.Background(), "-addr", addr, "commit"); code != 1 || !strings.Contains(errw, "the candidate is another session's") {
+		t.Fatalf("a refused commit: %d %q", code, errw)
 	}
 }

@@ -154,6 +154,8 @@ type fake struct {
 	commits []*miv1.CommitRequest
 	changes []*miv1.Change
 	txErr   error
+	// commitErr fails the commit alone, after its diff was read.
+	commitErr error
 }
 
 func (f *fake) seen(ctx context.Context) {

@@ -106,3 +106,36 @@ func TestTheGrammarReadsShapesTheBuiltInModulesDoNotHave(t *testing.T) {
 		t.Fatalf("delete of a word the model does not have: %v", err)
 	}
 }
+
+// YCLI-5 on the product's own model: `?` says a list is one and by
+// what it is named, and a leaf by what its value may be: a reference
+// by the entry it names, an enumeration by its values.
+func TestTheModelsOwnWordsSayWhatTheyAre(t *testing.T) {
+	s := builtinSchema(t)
+	what := func(words ...string) map[string]string {
+		t.Helper()
+		cs, err := candidates(s, nil, false, words)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, c := range cs {
+			out[c.word] = c.what
+		}
+		return out
+	}
+	if got := what("access", "circuits")["circuit"]; got != "list by id" {
+		t.Errorf("a list under its container: %q", got)
+	}
+	at := what("access", "circuits", "circuit", "c1")
+	if got := at["subscriber-profile"]; !strings.HasPrefix(got, "the name of an existing ") {
+		t.Errorf("a reference: %q", got)
+	}
+	found := false
+	for _, got := range at {
+		found = found || strings.HasPrefix(got, "one of ") || strings.HasPrefix(got, "values: one of ")
+	}
+	if !found {
+		t.Errorf("no leaf of a circuit says its values: %v", at)
+	}
+}
