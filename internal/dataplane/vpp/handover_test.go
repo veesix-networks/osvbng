@@ -237,3 +237,34 @@ func TestOuterTagTypeDefaultsAndRefusals(t *testing.T) {
 		}
 	}
 }
+
+// ADR 0133 with rule 12: a port's outer type the dataplane refuses is
+// the circuit's error, naming the port; and a circuit adopted from a
+// dataplane that ran on, whose type this agent never told, has its
+// port told again as the entity is applied, which changes nothing
+// there.
+func TestAPortsOuterTagTypeIsToldAgainAfterAnAdoption(t *testing.T) {
+	d, api := newEntityDriver(t)
+	e := composedAC([]*upv1.Tag{{Vid: 100, Tpid: upv1.Tpid_TPID_QINQ_9100}, {Vid: 7}})
+	e.GetAttachmentCircuit().Id = "a"
+	api.failNext = "s_tag_type"
+	mustFail(t, d.ApplyEntity("attachment_circuit", "a", e), "attachment_circuit a: port ")
+	mustApply(t, d, "attachment_circuit", "a", e)
+
+	adopted := func() {
+		c, _ := d.circuits.circuitByAC("a")
+		d.circuits.mu.Lock()
+		c.STag = 0
+		delete(d.circuits.portSTags, c.PortName)
+		d.circuits.mu.Unlock()
+		api.calls = nil
+	}
+	adopted()
+	api.failNext = "s_tag_type"
+	mustFail(t, d.ApplyEntity("attachment_circuit", "a", e), "attachment_circuit a: port ")
+	adopted()
+	mustApply(t, d, "attachment_circuit", "a", e)
+	if c, _ := d.circuits.circuitByAC("a"); c.STag != 0x9100 || len(api.calls) == 0 || !strings.HasPrefix(api.calls[0], "s_tag_type ") {
+		t.Fatalf("after the adoption: type 0x%x, calls %q", c.STag, api.calls)
+	}
+}

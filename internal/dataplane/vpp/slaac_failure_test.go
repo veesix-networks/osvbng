@@ -173,3 +173,38 @@ func TestTheUnreachableWatchHandsItsReportsOver(t *testing.T) {
 	api.watchErr = errors.New("no events here")
 	d.watchUnreachable(context.Background(), api)
 }
+
+// osvbng #659 with rule 12: the links of a circuit's sessions leave
+// before its sub-interface does, and a link's last RA or delete the
+// plugin refuses is the circuit's error, with the session named; a
+// session's own delete says the same of its link.
+func TestALinkThatWillNotLeaveStopsWhatLeavesWithIt(t *testing.T) {
+	d, api := withSlaac(t)
+	mustApply(t, d, "ipoe_session", "sess-1", slaacSession("2001:db8:7::/64", 7200, 3600))
+	api.failNext = slaacLnk + " del"
+	mustFail(t, d.DeleteEntity("ipoe_session", "sess-1"), "ipoe_session sess-1: slaac link")
+	api.failNext = slaacLnk + " interval="
+	mustFail(t, d.DeleteEntity("attachment_circuit", "ac-1"), "attachment_circuit ac-1: slaac link of sess-1")
+	api.failNext = slaacLnk + " del"
+	mustFail(t, d.DeleteEntity("attachment_circuit", "ac-1"), "attachment_circuit ac-1: slaac link of sess-1")
+	if _, held := d.circuits.slaacLinkOf("sess-1"); !held {
+		t.Fatal("a link that did not leave is forgotten")
+	}
+	if err := d.DeleteEntity("attachment_circuit", "ac-1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// RST-5 and SLA-9: a session a Router Solicitation started is named by
+// its /64, which must be one, and a prefix is refused on a bng_ipoe
+// that forwards no IPv6.
+func TestASlaacPrefixNeedsAPluginAndAShapeThatCarryIt(t *testing.T) {
+	d, _ := withSlaac(t)
+	wide := rsSession(0, 0)
+	wide.GetIpoeSession().Addressing.SlaacPrefix = "2001:db8:7::/56"
+	mustFail(t, d.ApplyEntity("ipoe_session", "sess-1", wide), `ipoe_session sess-1: slaac prefix "2001:db8:7::/56" is not a /64`)
+	d.mu.Lock()
+	d.caps.Ipoe.IPv6 = false
+	d.mu.Unlock()
+	mustFail(t, d.ApplyEntity("ipoe_session", "sess-1", slaacSession("2001:db8:7::/64", 7200, 3600)), "a bng_ipoe that does not forward IPv6")
+}
