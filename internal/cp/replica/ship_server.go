@@ -296,7 +296,7 @@ func (s *Shipper) Ship(stream grpc.BidiStreamingServer[shipv1.FollowerMessage, s
 		case m, ok := <-metas:
 			// A write past the queue's bound, or a watch that filled
 			// while a send blocked, is a follower too far behind.
-			if !ok || len(pending) >= ShipQueueMax {
+			if !ok || len(pending) >= ShipQueueMax { // covskip: the drain above ends the same follower when the loop is not parked here; which of the two reads the watch is timing
 				return end("lagging")
 			}
 			pending = append(pending, m)
