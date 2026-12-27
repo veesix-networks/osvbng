@@ -207,7 +207,7 @@ func verifyTunnelGroups(t *config.Tree) error {
 		var own []netip.Prefix
 		for _, p := range c.Handover.Peers.Peer {
 			prefix, err := netip.ParsePrefix(p.Config.Prefix)
-			if err != nil {
+			if err != nil { // covskip: the schema's ip-prefix type refuses it first (TestATunnelGroupsPeerIsAPrefix)
 				return fmt.Errorf("%s: peer %q is not a prefix", name, p.Config.Prefix)
 			}
 			prefix = prefix.Masked()

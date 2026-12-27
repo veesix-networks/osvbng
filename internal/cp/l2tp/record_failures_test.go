@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
+	"github.com/veesix-networks/osvbng/internal/journal"
 )
 
 var errWrite = errors.New("journal closed")
@@ -254,5 +255,52 @@ func TestATunnelsErasureSaysWhatItCouldNotRemove(t *testing.T) {
 		if _, left := r.tunnels["t-1"]; left != (n == 0) {
 			t.Fatalf("removal %d refused: tunnel record left %v", n, left)
 		}
+	}
+}
+
+// noDeletes is the shard journal refusing every removal.
+type noDeletes struct{ *journal.Journal }
+
+func (noDeletes) Delete(journalv1.Kind, string) (uint64, error) { return 0, errWrite }
+
+// ADR 0103: a restore that cannot make the tunnel records whole is the
+// component's error, so the CP does not serve on a journal that holds
+// a message no tunnel record names.
+func TestARestoreThatCannotMakeTheRecordsWholeFails(t *testing.T) {
+	st := newStation(t, twoLNS())
+	if _, err := st.j.Append(&journalv1.Record{Kind: journalv1.Kind_KIND_L2TP_MESSAGE, Key: messageKey("t-gone", 1),
+		Body: &journalv1.Record_L2TpMessage{L2TpMessage: &journalv1.L2TpMessageRecord{TunnelId: "t-gone", Ns: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	c := New(slog.New(slog.DiscardHandler), st.ds, st.pipe, st.plane, noDeletes{st.j}, "v1.4.2")
+	if err := c.Restore(); !errors.Is(err, errWrite) || !strings.Contains(err.Error(), "the tunnel records made whole") {
+		t.Fatalf("the restore: %v", err)
+	}
+}
+
+// rfc2661 6.14 with design reading 23: a Set-Link-Info of the LNS is
+// taken and acknowledged, and changes nothing of a session whose
+// access is PPPoE, which has no ACCM to apply.
+func TestALacTakesASetLinkInfoAndTheSessionStands(t *testing.T) {
+	st := newStation(t, twoLNS(), lnsB)
+	a := st.lns[lnsA]
+	key := st.handOff(firstMAC)
+	ev := st.established(key)
+	a.take()
+	st.deliver(ev.GetTunnelId(), a.say(t, ev.GetTunnelId(), uint16(ev.GetLocalSessionId()), msgSLI, avpOctets(attrACCM, make([]byte, 10))))
+	st.settled()
+	if st.evidence(key) == nil || st.sessions() != 1 || len(st.fe.ended()) != 0 {
+		t.Fatalf("after the SLI: %d sessions, ended %v", st.sessions(), st.fe.ended())
+	}
+}
+
+// A tunnel group's peer is a prefix by the schema's type, which
+// refuses what is none before the verifier reads it: the verifier's
+// own refusal of an unparsable peer has no input.
+func TestATunnelGroupsPeerIsAPrefix(t *testing.T) {
+	for _, p := range []string{"198.51.100.0/99", "1:2:3:4:5:6:7:8:9/64", "1::2::3/64", "2001:db8::/129", "::1.2.3.4.5/96", "12345::/16", "::ffff:300.1.1.1/96", "1:2:3:4:5:6:7::8/64", ":/0", "1:2:3/48"} {
+		refusals(t, map[string]refusal{
+			p: {func(w *world) { w.tgPeers = `{"config": {"prefix": "` + p + `"}}` }, "is none of ipv4-prefix, ipv6-prefix"},
+		})
 	}
 }
