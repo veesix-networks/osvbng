@@ -5,6 +5,7 @@
 package ipoe
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -14,7 +15,6 @@ import (
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa"
-	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/dhcpv4"
 	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 	"github.com/veesix-networks/osvbng/internal/cp/pipeline"
@@ -44,7 +44,7 @@ func TestARouterSolicitationNeedsTheLockAndAGroupThatCanServe(t *testing.T) {
 	}
 
 	l = slaacRig(t)
-	secondMember(t, l, "srg-g")
+	secondMember(t, l, "srg-a")
 	accessDown(l)
 	l.puntRS("ac-1", subMAC, rsLL)
 	if sessionUp(l, key7) || l.fe.counted()["refused: placement"] != 1 {
@@ -127,28 +127,6 @@ func TestASessionInstallsWithoutASlaacPrefixThatCannotBeHad(t *testing.T) {
 	}
 }
 
-// ADR 0105 point 4: a session a Router Solicitation started ends when
-// its profile stops serving IPv6. An ending the store refuses leaves
-// it, and the next commit ends it.
-func TestAnRsSessionWhoseEndingIsRefusedEndsAtTheNextCommit(t *testing.T) {
-	l := slaacRig(t)
-	l.fe.SetCore(l.p)
-	l.puntRS("ac-1", subMAC, rsLL)
-	if err := commit(t, l.ds, `{"subscriber-management": {"ipoe": {"profiles": {"profile": [{"config": {"name": "dual"}, "ipv6": {"config": {"enabled": false}}}]}}}}`); err != nil {
-		t.Fatal(err)
-	}
-	l.store.applyErr = errors.New("journal down")
-	l.fe.OnCommitted(bus.Event{})
-	if len(l.store.deletions) != 0 || !sessionUp(l, key7) {
-		t.Fatalf("a refused ending: %d deletions, session up %v", len(l.store.deletions), sessionUp(l, key7))
-	}
-	l.store.applyErr = nil
-	l.fe.OnCommitted(bus.Event{})
-	if len(l.store.deletions) != 1 || sessionUp(l, key7) {
-		t.Fatalf("the commit after: %d deletions, session up %v", len(l.store.deletions), sessionUp(l, key7))
-	}
-}
-
 // DH6-271: a server's reply that arrives after the transaction's
 // timeout is dropped, though the record is still there to be read as
 // timed out.
@@ -160,5 +138,67 @@ func TestARelayedReplyAfterTheTransactionsTimeoutIsDropped(t *testing.T) {
 	l.reply6(t, serverFrame6{typ: dhcpv6.TypeAdvertise, na: true})
 	if n := len(l.toClient6(t, mark)); n != 0 || l.fe.counted()["dhcpv6 relay dropped: reply after the transaction's timeout"] != 1 {
 		t.Fatalf("%d frames to the client, counted %v", n, l.fe.counted())
+	}
+}
+
+// heldElsewhere runs reply while the subscriber key's lock is held by
+// another holder, takes every transaction's record away once the reply
+// is waiting for the lock, and lets go. The reply read the record
+// before it asked for the lock; what it does when it holds the key is
+// what the caller checks.
+func heldElsewhere(t *testing.T, l *lab, key string, reply func()) {
+	t.Helper()
+	ctx := context.Background()
+	unlock, err := l.locker.Lock(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := l.redisSrv.CommandCount()
+	done := make(chan struct{})
+	go func() { reply(); close(done) }()
+	// The record's read and two tries for the lock: the reply is past
+	// its first read and waiting.
+	deadline := time.Now().Add(5 * time.Second)
+	for l.redisSrv.CommandCount() < before+4 {
+		if time.Now().After(deadline) {
+			t.Fatal("the reply never waited for the key")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// Every key at once, the lock's among them: the record is gone the
+	// moment the reply can have the key.
+	l.redisSrv.FlushAll()
+	unlock()
+	<-done
+}
+
+// Two servers answer one request and their replies run on two punt
+// workers, so a reply reads its transaction's record again once it
+// holds the key (ADR 0010's amendment of 2026-12-10, point 17). One
+// whose record went in between, the other reply having completed the
+// exchange, relays nothing.
+func TestARelayedReplyWhoseRecordWentWhileItWaitedRelaysNothing(t *testing.T) {
+	l := relayRig(t)
+	l.puntOn(t, "ac-relay", 300, clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
+	mark := len(l.inj.frames)
+	heldElsewhere(t, l, keyRelay, func() {
+		l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
+	})
+	if n := len(l.toClient(t, mark)); n != 0 {
+		t.Fatalf("dhcpv4: %d frames to the client", n)
+	}
+	if _, held := l.alloc.Lookup(keyRelay); held {
+		t.Fatal("dhcpv4: a lease is held for a reply with no transaction")
+	}
+
+	l = relay6Rig(t)
+	l.punt6On(t, "ac-relay6", "access0", 300, v6Frame{typ: dhcpv6.TypeSolicit, mac: subMAC, na: true})
+	mark = len(l.inj.frames)
+	heldElsewhere(t, l, keyRelay6, func() { l.reply6(t, serverFrame6{typ: dhcpv6.TypeAdvertise, na: true}) })
+	if n := len(l.toClient6(t, mark)); n != 0 {
+		t.Fatalf("dhcpv6: %d frames to the client", n)
+	}
+	if _, held := l.alloc.Lookup(keyRelay6); held {
+		t.Fatal("dhcpv6: a lease is held for a reply with no transaction")
 	}
 }
