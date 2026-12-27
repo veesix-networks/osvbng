@@ -81,6 +81,15 @@ cpus-away)
   ;;
 isolate)
   want=$2
+  # An isolation that is standing is undone first. The case that
+  # isolates runs again on a standing lab (ADR 0063), and a second
+  # pass took what the first had set for the host's own: the first
+  # one's keep-awake loop was never stopped, and restore put timer
+  # migration back to off. Two such loops were found on a lab node on
+  # 2026-12-27, two and three days old, on the CPU every container
+  # lab's VPP runs on, and tests/32-ipoe-qos failed twelve cases
+  # beside them in a release cycle.
+  [ ! -f "$state" ] || bash "$0" restore > /dev/null
   all=$(cat /sys/devices/system/cpu/online)
   # The hyperthreads beside the user plane's CPUs go with them: a
   # sibling at work takes cycles from the core it shares.
