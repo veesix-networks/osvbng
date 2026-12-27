@@ -12,6 +12,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2/server"
 
+	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 	"github.com/veesix-networks/osvbng/internal/cp/lock"
 )
@@ -95,5 +96,34 @@ func TestAnLnsRelayDropsAReplyItsSessionCannotTake(t *testing.T) {
 	unlock()
 	if st.dropped("refused: lock") != 1 || !p.silent(pppIPv6) {
 		t.Fatalf("the key held elsewhere: dropped %d", st.dropped("refused: lock"))
+	}
+}
+
+// ADR 0106 point 1: a session's DHCPv6 is relayed into the instance of
+// its tunnel group's unnumbered interface, the default instance for an
+// interface of it. An interface of a VRF beside it is that VRF's alone
+// and moves no other group's relay.
+func TestAnLnsRelayForwardsInTheInstanceOfItsGroupsInterface(t *testing.T) {
+	w := lnsWorld()
+	w.profileIPv6 = `{"enabled": true, "server-duid": "osvbng-lns", "preferred-lifetime": 1800, "valid-lifetime": 3600, "ra-interval": 6, "hop-limit": 64, "mtu": 1400,
+	  "mode": "RELAY", "dhcpv6-server": ["2001:db8:ffff::547"]}`
+	st := newLnsStation(t, w, lnsGateway6, `{"network-instances": {"network-instance": [{"config": {"name": "biz", "type": "L3VRF"},
+	  "interfaces": {"interface": [{"config": {"id": "ci-biz0", "type": "LOOPBACK", "ipv4-address": ["10.9.9.1/24"], "ipv6-address": ["2001:db8:e::1/128"]}}]}}]}}`)
+	_, p := v6Session(st, 0x7001)
+	p.dhcpv6(peerLinkLocal, dhcpv6.TypeSolicit, 1, dhcpv6.Option(dhcpv6.OptClientID, []byte{0, 3, 0, 1, 2, 0, 0, 0, 0, 9}), ia(dhcpv6.OptIANA, 5))
+	var routed *cpriv1.CpFrame_NetworkInstance
+	st.eventually("the solicit's forward", func() bool {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		for _, f := range st.access {
+			if ni, ok := f.GetTarget().(*cpriv1.CpFrame_NetworkInstance); ok {
+				routed = ni
+				return true
+			}
+		}
+		return false
+	})
+	if routed.NetworkInstance != "" {
+		t.Fatalf("relayed into %q, want the default instance", routed.NetworkInstance)
 	}
 }
