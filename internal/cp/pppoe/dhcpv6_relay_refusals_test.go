@@ -8,10 +8,13 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/alicebob/miniredis/v2/server"
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
@@ -241,27 +244,20 @@ func TestAPppoeRelayWithoutItsRecordForwardsAndDeliversNothing(t *testing.T) {
 	l.redisSrv.Del("osvbng:shard-test:dhcp6ppptx:key:" + c.key)
 
 	forward6(t, c.send6(clientMessage(dhcpv6.TypeSolicit, 0x000b02, nil, false)))
-	unlock, err := l.locker.Lock(context.Background(), c.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := l.redisSrv.CommandCount()
-	done := make(chan []injected)
-	go func() {
-		done <- l.fromServer(serverMessage(dhcpv6.TypeAdvertise, 0x000b02, lifecycleDUID, 3600, 7200), lifecyclePeer)
-	}()
-	// The record's read and two tries for the lock: the reply is past
-	// its first read and waiting.
-	deadline := time.Now().Add(5 * time.Second)
-	for l.redisSrv.CommandCount() < before+4 {
-		if time.Now().After(deadline) {
-			t.Fatal("the reply never waited for the key")
+	// The record goes when the reply asks for the key's lock, which is
+	// after its first read of the record and before its second: the
+	// store's own order of commands places it, with no clock in it (a
+	// count of commands against a held lock failed on a slower runner).
+	var once sync.Once
+	l.redisSrv.Server().SetPreHook(func(_ *server.Peer, cmd string, args ...string) bool {
+		if strings.EqualFold(cmd, "set") && len(args) > 0 && strings.HasSuffix(args[0], c.key) {
+			once.Do(l.redisSrv.FlushAll)
 		}
-		time.Sleep(time.Millisecond)
-	}
-	l.redisSrv.FlushAll()
-	unlock()
-	if out := <-done; len(out) != 0 || l.dropped("dhcpv6 relay dropped: reply for an unknown transaction") != 1 {
+		return false
+	})
+	out := l.fromServer(serverMessage(dhcpv6.TypeAdvertise, 0x000b02, lifecycleDUID, 3600, 7200), lifecyclePeer)
+	l.redisSrv.Server().SetPreHook(nil)
+	if len(out) != 0 || l.dropped("dhcpv6 relay dropped: reply for an unknown transaction") != 1 {
 		t.Fatalf("a reply whose record went: %d frames, dropped %d", len(out), l.dropped("dhcpv6 relay dropped: reply for an unknown transaction"))
 	}
 }

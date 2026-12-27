@@ -5,13 +5,15 @@
 package ipoe
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/alicebob/miniredis/v2/server"
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/aaa"
@@ -141,35 +143,27 @@ func TestARelayedReplyAfterTheTransactionsTimeoutIsDropped(t *testing.T) {
 	}
 }
 
-// heldElsewhere runs reply while the subscriber key's lock is held by
-// another holder, takes every transaction's record away once the reply
-// is waiting for the lock, and lets go. The reply read the record
-// before it asked for the lock; what it does when it holds the key is
-// what the caller checks.
+// heldElsewhere runs reply and takes every transaction's record away
+// at the moment the reply asks for the subscriber key's lock, which is
+// after its first read of the record and before the one it makes as
+// the key's holder: what it does then is what the caller checks. The
+// store's own order of commands places it, with no clock in it.
 func heldElsewhere(t *testing.T, l *lab, key string, reply func()) {
 	t.Helper()
-	ctx := context.Background()
-	unlock, err := l.locker.Lock(ctx, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := l.redisSrv.CommandCount()
-	done := make(chan struct{})
-	go func() { reply(); close(done) }()
-	// The record's read and two tries for the lock: the reply is past
-	// its first read and waiting.
-	deadline := time.Now().Add(5 * time.Second)
-	for l.redisSrv.CommandCount() < before+4 {
-		if time.Now().After(deadline) {
-			t.Fatal("the reply never waited for the key")
+	var once sync.Once
+	l.redisSrv.Server().SetPreHook(func(_ *server.Peer, cmd string, args ...string) bool {
+		if strings.EqualFold(cmd, "set") && len(args) > 0 && strings.HasSuffix(args[0], key) {
+			once.Do(l.redisSrv.FlushAll)
 		}
-		time.Sleep(time.Millisecond)
+		return false
+	})
+	reply()
+	l.redisSrv.Server().SetPreHook(nil)
+	taken := false
+	once.Do(func() { taken = true })
+	if taken {
+		t.Fatal("the reply never asked for the key")
 	}
-	// Every key at once, the lock's among them: the record is gone the
-	// moment the reply can have the key.
-	l.redisSrv.FlushAll()
-	unlock()
-	<-done
 }
 
 // Two servers answer one request and their replies run on two punt
