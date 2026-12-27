@@ -6,6 +6,7 @@ package ipoe
 
 import (
 	"encoding/binary"
+	"errors"
 	"net"
 	"testing"
 
@@ -150,5 +151,28 @@ func TestAnRsSessionEndsWhenTheProfileStopsServingIPv6(t *testing.T) {
 	l.fe.OnCommitted(bus.Event{})
 	if len(l.store.deletions) != 1 || sessionUp(l, key7) {
 		t.Fatalf("%d deletions, session up %v", len(l.store.deletions), sessionUp(l, key7))
+	}
+}
+
+// ADR 0105 point 4: an ending the store refuses leaves the session,
+// its prefix already freed, and the commit after ends it. Before, the
+// sweep found a session by what it held, so one that held nothing was
+// never found again and stayed for good.
+func TestAnRsSessionWhoseEndingIsRefusedEndsAtTheNextCommit(t *testing.T) {
+	l := slaacRig(t)
+	l.fe.SetCore(l.p)
+	l.puntRS("ac-1", subMAC, rsLL)
+	if err := commit(t, l.ds, `{"subscriber-management": {"ipoe": {"profiles": {"profile": [{"config": {"name": "dual"}, "ipv6": {"config": {"enabled": false}}}]}}}}`); err != nil {
+		t.Fatal(err)
+	}
+	l.store.applyErr = errors.New("journal down")
+	l.fe.OnCommitted(bus.Event{})
+	if len(l.store.deletions) != 0 || !sessionUp(l, key7) {
+		t.Fatalf("a refused ending: %d deletions, session up %v", len(l.store.deletions), sessionUp(l, key7))
+	}
+	l.store.applyErr = nil
+	l.fe.OnCommitted(bus.Event{})
+	if len(l.store.deletions) != 1 || sessionUp(l, key7) {
+		t.Fatalf("the commit after: %d deletions, session up %v", len(l.store.deletions), sessionUp(l, key7))
 	}
 }
