@@ -125,12 +125,45 @@ def ethernet(dst_mac, src_mac, payload_len=0):
 
 
 def untag(data):
-    # A received frame's tags are skipped whatever remains of them: the
-    # kernel moves the outermost tag out of a packet socket's data and
-    # leaves any inner one in place.
+    # A received frame without its tags, and their VLAN ids outer first
+    # (receive has put back the one the kernel took out).
+    vids = []
     while len(data) >= 18 and struct.unpack("!H", data[12:14])[0] in (ETH_P_8021Q, ETH_P_8021AD):
+        vids.append(struct.unpack("!H", data[14:16])[0] & 0x0FFF)
         data = data[:12] + data[16:]
+    return data, vids
+
+
+SOL_PACKET = 263
+PACKET_AUXDATA = 8
+TP_STATUS_VLAN_VALID = 0x10
+
+
+def receive(s):
+    # The kernel moves the outermost tag out of a packet socket's data
+    # and leaves any inner one in place; the tag it took is in the
+    # packet's auxiliary data (packet(7), struct tpacket_auxdata) and is
+    # put back in front here, so a frame is known by all its tags.
+    data, ancillary, _, _ = s.recvmsg(4096, 64)
+    for level, kind, aux in ancillary:
+        if level == SOL_PACKET and kind == PACKET_AUXDATA and len(aux) >= 20:
+            status, _, _, _, _, tci, _ = struct.unpack("=IIIHHHH", aux[:20])
+            if status & TP_STATUS_VLAN_VALID:
+                data = data[:12] + struct.pack("!HH", ETH_P_8021Q, tci) + data[12:]
     return data
+
+
+def on_circuit(vids):
+    # A frame is the client's when it carries the client's tags and no
+    # others. Every circuit of a lab's access port is on the one
+    # interface, and with the tags dropped another circuit's periodic RA
+    # to all-nodes read as the answer to this one's solicitation: tests/15
+    # took VLAN 105's for a second answer on 200.1 in 11 runs of 40
+    # (osvbng #982).
+    return vids == VLANS
+
+
+ON_CIRCUIT = on_circuit
 
 
 def nd_frame(args, src, dst, icmp, dst_mac=None):
@@ -235,7 +268,7 @@ def parse_options(data):
 
 
 def parse(data):
-    data = untag(data)
+    data, vids = untag(data)
     if PPPOE_SESSION_ID is not None:
         # A PPPoE session frame of our session: the 6 octet header and the
         # PPP protocol stripped, the Ethernet header kept in front.
@@ -254,7 +287,8 @@ def parse(data):
     icmp = data[54:]
     kind, code = icmp[0], icmp[1]
     out = {"type": kind, "code": code, "hop_limit": hop_limit, "src": src, "dst": dst,
-           "src_mac": mac_text(data[6:12]), "dst_mac": mac_text(data[0:6]), "time": time.time()}
+           "src_mac": mac_text(data[6:12]), "dst_mac": mac_text(data[0:6]), "time": time.time(),
+           "vlans": vids}
     if kind == 134 and len(icmp) >= 16:
         out["kind"] = "ra"
         cur_hop, flags, lifetime, reachable, retrans = struct.unpack("!BBHII", icmp[4:16])
@@ -298,17 +332,18 @@ def open_socket(args):
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0003))
     s.bind((args.iface, 0))
     s.settimeout(0.2)
+    s.setsockopt(SOL_PACKET, PACKET_AUXDATA, 1)
     return s
 
 
 def wait_for(s, deadline, accept):
     while time.monotonic() < deadline:
         try:
-            data = s.recv(4096)
+            data = receive(s)
         except socket.timeout:
             continue
         msg = parse(data)
-        if msg and accept(msg):
+        if msg and ON_CIRCUIT(msg["vlans"]) and accept(msg):
             return msg
     return None
 
@@ -348,10 +383,13 @@ def cmd_rs_storm(args):
     # its solicitor by the MAC it is sent to, and the report is who was
     # answered and how long each waited (rfc4861 6.2.6: within
     # MAX_RA_DELAY_TIME).
-    global VLANS
+    global VLANS, ON_CIRCUIT
     s = open_socket(args)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
     outer = VLANS[0]
+    # Every subscriber of the storm has a C-VLAN of its own under the
+    # one S-VLAN: any of them is the storm's.
+    ON_CIRCUIT = lambda vids: len(vids) == 2 and vids[0] == outer
     base = int.from_bytes(mac_bytes(args.mac), "big")
     sent_at = {}
     for i in range(args.count):
