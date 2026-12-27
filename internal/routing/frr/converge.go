@@ -7,6 +7,7 @@ package frr
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -72,6 +73,38 @@ func (d *Driver) DataplaneBack() {
 	d.conv, d.convKnown = nil, false
 	d.mu.Unlock()
 	d.kick()
+}
+
+// A table that lost its last dynamic route makes what was read of its
+// instance's neighbors before worth nothing, as a new dataplane life
+// does. A zebra that is killed takes every route with it, and the one
+// that follows puts FRR's own static routes back within a second,
+// which the kernel marks above RTPROT_STATIC and the tracker counts:
+// the table looked connected again on a blackhole, eight seconds before
+// OSPF had a neighbor (10.1.3.0/24 at 07:42:20.39, the first OSPF route
+// at 07:42:28.43, tests/13 on 2026-12-27). Until the neighbors are read
+// again the instance says so, and that read runs at once (waiting).
+const unreadSinceEmptied = "the routing protocols' neighbors have not been read since the table lost its last dynamic route"
+
+// tableEmptied forgets what was read of the instance whose table it
+// is, and of the VRFs the default instance feeds when it is the
+// default instance's.
+func (d *Driver) tableEmptied(table uint32) {
+	tables := d.tables()
+	want := d.dynamicProtocols()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.convKnown {
+		return
+	}
+	// A copy: InstanceStatuses reads the map it took outside the lock.
+	next := maps.Clone(d.conv)
+	for vrf := range next {
+		if tables[vrf] == table || (table == tables[""] && want[vrf].fed) {
+			next[vrf] = unreadSinceEmptied
+		}
+	}
+	d.conv = next
 }
 
 // A VRF fed by the default instance waits for the default instance.
@@ -193,10 +226,20 @@ func (d *Driver) watchConvergence(ctx context.Context) {
 }
 
 // readConvergence asks each waited-for protocol of each routed VRF for
-// its neighbors and stores the answer. A vtysh run that fails (a
-// loaded box, a daemon restarting under watchfrr) is not an answer:
-// the last one stands, as checkDaemons holds its set, so a timeout
-// never flaps a group's readiness.
+// its neighbors and stores the answer. A vtysh run that fails without
+// saying why (a loaded box, a timeout) is not an answer: the last one
+// stands, as checkDaemons holds its set, so a timeout never flaps a
+// group's readiness.
+//
+// A run that fails because the daemon is not running is an answer: the
+// daemon's neighbors are gone. It was taken for no answer too, and the
+// read from before the daemon died stood. A member whose zebra was
+// killed read its ospfd in the milliseconds it was gone, and a second
+// later, with a dynamic route back in its table and that read still
+// saying converged, reported its group UP for 26 ms: the CP moved the
+// group onto it as the operator had just asked, the next read found no
+// neighbor, and the CP moved the group away again and left it there
+// (osvbng #830, tests/13 in 1.2.0's release cycle).
 func (d *Driver) readConvergence() {
 	want := d.dynamicProtocols()
 	d.mu.Lock()
@@ -234,7 +277,7 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 		in = " vrf " + vrf
 	}
 	var reasons []string
-	check := func(waited bool, cmd string, converged func(string) bool, reason string) bool {
+	check := func(waited bool, daemon, cmd string, converged func(string) bool, reason string) bool {
 		if !waited {
 			return true
 		}
@@ -242,15 +285,25 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 		defer cancel()
 		out, err := d.run(ctx, d.cfg.Vtysh, "-c", cmd)
 		if err != nil {
-			if strings.Contains(out, "bgpd is not running") {
+			d.log.Warn("routing neighbors not read", "command", cmd, "err", err, "output", lastLines(out))
+			if !strings.Contains(out, daemon+" is not running") {
+				return false
+			}
+			// vtysh's own word that the daemon is gone is an answer:
+			// its neighbors went with it. bgpd's is held where its
+			// forwarding was preserved (below).
+			if daemon == "bgpd" {
 				d.mu.Lock()
 				if d.bgpRestartUntil.IsZero() {
 					d.bgpdGoneLocked()
 				}
 				d.mu.Unlock()
+				if d.bgpRestartHeld(vrf) {
+					return true
+				}
 			}
-			d.log.Warn("routing neighbors not read", "command", cmd, "err", err, "output", lastLines(out))
-			return false
+			reasons = append(reasons, daemon+" is not running")
+			return true
 		}
 		if !converged(out) {
 			reasons = append(reasons, reason)
@@ -266,11 +319,11 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 		}
 		return d.bgpRestartHeld(vrf)
 	}
-	ok := check(w.ospf, "show ip ospf"+in+" neighbor json", func(out string) bool { return ospfFull(out, vrf) },
+	ok := check(w.ospf, "ospfd", "show ip ospf"+in+" neighbor json", func(out string) bool { return ospfFull(out, vrf) },
 		"ospf has no neighbor in Full") &&
-		check(w.ospf6, "show ipv6 ospf6"+in+" neighbor json", ospf6Full,
+		check(w.ospf6, "ospf6d", "show ipv6 ospf6"+in+" neighbor json", ospf6Full,
 			"ospfv3 has no neighbor in Full") &&
-		check(w.bgp, "show bgp"+in+" neighbors json", bgpOrHeld,
+		check(w.bgp, "bgpd", "show bgp"+in+" neighbors json", bgpOrHeld,
 			"bgp has no neighbor Established with the End-of-RIB received and sent (rfc4724 section 2)")
 	return strings.Join(reasons, "; "), ok
 }
