@@ -785,3 +785,20 @@ func TestARoleOnSeveralDevicesIsOneBinding(t *testing.T) {
 		t.Fatalf("a port of both kinds: %v", err)
 	}
 }
+
+// CPU 0 alone is no user plane: the kernel keeps its own time there
+// (hostprep). The answers' own check counts a list's entries, so CPU 0
+// named twice is two CPUs to it, and the refusal is the preparation
+// step's, before anything of the host is written.
+func TestAUserPlaneOnCPUZeroAloneFailsThePreparation(t *testing.T) {
+	w := newWorld(t)
+	a := boxAnswers
+	a.CPUs = "0,0"
+	code, _, stderr := w.install("", "--answers", w.answers(a))
+	if code != 1 || !strings.Contains(stderr, "prepare the host") || !strings.Contains(stderr, "CPU 0 alone cannot be isolated") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(w.root, "etc/default/grub.d/osvbng.cfg")); err == nil {
+		t.Fatal("a kernel command line was written")
+	}
+}

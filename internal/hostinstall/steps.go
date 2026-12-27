@@ -314,9 +314,6 @@ func (in *Installer) prepare(ctx context.Context) error {
 		return err
 	}
 	in.RebootNeeded = len(host.Booted(want)) > 0
-	if len(modules) == 0 {
-		return nil
-	}
 	if err := in.write("/etc/modules-load.d/osvbng.conf", strings.Join(modules, "\n")+"\n"); err != nil {
 		return err
 	}

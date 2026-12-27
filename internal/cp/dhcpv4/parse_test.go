@@ -422,3 +422,16 @@ func TestEditSkipsPadsAndStopsAtATruncatedOption(t *testing.T) {
 		t.Fatalf("truncated option kept: %x", out[headerLen+4:])
 	}
 }
+
+// The options are what follows the fixed header and the magic cookie;
+// a message that ends at the cookie has none.
+func TestRawOptionsOfAMessageThatEndsAtTheCookie(t *testing.T) {
+	m := &Message{Raw: make([]byte, headerLen+4)}
+	if got := m.RawOptions(); got != nil {
+		t.Fatalf("options %v of a message with none", got)
+	}
+	m.Raw = append(m.Raw, OptMessageType, 1, TypeOffer, OptEnd)
+	if got := m.RawOptions(); len(got) != 4 || got[0] != OptMessageType {
+		t.Fatalf("options %v", got)
+	}
+}
