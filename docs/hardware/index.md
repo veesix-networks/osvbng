@@ -125,6 +125,14 @@ card. No worker receives it first and shares it out.
   `osvbng-l2tp` that carries no traffic. VXLAN on its own ports, the
   host's or osvbng's, is not affected. Something else on the host bound
   to UDP port 1701 is: the tunnel is then shared out in software.
+- **A ConnectX port's kernel interface is put in all-multicast.** The
+  user plane does that itself for each ConnectX port it drives. Once a
+  port has virtual functions the card delivers multicast by what the
+  kernel interface asked for, and a function in all-multicast would
+  otherwise take every group the port had not joined: the port then
+  answers no IPv6 neighbour solicitation and hears no DHCPv6. Measured
+  on a ConnectX-5 with eight functions, 0 of 100 such frames reached
+  the port without it and 100 of 100 with it.
 - **A tunnel holds 61,440 sessions and a local address 4,095
   tunnels**, since four bits of each id are spent on this.
 - **One download or upload** stays on one worker, so its packets keep

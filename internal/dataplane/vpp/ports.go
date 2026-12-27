@@ -201,6 +201,7 @@ func (d *Driver) applyPort(id string, e *upv1.DataplanePort) error {
 	if err := d.applyFlowControl(id, name, e.GetFlowControl()); err != nil {
 		return err
 	}
+	d.hearAllMulticast(name)
 	d.circuits.setNamed(name, true)
 	if err := d.syncPortAdmin(ctx, api, name); err != nil {
 		return fmt.Errorf("dataplane_port %s: %w", id, err)
@@ -271,6 +272,39 @@ func (d *Driver) applyFlowControl(id, name string, on bool) error {
 		}
 	}
 	return nil
+}
+
+// setAllMulticast is the kernel's side of a ConnectX port's
+// all-multicast, a variable for the same reason.
+var setAllMulticast = kernelnet.SetAllMulticast
+
+// hearAllMulticast puts the kernel interface of each ConnectX device of
+// the port in all-multicast, which VPP has asked of DPDK already. A
+// ConnectX port that has virtual functions delivers multicast by what
+// the kernel interface asked for, not by what DPDK did, so without this
+// the port can miss every group the kernel did not join: the neighbour
+// solicitations for its own addresses and its subscribers' DHCPv6
+// (osvbng #992; kernelnet.SetAllMulticast has the measurement). It runs
+// at every apply of the port and changes only an interface that is not
+// in it. One that cannot be set does not refuse the port, as a receive
+// buffer that cannot be kept does not: the log says what it may miss.
+func (d *Driver) hearAllMulticast(name string) {
+	for _, p := range d.cfg.Launch.DPDK {
+		if (p.Role != name && p.Of != name) || !p.mlx5() || p.PCI == "" {
+			continue
+		}
+		ifname := pciNetdev(p.PCI)
+		if ifname == "" {
+			continue
+		}
+		did, err := setAllMulticast(ifname)
+		switch {
+		case err != nil:
+			d.log.Warn("kernel interface left out of all-multicast: the port can miss ipv6 neighbour discovery and dhcpv6 when its card has virtual functions", "port", name, "err", err)
+		case did:
+			d.log.Info("kernel interface put in all-multicast", "port", name, "interface", ifname)
+		}
+	}
 }
 
 // keepPortBuffer gives a port whose flow control is off the whole of

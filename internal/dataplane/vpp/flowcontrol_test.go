@@ -27,6 +27,7 @@ func init() {
 	sysfsNetdev = pciNetdev
 	setPause = func(string, bool) error { return nil }
 	keepReceiveBuffer = func(string) (uint32, error) { return 0, kernelnet.ErrNoPortBuffer }
+	setAllMulticast = func(string) (bool, error) { return false, nil }
 	pciNetdev = func(string) string { return "" }
 }
 

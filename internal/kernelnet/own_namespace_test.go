@@ -133,3 +133,17 @@ func TestRoCEAsksTheKernel(t *testing.T) {
 		t.Fatal("a plain user brought lo up")
 	}
 }
+
+// osvbng #992: an interface that is not there is an error naming it,
+// and the kernel refuses a plain user the change, by the interface's
+// name, where the interface is not in all-multicast already.
+func TestAllMulticastAsksTheKernel(t *testing.T) {
+	if _, err := SetAllMulticast(absent); err == nil || !strings.Contains(err.Error(), "interface "+absent) {
+		t.Fatalf("an absent interface: %v", err)
+	}
+	plainUser(t)
+	did, err := SetAllMulticast("lo")
+	if did || (err != nil && !strings.Contains(err.Error(), "interface lo: all-multicast")) {
+		t.Fatalf("lo: did %v, %v", did, err)
+	}
+}
