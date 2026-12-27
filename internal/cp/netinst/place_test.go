@@ -50,11 +50,14 @@ func (o onlyUpserts) ApplyTo(up string, upserts []*upv1.Entity, dels []*upv1.Del
 // is to hold: one that cannot be stored is reported with what the
 // first pass applied.
 func TestReconcileReportsARemovalThatCannotBeStored(t *testing.T) {
-	comp, placer := start(t)
+	comp, _ := start(t)
 	if err := commit(t, comp.Datastore(), cfg); err != nil {
 		t.Fatal(err)
 	}
 	tree, _ := comp.Datastore().Running()
+	// A store of the test's own: the component's reconciler runs beside
+	// the test and would take the stray away first.
+	placer := newFakePlacer()
 	if _, err := (&reconciler{placer: placer}).Reconcile(context.Background(), tree); err != nil {
 		t.Fatal(err)
 	}
