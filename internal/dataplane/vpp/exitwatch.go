@@ -38,7 +38,7 @@ func processGone(pid int, stop <-chan struct{}) (<-chan struct{}, error) {
 		return nil, fmt.Errorf("pidfd_open %d: %w", pid, err)
 	}
 	wake, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
-	if err != nil {
+	if err != nil { // covskip: the kernel refuses an eventfd only for want of descriptors or memory
 		unix.Close(pidfd)
 		return nil, fmt.Errorf("eventfd: %w", err)
 	}
@@ -80,7 +80,7 @@ func fileAppears(path string, stop <-chan struct{}) (<-chan struct{}, error) {
 	appeared := make(chan struct{})
 	dir, name := filepath.Dir(path), filepath.Base(path)
 	ifd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
-	if err != nil {
+	if err != nil { // covskip: the kernel refuses an inotify instance only for want of descriptors, instances or memory
 		return nil, fmt.Errorf("inotify: %w", err)
 	}
 	if _, err := unix.InotifyAddWatch(ifd, dir, unix.IN_CREATE|unix.IN_MOVED_TO); err != nil {
@@ -93,7 +93,7 @@ func fileAppears(path string, stop <-chan struct{}) (<-chan struct{}, error) {
 		return appeared, nil
 	}
 	wake, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
-	if err != nil {
+	if err != nil { // covskip: the kernel refuses an eventfd only for want of descriptors or memory
 		unix.Close(ifd)
 		return nil, fmt.Errorf("eventfd: %w", err)
 	}
