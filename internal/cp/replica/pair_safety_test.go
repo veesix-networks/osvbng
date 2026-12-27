@@ -339,6 +339,16 @@ func TestRunWitness(t *testing.T) {
 	if err := RunWitness(context.Background(), log, "127.0.0.1:-1", t.TempDir(), time.Second); err == nil {
 		t.Fatal("a listener with no port")
 	}
+	// A service manager that cannot be told is said and stops nothing:
+	// the witness votes all the same.
+	t.Setenv("NOTIFY_SOCKET", filepath.Join(t.TempDir(), "absent"))
+	ctx, cancel = context.WithCancel(context.Background())
+	go func() { done <- RunWitness(ctx, log, "127.0.0.1:0", t.TempDir(), time.Second) }()
+	waitLog(t, buf, "telling the service manager")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The lease modes and the stores each needs.
