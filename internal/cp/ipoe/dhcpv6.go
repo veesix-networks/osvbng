@@ -334,6 +334,17 @@ func (f *Frontend) OnCommitted(bus.Event) {
 			continue
 		}
 		bind, held := alloc.Lookup(s.Key)
+		// A session a Router Solicitation started that holds nothing
+		// on a profile that serves no IPv6: an earlier pass freed its
+		// prefix and its ending was refused then (the store, the
+		// lock). The pass that freed the prefix found the session by
+		// what it held, so nothing found it again and it stayed for
+		// good; it is ended at this commit, as a removed circuit's
+		// session is at the commit after (pipeline.OnCommitted).
+		if s.Context.GetIpoeRs() != nil && !d.IPv6Enabled && (!held || !bind.Held()) {
+			f.endRsSession(s.Key)
+			continue
+		}
 		if !held {
 			continue
 		}
@@ -378,9 +389,7 @@ func (f *Frontend) OnCommitted(bus.Event) {
 		// with nothing: its prefix gone and no lease beside it, it
 		// ends here (ADR 0105 point 4).
 		if left, held := alloc.Lookup(s.Key); s.Context.GetIpoeRs() != nil && (!held || !left.Leased()) {
-			if err := f.core.Terminate(s.Key, journalv1.TerminateCause_TERMINATE_CAUSE_ADMIN_RESET); err != nil {
-				f.sample.Error("family sweep terminate failed", "key", s.Key, "err", err)
-			}
+			f.endRsSession(s.Key)
 			continue
 		}
 		ended, err := f.core.Narrow(s.Key, journalv1.TerminateCause_TERMINATE_CAUSE_ADMIN_RESET)
@@ -391,6 +400,15 @@ func (f *Frontend) OnCommitted(bus.Event) {
 		if f.log.Enabled(context.Background(), slog.LevelDebug) {
 			f.log.Debug("family ended by the profile", "key", s.Key, "ac", s.Circuit, "profile", d.Profile, "ipv4", d.IPv4Enabled, "ipv6", d.IPv6Enabled, "session_ended", ended)
 		}
+	}
+}
+
+// endRsSession ends a session a Router Solicitation started whose
+// profile no longer serves IPv6 (ADR 0105 point 4). An ending that is
+// refused is logged and left for the next commit's sweep.
+func (f *Frontend) endRsSession(key string) {
+	if err := f.core.Terminate(key, journalv1.TerminateCause_TERMINATE_CAUSE_ADMIN_RESET); err != nil {
+		f.sample.Error("family sweep terminate failed", "key", key, "err", err)
 	}
 }
 
