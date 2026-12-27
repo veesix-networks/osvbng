@@ -104,6 +104,20 @@ func TestNoLinkIsLookedForWhereNoneCanBe(t *testing.T) {
 	d.circuits.putOrphan(&adopted)
 	api.failNext = "srg ra 101 ether"
 	mustApply(t, d, "ipoe_session", "sess-1", plain)
+
+	// An adopted session with no IPv6 route never had a link: none is
+	// looked for.
+	routeless := adopted
+	routeless.FramedRoutes = ""
+	d.circuits.deleteSession("sess-1")
+	d.circuits.putOrphan(&routeless)
+	api.calls = nil
+	mustApply(t, d, "ipoe_session", "sess-1", plain)
+	for _, c := range api.calls {
+		if strings.HasPrefix(c, "srg ra ") {
+			t.Fatalf("a link was looked for: %q", api.calls)
+		}
+	}
 }
 
 // AIV-4 and RST-5 under a circuit's change: the sessions of a circuit

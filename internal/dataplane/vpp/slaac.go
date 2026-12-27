@@ -283,7 +283,7 @@ func (d *Driver) refreshSlaacLinks(ctx context.Context, api apiClient, acID stri
 	for _, id := range d.circuits.slaacLinksOn(acID) {
 		s, ok := d.circuits.sessionByID(id)
 		cur, had := d.circuits.slaacLinkOf(id)
-		if !ok || !had {
+		if !ok || !had { // covskip: slaacLinksOn lists a session that has a link, and nothing changes the registry inside one apply
 			continue
 		}
 		if !advertises {
