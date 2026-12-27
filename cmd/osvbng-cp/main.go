@@ -138,7 +138,7 @@ func main() {
 	// belongs to the package whose records changed.
 	if *convertDataTo != 0 {
 		err := dataformat.Back(*dataDir, *convertDataTo, func(from int) error {
-			if from != 2 {
+			if from != 2 { // covskip: Back hands over the formats above the one asked for up to dataformat.Current, which is 2
 				return dataformat.StepBack(from)
 			}
 			j, err := journal.Open(*dataDir)
@@ -170,7 +170,7 @@ func main() {
 			fatal("config store", err)
 		}
 		schema, err := builtin.Schema()
-		if err != nil {
+		if err != nil { // covskip: the modules are compiled in, and a build whose modules do not load fails internal/cp/builtin's tests
 			fatal("schema", err)
 		}
 		if err := config.CheckStored(schema, store); err != nil {

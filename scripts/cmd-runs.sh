@@ -92,6 +92,49 @@ seed=tests/01-ipoe-punt/config/cp/config.json
 life "configuration seeded" "$cp" -data "$work/cp10" -gnmi-listen 127.0.0.1:0 -gnmi-insecure-loopback -cpri-listen 127.0.0.1:0 -listen 127.0.0.1:0 -config-seed "$seed"
 life "seed ignored" "$cp" -data "$work/cp10" -gnmi-listen 127.0.0.1:0 -gnmi-insecure-loopback -cpri-listen 127.0.0.1:0 -listen 127.0.0.1:0 -config-seed "$seed"
 
+# -check-config (#860): the stored configuration read under this
+# release's schema and nothing started: a file store and a journal one
+# that load, a store of no known kind, a journal that cannot be
+# opened, and a generation that is not a tree.
+run 0 "$cp" -data "$work/cp10" -check-config
+run 0 "$cp" -data "$work/cc-journal" -config-store journal -check-config
+run 1 "$cp" -data "$work/cc-nope" -config-store nope -check-config
+run 1 "$cp" -data "$ro/cc" -config-store journal -check-config
+for f in "$work/cp10/config"/*; do echo 'not a generation' > "$f"; done
+run 1 "$cp" -data "$work/cp10" -check-config
+# -convert-data-to (ADR 0098 point 7): format 2 data whose journal
+# cannot be opened is not converted.
+mkdir -p "$work/conv" && echo 2 > "$work/conv/FORMAT" && chmod 0500 "$work/conv"
+run 1 "$cp" -data "$work/conv" -convert-data-to 1
+chmod 0700 "$work/conv"
+
+# A pair on loopback (ADR 0090): a witness and two CPs, one of which
+# leads and the other follows, each under a service manager that
+# cannot be told it is ready (ADR 0108), which stops neither.
+pair="-lease pair -config-store journal -lease-duration 2s -lease-renew-deadline 1500ms -lease-retry-period 300ms -gnmi-insecure-loopback"
+timeout 60 "$cp" -lease-witness 127.0.0.1:19604 -data "$work/wit" >"$work/wit.log" 2>&1 &
+wit_pid=$!
+await "$work/wit.log" "osvbng-cp witness"
+NOTIFY_SOCKET="$work/absent" timeout 60 "$cp" -data "$work/pa" $pair -metrics-listen 127.0.0.1:19602 \
+  -lease-voters 127.0.0.2:19613,127.0.0.1:19604 -lease-vote-listen 127.0.0.1:19613 -replica-name 127.0.0.1 -ship-listen 127.0.0.1:19623 \
+  -gnmi-listen 127.0.0.1:19639 -cpri-listen 127.0.0.1:19601 -listen 127.0.0.1:19600 >"$work/pa.log" 2>&1 &
+pa_pid=$!
+NOTIFY_SOCKET="$work/absent" timeout 60 "$cp" -data "$work/pb" $pair -metrics-listen 127.0.0.2:19602 \
+  -lease-voters 127.0.0.1:19613,127.0.0.1:19604 -lease-vote-listen 127.0.0.2:19613 -replica-name 127.0.0.2 -ship-listen 127.0.0.2:19623 \
+  -gnmi-listen 127.0.0.2:19639 -cpri-listen 127.0.0.2:19601 -listen 127.0.0.2:19600 >"$work/pb.log" 2>&1 &
+pb_pid=$!
+cat_pair() { cat "$work/pa.log" "$work/pb.log" > "$work/pair-both.log" 2>/dev/null; }
+for _ in $(seq 1 200); do
+  cat_pair
+  grep -q "osvbng-cp serving" "$work/pair-both.log" && grep -q "snapshot applied" "$work/pair-both.log" &&
+    [ "$(grep -c "telling the service manager" "$work/pair-both.log")" -ge 2 ] && break
+  sleep 0.1
+done
+cat_pair
+[ "$(grep -c "telling the service manager" "$work/pair-both.log")" -ge 2 ] || { echo "cmd-runs: the pair did not lead and follow under an absent service manager" >&2; tail -n 3 "$work/pa.log" "$work/pb.log" >&2; }
+kill -TERM "$pa_pid" "$pb_pid" "$wit_pid" 2>/dev/null
+wait "$pa_pid" "$pb_pid" "$wit_pid" 2>/dev/null
+
 # yangtree: the built-in modules, a directory that has none, a selector
 # nothing matches, and modules read from the tree.
 run 0 "$yt"
@@ -133,9 +176,12 @@ await "$work/pair-cp.log" '"msg":"session event"'
 run 2 "$cli"
 run 0 "$cli" -addr 127.0.0.1:19339 show components
 # osvbng update is the host tool, not a client of the CP: its usage
-# refusal reaches main's other branch. bundle: a usage refusal.
+# refusal reaches main's other branch, as do install's, host's and
+# vm's. bundle: a usage refusal.
 run 2 "$cli" update
 run 2 "$cli" install
+run 2 "$cli" host
+run 2 "$cli" vm
 run 2 "$bin/bundle"
 kill -TERM "$cp_pid" 2>/dev/null
 wait "$cp_pid" 2>/dev/null || { echo "cmd-runs: pair cp exited $? after SIGTERM" >&2; tail -n 5 "$work/pair-cp.log" >&2; }
