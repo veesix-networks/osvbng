@@ -229,3 +229,18 @@ func TestTheLineIsBuiltFromItsRecord(t *testing.T) {
 		t.Fatal("a line's frontend answers")
 	}
 }
+
+// L2GW-14: a line whose handoff's outer tag is one of the two older
+// QinQ types leaves with that type, whatever the DOT1Q flag an earlier
+// release's record carries says.
+func TestTheLinesOuterTagTypeIsItsHandoffs(t *testing.T) {
+	f := New(slog.Default(), nil, nil)
+	for tpid, want := range map[uint32]upv1.Tpid{0x9100: upv1.Tpid_TPID_QINQ_9100, 0x9200: upv1.Tpid_TPID_QINQ_9200, 0: upv1.Tpid_TPID_DOT1AD} {
+		sc := &journalv1.SessionContext{OuterVlan: 150, InnerVlan: 42, L2Gw: &journalv1.L2GwEvidence{
+			HandoffPort: "core0", EgressOuterVlan: 210, EgressOuterTpid: tpid}}
+		st := f.Entity(sc, pipeline.EntityCommon{ID: "s1", Circuit: "wh"}).GetL2GwCircuit().GetHandoff().GetStack()
+		if len(st) != 1 || st[0].GetTpid() != want || st[0].GetVid() != 210 {
+			t.Errorf("tpid %#x: stack %v, want %v", tpid, st, want)
+		}
+	}
+}

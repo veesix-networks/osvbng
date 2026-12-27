@@ -157,3 +157,42 @@ func TestShowRoundTrip(t *testing.T) {
 		t.Fatal("a failed show send did not end the association")
 	}
 }
+
+// ADR 0134 at the server: a UP's load is asked as a show and answered
+// in the reply's own member, and a UP that is not associated is the
+// error it is for any show.
+func TestLoadIsAskedOfTheUPAsAShow(t *testing.T) {
+	s, err := NewServer(slog.Default(), "shard-test", newJournal(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := s.Load(ctx, "up-1"); err == nil || !strings.Contains(err.Error(), "not associated") {
+		t.Fatalf("not associated: %v", err)
+	}
+	sctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := &recordingStream{ctx: sctx, cancel: cancel, done: make(chan struct{}),
+		in: make(chan *upv1.UpMessage, 8), out: make(chan *upv1.CpMessage, 256)}
+	st.in <- &upv1.UpMessage{Kind: &upv1.UpMessage_Hello{Hello: &upv1.Hello{NodeId: "node-1", LogicalUpId: "up-1", StateEpoch: 1, Capabilities: advertising()}}}
+	go func() { s.Associate(st); close(st.done) }()
+	go func() {
+		for m := range st.out {
+			if q := m.GetRoutingShow(); q != nil && q.GetKind() == upv1.RoutingShowQuery_KIND_LOAD {
+				st.in <- &upv1.UpMessage{Kind: &upv1.UpMessage_RoutingShow{RoutingShow: &upv1.RoutingShowReply{Id: q.GetId(),
+					Load: &upv1.DataplaneLoad{Workers: []*upv1.WorkerLoad{{Index: 0, Cpu: 3}}}}}}
+			}
+		}
+	}()
+	var load *upv1.DataplaneLoad
+	// As in TestShowRoundTrip: the wait bounds how long the association
+	// may take to come up, not what it does.
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if load, err = s.Load(ctx, "up-1"); err == nil {
+			break
+		}
+	}
+	if err != nil || len(load.GetWorkers()) != 1 || load.GetWorkers()[0].GetCpu() != 3 {
+		t.Fatalf("the load: %v %v", load, err)
+	}
+}

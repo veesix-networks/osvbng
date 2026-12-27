@@ -284,7 +284,7 @@ func TestFramedIPv6RouteParsing(t *testing.T) {
 			t.Errorf("%q: %q %v, want %q", text, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "2001:db8:3::/48", "2001:db8:3:: ::", "nope ::", "2001:db8:3::/129 ::", "2001:db8:3::/48 gw", "2001:db8:3::/48 10.0.0.1", "10.0.0.0/8 ::", "::ffff:10.0.0.0/104 ::"} {
+	for _, bad := range []string{"", "2001:db8:3::/48", "2001:db8:3:: ::", "nope ::", "2001:db8:3::/129 ::", "2001:db8:3::/48 gw", "2001:db8:3::/48 10.0.0.1", "10.0.0.0/8 ::", "::ffff:10.0.0.0/104 ::", "2001:db8:3::/48 :: metric"} {
 		if _, _, err := framedRoute6(bad); err == nil {
 			t.Errorf("%q parsed", bad)
 		}

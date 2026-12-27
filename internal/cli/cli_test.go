@@ -140,6 +140,10 @@ type fake struct {
 	actionErr error
 	failPath  string
 	subErr    error
+	// later is what a path answers from its second read on, for a
+	// counter that rose between two reads.
+	later map[string]string
+	reads map[string]int
 	// The transaction verbs (configure_test.go): what each call
 	// carried, the diff to answer, one error for every verb.
 	users   []string
@@ -150,6 +154,8 @@ type fake struct {
 	commits []*miv1.CommitRequest
 	changes []*miv1.Change
 	txErr   error
+	// commitErr fails the commit alone, after its diff was read.
+	commitErr error
 }
 
 func (f *fake) seen(ctx context.Context) {
@@ -171,6 +177,13 @@ func (f *fake) Get(ctx context.Context, req *gpb.GetRequest) (*gpb.GetResponse, 
 		return nil, status.Error(codes.Unavailable, "the CP is going away")
 	}
 	js, ok := answers[p]
+	if f.reads == nil {
+		f.reads = map[string]int{}
+	}
+	f.reads[p]++
+	if next, moved := f.later[p]; moved && f.reads[p] > 1 {
+		js = next
+	}
 	if !ok {
 		return nil, status.Errorf(codes.NotFound, "%s has no value", p)
 	}

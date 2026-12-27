@@ -85,6 +85,11 @@ func TestARequestNamingAnInstanceMatchesByIt(t *testing.T) {
 	if _, err := r.p.Disconnect(mm, nil); !errors.Is(err, ErrNoSession) {
 		t.Fatalf("a disconnect in another instance: %v", err)
 	}
+	// An instance the configuration does not have matches no session.
+	mm.NetworkInstance = "nope"
+	if _, err := r.p.Disconnect(mm, nil); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("a disconnect in an instance nobody configured: %v", err)
+	}
 	mm.NetworkInstance = "vrf-1"
 	if got, err := r.p.Disconnect(mm, nil); err != nil || got.Ended != 1 {
 		t.Fatalf("a disconnect in the session's instance: %+v %v", got, err)
@@ -134,6 +139,19 @@ func TestAaaQosPolicyReplacesTheProfiles(t *testing.T) {
 	bob := r.bound(t, 2, "bob", AuthResult{ServiceProfile: "policed"})
 	if _, err := r.p.Change(Match{UserName: "bob", Policies: scope(bob)}, Change{DownstreamScheduler: "shaped"}); !errors.Is(err, ErrUnknownQos) || !strings.Contains(err.Error(), "no rate") {
 		t.Fatalf("a scheduler with no rate: %v", err)
+	}
+	// The rate is looked for in the service profile the same change
+	// names, where it names one.
+	if _, err := r.p.Change(Match{UserName: "bob", Policies: scope(bob)}, Change{DownstreamScheduler: "shaped", ServiceProfile: "policed"}); !errors.Is(err, ErrUnknownQos) || !strings.Contains(err.Error(), "no rate") {
+		t.Fatalf("a scheduler and a service profile with no rate: %v", err)
+	}
+	// An upstream policer alone replaces the layer's and leaves the
+	// rest of it.
+	if _, err := r.p.Change(Match{UserName: "alice", Policies: scope(sc)}, Change{UpstreamPolicer: "bronze"}); err != nil {
+		t.Fatal(err)
+	}
+	if q := r.context(sc).GetAaaQos(); q.GetUpstreamPolicer() != "bronze" || q.GetDownstreamScheduler() != "shaped" {
+		t.Fatalf("the layer after the upstream policer: %v", q)
 	}
 }
 

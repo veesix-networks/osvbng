@@ -25,3 +25,19 @@ func TestViewNamesTheNatPools(t *testing.T) {
 		t.Fatalf("nat pools in the view: %v", names.natPools)
 	}
 }
+
+// ADR 0060 point 8: the view names the committed policers and
+// scheduler profiles, which an Accept's or a CoA's are checked
+// against; one the configuration does not hold is refused by name
+// (accept_test.go).
+func TestViewNamesThePolicersAndSchedulerProfiles(t *testing.T) {
+	js := labJSON("RADIUS", `"authentication-group": "g1", "password": "secret"`, serverJSON("127.0.0.1", 1, ""))
+	js = strings.TrimSuffix(strings.TrimSpace(js), "}") + `,
+	  "qos": {"policers": {"policer": [{"config": {"name": "gold", "cir": 8000000, "pir": 12000000, "bc": 16000, "be": 32000}}]},
+	    "scheduler-profiles": {"scheduler-profile": [{"config": {"name": "shaped", "burst": 16000, "queue-limit": 64000}}]}}}`
+	pr, _, _ := newProvider(t, js)
+	names := pr.current().names
+	if !names.policers["gold"] || names.policers["silver"] || !names.schedulers["shaped"] || names.schedulers["plain"] {
+		t.Fatalf("policers %v and scheduler profiles %v in the view", names.policers, names.schedulers)
+	}
+}

@@ -216,3 +216,88 @@ func TestTheUserPlaneReportsTheDevicesItHas(t *testing.T) {
 		t.Fatal("a driver that launches nothing reports devices")
 	}
 }
+
+// The steps of a launch's binding that the node itself may refuse: a
+// PCI address with no device there, a kernel interface that cannot be
+// brought up, a script that fails without a word, and devices the
+// binding's own rules do not take. Each leaves its role unbound with
+// the reason, or is the launch's error where no binding can be made.
+func TestALaunchSaysWhatTheNodeRefused(t *testing.T) {
+	root := fakeSys(t, map[string]string{"0000:41:00.0": "ixgbevf", "0000:41:00.1": "ixgbevf"}, "ens4", "ens5")
+	os.WriteFile(filepath.Join(root, "bind"), nil, 0o755)
+	bindDPDKPath = filepath.Join(root, "bind")
+	runBindDPDK = func(spec string) ([]byte, error) {
+		if strings.HasPrefix(spec, "core0:") {
+			return nil, errors.New("exit status 127")
+		}
+		return []byte("0000:41:00.0 bound to vfio-pci\n"), nil
+	}
+	prepareHostIf = func(ifname string) error {
+		if ifname == "ens5" {
+			return errors.New("operation not permitted")
+		}
+		return nil
+	}
+	lc := defaultLaunchConfig()
+	lc.Hugepages = 1 << 30
+	d := New(slog.Default(), Config{LaunchVPP: true, Launch: lc}, nil)
+	if err := d.bindLife(map[string][]string{
+		"access0": {"0000:41:00.0"},
+		"core0":   {"0000:41:00.1"},
+		"gone0":   {"0000:99:00.0"},
+		"lan0":    {"ens4"},
+		"lan1":    {"ens5"},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	for role, want := range map[string]string{
+		"core0": "exit status 127",
+		"gone0": "this node has no PCI device 0000:99:00.0",
+		"lan1":  "interface ens5 could not be brought up promiscuous: operation not permitted",
+	} {
+		if d.cfg.UnboundPorts[role] != want {
+			t.Errorf("%s unbound with %q, want %q", role, d.cfg.UnboundPorts[role], want)
+		}
+	}
+	if len(d.cfg.Launch.DPDK) != 1 || d.cfg.Launch.DPDK[0].Role != "access0" || d.cfg.HostPorts["ens4"] != "lan0" {
+		t.Fatalf("bound: dpdk %+v host %v", d.cfg.Launch.DPDK, d.cfg.HostPorts)
+	}
+	// One device cannot carry two roles: no binding, the launch's error.
+	if err := d.bindLife(map[string][]string{"lan0": {"ens4"}, "lan2": {"ens4"}}, false); err == nil {
+		t.Fatal("one interface bound to two roles")
+	}
+	// An aggregated role without hugepages is unbound by its own name,
+	// never by a member's.
+	d = New(slog.Default(), Config{LaunchVPP: true, Launch: defaultLaunchConfig()}, nil)
+	if err := d.bindLife(map[string][]string{"access0": {"0000:41:00.0", "0000:41:00.1"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.cfg.UnboundPorts) != 1 || !strings.Contains(d.cfg.UnboundPorts["access0"], "hugepages") {
+		t.Fatalf("an aggregated role with no hugepages: %v", d.cfg.UnboundPorts)
+	}
+}
+
+// The node's own side of a launch, as the kernel and the script answer
+// it: the script is run with the role's devices in its environment and
+// its words come back, and a kernel interface that is not there, or
+// that a plain user may not change, is an error.
+func TestTheNodesHooksAskTheNode(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "bind")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"asked for $OSVBNG_DPDK_PORTS\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := bindDPDKPath
+	bindDPDKPath = script
+	t.Cleanup(func() { bindDPDKPath = old })
+	if out, err := runBindDPDK("access0:0000:41:00.0"); err != nil || strings.TrimSpace(string(out)) != "asked for access0:0000:41:00.0" {
+		t.Fatalf("the script: %q %v", out, err)
+	}
+	if err := prepareHostIf("osvbng-test-absent"); err == nil {
+		t.Fatal("an absent interface was prepared")
+	}
+	if os.Geteuid() != 0 { // as root the kernel would make lo promiscuous
+		if err := prepareHostIf("lo"); err == nil {
+			t.Fatal("a plain user brought lo up promiscuous")
+		}
+	}
+}

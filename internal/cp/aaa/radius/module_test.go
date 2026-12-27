@@ -18,6 +18,7 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/nat"
 	"github.com/veesix-networks/osvbng/internal/cp/netinst"
 	"github.com/veesix-networks/osvbng/internal/cp/pipeline"
+	"github.com/veesix-networks/osvbng/internal/cp/qos"
 	"github.com/veesix-networks/osvbng/internal/cp/routing"
 	"github.com/veesix-networks/osvbng/internal/cp/userplanes"
 	"github.com/veesix-networks/osvbng/internal/journal"
@@ -49,7 +50,10 @@ func startComponent(t *testing.T) *config.Component {
 	comp, err := config.New(slog.Default(), nil, config.ComponentOptions{Persistence: config.NewMemory(5)},
 		userplanes.Registration(nil), netinst.Registration(noPlacer{}), access.Registration(noPlacer{}),
 		routing.Registration(noPlacer{}), pipeline.Registration(), ipam.Registration(), aaa.Registration(), Registration(),
-		nat.Registration(noPlacer{}, nat.NewKeys(kj), nat.NewRecorder(slog.Default()), nil, nil))
+		nat.Registration(noPlacer{}, nat.NewKeys(kj), nat.NewRecorder(slog.Default()), nil, nil),
+		// And the qos module, for the policers and scheduler profiles
+		// an Accept's names are checked against (ADR 0060).
+		qos.Registration(noPlacer{}))
 	if err != nil {
 		t.Fatal(err)
 	}

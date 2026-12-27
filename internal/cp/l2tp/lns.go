@@ -908,10 +908,8 @@ func (f *LNS) TakeReply(fctx *pipeline.FrameContext) bool {
 		err := fctx.Serialize(key, func() {
 			// Stage 2b for a reply from the core side: the session's own
 			// group, whose active member the reply leaves through.
-			if err := fctx.Place(key, s.group); err != nil {
-				if !errors.Is(err, pipeline.ErrNotGroupsActive) {
-					f.c.drop("refused: placement")
-				}
+			if err := fctx.Place(key, s.group); err != nil { // covskip: a tunnel group's circuit is in exactly one resilience group (module.go), and Place refuses nothing on a circuit of one
+				f.c.drop("refused: placement")
 				return
 			}
 			// The session again, as the key's one holder: an ending

@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
@@ -123,5 +126,65 @@ func TestRequest(t *testing.T) {
 	}
 	if len(f.actions) != sent {
 		t.Fatal("a refused request reached the CP")
+	}
+}
+
+// What a `request` cannot be resolved to is said before anything is
+// sent: a place the model does not have, a list of several keys given
+// too few, an action the node does not have asked about with `?`, and
+// a message for an action that takes none. `?` says a list on the way
+// to an action is one, and by what it is named.
+func TestARequestThatCannotBeResolvedIsRefused(t *testing.T) {
+	s := builtinSchema(t)
+	words := strings.Fields
+	nowhere := config.Path{{Name: "crate"}}
+	if _, _, _, err := walkToAction(s, nowhere, nil); err == nil {
+		t.Error("a walk from a place the model does not have")
+	}
+	if _, err := requestTarget(s, nowhere, words("restart-dataplane"), ""); err == nil {
+		t.Error("a request from a place the model does not have")
+	}
+	if _, err := requestCandidates(s, nowhere, nil); err == nil {
+		t.Error("? from a place the model does not have")
+	}
+	if _, err := requestTarget(s, nil, words("user-planes user-plane up-1 load receive-spreads receive-spread access0"), ""); err == nil ||
+		!strings.Contains(err.Error(), "receive-spread is named by") || !strings.Contains(err.Error(), "1 of 2 given") {
+		t.Errorf("one key of two: %v", err)
+	}
+	if _, err := requestCandidates(s, nil, words("user-planes user-plane up-1 relaunch")); err == nil ||
+		!strings.Contains(err.Error(), `user-planes user-plane up-1 has no action "relaunch": it has`) {
+		t.Errorf("? after what is no action: %v", err)
+	}
+	if _, err := requestTarget(s, nil, words("subscriber-management l2tp tunnels tunnel t-1 clear"), "why"); err == nil ||
+		!strings.Contains(err.Error(), `clear has no input "message": it takes none`) {
+		t.Errorf("a message for an action that takes none: %v", err)
+	}
+	cs, err := requestCandidates(s, nil, words("user-planes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range cs {
+		found = found || c.word == "user-plane" && c.what == "list by name"
+	}
+	if !found {
+		t.Errorf("? at user-planes: %+v", cs)
+	}
+}
+
+// An action the CP refuses, or answers with what is no JSON, is the
+// command's error.
+func TestARequestTheCPRefusesFails(t *testing.T) {
+	f := &fake{actionErr: status.Error(codes.FailedPrecondition, "the user plane is not associated")}
+	addr := serve(t, f, nil)
+	args := []string{"-addr", addr, "request", "user-planes", "user-plane", "up-1", "restart-dataplane"}
+	if _, errw, code := run(t, context.Background(), args...); code != 1 || !strings.Contains(errw, "the user plane is not associated") {
+		t.Errorf("a refused action: %d %q", code, errw)
+	}
+	f.mu.Lock()
+	f.actionErr, f.actionOut = nil, "{"
+	f.mu.Unlock()
+	if _, errw, code := run(t, context.Background(), args...); code != 1 || !strings.Contains(errw, "the CP's output") {
+		t.Errorf("an output that is no JSON: %d %q", code, errw)
 	}
 }

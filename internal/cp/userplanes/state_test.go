@@ -128,6 +128,9 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 		status: &upv1.StatusReport{AppliedGeneration: &upv1.Generation{Value: 7}, MirrorGeneration: &upv1.Generation{Value: 7}, DataplaneEpoch: 2,
 			DataplaneLastExit: "vpp died (signal: aborted)",
 			HostFindings:      []string{"cpus-not-adaptive-tick", "siblings-not-isolated"},
+			// A device with no PCI address, a container's veth, is
+			// known by the kernel's name for it.
+			Devices: []*upv1.HostDevice{{KernelName: "eth1", Driver: "veth", LinkUp: true, Port: "access0"}},
 			Ports: []*upv1.PortStatus{{Port: "access0", LinkUp: true, SpeedMbps: 10000, Members: []*upv1.PortMemberStatus{
 				{Index: 0, LinkUp: true, InAggregate: true, PartnerSystemId: "02:00:00:00:00:09", PartnerKey: 15},
 				{Index: 1, LinkUp: true}}}}},
@@ -147,7 +150,8 @@ func TestUserPlaneStateFromTheServer(t *testing.T) {
 		"capabilities/access-technology": "IPOE PPPOE", "capabilities/routing-protocol": "BGP", "capabilities/transport": "QINQ",
 		"applied-generation": "7", "mirror-generation": "7", "desired-generation": "9", "dataplane-epoch": "2",
 		"last-audit-clean": "true", "pending-dataplane-restart": "false",
-		"refused-entities": "1",
+		"refused-entities":                       "1",
+		"devices/device[name=eth1]/state/driver": "veth", "devices/device[name=eth1]/state/port": "access0",
 		"refusals/refusal[type=dataplane_port][id=spare0]/state/reason": "this node has no interface ens9",
 		"last-dataplane-exit": "vpp died (signal: aborted)",
 		"host-findings":       "cpus-not-adaptive-tick siblings-not-isolated",

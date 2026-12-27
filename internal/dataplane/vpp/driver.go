@@ -641,7 +641,7 @@ func (d *Driver) Run(ctx context.Context) error {
 	// research/dataplane-restart-without-interface-loss.md, DRI-3).
 	if pid > 0 {
 		gone, err := processGone(pid, attachCtx.Done())
-		if err != nil {
+		if err != nil { // covskip: a pid VPP named itself by is refused a pidfd only for want of descriptors or memory
 			d.log.Warn("vpp's exit is not watched, the liveness check finds a dead one", "pid", pid, "err", err)
 		} else {
 			go func() {
@@ -1153,7 +1153,7 @@ func (d *Driver) Inject(frame *cpriv1.CpFrame) error {
 			if kept {
 				return nil
 			}
-			if retry {
+			if retry { // covskip: only when an apply lands between l2tpInject's refusal and hold's second look; hold's answer is TestWhatIsHeldForAnL2tpEntityKeepsItsBounds'
 				swIfIndex, flags, err = d.l2tpInject(frame)
 			}
 		}

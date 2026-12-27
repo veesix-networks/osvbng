@@ -219,7 +219,7 @@ var (
 		if err := netlink.LinkSetUp(link); err != nil {
 			return err
 		}
-		return netlink.SetPromiscOn(link)
+		return netlink.SetPromiscOn(link) // covskip: the kernel takes the step before it from root alone, and no test runs as root; tests/56-host-packages proves it on an installed host
 	}
 )
 

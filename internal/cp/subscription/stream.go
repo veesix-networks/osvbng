@@ -162,7 +162,7 @@ func (st *Stream) Run(ctx context.Context, h *Hub) error {
 			return nil
 		case <-triggered:
 			ev, ok := st.events.Take()
-			if !ok {
+			if !ok { // covskip: a wake left behind by an event an earlier Take or the Clear below already took; whether one is left is timing
 				continue
 			}
 			var changes []config.Change

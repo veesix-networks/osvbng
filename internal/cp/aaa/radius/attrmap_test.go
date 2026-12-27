@@ -480,3 +480,40 @@ func TestShippedAttributeMapFilesLoad(t *testing.T) {
 		})
 	}
 }
+
+// rfc2865 5.26 says a Vendor-Specific's String SHOULD be vendor type,
+// length, value triples and does not require it. One of a mapped
+// vendor that is not is nothing a rule can match and is handed on as
+// it came: a length below the two octets a triple takes, one past the
+// attribute's end, or a body too short to hold a triple at all.
+func TestAMappedVendorsAttributeThatIsNotTriplesIsKept(t *testing.T) {
+	_, v := mappedView(t)
+	m := v.groups["g1"].attrMap
+	for name, body := range map[string][]byte{
+		"a length below a triple's own": {1, 1, 'x'},
+		"a length past the end":         {1, 9, 'x'},
+		"one octet":                     {1},
+	} {
+		a, err := radius.NewVendorSpecific(9, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := reply(func(p *radius.Packet) { p.Add(rfc2865.VendorSpecific_Type, a) }, avpair("addr-pool=homes"))
+		out, ev := m.translate(in)
+		if ev.unusable {
+			t.Fatalf("%s: unusable: %v", name, ev.counts)
+		}
+		var kept bool
+		for _, avp := range out.Attributes {
+			if avp.Type != rfc2865.VendorSpecific_Type {
+				continue
+			}
+			if vendor, value, err := radius.VendorSpecific(avp.Attribute); err == nil && vendor == 9 && string(value) == string(body) {
+				kept = true
+			}
+		}
+		if !kept {
+			t.Errorf("%s: the attribute was not handed on as it came", name)
+		}
+	}
+}

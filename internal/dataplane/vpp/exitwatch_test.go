@@ -6,7 +6,9 @@ package vpp
 
 import (
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,4 +139,38 @@ func TestFileAppearsSeesARenameAndStops(t *testing.T) {
 	}
 	close(stopped)
 	stillOpen(t, "a stopped watch", quiet)
+}
+
+// A signal the agent takes while it watches (the runtime's own, an
+// operator's) interrupts the wait and does not end the watch: the
+// process's exit is still seen. A pid that can name no process is an
+// error, not a process that has gone.
+func TestProcessGoneWaitsThroughASignal(t *testing.T) {
+	took := make(chan os.Signal, 64)
+	signal.Notify(took, unix.SIGUSR1)
+	defer signal.Stop(took)
+	pid := standIn(t, `while :; do sleep 1; done`)
+	stop := make(chan struct{})
+	defer close(stop)
+	gone, err := processGone(pid, stop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every thread of the test takes the signal, the one in the wait
+	// among them.
+	for range 3 {
+		for _, tid := range ownThreads() {
+			_ = unix.Tgkill(os.Getpid(), tid, unix.SIGUSR1)
+		}
+		<-took
+	}
+	stillOpen(t, "a watch a signal interrupted", gone)
+	if err := unix.Kill(pid, unix.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	closedWithin(t, "a killed process after the signals", gone, time.Second)
+
+	if _, err := processGone(-1, stop); err == nil || !strings.Contains(err.Error(), "pidfd_open -1") {
+		t.Fatalf("a pid that names no process: %v", err)
+	}
 }

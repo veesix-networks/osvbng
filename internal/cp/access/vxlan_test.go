@@ -699,3 +699,13 @@ func TestParentMTUs(t *testing.T) {
 		t.Fatalf("%v", mtus)
 	}
 }
+
+// A terminator's address is an ipv6-address or ipv4-address to the
+// schema, which admits the characters alone: text that is no address
+// is refused by the leaf's name.
+func TestAVtepAddressThatDoesNotParseIsRefusedByName(t *testing.T) {
+	_, err := vtepAddress("vxlan-terminator vx9", "remote-address", "1:::2")
+	if err == nil || err.Error() != `vxlan-terminator vx9: remote-address "1:::2" is not an address` {
+		t.Fatalf("err %v", err)
+	}
+}

@@ -18,8 +18,13 @@ import (
 // No test of this package reaches a kernel interface of the machine it
 // runs on: a port's apply would otherwise set the flow control of
 // whatever NIC sits at the PCI address or under the name a test made
-// up. The tests of flow control put their own in.
+// up. The tests of flow control put their own in. sysfsNetdev is the
+// read of the machine's sysfs itself, which changes nothing, for the
+// one test that holds it to a card of the machine.
+var sysfsNetdev func(string) string
+
 func init() {
+	sysfsNetdev = pciNetdev
 	setPause = func(string, bool) error { return nil }
 	keepReceiveBuffer = func(string) (uint32, error) { return 0, kernelnet.ErrNoPortBuffer }
 	pciNetdev = func(string) string { return "" }
