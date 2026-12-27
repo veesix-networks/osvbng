@@ -96,6 +96,44 @@ sudo devlink dev reload pci/0000:12:00.0
 The reload ends the port's virtual functions for whoever has them, and gives the
 port its default MTU back.
 
+## Keep other memory off the user plane's NUMA node
+
+On a host with two sockets, anything else that works memory hard on
+the NUMA node the user plane's cards are on costs frames: a backup, a
+build, a log shipper, or the control plane and Redis of a one box
+install under load. The card writes what it receives into the user
+plane's memory, and when that node's memory channels are busy it
+cannot hand frames to the host and discards them at the port, on a
+box whose workers and queues had room. `osvbng host prepare` does
+not place other programs' memory: this is yours to do.
+
+How to tell: the port's `rx_discards_phy` (`ethtool -S`) climbs while
+VPP's `rx-miss` for the port stays 0.
+
+What to do: hold the other units' memory to the other node, in each
+unit or in a slice. For a unit:
+
+```
+systemctl set-property backup.service AllowedMemoryNodes=1
+```
+
+with the node the user plane is not on. `osvbng show user-planes`
+names each card's node.
+
+Measured on a two socket server with three of six memory channels a
+socket populated, a ConnectX-5 at 30 Gb/s each way:
+
+| Beside the user plane | Frames discarded |
+| --- | --- |
+| Fourteen processes writing memory on the user plane's node for 30 s | 143 million a port |
+| The same processes on the other node | none |
+| A large compile on the user plane's node | discards in 5 runs of 7 |
+| The same compile with its memory held to the other node | none in 7 |
+
+A host with one node has nowhere to move memory to. Populate every
+memory channel, and count what else shares the box against what it
+has to forward.
+
 ## What it does not set
 
 osvbng sets what it has measured to change loss, delay or throughput
