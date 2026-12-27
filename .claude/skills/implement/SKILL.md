@@ -11,7 +11,7 @@ ratchet (every new branch needs a test, no covskip for a reachable
 branch) and the ledger (a done row names the test that proves it); the
 house's typecheck is `go build ./...`; the merge gate is `make ci`
 plus the issue's own cases on the standing lab (ADR 0063); every
-suite and the coverage ratchet are the nightly's.
+suite and the coverage ratchet are the release cycle's.
 
 ## Steps
 
@@ -47,7 +47,7 @@ suite and the coverage ratchet are the nightly's.
    never an issue instead of a fix.
 6. Commit regenerated bindings before `make ci` (`proto-drift` diffs
    against the index). Every new branch arrives with its test; the
-   baseline is the nightly's to bump (ADR 0063), never this PR's.
+   baseline is the release cycle's to bump (ADR 0063), never this PR's.
 7. Verify against reality in the development cycle (ADR 0063): the
    suite the issue's exit names as a standing lab (`make vpp-build`
    and `tests/build-images.sh` once, then `make lab-case suite=

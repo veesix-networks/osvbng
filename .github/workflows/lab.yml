@@ -9,17 +9,19 @@
 # over every suite's lab profile, and the baseline bump opened as a PR.
 #
 # It runs when someone starts it, and a release cannot be published
-# without it (Brandon, 2026-12-09: no nightly; the full cycle before a
-# release). Until then it ran every night on main, was red for days for
+# without it (Brandon, 2026-12-09: nothing on a schedule; the full cycle
+# before a release). Until then it ran every night on main, under the
+# name nightly.yml, was red for days for
 # reasons belonging to three pieces of work at once, and told nobody
 # anything. Now it is started on the Release PR's branch when a release
 # is wanted (`make release-cycle`), it puts its result on that commit
 # as the status `release-cycle`, and release.yml refuses to publish a
 # release whose commit does not carry it (the job `gate` there). By
 # dispatch with a suite list it is still a way to run named suites on
-# the box. The file keeps its name; the workflow is no longer nightly.
+# the box. It is lab.yml since 2026-12-27: it had kept the name nightly
+# for weeks after it stopped running at night.
 
-name: nightly
+name: lab
 
 on:
   workflow_dispatch:
@@ -36,7 +38,7 @@ on:
 # One release cycle at a time: the VPP build volumes and the lab's
 # bridges and container names are the box's, not a run's.
 concurrency:
-  group: nightly
+  group: lab
   cancel-in-progress: false
 
 jobs:
@@ -78,7 +80,7 @@ jobs:
       # end, then fails naming it, and takes nothing from under it. The
       # claim is the job's and ends with it, however it ends.
       - name: Take the host
-        run: scripts/host-claim.sh take "nightly run $GITHUB_RUN_ID" || [ $? = 3 ]
+        run: scripts/host-claim.sh take "lab run $GITHUB_RUN_ID" || [ $? = 3 ]
       # No cache, as in ci.yml: the runner keeps its own, and restoring
       # the action's stalls the box's disk for minutes.
       - uses: actions/setup-go@v5
@@ -128,13 +130,13 @@ jobs:
           git diff --quiet coverage-baseline.txt && { echo "baseline unchanged"; exit 0; }
           day=$(date -u +%Y-%m-%d)
           branch="chore/coverage-baseline-$day"
-          git config user.name "osvbng nightly"
-          git config user.email "nightly@veesix.net"
+          git config user.name "osvbng lab"
+          git config user.email "lab@veesix.net"
           git checkout -b "$branch"
-          git commit -am "chore: bump the coverage baseline from the nightly of $day"
+          git commit -am "chore: bump the coverage baseline from the lab run of $day"
           git push -f origin "$branch"
-          gh pr create --title "chore: bump the coverage baseline from the nightly of $day" \
-            --body "The nightly's full coverage column (every suite's lab profile merged with the unit profile) measured above the baseline; this is \`make cover-update\` from that run (ADR 0063 point 4). The run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          gh pr create --title "chore: bump the coverage baseline from the lab run of $day" \
+            --body "The lab run's full coverage column (every suite's lab profile merged with the unit profile) measured above the baseline; this is \`make cover-update\` from that run (ADR 0063 point 4). The run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
           ## LLM use
 
@@ -145,7 +147,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nightly-logs
+          name: lab-logs
           path: tests/out/
           retention-days: 14
       # A cancelled or timed-out job skips Robot's suite teardown, and

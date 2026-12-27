@@ -3,8 +3,8 @@
 # Licensed under the GNU Affero General Public License v3.0 or later.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Removes every osvbng lab from this host: the nightly runs it before
-# its suites and as its teardown (.github/workflows/nightly.yml). Only
+# Removes every osvbng lab from this host: lab.yml runs it before
+# its suites and as its teardown (.github/workflows/lab.yml). Only
 # the osvbng labs go: the box runs other projects' containers too.
 #
 # It takes the host first (scripts/host-claim.sh) and removes nothing

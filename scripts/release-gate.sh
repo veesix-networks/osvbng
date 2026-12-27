@@ -5,7 +5,7 @@
 
 # Sets the status `release-gate` on a commit from the five statuses of
 # the release cycle: every suite on the lab runner (`release-cycle`,
-# nightly.yml), each NIC's own on the nodes that carry it
+# lab.yml), each NIC's own on the nodes that carry it
 # (`release-cycle/nic-x520`, `release-cycle/nic-cx5`, hw.yml; ADR 0107)
 # the acceptance suite on the installed pair
 # (`release-cycle/acceptance`, hw.yml; context design/m2-acceptance.md)

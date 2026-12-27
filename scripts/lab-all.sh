@@ -11,7 +11,7 @@
 # tests/55 runs by hand only and tests/66 and tests/67 are hw.yml's leg
 # `load`), and tests/60-acceptance, which holds both nodes and is
 # hw.yml's leg `acceptance` (context design/m2-acceptance.md);
-# the arguments name more to skip. Run by the nightly after make
+# the arguments name more to skip. Run by lab.yml after make
 # vpp-build and tests/build-images.sh; by hand: make lab-all
 # SKIP="21-k3s-install".
 

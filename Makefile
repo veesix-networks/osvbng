@@ -47,7 +47,7 @@ dead-check:
 # whole tree, lab profiles from .cover/lab/ merged when present, every
 # package checked against coverage-baseline.txt, which only moves up.
 # cover-update rewrites the baseline from the run and refuses to lower it.
-# Not in `ci` since ADR 0063: the nightly on the lab runner checks
+# Not in `ci` since ADR 0063: lab.yml on the lab runner checks
 # both columns after every suite and opens the bump as a PR.
 cover-check:
 	./scripts/cover.sh
@@ -204,7 +204,7 @@ lab-down:
 
 # The release cycle's suites (ADR 0063 point 5): every suite under
 # tests/ but the ones the hardware hosts own, in order, every one run
-# whatever the others did; nightly.yml calls this after the images.
+# whatever the others did; lab.yml calls this after the images.
 # SKIP names suites to leave out (space separated).
 lab-all:
 	./scripts/lab-all.sh $(SKIP)

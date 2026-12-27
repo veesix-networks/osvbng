@@ -392,7 +392,7 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
      the full coverage column, each NIC's own suites, and
      tests/60-acceptance whole, slow cases included.
      `make release-cycle` starts it on the Release PR's branch
-     (nightly.yml on the lab runner, hw.yml on the nodes by NIC
+     (lab.yml on the lab runner, hw.yml on the nodes by NIC
      label, then hw.yml's `acceptance` leg on both nodes and its
      `load` leg last: each access protocol held steady under traffic
      for a patch release, tests/55-scale-mlx5 (50,000 subscribers of
@@ -420,7 +420,7 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
    - **Releasing is Brandon's decision alone** (Brandon, 2026-12-12,
      after sessions kept starting, rerunning and gating work on a
      1.1.0 nobody had asked for). No session merges the Release PR,
-     runs `make release-cycle`, dispatches nightly.yml or hw.yml for
+     runs `make release-cycle`, dispatches lab.yml or hw.yml for
      a release, or writes a release into a handover or a prompt as a
      next step, unless Brandon asks for that in the session. Finished
      work merges to main as it is done and accumulates in the Release
@@ -649,11 +649,11 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
 - `make cover-check` / `make cover-update`: the coverage ratchet (ADR
   0027, where it runs amended by ADR 0063). Per-package statement
   coverage against `coverage-baseline.txt`, which only moves up. Not
-  in `make ci`: the nightly runs it with every suite's GOCOVERDIR
+  in `make ci`: lab.yml runs it with every suite's GOCOVERDIR
   profile under `.cover/lab/` and opens the bump from `cover-update`
-  as a PR; a drop fails the nightly and is a defect to find. A lab
+  as a PR; a drop fails that run and is a defect to find. A lab
   profile from a build older than a file it covers is refused, which
-  on the nightly means a suite ran on the wrong binary. Exclude a
+  there means a suite ran on the wrong binary. Exclude a
   block only with `// covskip: <reason>` for a branch no input can
   reach.
 - `make lab-up suite=` / `lab-sync` / `lab-case suite= case=` /
@@ -733,7 +733,7 @@ gate). Approving a fork's run means its whole diff was read first. A pull reques
 write access waits for a maintainer's approval before any workflow
 runs. Run `make ci` locally before pushing all the same. Heavy testing (robot/containerlab
 suites, dataplane, the coverage ratchet, anything long-running) stays
-off the PR gate, on the nightly and the hardware legs. Never compile
+off the PR gate, in lab.yml and the hardware legs. Never compile
 tools from source in CI (prebuilt binaries only). The runners are
 never org runners: the org's Default group admits public
 repositories.
@@ -745,7 +745,7 @@ The lab is generic Debian 13 nodes deployed by Ansible from
 veesix-networks/osvbng-dut, whose inventory says what each node
 carries and which runners it holds. Runners are labelled by what a
 node carries, not by its name: `vbng-lab` (every suite and the
-ratchet in `.github/workflows/nightly.yml`, which keeps its name and
+ratchet in `.github/workflows/lab.yml`, which
 runs only by dispatch: the release cycle on the Release PR's branch,
 or named suites; and `release.yml` on a `v*` tag), `vbng-hw` with
 `nic-x520`, `nic-cx5` or `nic-x710` (the NICs) and `numa2`.
@@ -766,7 +766,7 @@ too: it patches the far end of the suite's port back to this node and
 moves its carrier, over `ssh peer` (tests/lib/peer.sh). A suite that
 proves something only real NICs can joins the list of the NIC it
 needs: tests/23-hw-x520 (the X520's PF and VFs, the Intel VF patch) is
-the X520's and the nightly skips it. A new node is a Debian 13
+the X520's and lab.yml skips it. A new node is a Debian 13
 install, an entry in osvbng-dut's inventory and one playbook run.
 
 **Load is tests/66-load-mlx5, by hand or as the release cycle's

@@ -7,7 +7,7 @@
 # package instrumented, converts any lab profiles found under
 # .cover/lab/<run>/ (GOCOVERDIR output of binaries built with -cover),
 # and checks or updates coverage-baseline.txt through cmd/covercheck.
-# Since ADR 0063 it runs on the nightly (every suite's profile present,
+# Since ADR 0063 it runs in lab.yml (every suite's profile present,
 # both columns checked, the bump opened as a PR), not on a PR.
 #
 #   scripts/cover.sh          check against the baseline
