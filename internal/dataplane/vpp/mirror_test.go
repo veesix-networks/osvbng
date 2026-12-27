@@ -87,6 +87,9 @@ type fakeKernel struct {
 	left                              map[string][]string // a device's addresses from its earlier life
 	addrsGone                         []string
 	failAddrDel                       bool
+	// failHeld: the addresses a device holds cannot be listed, where
+	// the ones configured on it can.
+	failHeld bool
 }
 
 func (k *fakeKernel) record(format string, args ...any) error {
@@ -117,7 +120,7 @@ func (k *fakeKernel) SetMaster(ifname, vrf string) error {
 }
 
 func (k *fakeKernel) Addresses(ifname string) (map[string]bool, error) {
-	if k.failAddr {
+	if k.failAddr || k.failHeld {
 		return nil, fmt.Errorf("injected failure at addresses %s", ifname)
 	}
 	out := map[string]bool{}
