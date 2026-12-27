@@ -67,6 +67,19 @@ PEERS = 4
 # has whole, so the direction the box sends into a single tunnel is held
 # here. The other, which the box receives and the case is about, is not.
 ONE_TUNNEL_BACK = 5.0
+# The last octet of the first LAC of each case with the box as LNS, in
+# the configuration's peer prefix 10.100.9.16/28: the four of the
+# four-peer case, the one of the single tunnel, and the one of every
+# protocol at once. Each case has addresses of its own because an LNS
+# keeps a closed tunnel for a full retransmission cycle (rfc2661 5.7; 47
+# s at osvbng's defaults), BNG Blaster opens every run with the same
+# tunnel id, and an SCCRQ from the address and id of a tunnel still kept
+# is that tunnel's duplicate. The single tunnel's case started 14 s
+# after the four-peer case closed its own from 10.100.9.20: the first
+# five SCCRQs were dropped, the sixth was taken as BNG Blaster gave the
+# tunnel up at 30 s, and 200 of its 1,000 sessions never came up
+# (osvbng #993).
+LACS = {'l2tp-lns': 20, 'l2tp-lns-one': 24, 'together': 25}
 PPP = {'authentication': {'username': 'user1', 'password': 'test', 'timeout': 10, 'retry': 10},
        'lcp': {'conf-request-timeout': 5, 'conf-request-retry': 10, 'keepalive-interval': 30, 'keepalive-retry': 3},
        'ipcp': {'enable': True}, 'ip6cp': {'enable': False}}
@@ -89,6 +102,8 @@ def together(gbps, sessions, kernel=None):
     for group, access in enumerate(TOGETHER, 1):
         one, rate = config(access + '-one' if access.startswith('l2tp') else access, gbps / n, sessions // n, kernel)
         pps += rate
+        for n, client in enumerate(one.get('l2tp-client', [])):
+            client['client-address'] = '10.100.9.%d' % (LACS['together'] + n)
         one['interfaces']['access'][0]['stream-group-id'] = group
         for stream in one['streams']:
             stream.update({'stream-group-id': group, 'name': '%s-%s' % (access, stream['name'])})
@@ -108,6 +123,7 @@ def config(access, gbps, sessions, kernel=None):
     if access == 'together':
         return together(gbps, sessions, kernel)
     peers = PEERS
+    lac = LACS.get(access, 0)
     if access.endswith('-one'):
         access, peers = access[:-len('-one')], 1
     case = CASES[access]
@@ -182,7 +198,7 @@ def config(access, gbps, sessions, kernel=None):
         # LCP starts when the ICCN is acknowledged, as tests/55 has it
         # and for its reason (ADR 0087).
         doc['l2tp-client'] = [{'group-id': 1, 'name': 'lac-%d' % i, 'network-interface': CORE,
-                               'client-address': '10.100.9.%d' % (19 + i), 'server-address': '192.0.2.2',
+                               'client-address': '10.100.9.%d' % (lac + i - 1), 'server-address': '192.0.2.2',
                                'receive-window-size': 64, 'lcp-start': 'iccn-ack'} for i in range(1, peers + 1)]
     # The mean of the two directions, which is what the suite holds the
     # generator to.
