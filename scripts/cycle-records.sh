@@ -139,13 +139,14 @@ profiles)
     if [ ! -d "$got/$run" ]; then
       gh run download "$run" -R "$repo" -p 'lab-profiles-*' -D "$got/$run" >/dev/null
     fi
-    found=0
+    # A suite with no instrumented process of ours has no profile
+    # (tests/21-k3s-install runs the release's images): none is kept
+    # and none is missed. A profile that should have been there and
+    # is not shows as the drop it causes in the full column.
     for kept in "$got/$run"/*/"$suite"-*/; do
       [ -d "$kept" ] || continue
       cp -r "$kept" "$dir/$(basename "$kept")"
-      found=1
     done
-    [ "$found" = 1 ] || { echo "cycle-records: run $run kept no profile of $suite" >&2; exit 1; }
   done
   rm -rf "$got"
   ;;
