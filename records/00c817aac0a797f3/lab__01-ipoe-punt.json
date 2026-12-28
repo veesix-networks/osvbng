@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "01-ipoe-punt",
+  "digest": "a0b5841737db6d60",
+  "product": "00c817aac0a797f3",
+  "pass": true,
+  "run": "52257838541",
+  "commit": "bafd9193bdea0bbc8bd411462e095740e107b7f4",
+  "at": "2026-12-28T08:44:10Z"
+}
