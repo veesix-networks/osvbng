@@ -7,7 +7,7 @@ export PATH := $(PATH):$(GOBIN)
 
 # up/ is a real directory in this tree (the VPP plugin sources), so the
 # compose targets must be phony or make calls them up to date.
-.PHONY: build test dead-check cover-check cover-update up down rig-check proto proto-lint proto-breaking proto-drift adr-check arch-check runner-check pin-check fmt-check helm-check helm-package helm-push ci tools binapi vpp-build vpp-dev vpp-perf frr-build lablab-up lab-sync lab-case lab-down lab-all release-cycle
+.PHONY: build test dead-check cover-check cover-update cover-unit up down rig-check proto proto-lint proto-breaking proto-drift adr-check arch-check runner-check pin-check fmt-check helm-check helm-package helm-push ci tools binapi vpp-build vpp-dev vpp-perf frr-build lablab-up lab-sync lab-case lab-down lab-all release-cycle
 
 build:
 	go build ./...
@@ -54,6 +54,12 @@ cover-check:
 
 cover-update:
 	./scripts/cover.sh update
+
+# The unit column alone, which needs no lab: the pull request gate's
+# (osvbng #1007). It runs the unit suite itself, so `ci` has it in
+# place of `test`.
+cover-unit:
+	./scripts/cover.sh unit
 
 up:
 	docker compose -f deploy/compose/docker-compose.yml up -d --build
@@ -118,7 +124,7 @@ helm-push: helm-package
 	@test -n "$(registry)" || { echo "usage: make helm-push registry=oci://<host>/<path>" >&2; exit 1; }
 	for chart in dist/charts/*.tgz; do helm push $(HELM_PUSH_FLAGS) "$$chart" "$(registry)" || exit 1; done
 
-ci: runner-check pin-check fmt-check proto-lint proto-breaking proto-drift build test dead-check arch-check adr-check ledger-check notes-check helm-check
+ci: runner-check pin-check fmt-check proto-lint proto-breaking proto-drift build cover-unit dead-check arch-check adr-check ledger-check notes-check helm-check
 
 # Every tracked Go file is gofmt clean, the generated ones included
 # (vbng #526). The offending files are printed; `gofmt -w` on them is

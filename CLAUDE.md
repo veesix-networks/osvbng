@@ -648,10 +648,12 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
   staticcheck U1000, zero findings. Delete it, do not test it.
 - `make cover-check` / `make cover-update`: the coverage ratchet (ADR
   0027, where it runs amended by ADR 0063). Per-package statement
-  coverage against `coverage-baseline.txt`, which only moves up. Not
-  in `make ci`: lab.yml runs it with every suite's GOCOVERDIR
-  profile under `.cover/lab/` and opens the bump from `cover-update`
-  as a PR; a drop fails that run and is a defect to find. A lab
+  coverage against `coverage-baseline.txt`, which only moves up. The
+  unit column is in `make ci` (`make cover-unit`, #1007), so a drop
+  fails the pull request that makes it; lab.yml runs both columns
+  with every suite's GOCOVERDIR profile under `.cover/lab/` and
+  opens the bump from `cover-update` as a PR; a drop there fails
+  that run and is a defect to find. A lab
   profile from a build older than a file it covers is refused, which
   there means a suite ran on the wrong binary. Exclude a
   block only with `// covskip: <reason>` for a branch no input can

@@ -114,8 +114,12 @@ jobs:
       # present (ADR 0027 point 3 as ADR 0063 amended it). A drop fails
       # here and is a defect to find, never a baseline edit. A dispatch
       # that names suites has a partial full column and skips the check.
+      # It runs when a suite failed too: the run is red either way, and
+      # what the check says of every other package is not lost to it
+      # (three runs of the 1.2.0 cycle ended with the ratchet unread,
+      # osvbng #1007).
       - name: Coverage ratchet
-        if: inputs.suites == ''
+        if: ${{ !cancelled() && inputs.suites == '' }}
         run: make cover-check
       # A rise is the baseline's to keep: the bump as a PR, merged like
       # any other. A PR the Actions token opens starts no pull_request
