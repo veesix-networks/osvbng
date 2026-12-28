@@ -71,8 +71,11 @@ func digest(entries []Entry) string {
 }
 
 // labAll runs the lab leg's suites and holds the list of those it
-// leaves to the hardware legs: how the lab's units run, so theirs and
-// not the product's.
+// leaves to the hardware legs, which is where the lab's units are read
+// from. It is in no digest: it is a loop over suites, and a line added
+// to its list takes one unit away and changes none of the others
+// (tests/80-host-kvm, the X520's and never added to the list, cost
+// the 1.2.0 cycle a lab unit that could only pass on one node).
 const labAll = "scripts/lab-all.sh"
 
 // tooling is the cycle's own bookkeeping. A change to it changes how a
@@ -105,6 +108,11 @@ func isProduct(p string) bool {
 		strings.HasPrefix(p, "cmd/cycle/"),
 		strings.HasPrefix(p, "internal/cycle/"),
 		p == "context", p == "mkdocs.yml",
+		// A unit test is built into nothing a suite runs. It is the
+		// ratchet's, whose unit column it makes (Units): a test added
+		// for a line the ratchet found bare must not void the suites
+		// that ran on the same product.
+		strings.HasSuffix(p, "_test.go"),
 		strings.HasSuffix(p, ".md"):
 		return false
 	}
@@ -162,27 +170,6 @@ var (
 	hwList   = regexp.MustCompile(`(?m)^\s*(HW_SUITES_X520|HW_SUITES_CX5):\s*(.+?)\s*$`)
 	skipList = regexp.MustCompile(`(?m)^skip=" ([^$"]*)\$\* "`)
 )
-
-// rig names the scripts that set a card up for a suite on the node
-// that carries it (tests/lib).
-var rig = regexp.MustCompile(`lib/hw-(x520|mlx5)\.sh`)
-
-// nicBound is whether a suite's own cases drive a card's rig.
-func nicBound(repo Repo, files []Entry) (bool, error) {
-	for _, e := range files {
-		if path.Ext(e.Path) != ".robot" {
-			continue
-		}
-		body, err := repo.Read(e.Path)
-		if err != nil {
-			return false, err
-		}
-		if rig.Match(body) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
 
 // reads is whether a file of a suite's directory can name another
 // suite's: its cases, its topologies and its scripts, not its data.
@@ -286,9 +273,6 @@ func Units(repo Repo, load string) ([]Unit, error) {
 		if w, ok := byPath[workflow[leg]]; ok {
 			in = append(in, w)
 		}
-		if leg == Lab {
-			in = append(in, byPath[labAll])
-		}
 		return Unit{Leg: leg, Suite: suite, Digest: digest(in)}, nil
 	}
 
@@ -305,20 +289,7 @@ func Units(repo Repo, load string) ([]Unit, error) {
 	}
 	var names []string
 	for s := range dirs {
-		if skipped[s] {
-			continue
-		}
-		// A suite that drives a card's rig is that card's leg's and
-		// no unit of the lab's, whatever the lab's script still runs:
-		// tests/80-host-kvm was in a NIC's list and missing from the
-		// script's, passed in the lab leg only while the lab's node
-		// was the one with the X520, and failed on the other when the
-		// leg was shared out (osvbng #1007).
-		bound, err := nicBound(repo, dirs[s])
-		if err != nil {
-			return nil, err
-		}
-		if !bound {
+		if !skipped[s] {
 			names = append(names, s)
 		}
 	}
@@ -326,11 +297,17 @@ func Units(repo Repo, load string) ([]Unit, error) {
 	if err := add(Lab, names...); err != nil {
 		return nil, err
 	}
-	// The ratchet judges the profiles of every lab suite against the
-	// baseline: its files are theirs and the baseline's.
+	// The ratchet judges the unit tests' profile and the profiles of
+	// every lab suite against the baseline: its files are the unit
+	// tests, the suites' and the baseline.
 	var lab []Entry
 	for _, u := range units {
 		lab = append(lab, Entry{Object: u.Digest, Path: u.Name()})
+	}
+	for _, e := range tree {
+		if strings.HasSuffix(e.Path, "_test.go") {
+			lab = append(lab, e)
+		}
 	}
 	if b, ok := byPath["coverage-baseline.txt"]; ok {
 		lab = append(lab, b)
