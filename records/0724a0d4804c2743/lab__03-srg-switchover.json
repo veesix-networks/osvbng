@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "03-srg-switchover",
+  "digest": "16c8632c3e115ddc",
+  "product": "0724a0d4804c2743",
+  "pass": true,
+  "run": "52260577591",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T11:50:51Z"
+}

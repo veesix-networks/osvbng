@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "84-outer-tag-types",
+  "digest": "1ee010f4b9c518ae",
+  "product": "0724a0d4804c2743",
+  "pass": true,
+  "run": "52260577591",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T11:28:16Z"
+}

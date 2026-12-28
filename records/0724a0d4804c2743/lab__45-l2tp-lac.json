@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "45-l2tp-lac",
+  "digest": "2bf85f8f7c5e4581",
+  "product": "0724a0d4804c2743",
+  "pass": true,
+  "run": "52260577591",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T11:27:54Z"
+}

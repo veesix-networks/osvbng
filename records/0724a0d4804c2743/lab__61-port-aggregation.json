@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "61-port-aggregation",
+  "digest": "e72d092867a317a9",
+  "product": "0724a0d4804c2743",
+  "pass": true,
+  "run": "52260577591",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T11:28:03Z"
+}
