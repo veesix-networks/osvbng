@@ -4,6 +4,7 @@
 # package unit full
 cmd/bundle 100.00 100.00
 cmd/covercheck 100.00 100.00
+cmd/cycle 100.00 100.00
 cmd/osvbng 100.00 100.00
 cmd/osvbng-cp 100.00 100.00
 cmd/osvbng-up 100.00 100.00
@@ -50,6 +51,7 @@ internal/cp/template 100.00 100.00
 internal/cp/userplanes 100.00 100.00
 internal/cp/users 100.00 100.00
 internal/cpri 100.00 100.00
+internal/cycle 100.00 100.00
 internal/dataplane 100.00 100.00
 internal/dataplane/mock 100.00 100.00
 internal/dataplane/vpp 100.00 100.00
