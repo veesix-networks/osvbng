@@ -34,7 +34,7 @@ topology:
       # without these flags the CP refuses to start, by design.
       # A short audit cadence so the recovery suite sees the digest
       # audit within a case, not five minutes later.
-      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window ${OSVBNG_LAB_FAULT_WINDOW:=15m} -redis 172.31.100.250:6379 -log-level debug
       env:
         # Coverage counters from the instrumented lab binary (ADR
         # 0027), written on a clean exit; tests/lib-cover.sh harvests
@@ -85,9 +85,12 @@ topology:
         # spare0 is bound on the node and named by no configuration:
         # the driver holds it down (ADR 0052 point 5, tests/01's case).
         OSVBNG_HOST_PORTS: eth1:access0;eth2:core0;eth3:spare0
-        # Short fault windows (both sides) so the recovery suite can
-        # exercise ADR 0026 inside a case.
-        OSVBNG_CP_FAULT_WINDOW: 20s
+        # The fault window of both sides is the product's own, 15
+        # minutes, unless a deploy names another: the one case whose
+        # subject is the window does (tests/02-recovery, "CP Fault
+        # Window"). A short window in every lab made each case that
+        # stops the control plane a race against it (osvbng #1006).
+        OSVBNG_CP_FAULT_WINDOW: ${OSVBNG_LAB_FAULT_WINDOW:=15m}
         GOCOVERDIR: /cover
       binds:
         - /tmp/vbng-lab/cover/up1:/cover

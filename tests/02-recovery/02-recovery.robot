@@ -285,7 +285,10 @@ CP Fault Window
     ...    pool is gone from the core while the UP holds no group; the
     ...    CP, back after the same silence, drops the sessions from
     ...    its journal too, so the sync agrees, and the sync's group
-    ...    brings the pool back.
+    ...    brings the pool back. The window is this case's own: every
+    ...    other case and suite runs with the product's 15 minutes,
+    ...    so none of them races it (osvbng #1006).
+    [Setup]    Deploy And Bring Subscriber Online    fault_window=20s
     Stop CP    ${cp}
     Wait For Log Line    ${up1}    cp connectivity fault, sessions deleted    60s
     Wait For Log Line    ${up1}    srgs deleted, prefixes withdrawn    10s    cp connectivity fault
@@ -409,7 +412,8 @@ CP Restart Between OFFER And REQUEST
 
 *** Keywords ***
 Deploy And Converge
-    Deploy Topology    ${lab-file}
+    [Arguments]    ${fault_window}=${EMPTY}
+    Deploy Topology    ${lab-file}    fault_window=${fault_window}
     Wait For UP Attached    ${up1}
     Configure CP Should Succeed    ${cp}    ${config}
     Wait For Audit Clean    ${cp}    up-lab-1
@@ -460,7 +464,8 @@ Request For The Withdrawn Offer Is Naked
     Reply Should Be    ${reply}    nak
 
 Deploy And Bring Subscriber Online
-    Deploy And Converge
+    [Arguments]    ${fault_window}=${EMPTY}
+    Deploy And Converge    ${fault_window}
     Start BNG Blaster In Background    ${subscribers}
     Wait For Sessions Established    ${subscribers}    ${session-count}
     Wait For Sessions In VPP    ${up1}    ${session-count}
