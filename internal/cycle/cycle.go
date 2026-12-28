@@ -163,6 +163,27 @@ var (
 	skipList = regexp.MustCompile(`(?m)^skip=" ([^$"]*)\$\* "`)
 )
 
+// rig names the scripts that set a card up for a suite on the node
+// that carries it (tests/lib).
+var rig = regexp.MustCompile(`lib/hw-(x520|mlx5)\.sh`)
+
+// nicBound is whether a suite's own cases drive a card's rig.
+func nicBound(repo Repo, files []Entry) (bool, error) {
+	for _, e := range files {
+		if path.Ext(e.Path) != ".robot" {
+			continue
+		}
+		body, err := repo.Read(e.Path)
+		if err != nil {
+			return false, err
+		}
+		if rig.Match(body) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // reads is whether a file of a suite's directory can name another
 // suite's: its cases, its topologies and its scripts, not its data.
 func reads(p string) bool {
@@ -284,7 +305,20 @@ func Units(repo Repo, load string) ([]Unit, error) {
 	}
 	var names []string
 	for s := range dirs {
-		if !skipped[s] {
+		if skipped[s] {
+			continue
+		}
+		// A suite that drives a card's rig is that card's leg's and
+		// no unit of the lab's, whatever the lab's script still runs:
+		// tests/80-host-kvm was in a NIC's list and missing from the
+		// script's, passed in the lab leg only while the lab's node
+		// was the one with the X520, and failed on the other when the
+		// leg was shared out (osvbng #1007).
+		bound, err := nicBound(repo, dirs[s])
+		if err != nil {
+			return nil, err
+		}
+		if !bound {
 			names = append(names, s)
 		}
 	}

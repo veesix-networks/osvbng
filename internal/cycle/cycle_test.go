@@ -52,6 +52,8 @@ func release() tree {
 		"tests/01-ipoe-punt/config/cp.json": "../09-not-read/ is data, not a case",
 		"tests/02-recovery/02.robot":        "${CURDIR}/../01-ipoe-punt/01.clab.yml, ${CURDIR}/../01-ipoe-punt/config and ${CURDIR}/../99-gone/x",
 		"tests/22-dpdk-vdev/22.robot":       "twenty-two",
+		"tests/01-ipoe-punt/01.clab.yml":    "topology",
+		"tests/80-host-kvm/80.robot":        "Host Should Succeed    ${CURDIR}/../lib/hw-x520.sh node ${ports}",
 		"tests/23-hw-x520/23.robot":         "x520",
 		"tests/44-hw-mlx5/44.robot":         "mlx5",
 		"tests/60-acceptance/60.robot":      "acceptance",
@@ -108,6 +110,11 @@ func TestAUnitsDigestMovesWithTheFilesItRuns(t *testing.T) {
 	}
 	if _, ok := base["lab/23-hw-x520"]; ok {
 		t.Error("the lab leg has a suite its list skips")
+	}
+	// A suite that drives a card's rig is no unit of the lab's, though
+	// the lab's list does not skip it.
+	if _, ok := base["lab/80-host-kvm"]; ok {
+		t.Error("the lab leg has a suite that needs a card")
 	}
 	if len(base) != 11 {
 		t.Errorf("%d units, want 11: %v", len(base), base)
@@ -208,9 +215,12 @@ func TestUnitsRefusesATreeItCannotRead(t *testing.T) {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	// A file of a suite that cannot be read.
-	if _, err := Units(unreadable{release(), "tests/02-recovery/02.robot"}, "full"); err == nil {
-		t.Error("an unreadable case: no error")
+	// A file of a suite that cannot be read: its cases, and what else
+	// of it can name another suite.
+	for _, p := range []string{"tests/02-recovery/02.robot", "tests/01-ipoe-punt/01.clab.yml"} {
+		if _, err := Units(unreadable{release(), p}, "full"); err == nil {
+			t.Errorf("an unreadable %s: no error", p)
+		}
 	}
 	if _, err := Units(noTree{}, "full"); err == nil {
 		t.Error("no tree: no error")
