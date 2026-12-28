@@ -30,7 +30,7 @@ topology:
       # without these flags the CP refuses to start, by design.
       # A short audit cadence so the recovery suite sees the digest
       # audit within a case, not five minutes later.
-      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -redis 172.31.100.250:6379 -log-level debug
       env:
         # Coverage counters from the instrumented lab binary (ADR
         # 0027), written on a clean exit; tests/lib-cover.sh harvests
@@ -79,9 +79,6 @@ topology:
         # Two kernel interfaces to a role: its members, in this order
         # (ADR 0111 point 1).
         OSVBNG_HOST_PORTS: eth1+eth2:access0;eth3+eth4:core0
-        # Short fault windows (both sides) so the recovery suite can
-        # exercise ADR 0026 inside a case.
-        OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
       binds:
         - /tmp/vbng-lab/cover/up1:/cover
