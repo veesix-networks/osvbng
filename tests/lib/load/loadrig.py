@@ -201,9 +201,16 @@ class Rig(object):
         # One stream a direction carries sequence numbers and send
         # times at a fixed low rate: latency, and loss counted a frame
         # at a time, beside the totals the ports count.
-        lat_up = self._up(self.bound[:self.LIST], 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))
+        # TRex reads no flow of a frame it sends behind two tags unless
+        # it is in its software mode ("NIC does not support Q in Q", and
+        # the whole run ends there, osvbng #1001): such a profile has
+        # no probe upstream, and its trial is judged upstream by the
+        # ports' counts alone.
+        lat_up = []
+        if len(self.vlans) < 2:
+            lat_up = [self._up(self.bound[:self.LIST], 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_UP))]
         lat_down = self._down(self.bound[:self.LIST], 256, LATENCY_PPS, STLFlowLatencyStats(pg_id=PG_DOWN))
-        self.latency_profile = ([lat_up], [lat_down])
+        self.latency_profile = (lat_up, [lat_down])
 
     def pps_for(self, gbps):
         # The same packet rate each way, set by the access side, whose
@@ -335,7 +342,8 @@ class Rig(object):
         beside the load."""
         c = self.c
         c.set_service_mode(ports=[ACCESS, CORE], enabled=False)
-        c.add_streams(self.latency_profile[0], ports=[ACCESS])
+        if self.latency_profile[0]:
+            c.add_streams(self.latency_profile[0], ports=[ACCESS])
         c.add_streams(self.latency_profile[1], ports=[CORE])
 
     # ----- profiles -----
@@ -485,7 +493,21 @@ class Rig(object):
             self.churn()
         else:
             self.phases()
+        if self.spec.get('release'):
+            self.release()
         return self.finish(0)
+
+    def release(self):
+        """Give the subscribers back. A run leaves its own bound, since
+        the next binds the same ones again; a profile on a circuit of
+        its own asks for this, or its sessions and leases stay an hour
+        and the run that fills the box finds that many fewer of each
+        (osvbng #1001)."""
+        c = self.c
+        c.set_service_mode(ports=[ACCESS], enabled=True)
+        for at in range(0, len(self.bound), 2000):
+            ServiceCtx(c, ACCESS).run([Release(s) for s in self.bound[at:at + 2000]], pps=2000)
+        self.result['events'].append({'t': time.time(), 'event': 'release', 'released': len(self.bound)})
 
     def finish(self, rc):
         self.result['finished'] = time.time()
