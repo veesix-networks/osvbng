@@ -112,12 +112,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           scripts/cycle-records.sh fetch "$RUNNER_TEMP/records"
-          scripts/cycle-records.sh verdicts "$RUNNER_TEMP/records" tests/out/cycle-verdicts.txt
+          scripts/cycle-records.sh verdicts "$RUNNER_TEMP/records" "$RUNNER_TEMP/cycle-verdicts.txt"
           product=$(go run ./cmd/cycle product)
           while read -r unit verdict; do
             [ "$verdict" != pass ] || scripts/cycle-records.sh keep "$product" "${unit#lab/}"
-          done < tests/out/cycle-verdicts.txt
-          scripts/cycle-records.sh push "$RUNNER_TEMP/records" "lab run $GITHUB_RUN_ID"
+          done < "$RUNNER_TEMP/cycle-verdicts.txt"
+          scripts/cycle-records.sh push "$RUNNER_TEMP/records" "lab, run $GITHUB_RUN_ID"
+          : > "$RUNNER_TEMP/cycle-verdicts.txt"
       # Both columns against the baseline with every suite's profile
       # present (ADR 0027 point 3 as ADR 0063 amended it). A drop fails
       # here and is a defect to find, never a baseline edit. It runs
@@ -138,9 +139,7 @@ jobs:
           scripts/cycle-records.sh profiles "$product" .cover/lab
           verdict=pass
           make cover-check || verdict=fail
-          echo "lab/ratchet $verdict" > "$RUNNER_TEMP/ratchet-verdict.txt"
-          scripts/cycle-records.sh verdicts "$RUNNER_TEMP/records" "$RUNNER_TEMP/ratchet-verdict.txt"
-          scripts/cycle-records.sh push "$RUNNER_TEMP/records" "the ratchet, lab run $GITHUB_RUN_ID"
+          echo "lab/ratchet $verdict" > "$RUNNER_TEMP/cycle-verdicts.txt"
           [ "$verdict" = pass ]
       # A rise is the baseline's to keep: the bump as a PR, merged like
       # any other. A PR the Actions token opens starts no pull_request
@@ -186,9 +185,4 @@ jobs:
       # a passing record for this commit's product and their own files.
       - name: Status
         if: always()
-        run: |
-          load=$(scripts/cycle-records.sh load)
-          read -r state summary < <(go run ./cmd/cycle gate -records "$RUNNER_TEMP/records/records" -load "$load" -leg lab || true)
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="${state:-failure}" -f context=release-cycle \
-            -f description="${summary:0:140}" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
-          scripts/release-gate.sh "$GITHUB_SHA"
+        run: scripts/cycle-records.sh finish lab

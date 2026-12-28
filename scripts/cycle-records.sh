@@ -14,6 +14,12 @@
 #   cycle-records.sh verdicts <dir> <file>
 #                                        record every line of <file>
 #                                        ("leg/suite pass|fail") for HEAD
+#   cycle-records.sh run <leg/suite> <command>...
+#                                        run a unit's command and write
+#                                        its verdict to $CYCLE_VERDICTS
+#   cycle-records.sh finish <leg>        a job's last step: record its
+#                                        verdicts and set the cycle's
+#                                        statuses from the records
 #   cycle-records.sh keep <product> <suite>
 #                                        keep a lab suite's coverage
 #                                        profiles for the ratchet
@@ -35,7 +41,9 @@ repo=${GITHUB_REPOSITORY:-veesix-networks/osvbng}
 # The kept profiles are the runner's, beside its workspace and outside
 # what a checkout cleans.
 kept=${OSVBNG_CYCLE_PROFILES:-$HOME/.cache/osvbng-cycle/profiles}
-cmd=${1:?usage: cycle-records.sh fetch|push|verdicts|keep|profiles|load}
+# A job's verdicts, one line a unit, until they are recorded.
+verdicts=${CYCLE_VERDICTS:-${RUNNER_TEMP:-tests/out}/cycle-verdicts.txt}
+cmd=${1:?usage: cycle-records.sh fetch|push|run|verdicts|finish|keep|profiles|load}
 
 origin() { git remote get-url origin; }
 
@@ -77,6 +85,16 @@ push)
   echo "cycle-records: the records could not be pushed" >&2
   exit 1
   ;;
+run)
+  unit=${2:?run <leg/suite> <command>...}
+  shift 2
+  rc=0
+  "$@" || rc=$?
+  verdict=pass
+  [ "$rc" = 0 ] || verdict=fail
+  echo "$unit $verdict" >> "$verdicts"
+  exit "$rc"
+  ;;
 verdicts)
   dir=${2:?verdicts <dir> <file>}
   file=${3:?verdicts <dir> <file>}
@@ -88,6 +106,16 @@ verdicts)
       -unit "$unit" -verdict "$verdict" -run "${GITHUB_RUN_ID:-by hand}"
   done <"$file"
   rm -f "$dir/.cycle"
+  ;;
+finish)
+  leg=${2:?finish <leg>}
+  dir=${RUNNER_TEMP:?finish runs in a workflow}/records
+  [ -d "$dir/.git" ] || ./scripts/cycle-records.sh fetch "$dir"
+  ./scripts/cycle-records.sh verdicts "$dir" "$verdicts"
+  ./scripts/cycle-records.sh push "$dir" "$leg, run ${GITHUB_RUN_ID:?}"
+  : > "$verdicts"
+  # Every leg's status and the gate, from the records.
+  ./scripts/release-gate.sh "$GITHUB_SHA"
   ;;
 keep)
   product=${2:?keep <product> <suite>}

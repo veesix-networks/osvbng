@@ -89,7 +89,9 @@ jobs:
     runs-on: [self-hosted, vbng-hw, "${{ matrix.nic }}"]
     timeout-minutes: 240
     permissions:
-      contents: read
+      # The records of what each suite ran are pushed to their branch
+      # (ADR 0141, scripts/cycle-records.sh).
+      contents: write
       statuses: write
       # scripts/release-gate.sh finds the Release PR before it sets the gate.
       pull-requests: read
@@ -145,9 +147,20 @@ jobs:
             nic-cx5) default=$HW_SUITES_CX5 ;;
           esac
           [ "$SUITES" = all ] && SUITES=
+          # A dispatch for both NICs that names suites runs each on the
+          # leg that has it: the cycle's rerun of what has no passing
+          # record (scripts/release-cycle.sh, ADR 0141).
+          if [ -n "$SUITES" ] && [ "${{ inputs.nic }}" = both ]; then
+            mine=
+            for suite in $SUITES; do
+              case " $default " in *" $suite "*) mine="$mine $suite" ;; esac
+            done
+            [ -n "$mine" ] || { echo "none of the named suites is this NIC's"; exit 0; }
+            SUITES=$mine
+          fi
           rc=0
           for suite in ${SUITES:-$default}; do
-            make lab suite="$suite" || rc=1
+            scripts/cycle-records.sh run "${{ matrix.nic }}/$suite" make lab suite="$suite" || rc=1
           done
           exit $rc
       - name: Logs
@@ -182,16 +195,14 @@ jobs:
             sudo tests/lib/hw-mlx5.sh reset || true
             sudo ip link del osvbng-acc 2>/dev/null || true
           fi
+      # The leg's verdicts become records, and its status and the gate
+      # are read from the records (ADR 0141): green when each of the
+      # leg's suites has a passing record for this commit's product
+      # and its own files, whichever run gave it. A run
+      # for a pull request labelled hw is no release's and records nothing.
       - name: Status
-        if: always() && env.WHOLE == 'true'
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          state=failure
-          [ "$RESULT" = success ] && state=success
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context="release-cycle/${{ matrix.nic }}" \
-            -f description="the NIC's suites: $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
-          scripts/release-gate.sh "$GITHUB_SHA" "release-cycle/${{ matrix.nic }}" "$state"
+        if: always() && github.event_name == 'workflow_dispatch'
+        run: scripts/cycle-records.sh finish ${{ matrix.nic }}
 
   # tests/60-acceptance (context design/m2-acceptance.md): M2's fourteen
   # cases on an installed pair, the whole suite in order with its slow
@@ -211,7 +222,9 @@ jobs:
     runs-on: [self-hosted, vbng-hw, nic-x520]
     timeout-minutes: 240
     permissions:
-      contents: read
+      # The records of what each suite ran are pushed to their branch
+      # (ADR 0141, scripts/cycle-records.sh).
+      contents: write
       statuses: write
       # scripts/release-gate.sh finds the Release PR before it sets the gate.
       pull-requests: read
@@ -250,7 +263,7 @@ jobs:
       # reach the peer as the user who ran sudo
       # (tests/lib/acceptance-rig.sh).
       - name: Suite
-        run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=60-acceptance
+        run: scripts/cycle-records.sh run acceptance/60-acceptance sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=60-acceptance
       - name: Logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -270,16 +283,13 @@ jobs:
       - name: Give the Go caches back
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$(go env GOCACHE)" "$(go env GOMODCACHE)" || true
+      # The leg's verdicts become records, and its status and the gate
+      # are read from the records (ADR 0141): green when each of the
+      # leg's suites has a passing record for this commit's product
+      # and its own files, whichever run gave it.
       - name: Status
         if: always()
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          state=failure
-          [ "$RESULT" = success ] && state=success
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=release-cycle/acceptance \
-            -f description="the acceptance suite: $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
-          scripts/release-gate.sh "$GITHUB_SHA" release-cycle/acceptance "$state"
+        run: scripts/cycle-records.sh finish acceptance
 
   # The load leg (ADR 0116 points 2 to 4, context design/load.md): the
   # box of deploy/box on this node's ConnectX-5 and a generator on the
@@ -302,7 +312,9 @@ jobs:
     runs-on: [self-hosted, vbng-hw, nic-x520]
     timeout-minutes: 300
     permissions:
-      contents: read
+      # The records of what each suite ran are pushed to their branch
+      # (ADR 0141, scripts/cycle-records.sh).
+      contents: write
       statuses: write
       # scripts/release-gate.sh finds the Release PR before it sets the gate.
       pull-requests: read
@@ -347,16 +359,16 @@ jobs:
       # As root, as the acceptance suite is: the rig's scripts read the
       # ports' counters and reach the peer as the user who ran sudo.
       - name: Each protocol held steady
-        run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=67-load-steady ROBOT_ARGS="-v workers:8 -v prepare:no"
+        run: scripts/cycle-records.sh run load/67-load-steady sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=67-load-steady ROBOT_ARGS="-v workers:8 -v prepare:no"
       # Before the limits: forty minutes that fail a release sooner
       # than the soak would. What a wave must hold is the suite's own
       # statement; how fast it came up is recorded and not judged.
       - name: The subscribers a box holds
         if: inputs.load == 'full'
-        run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=55-scale-mlx5
+        run: scripts/cycle-records.sh run load/55-scale-mlx5 sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=55-scale-mlx5
       - name: The limits and the soak
         if: inputs.load == 'full'
-        run: sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=66-load-mlx5 ROBOT_ARGS="-v workers:8 -v prepare:no -v soak:yes"
+        run: scripts/cycle-records.sh run load/66-load-mlx5 sudo -E env "PATH=$PATH" "HOME=$HOME" make lab suite=66-load-mlx5 ROBOT_ARGS="-v workers:8 -v prepare:no -v soak:yes"
       - name: Logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -373,16 +385,13 @@ jobs:
       - name: Give the Go caches back
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$(go env GOCACHE)" "$(go env GOMODCACHE)" || true
+      # The leg's verdicts become records, and its status and the gate
+      # are read from the records (ADR 0141): green when each of the
+      # leg's suites has a passing record for this commit's product
+      # and its own files, whichever run gave it.
       - name: Status
         if: always()
-        env:
-          RESULT: ${{ job.status }}
-        run: |
-          state=failure
-          [ "$RESULT" = success ] && state=success
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=release-cycle/load \
-            -f description="the load leg (${{ inputs.load }}): $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
-          scripts/release-gate.sh "$GITHUB_SHA" release-cycle/load "$state"
+        run: scripts/cycle-records.sh finish load
 
   # The release's numbers (ADR 0063 point 6): the perf rig on the
   # release build and the debug build's assertions under four workers,
