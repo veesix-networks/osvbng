@@ -153,7 +153,20 @@ IMIX Held Steady With A Limit And A Shaper On Every Subscriber
     ${r} =    Load Run    served
     ${policers} =    Execute VPP Command    ${up}    show bng_qos policers
     ${shapers} =    Execute VPP Command    ${up}    show bng_qos schedulers
-    Configure CP Should Succeed    ${cp}    ${path}
+    # The service is taken away again, for the cases that follow
+    # measure a subscriber without one. A Set of the first document
+    # would leave it: an update merges, and removes nothing. And a
+    # session keeps the profile it was admitted with (design/qos.md),
+    # so the sessions are ended as an operator ends them, and the next
+    # run binds them anew.
+    Delete CP Config Should Succeed    ${cp}    /subscriber-management/service-profiles/service-profile[name=basic]/qos
+    Delete CP Config Should Succeed    ${cp}    /qos
+    ${cleared} =    CLI Action    ${cp}    clear    circuit    ac-ipoe
+    Should Be Equal As Integers    ${cleared}[sessions-ended]    ${r}[subscribers][bound]
+    ${left} =    Execute VPP Command    ${up}    show bng_qos policers
+    Should Start With    ${left}    0 policer(s)    the limits outlived their sessions
+    ${left} =    Execute VPP Command    ${up}    show bng_qos schedulers
+    Should Start With    ${left}    0 scheduler(s)    the shapers outlived their sessions
     Trial Should Lose Nothing    ${r}[phases][0]
     ${counted} =    Evaluate    sum(int(n) for n in re.findall(r'(?:conform|exceed): \\w+, (\\d+) packets', $policers))    modules=re
     ${refused} =    Evaluate    sum(int(n) for n in re.findall(r'violate: \\w+, (\\d+) packets', $policers))    modules=re
