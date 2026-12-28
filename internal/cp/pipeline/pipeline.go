@@ -1011,6 +1011,9 @@ type Pipeline struct {
 	// (chooseAndHold). Taken before mu, never under it.
 	placeMu sync.Mutex
 	load    sessionLoad
+	// kinds is the entity type each frontend installs, by access
+	// protocol (FrameContext.entityType).
+	kinds sync.Map
 	// The memory behind subscriber-management/statistics and its drops
 	// list (ADR 0044 point 7, OS-38): the closed set counted by the
 	// schema's leaf name, the open-ended reasons as discards. Both under
