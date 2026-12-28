@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "79-radius-attribute-maps",
+  "digest": "c08c4e311a0d3315",
+  "product": "00c817aac0a797f3",
+  "pass": true,
+  "run": "52260577591",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T11:51:45Z"
+}

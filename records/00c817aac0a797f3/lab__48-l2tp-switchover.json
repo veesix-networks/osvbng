@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "48-l2tp-switchover",
+  "digest": "dac4a0c35c314e04",
+  "product": "00c817aac0a797f3",
+  "pass": true,
+  "run": "52260577591",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T11:51:26Z"
+}
