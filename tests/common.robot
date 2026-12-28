@@ -25,7 +25,7 @@ ${CLAB_BIN}             sudo containerlab
 # the runner's deploy and the session's never excluded each other. The
 # lock is root's now, in /run, which is not sticky; exit 75 is flock's
 # wait running out, 124 the deploy's.
-${CLAB_DEPLOY}          sudo --preserve-env=OSVBNG_LAB_CPUSET flock -w 300 -E 75 /run/osvbng-clab-deploy.lock timeout -k 30 900 containerlab deploy
+${CLAB_DEPLOY}          sudo --preserve-env=OSVBNG_LAB_CPUSET,OSVBNG_LAB_FAULT_WINDOW flock -w 300 -E 75 /run/osvbng-clab-deploy.lock timeout -k 30 900 containerlab deploy
 ${VPPCTL_SOCK}          /run/vpp/cli.sock
 # The CP journal and configuration, bound from the host by every
 # topology so a suite can wipe or keep parts of it (the CP image is
@@ -98,7 +98,10 @@ Deploy Topology
     ...    the mlx5 host, where tests/20, 22 and 32 failed at their
     ...    first commit). The directory is checked empty so a wipe that
     ...    did not happen fails here, by name.
-    [Arguments]    ${topology}    ${fresh_cp}=${True}
+    ...    fault_window is the fault window of both sides, for a
+    ...    topology that reads OSVBNG_LAB_FAULT_WINDOW and a case whose
+    ...    subject is the window; every other deploy has the product's.
+    [Arguments]    ${topology}    ${fresh_cp}=${True}    ${fault_window}=${EMPTY}
     ${standing} =    Lab Is Standing    ${topology}
     IF    ${standing}
         Log    lab standing, deploy skipped (KEEP_LAB)    console=yes
@@ -121,7 +124,7 @@ Deploy Topology
     ${cpuset} =    Lab Cpuset
     FOR    ${attempt}    IN RANGE    3
         ${rc}    ${output} =    Run And Return Rc And Output
-        ...    OSVBNG_LAB_CPUSET=${cpuset} ${CLAB_DEPLOY} -t ${topology} --reconfigure
+        ...    OSVBNG_LAB_CPUSET=${cpuset} OSVBNG_LAB_FAULT_WINDOW=${fault_window} ${CLAB_DEPLOY} -t ${topology} --reconfigure
         Log    ${output}
         IF    ${rc} == 0 or 'Could not list containers' not in $output    BREAK
         Log    deploy raced a container removal, retrying    console=yes
