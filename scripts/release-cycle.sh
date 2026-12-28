@@ -118,16 +118,23 @@ busy() {
     -q '.[] | select(.status != "completed") | .databaseId' | head -1)" ]
 }
 lab=$(of lab)
-if [ -n "$lab" ] && busy lab.yml; then
+if [ "$lab" = ratchet ]; then
+  # The ratchet is no suite and has a workflow of its own, which reads
+  # the profiles kept with the suites' records.
+  if busy ratchet.yml; then
+    echo "ratchet.yml has a run of $ref in flight"
+  else
+    gh workflow run ratchet.yml -R "$repo" --ref "$ref"
+  fi
+elif [ -n "$lab" ] && busy lab.yml; then
   echo "lab.yml has a run of $ref in flight: nothing more is started for the lab leg until it ends"
 elif [ -n "$lab" ]; then
-  every=$(go run ./cmd/cycle units -ref "$sha" -load "$load" | grep -c '^lab/')
-  if [ "$(echo "$lab" | wc -w)" = "$every" ]; then
+  suites=$(echo "$lab" | tr ' ' '\n' | grep -vx ratchet | tr '\n' ' ' | sed 's/ $//')
+  every=$(go run ./cmd/cycle units -ref "$sha" -load "$load" | grep '^lab/' | grep -vc '^lab/ratchet ')
+  if [ "$(echo "$suites" | wc -w)" = "$every" ]; then
     gh workflow run lab.yml -R "$repo" --ref "$ref"
   else
-    # The ratchet is no suite: named alone it runs nothing and the
-    # ratchet reads the profiles kept with the records.
-    gh workflow run lab.yml -R "$repo" --ref "$ref" -f suites="$lab"
+    gh workflow run lab.yml -R "$repo" --ref "$ref" -f suites="$suites"
   fi
 fi
 nic=$(echo "$(of nic-x520) $(of nic-cx5)" | sed 's/^ *//; s/ *$//')

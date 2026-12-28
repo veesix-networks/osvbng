@@ -309,8 +309,10 @@ func Units(repo Repo, load string) ([]Unit, error) {
 			lab = append(lab, e)
 		}
 	}
-	if b, ok := byPath["coverage-baseline.txt"]; ok {
-		lab = append(lab, b)
+	for _, p := range []string{"coverage-baseline.txt", ".github/workflows/ratchet.yml"} {
+		if e, ok := byPath[p]; ok {
+			lab = append(lab, e)
+		}
 	}
 	units = append(units, Unit{Leg: Lab, Suite: Ratchet, Digest: digest(lab)})
 	if err := add(NicX520, lists["HW_SUITES_X520"]...); err != nil {
