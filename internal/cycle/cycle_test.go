@@ -79,7 +79,7 @@ func TestTheProductDigestMovesWithTheProductAlone(t *testing.T) {
 	entries, _ := base.Tree()
 	want := Product(entries)
 	for _, p := range []string{"tests/01-ipoe-punt/01.robot", "docs/index.md", "README.md", ".github/workflows/lab.yml",
-		"coverage-baseline.txt", "scripts/release-gate.sh", "internal/cycle/cycle.go", "cmd/cycle/main.go",
+		"coverage-baseline.txt", "scripts/release-gate.sh", "scripts/lab-all.sh", "internal/cycle/cycle.go", "cmd/cycle/main.go",
 		"release-notes/1.2.0.md", ".claude/settings.json", "context", "mkdocs.yml"} {
 		r := release()
 		r[p] = "changed"
@@ -88,7 +88,7 @@ func TestTheProductDigestMovesWithTheProductAlone(t *testing.T) {
 			t.Errorf("a change to %s moved the product digest", p)
 		}
 	}
-	for _, p := range []string{"cmd/osvbng-cp/main.go", "Makefile", "scripts/lab-all.sh", "vpp", "a/path/nobody/thought/of"} {
+	for _, p := range []string{"cmd/osvbng-cp/main.go", "Makefile", "scripts/cover.sh", "vpp", "a/path/nobody/thought/of"} {
 		r := release()
 		r[p] = "changed"
 		entries, _ := r.Tree()
@@ -149,6 +149,22 @@ func TestAUnitsDigestMovesWithTheFilesItRuns(t *testing.T) {
 	// A leg's workflow is every unit's of the leg.
 	if got := moved(".github/workflows/lab.yml"); !same(got, "lab/01-ipoe-punt", "lab/02-recovery", "lab/22-dpdk-vdev", "lab/ratchet") {
 		t.Errorf("a change to lab.yml moved %v", got)
+	}
+	// So is the script that runs the lab's suites. Its list is read
+	// with a suffix here, so the list itself stays what it was.
+	r := release()
+	r["scripts/lab-all.sh"] += "# changed\n"
+	lab := 0
+	for name, d := range digests(t, r, "full") {
+		if d != base[name] {
+			lab++
+			if !strings.HasPrefix(name, "lab/") {
+				t.Errorf("a change to lab-all.sh moved %s", name)
+			}
+		}
+	}
+	if lab != 4 {
+		t.Errorf("a change to lab-all.sh moved %d lab units, want 4", lab)
 	}
 	// The baseline is the ratchet's alone.
 	if got := moved("coverage-baseline.txt"); !same(got, "lab/ratchet") {

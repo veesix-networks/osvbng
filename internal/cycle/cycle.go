@@ -70,6 +70,11 @@ func digest(entries []Entry) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
+// labAll runs the lab leg's suites and holds the list of those it
+// leaves to the hardware legs: how the lab's units run, so theirs and
+// not the product's.
+const labAll = "scripts/lab-all.sh"
+
 // tooling is the cycle's own bookkeeping. A change to it changes how a
 // result is kept, not what was tested, so it is in no digest: the
 // change that introduced the records would otherwise have voided every
@@ -78,6 +83,7 @@ var tooling = map[string]bool{
 	"scripts/release-cycle.sh":      true,
 	"scripts/release-gate.sh":       true,
 	"scripts/cycle-records.sh":      true,
+	labAll:                          true,
 	"coverage-baseline.txt":         true,
 	".release-please-manifest.json": true,
 }
@@ -203,7 +209,7 @@ func Units(repo Repo, load string) ([]Unit, error) {
 	if len(lists["HW_SUITES_X520"]) == 0 || len(lists["HW_SUITES_CX5"]) == 0 {
 		return nil, errors.New("hw.yml names no HW_SUITES_X520 or HW_SUITES_CX5")
 	}
-	all, err := repo.Read("scripts/lab-all.sh")
+	all, err := repo.Read(labAll)
 	if err != nil {
 		return nil, err
 	}
@@ -258,6 +264,9 @@ func Units(repo Repo, load string) ([]Unit, error) {
 		in := append(append([]Entry{}, own...), shared...)
 		if w, ok := byPath[workflow[leg]]; ok {
 			in = append(in, w)
+		}
+		if leg == Lab {
+			in = append(in, byPath[labAll])
 		}
 		return Unit{Leg: leg, Suite: suite, Digest: digest(in)}, nil
 	}

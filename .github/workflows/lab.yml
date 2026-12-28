@@ -103,24 +103,45 @@ jobs:
         env:
           SUITES: ${{ inputs.suites }}
           SKIP: ${{ inputs.skip }}
+        run: LAB_ONLY="$SUITES" make lab-all SKIP="$SKIP"
+      # Every suite's verdict is a record of what it ran (ADR 0141):
+      # the product's digest and the suite's own. A passing suite's
+      # coverage profiles are kept on the runner under the product's
+      # digest, for the ratchet of whichever run completes the set.
+      - name: Records
+        if: ${{ !cancelled() }}
         run: |
-          if [ -n "$SUITES" ]; then
-            rc=0
-            for suite in $SUITES; do make lab suite="$suite" || rc=1; done
-            exit $rc
-          fi
-          make lab-all SKIP="$SKIP"
+          scripts/cycle-records.sh fetch "$RUNNER_TEMP/records"
+          scripts/cycle-records.sh verdicts "$RUNNER_TEMP/records" tests/out/cycle-verdicts.txt
+          product=$(go run ./cmd/cycle product)
+          while read -r unit verdict; do
+            [ "$verdict" != pass ] || scripts/cycle-records.sh keep "$product" "${unit#lab/}"
+          done < tests/out/cycle-verdicts.txt
+          scripts/cycle-records.sh push "$RUNNER_TEMP/records" "lab run $GITHUB_RUN_ID"
       # Both columns against the baseline with every suite's profile
       # present (ADR 0027 point 3 as ADR 0063 amended it). A drop fails
-      # here and is a defect to find, never a baseline edit. A dispatch
-      # that names suites has a partial full column and skips the check.
-      # It runs when a suite failed too: the run is red either way, and
-      # what the check says of every other package is not lost to it
-      # (three runs of the 1.2.0 cycle ended with the ratchet unread,
-      # osvbng #1007).
+      # here and is a defect to find, never a baseline edit. It runs
+      # when every lab suite has a passing record for this product,
+      # whichever run gave each (ADR 0141 point 5), from the profiles
+      # kept with them; until then it says which suites it waits for.
       - name: Coverage ratchet
-        if: ${{ !cancelled() && inputs.suites == '' }}
-        run: make cover-check
+        if: ${{ !cancelled() }}
+        run: |
+          product=$(go run ./cmd/cycle product)
+          load=$(scripts/cycle-records.sh load)
+          left=$(go run ./cmd/cycle missing -records "$RUNNER_TEMP/records/records" -load "$load" | grep '^lab/' | grep -v '^lab/ratchet$' || true)
+          if [ -n "$left" ]; then
+            echo "the ratchet waits for a passing record of:" $left
+            exit 0
+          fi
+          rm -rf .cover/lab
+          scripts/cycle-records.sh profiles "$product" .cover/lab
+          verdict=pass
+          make cover-check || verdict=fail
+          echo "lab/ratchet $verdict" > "$RUNNER_TEMP/ratchet-verdict.txt"
+          scripts/cycle-records.sh verdicts "$RUNNER_TEMP/records" "$RUNNER_TEMP/ratchet-verdict.txt"
+          scripts/cycle-records.sh push "$RUNNER_TEMP/records" "the ratchet, lab run $GITHUB_RUN_ID"
+          [ "$verdict" = pass ]
       # A rise is the baseline's to keep: the bump as a PR, merged like
       # any other. A PR the Actions token opens starts no pull_request
       # workflow, so ci.yml is dispatched on the branch and its checks
@@ -160,15 +181,14 @@ jobs:
       - name: Teardown
         if: always()
         run: scripts/lab-clean.sh
-      # What release.yml's gate reads: this commit passed every suite,
-      # or it did not. A cancelled run is a failure here; run it again.
+      # The leg's status and the gate, both read from the records (ADR
+      # 0141 point 6): green when every lab suite and the ratchet have
+      # a passing record for this commit's product and their own files.
       - name: Status
-        if: always() && env.WHOLE == 'true'
-        env:
-          RESULT: ${{ job.status }}
+        if: always()
         run: |
-          state=failure
-          [ "$RESULT" = success ] && state=success
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=release-cycle \
-            -f description="every suite: $RESULT" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
-          scripts/release-gate.sh "$GITHUB_SHA" release-cycle "$state"
+          load=$(scripts/cycle-records.sh load)
+          read -r state summary < <(go run ./cmd/cycle gate -records "$RUNNER_TEMP/records/records" -load "$load" -leg lab || true)
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="${state:-failure}" -f context=release-cycle \
+            -f description="${summary:0:140}" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          scripts/release-gate.sh "$GITHUB_SHA"

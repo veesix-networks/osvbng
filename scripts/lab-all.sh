@@ -19,13 +19,28 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 skip=" 23-hw-x520 44-hw-mlx5 49-box-compose 55-scale-mlx5 57-host-packages-x520 60-acceptance 62-hw-lag 66-load-mlx5 67-load-steady 82-card-spread 83-vf-queues $* "
+# LAB_ONLY names the suites to run, any of them, and nothing is skipped
+# then: a failed suite of a cycle is run again alone (ADR 0141 point 3).
+# Each suite's verdict is a line of tests/out/cycle-verdicts.txt, which
+# the workflow turns into records.
+only=" ${LAB_ONLY:-} "
+verdicts=tests/out/cycle-verdicts.txt
+mkdir -p tests/out
+: > "$verdicts"
 failed=()
 for dir in tests/[0-9][0-9]-*/; do
   suite=$(basename "$dir")
-  case "$skip" in *" $suite "*) echo "lab-all: skipping $suite"; continue ;; esac
+  if [ -n "${LAB_ONLY:-}" ]; then
+    case "$only" in *" $suite "*) ;; *) continue ;; esac
+  else
+    case "$skip" in *" $suite "*) echo "lab-all: skipping $suite"; continue ;; esac
+  fi
   echo "lab-all: $suite $(date -u +%H:%M:%S)"
-  if ! make lab suite="$suite"; then
+  if make lab suite="$suite"; then
+    echo "lab/$suite pass" >> "$verdicts"
+  else
     failed+=("$suite")
+    echo "lab/$suite fail" >> "$verdicts"
   fi
 done
 if [ ${#failed[@]} -gt 0 ]; then
