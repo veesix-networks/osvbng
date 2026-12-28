@@ -170,9 +170,16 @@ QinQ IMIX Held Steady Loses Nothing And Every Worker Takes Its Share
     ...    worker count, which nothing here showed while every profile
     ...    had one tag.
     [Tags]    slow
+    ${held} =    Addresses Held
     ${r} =    Load Run    ${qinq}
-    Trial Should Lose Nothing    ${r}[phases][0]
+    # The generator sends no probe behind two tags (osvbng #1001):
+    # upstream is judged by the ports' counts, downstream by both.
+    Trial Should Lose Nothing    ${r}[phases][0]    downstream
     Workers Should Share The Load    ${r}
+    # This circuit's subscribers are no other run's. The run releases
+    # them, and the box has them back before the population that fills
+    # its pool and its session table is brought up.
+    Wait Until Keyword Succeeds    15s    1s    Addresses Held Should Be    ${held}
 
 IMIX Stepped Up A Minute A Step
     [Documentation]    LOAD-2, LOAD-9: 10, 20, 30, 40 and 45 Gb/s each
@@ -322,12 +329,32 @@ Load Run
     RETURN    ${r}
 
 Trial Should Lose Nothing
-    [Arguments]    ${phase}
+    [Documentation]    Both directions by the ports' counts and by the
+    ...    probe stream. A profile behind two tags names the one
+    ...    direction it has a probe in (loadrig.py, load_streams).
+    [Arguments]    ${phase}    @{probed}
+    IF    not $probed
+        @{probed} =    Create List    upstream    downstream
+    END
     FOR    ${direction}    IN    upstream    downstream
         Should Be True    ${phase}[${direction}][lost] <= 0    ${phase}[name] ${direction}: ${phase}[${direction}][lost] frames lost
-        Should Be Equal As Integers    ${phase}[${direction}][probe][lost]    0    ${phase}[name] ${direction}: probes lost
+        IF    $direction in $probed
+            Should Be Equal As Integers    ${phase}[${direction}][probe][lost]    0    ${phase}[name] ${direction}: probes lost
+        END
         Should Be Equal As Integers    ${phase}[${direction}][box_missed]    0    ${phase}[name] ${direction}: the box's ports missed frames
     END
+
+Addresses Held
+    [Documentation]    How many addresses of the subscribers' pool are
+    ...    leased, as the control plane's state has it.
+    ${out} =    Get State    ${cp}    /subscriber-management/ipv4-pools/ipv4-pool[name=homes]/state
+    ${m} =    Should Match Regexp    ${out}    "allocated": (\\d+)
+    RETURN    ${{ int($m[1]) }}
+
+Addresses Held Should Be
+    [Arguments]    ${expected}
+    ${held} =    Addresses Held
+    Should Be Equal As Integers    ${held}    ${expected}    the pool holds ${held} leases, ${expected} before the run
 
 Workers Should Share The Load
     [Documentation]    LOAD-8: the NIC's hash spread the flows, so each
