@@ -296,9 +296,10 @@ The Session Runs On While The Control Plane Is Away
     ...    detection times the member goes on answering: the gateway's
     ...    session never leaves Up, the packets keep coming about a
     ...    second apart with the session's discriminator, and the member
-    ...    holds the session Up with no Down counted. The stop is
-    ...    shorter than the lab's CP fault window of 20 s, after which a
-    ...    user plane gives up its sessions by design (TR-459 R-173).
+    ...    holds the session Up with no Down counted. The stop is far
+    ...    inside the fault window, the product's 15 minutes here,
+    ...    after which a user plane gives up its sessions by design
+    ...    (TR-459 R-173).
     ...    The control plane returns to the same session, and its
     ...    return is no Down either.
     [Teardown]    Start CP    ${cp}
@@ -346,7 +347,7 @@ A Dataplane Restart Is A Down With Diag 4 And A Recovery
     ...    that answer the gateway until the session is Up again carry
     ...    it, none of them says Up with it, and once both ends are Up
     ...    the diagnostic is gone. The control plane is stopped for the
-    ...    restart, inside the lab's CP fault window, so the member
+    ...    restart, far inside the fault window, so the member
     ...    stays active: with it running, the group is promoted to the
     ...    other member while this one's routing converges, and the
     ...    gateway is answered by a member that was never reset, with

@@ -25,7 +25,7 @@ topology:
       image: osvbng-dev:latest
       image-pull-policy: Never
       mgmt-ipv4: 172.31.100.10
-      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -up-fault-window 20s -redis 172.31.100.250:6379 -log-level debug
+      cmd: -listen :9500 -cpri-listen :9501 -gnmi-listen 127.0.0.1:9339 -gnmi-insecure-loopback -data /data -shard shard-0 -audit-interval 10s -redis 172.31.100.250:6379 -log-level debug
       env:
         GOCOVERDIR: /cover
       binds:
@@ -59,7 +59,6 @@ topology:
         OSVBNG_LOGICAL_UP: up-lab-1
         OSVBNG_LOG_LEVEL: debug
         OSVBNG_HOST_PORTS: eth1+eth2:access0;eth3+eth4:handoff0
-        OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
       binds:
         - /tmp/vbng-lab/cover/up1:/cover
@@ -76,7 +75,6 @@ topology:
         OSVBNG_LOGICAL_UP: up-lab-2
         OSVBNG_LOG_LEVEL: debug
         OSVBNG_HOST_PORTS: eth1+eth2:access0;eth3+eth4:handoff0
-        OSVBNG_CP_FAULT_WINDOW: 20s
         GOCOVERDIR: /cover
       binds:
         - /tmp/vbng-lab/cover/up2:/cover

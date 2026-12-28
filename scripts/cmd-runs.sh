@@ -10,7 +10,7 @@
 # SIGTERM the way the kubelet ends it. The verdicts are not checked,
 # the counters are the point; a binary that hangs is the failure.
 #
-#   scripts/cmd-runs.sh <bin dir with instrumented osvbng-cp, osvbng-up, yangtree, osvbng and bundle>
+#   scripts/cmd-runs.sh <bin dir with instrumented osvbng-cp, osvbng-up, yangtree, osvbng, bundle and cycle>
 
 set -uo pipefail
 bin=$1
@@ -183,6 +183,8 @@ run 2 "$cli" install
 run 2 "$cli" host
 run 2 "$cli" vm
 run 2 "$bin/bundle"
+# cycle: a usage refusal, as bundle.
+run 2 "$bin/cycle"
 kill -TERM "$cp_pid" 2>/dev/null
 wait "$cp_pid" 2>/dev/null || { echo "cmd-runs: pair cp exited $? after SIGTERM" >&2; tail -n 5 "$work/pair-cp.log" >&2; }
 await "$work/pair-up.log" "stream ended, retrying"

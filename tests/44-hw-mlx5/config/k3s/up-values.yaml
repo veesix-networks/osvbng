@@ -26,4 +26,3 @@ ports:
   - role: core0
     device: eth1
 logLevel: debug
-cpFaultWindow: 20s

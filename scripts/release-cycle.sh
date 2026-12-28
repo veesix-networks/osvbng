@@ -12,7 +12,8 @@
 # `release-gate` follows them
 # (scripts/release-gate.sh); the Release PR merges when it is green. The
 # branch is brought up to main first. A commit that reaches main
-# afterwards is not in what was tested: the cycle is run again.
+# afterwards is run for what it changed (ADR 0141): a suite's own files
+# void that suite's result, the product's void every result.
 #
 #   make release-cycle            the Release PR's branch
 #   make release-cycle ref=main   any other ref, to see where main stands
@@ -87,7 +88,46 @@ if [ -n "${number:-}" ] || number=$(gh pr list -R "$repo" --state open --head "$
     load=steady
   fi
 fi
-gh workflow run lab.yml -R "$repo" --ref "$ref"
-gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites=all -f acceptance=true -f load="$load"
+# What runs is what has no passing record for the commit (ADR 0141
+# point 3): the product's digest and each unit's own files name a
+# result, so the first cycle of a release runs everything and a fix to
+# one suite runs that suite. A change to the product leaves no record
+# that matches, and the cycle is whole again.
+cd "$(dirname "$0")/.."
+git fetch -q origin "$ref"
+sha=$(git rev-parse FETCH_HEAD)
+records=$(mktemp -d)
+trap 'rm -rf "$records"' EXIT
+./scripts/cycle-records.sh fetch "$records"
+missing=$(go run ./cmd/cycle missing -ref "$sha" -records "$records/records" -load "$load")
+if [ -z "$missing" ]; then
+  echo "every unit of the cycle has a passing record for ${sha::8}"
+  GITHUB_REPOSITORY=$repo ./scripts/release-gate.sh "$sha"
+  exit 0
+fi
+echo "no passing record for ${sha::8}:"
+echo "$missing" | sed 's/^/  /'
+of() { echo "$missing" | sed -n "s|^$1/||p" | tr '\n' ' ' | sed 's/ $//'; }
+lab=$(of lab)
+if [ -n "$lab" ]; then
+  every=$(go run ./cmd/cycle units -ref "$sha" -load "$load" | grep -c '^lab/')
+  if [ "$(echo "$lab" | wc -w)" = "$every" ]; then
+    gh workflow run lab.yml -R "$repo" --ref "$ref"
+  else
+    # The ratchet is no suite: named alone it runs nothing and the
+    # ratchet reads the profiles kept with the records.
+    gh workflow run lab.yml -R "$repo" --ref "$ref" -f suites="$lab"
+  fi
+fi
+nic=$(echo "$(of nic-x520) $(of nic-cx5)" | sed 's/^ *//; s/ *$//')
+acceptance=false
+[ -z "$(of acceptance)" ] || acceptance=true
+leg=none
+[ -z "$(of load)" ] || leg=$load
+if [ -n "$nic" ] || [ "$acceptance" = true ] || [ "$leg" != none ]; then
+  gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites="${nic:-none}" -f acceptance="$acceptance" -f load="$leg"
+fi
+# The statuses of the legs that already stand, on the commit as it is now.
+GITHUB_REPOSITORY=$repo ./scripts/release-gate.sh "$sha"
 echo "the load leg is $load"
 echo "release cycle started on $ref: gh run list -R $repo --branch $ref"

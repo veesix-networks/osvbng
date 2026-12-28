@@ -412,9 +412,15 @@ compose rig and the lab suites on its own Linux host (CONTRIBUTING.md).
      release-cycle` merges main into the Release PR's branch first:
      release-please moves that branch only for a commit that reaches
      the changelog, so a test or ci fix would otherwise be missing
-     from what the cycle runs. A commit that reaches main after the
-     cycle started is not in what was tested, and the cycle is run
-     again. A failure in the cycle is fixed where it
+     from what the cycle runs. **A result is a record of what it ran,
+     not of a commit** (ADR 0141, #1007, after the 1.2.0 cycle ran six
+     times of eight hours, four of them for a fix to one suite): the
+     product's digest and the suite's own files name it
+     (`go run ./cmd/cycle units`), the records live on the branch
+     `cycle-records`, and `make release-cycle` runs the units with no
+     passing record. A commit to one suite's files voids that suite's
+     record; a commit to the product voids every record, and the
+     cycle is whole again. A failure in the cycle is fixed where it
      is found, in its own PR, before the release; never merge the
      Release PR with `--admin` past a gate that is not green.
    - **Releasing is Brandon's decision alone** (Brandon, 2026-12-12,
@@ -648,10 +654,12 @@ is COMMITTED under `gen/` so builds never require buf. Make targets:
   staticcheck U1000, zero findings. Delete it, do not test it.
 - `make cover-check` / `make cover-update`: the coverage ratchet (ADR
   0027, where it runs amended by ADR 0063). Per-package statement
-  coverage against `coverage-baseline.txt`, which only moves up. Not
-  in `make ci`: lab.yml runs it with every suite's GOCOVERDIR
-  profile under `.cover/lab/` and opens the bump from `cover-update`
-  as a PR; a drop fails that run and is a defect to find. A lab
+  coverage against `coverage-baseline.txt`, which only moves up. The
+  unit column is in `make ci` (`make cover-unit`, #1007), so a drop
+  fails the pull request that makes it; lab.yml runs both columns
+  with every suite's GOCOVERDIR profile under `.cover/lab/` and
+  opens the bump from `cover-update` as a PR; a drop there fails
+  that run and is a defect to find. A lab
   profile from a build older than a file it covers is refused, which
   there means a suite ran on the wrong binary. Exclude a
   block only with `// covskip: <reason>` for a branch no input can
