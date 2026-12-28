@@ -251,19 +251,26 @@ Dampening Coalesces A Storm
     ...    inside the window carrying the last value and not the
     ...    middle one, and nothing more.
     Connect As Ems
+    Connect As Key User
     ${r} =    Netconf Establish    ems    ${system-running}<yp:on-change><yp:dampening-period>300</yp:dampening-period><yp:sync-on-start>false</yp:sync-on-start></yp:on-change>
     Reply Should Be Ok    ${r}    establish-subscription
     Commit Description Over gNMI    damp-1
     ${n} =    Netconf Take Event    ems    push-change-update
     Should Contain    ${n}    >damp-1</description>
-    Commit Description Over gNMI    damp-2
-    Commit Description Over gNMI    damp-3
+    # The window opened with that record. The two commits inside it go
+    # over a session that is already open: a gNMI commit here starts a
+    # container each time, two of them took 2.0 and 2.9 s on a busy
+    # host, and the second landed after the window had closed with
+    # damp-2 in its record (osvbng #1004).
+    Commit Description Over NETCONF    key    damp-2
+    Commit Description Over NETCONF    key    damp-3
     ${n} =    Netconf Take Event    ems    push-change-update    timeout=8
     Should Not Be Empty    ${n}    no record at the end of the dampening period
     Should Contain    ${n}    >damp-3</description>
     Should Not Contain    ${n}    damp-2
     ${more} =    Netconf Take Notification    ems    4
     Should Be Empty    ${more}    a third record for two commits in one window: ${more}
+    Netconf Close    key
     Netconf Close    ems
 
 A Second Kind On One Session Is Operation-Not-Supported
@@ -430,6 +437,16 @@ Config Leaf Should Be
     [Arguments]    ${cp}    ${path}    ${expected}
     ${value} =    Config Leaf    ${cp}    ${path}
     Should Be Equal As Strings    ${value}    ${expected}    ${path} reads ${value}, want ${expected}
+
+Commit Description Over NETCONF
+    [Documentation]    One commit of the system description from a
+    ...    session that is already open: an edit of the candidate and
+    ...    its commit, milliseconds apart.
+    [Arguments]    ${alias}    ${text}
+    ${r} =    Netconf Edit Config    ${alias}    candidate    ${{ '<system xmlns="urn:v6n:osvbng:system"><config><description>%s</description></config></system>' % $text }}
+    Reply Should Be Ok    ${r}    edit-config
+    ${r} =    Netconf Commit    ${alias}
+    Reply Should Be Ok    ${r}    commit
 
 Commit Description Over gNMI
     [Documentation]    One gNMI commit, the whole document with the
