@@ -20,12 +20,12 @@
 #   cycle-records.sh finish <leg>        a job's last step: record its
 #                                        verdicts and set the cycle's
 #                                        statuses from the records
-#   cycle-records.sh keep <product> <suite>
-#                                        keep a lab suite's coverage
-#                                        profiles for the ratchet
-#   cycle-records.sh profiles <product> <dir>
-#                                        put the kept profiles of every
-#                                        lab suite back under .cover/lab
+#   cycle-records.sh keep <suite> <dir>  a lab suite's coverage profiles
+#                                        into <dir>, which the run uploads
+#   cycle-records.sh profiles <records dir> <dir>
+#                                        the profiles of every lab suite
+#                                        with a passing record, fetched
+#                                        from the runs that gave them
 #   cycle-records.sh load                steady for a patch release, else full
 #
 # A workflow needs contents: write to push. Two runs push to the one
@@ -38,9 +38,6 @@ cd "$(dirname "$0")/.."
 
 branch=cycle-records
 repo=${GITHUB_REPOSITORY:-veesix-networks/osvbng}
-# The kept profiles are the runner's, beside its workspace and outside
-# what a checkout cleans.
-kept=${OSVBNG_CYCLE_PROFILES:-$HOME/.cache/osvbng-cycle/profiles}
 # A job's verdicts, one line a unit, until they are recorded.
 verdicts=${CYCLE_VERDICTS:-${RUNNER_TEMP:-tests/out}/cycle-verdicts.txt}
 cmd=${1:?usage: cycle-records.sh fetch|push|run|verdicts|finish|keep|profiles|load}
@@ -118,26 +115,39 @@ finish)
   ./scripts/release-gate.sh "$GITHUB_SHA"
   ;;
 keep)
-  product=${2:?keep <product> <suite>}
-  suite=${3:?keep <product> <suite>}
-  mkdir -p "$kept/$product"
+  suite=${2:?keep <suite> <dir>}
+  dir=${3:?keep <suite> <dir>}
+  mkdir -p "$dir"
   for run in .cover/lab/"$suite"-*/; do
     [ -d "$run" ] || continue
-    rm -rf "$kept/$product/$(basename "$run")"
-    cp -r "$run" "$kept/$product/$(basename "$run")"
+    rm -rf "$dir/$(basename "$run")"
+    cp -r "$run" "$dir/$(basename "$run")"
   done
-  # A product's profiles are of use while its records stand; the
-  # products before the last five are gone from the runner.
-  ls -1dt "$kept"/*/ 2>/dev/null | tail -n +6 | xargs -r rm -rf
   ;;
 profiles)
-  product=${2:?profiles <product> <dir>}
-  dir=${3:?profiles <product> <dir>}
+  records=${2:?profiles <records dir> <dir>}
+  dir=${3:?profiles <records dir> <dir>}
+  product=$(go run ./cmd/cycle product)
   mkdir -p "$dir"
-  [ -d "$kept/$product" ] || { echo "cycle-records: no profile kept for product $product" >&2; exit 1; }
-  for run in "$kept/$product"/*/; do
-    [ -d "$dir/$(basename "$run")" ] || cp -r "$run" "$dir/$(basename "$run")"
+  got=$(mktemp -d)
+  # Each passing lab record names the run that gave it, and that
+  # run's artifacts hold the suite's profiles.
+  for record in "$records/records/$product"/lab__*.json; do
+    [ -f "$record" ] || continue
+    read -r suite run pass < <(python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1])); print(r["suite"], r["run"], r["pass"])' "$record")
+    [ "$pass" = True ] && [ "$suite" != ratchet ] || continue
+    if [ ! -d "$got/$run" ]; then
+      gh run download "$run" -R "$repo" -p 'lab-profiles-*' -D "$got/$run" >/dev/null
+    fi
+    found=0
+    for kept in "$got/$run"/*/"$suite"-*/; do
+      [ -d "$kept" ] || continue
+      cp -r "$kept" "$dir/$(basename "$kept")"
+      found=1
+    done
+    [ "$found" = 1 ] || { echo "cycle-records: run $run kept no profile of $suite" >&2; exit 1; }
   done
+  rm -rf "$got"
   ;;
 load)
   # As scripts/release-cycle.sh has always read it (ADR 0116 point 2):

@@ -18,23 +18,44 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+list=
+if [ "${1:-}" = --list ]; then
+  list=1
+  shift
+fi
 skip=" 23-hw-x520 44-hw-mlx5 49-box-compose 55-scale-mlx5 57-host-packages-x520 60-acceptance 62-hw-lag 66-load-mlx5 67-load-steady 82-card-spread 83-vf-queues $* "
 # LAB_ONLY names the suites to run, any of them, and nothing is skipped
 # then: a failed suite of a cycle is run again alone (ADR 0141 point 3).
+# LAB_SHARD is this node's share, "1/2": the suites that are left, in
+# order, every other one from its number (lab.yml runs a share on each
+# lab node, osvbng #1007). --list prints the share and runs nothing.
 # Each suite's verdict is a line of the job's verdicts file
 # (scripts/cycle-records.sh), which the workflow turns into records.
 only=" ${LAB_ONLY:-} "
-verdicts=${CYCLE_VERDICTS:-${RUNNER_TEMP:-tests/out}/cycle-verdicts.txt}
-mkdir -p "$(dirname "$verdicts")"
-: > "$verdicts"
-failed=()
+shard=${LAB_SHARD:-1/1}
+mine=()
+at=0
 for dir in tests/[0-9][0-9]-*/; do
   suite=$(basename "$dir")
   if [ -n "${LAB_ONLY:-}" ]; then
     case "$only" in *" $suite "*) ;; *) continue ;; esac
   else
-    case "$skip" in *" $suite "*) echo "lab-all: skipping $suite"; continue ;; esac
+    case "$skip" in *" $suite "*) [ -n "$list" ] || echo "lab-all: skipping $suite"; continue ;; esac
   fi
+  if [ $((at % ${shard#*/})) = $((${shard%/*} - 1)) ]; then
+    mine+=("$suite")
+  fi
+  at=$((at + 1))
+done
+if [ -n "$list" ]; then
+  [ ${#mine[@]} = 0 ] || printf '%s\n' "${mine[@]}"
+  exit 0
+fi
+verdicts=${CYCLE_VERDICTS:-${RUNNER_TEMP:-tests/out}/cycle-verdicts.txt}
+mkdir -p "$(dirname "$verdicts")"
+: > "$verdicts"
+failed=()
+for suite in ${mine[@]+"${mine[@]}"}; do
   echo "lab-all: $suite $(date -u +%H:%M:%S)"
   if make lab suite="$suite"; then
     echo "lab/$suite pass" >> "$verdicts"

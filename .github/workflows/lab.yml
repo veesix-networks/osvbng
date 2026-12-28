@@ -42,26 +42,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-cycle:
-    runs-on: [self-hosted, vbng-lab]
+  # The suites, shared out over both lab nodes (osvbng #1007): the list
+  # in order, every other suite to each. A node builds VPP and the
+  # images from the commit and runs its share; each suite's verdict is
+  # a record of what it ran (ADR 0141), so the two shares and a later
+  # rerun of one suite add up to the same thing. The second node is
+  # the hardware legs', idle while the lab leg runs and named here by
+  # the card only it carries.
+  suites:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            runner: vbng-lab
+          - shard: 2
+            runner: nic-x710
+    runs-on: [self-hosted, "${{ matrix.runner }}"]
     timeout-minutes: 720
     permissions:
       contents: write
-      pull-requests: write
-      actions: write
       statuses: write
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
-      # A run of every suite is what a release is gated on; a run of
-      # named suites, or with some skipped, says nothing of a release
-      # and sets no status.
-      WHOLE: ${{ inputs.suites == '' && inputs.skip == '' }}
+      LAB_ONLY: ${{ inputs.suites }}
+      LAB_SHARD: ${{ matrix.shard }}/2
+      SKIP: ${{ inputs.skip }}
     steps:
-      - name: Status pending
-        if: env.WHOLE == 'true'
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=pending -f context=release-cycle \
-            -f description="every suite, running" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
       # The suites run containerlab and tcpdump under sudo and leave
       # root-owned files in the workspace, which checkout cannot clean.
       - name: Reclaim workspace
@@ -87,11 +95,21 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      # A share with nothing in it (a dispatch that names one suite)
+      # builds nothing.
+      - name: Plan
+        id: plan
+        run: |
+          scripts/lab-all.sh --list $SKIP | tee "$RUNNER_TEMP/plan.txt"
+          echo "count=$(wc -l < "$RUNNER_TEMP/plan.txt")" >> "$GITHUB_OUTPUT"
       - name: Build VPP
+        if: steps.plan.outputs.count != '0'
         run: make vpp-build
       - name: Build FRR
+        if: steps.plan.outputs.count != '0'
         run: make frr-build
       - name: Build images
+        if: steps.plan.outputs.count != '0'
         run: tests/build-images.sh
       # A run that was cancelled hard skips its teardown, and the lab it
       # left holds the address every lab's Redis takes: each deploy of
@@ -100,35 +118,85 @@ jobs:
       - name: Remove what an earlier run left
         run: scripts/lab-clean.sh
       - name: Suites
-        env:
-          SUITES: ${{ inputs.suites }}
-          SKIP: ${{ inputs.skip }}
-        run: LAB_ONLY="$SUITES" make lab-all SKIP="$SKIP"
+        if: steps.plan.outputs.count != '0'
+        run: make lab-all SKIP="$SKIP"
       # Every suite's verdict is a record of what it ran (ADR 0141):
       # the product's digest and the suite's own. A passing suite's
-      # coverage profiles are kept on the runner under the product's
-      # digest, for the ratchet of whichever run completes the set.
+      # coverage profiles go up with the run, where the ratchet of
+      # whichever run completes the set finds them by the record.
       - name: Records
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.plan.outputs.count != '0' }}
         run: |
           scripts/cycle-records.sh fetch "$RUNNER_TEMP/records"
           scripts/cycle-records.sh verdicts "$RUNNER_TEMP/records" "$RUNNER_TEMP/cycle-verdicts.txt"
-          product=$(go run ./cmd/cycle product)
           while read -r unit verdict; do
-            [ "$verdict" != pass ] || scripts/cycle-records.sh keep "$product" "${unit#lab/}"
+            [ "$verdict" != pass ] || scripts/cycle-records.sh keep "${unit#lab/}" "$RUNNER_TEMP/profiles"
           done < "$RUNNER_TEMP/cycle-verdicts.txt"
           scripts/cycle-records.sh push "$RUNNER_TEMP/records" "lab, run $GITHUB_RUN_ID"
           : > "$RUNNER_TEMP/cycle-verdicts.txt"
-      # Both columns against the baseline with every suite's profile
-      # present (ADR 0027 point 3 as ADR 0063 amended it). A drop fails
-      # here and is a defect to find, never a baseline edit. It runs
-      # when every lab suite has a passing record for this product,
-      # whichever run gave each (ADR 0141 point 5), from the profiles
-      # kept with them; until then it says which suites it waits for.
+      - name: Profiles
+        if: ${{ !cancelled() && steps.plan.outputs.count != '0' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-profiles-${{ matrix.shard }}
+          path: ${{ runner.temp }}/profiles/
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-logs-${{ matrix.shard }}
+          path: tests/out/
+          retention-days: 14
+      # A cancelled or timed-out job skips Robot's suite teardown, and
+      # a lab left up keeps VPP's workers polling. Only the osvbng labs
+      # are destroyed: the box runs other projects' containers too.
+      - name: Teardown
+        if: always()
+        run: scripts/lab-clean.sh
+
+  # Both columns against the baseline with every suite's profile
+  # present (ADR 0027 point 3 as ADR 0063 amended it). A drop fails
+  # here and is a defect to find, never a baseline edit. It runs when
+  # every lab suite has a passing record for this product, whichever
+  # run gave each (ADR 0141 point 5), from the profiles those runs
+  # kept; until then it says which suites it waits for.
+  ratchet:
+    needs: suites
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, vbng-lab]
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # A run of every suite on main is what a baseline bump is read from.
+      WHOLE: ${{ inputs.suites == '' && inputs.skip == '' }}
+    steps:
+      - name: Reclaim workspace
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      # The whole history: tests/56-host-packages builds the host
+      # packages, and the dataplane package's version is the date of
+      # the last change to its inputs (deploy/deb/build.sh).
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # context/ and vpp/ are public submodules, fetched over https.
+      - name: Submodules
+        run: git submodule update --init
+      # No cache, as in ci.yml: the runner keeps its own, and restoring
+      # the action's stalls the box's disk for minutes.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Coverage ratchet
-        if: ${{ !cancelled() }}
         run: |
-          product=$(go run ./cmd/cycle product)
+          scripts/cycle-records.sh fetch "$RUNNER_TEMP/records"
           load=$(scripts/cycle-records.sh load)
           left=$(go run ./cmd/cycle missing -records "$RUNNER_TEMP/records/records" -load "$load" | grep '^lab/' | grep -v '^lab/ratchet$' || true)
           if [ -n "$left" ]; then
@@ -136,7 +204,7 @@ jobs:
             exit 0
           fi
           rm -rf .cover/lab
-          scripts/cycle-records.sh profiles "$product" .cover/lab
+          scripts/cycle-records.sh profiles "$RUNNER_TEMP/records" .cover/lab
           verdict=pass
           make cover-check || verdict=fail
           echo "lab/ratchet $verdict" > "$RUNNER_TEMP/cycle-verdicts.txt"
@@ -167,19 +235,6 @@ jobs:
           - No LLM was used for this change." \
             || true
           gh workflow run ci.yml --ref "$branch"
-      - name: Logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lab-logs
-          path: tests/out/
-          retention-days: 14
-      # A cancelled or timed-out job skips Robot's suite teardown, and
-      # a lab left up keeps VPP's workers polling. Only the osvbng labs
-      # are destroyed: the box runs other projects' containers too.
-      - name: Teardown
-        if: always()
-        run: scripts/lab-clean.sh
       # The leg's status and the gate, both read from the records (ADR
       # 0141 point 6): green when every lab suite and the ratchet have
       # a passing record for this commit's product and their own files.
