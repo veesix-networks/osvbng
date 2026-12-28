@@ -237,10 +237,13 @@ A Support Capture Under Traffic Loses No Packet
     ${rise} =    Evaluate    sum(n for w, n in $after.values()) - sum(n for w, n in $before.values())
     Log    ${rise} of 2000000 received while the capture was taken    console=yes
     Should Be True    ${rise} >= 2000000    ${rise} of 2000000 were received
-    ${dir} =    Set Variable    ${TEST_LOG_DIR}/${lab-name}-capture
-    Host Should Succeed    rm -rf ${dir} && mkdir -p ${dir} && docker cp ${cp}:/data/capture-${lab-name}.tar.gz ${dir}/c.tar.gz && tar xzf ${dir}/c.tar.gz -C ${dir}
     # A capture's files are their owner's alone (mode 0600), and root
-    # extracted them: they are read as root, whoever runs the suite.
+    # extracted them: they are read as root, whoever runs the suite,
+    # and unpacked in the lab's scratch directory, since the log
+    # directory is uploaded whole by an account that cannot open them
+    # (#999).
+    ${dir} =    Set Variable    /tmp/vbng-lab/${lab-name}-capture
+    Host Should Succeed    rm -rf ${dir} && mkdir -p ${dir} && docker cp ${cp}:/data/capture-${lab-name}.tar.gz ${dir}/c.tar.gz && tar xzf ${dir}/c.tar.gz -C ${dir}
     ${up-show} =    Host Should Succeed    cat ${dir}/osvbng-support/${logical-up}/support.json
     FOR    ${want}    IN    startup_conf    firmware    slot_most    /interfaces/access0/rx
         Should Contain    ${up-show}    ${want}
