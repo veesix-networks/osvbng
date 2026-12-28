@@ -85,6 +85,22 @@ push)
 run)
   unit=${2:?run <leg/suite> <command>...}
   shift 2
+  # A dispatched run does not repeat a unit whose record stands (ADR
+  # 0141): the load leg's steps are fixed in hw.yml, so a rerun of the
+  # leg for one suite would otherwise repeat the two that passed. The
+  # record is of this checkout's product and suite, so a branch that
+  # changed either runs. A pull request's run always does.
+  if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+    dir=${RUNNER_TEMP:?run skips in a workflow}/records
+    [ -d "$dir/.git" ] || ./scripts/cycle-records.sh fetch "$dir"
+    load=$(./scripts/cycle-records.sh load)
+    # A suite that is no unit of the cycle has no record to stand.
+    if go run ./cmd/cycle units -load "$load" | grep -q "^$unit " &&
+      ! go run ./cmd/cycle missing -records "$dir/records" -load "$load" | grep -qxF "$unit"; then
+      echo "cycle-records: $unit has a passing record of this product and suite, and is not run again"
+      exit 0
+    fi
+  fi
   rc=0
   "$@" || rc=$?
   verdict=pass
