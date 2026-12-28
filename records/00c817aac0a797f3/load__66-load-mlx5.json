@@ -1,0 +1,10 @@
+{
+  "leg": "load",
+  "suite": "66-load-mlx5",
+  "digest": "33fbde8b69ca7fca",
+  "product": "00c817aac0a797f3",
+  "pass": false,
+  "run": "52260581393",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T16:23:23Z"
+}
