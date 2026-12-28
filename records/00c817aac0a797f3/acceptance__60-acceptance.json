@@ -1,0 +1,10 @@
+{
+  "leg": "acceptance",
+  "suite": "60-acceptance",
+  "digest": "730de14176f211ea",
+  "product": "00c817aac0a797f3",
+  "pass": false,
+  "run": "52260581393",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T13:43:28Z"
+}
