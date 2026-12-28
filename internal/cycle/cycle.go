@@ -71,8 +71,11 @@ func digest(entries []Entry) string {
 }
 
 // labAll runs the lab leg's suites and holds the list of those it
-// leaves to the hardware legs: how the lab's units run, so theirs and
-// not the product's.
+// leaves to the hardware legs, which is where the lab's units are read
+// from. It is in no digest: it is a loop over suites, and a line added
+// to its list takes one unit away and changes none of the others
+// (tests/80-host-kvm, the X520's and never added to the list, cost
+// the 1.2.0 cycle a lab unit that could only pass on one node).
 const labAll = "scripts/lab-all.sh"
 
 // tooling is the cycle's own bookkeeping. A change to it changes how a
@@ -105,6 +108,11 @@ func isProduct(p string) bool {
 		strings.HasPrefix(p, "cmd/cycle/"),
 		strings.HasPrefix(p, "internal/cycle/"),
 		p == "context", p == "mkdocs.yml",
+		// A unit test is built into nothing a suite runs. It is the
+		// ratchet's, whose unit column it makes (Units): a test added
+		// for a line the ratchet found bare must not void the suites
+		// that ran on the same product.
+		strings.HasSuffix(p, "_test.go"),
 		strings.HasSuffix(p, ".md"):
 		return false
 	}
@@ -265,9 +273,6 @@ func Units(repo Repo, load string) ([]Unit, error) {
 		if w, ok := byPath[workflow[leg]]; ok {
 			in = append(in, w)
 		}
-		if leg == Lab {
-			in = append(in, byPath[labAll])
-		}
 		return Unit{Leg: leg, Suite: suite, Digest: digest(in)}, nil
 	}
 
@@ -292,14 +297,22 @@ func Units(repo Repo, load string) ([]Unit, error) {
 	if err := add(Lab, names...); err != nil {
 		return nil, err
 	}
-	// The ratchet judges the profiles of every lab suite against the
-	// baseline: its files are theirs and the baseline's.
+	// The ratchet judges the unit tests' profile and the profiles of
+	// every lab suite against the baseline: its files are the unit
+	// tests, the suites' and the baseline.
 	var lab []Entry
 	for _, u := range units {
 		lab = append(lab, Entry{Object: u.Digest, Path: u.Name()})
 	}
-	if b, ok := byPath["coverage-baseline.txt"]; ok {
-		lab = append(lab, b)
+	for _, e := range tree {
+		if strings.HasSuffix(e.Path, "_test.go") {
+			lab = append(lab, e)
+		}
+	}
+	for _, p := range []string{"coverage-baseline.txt", ".github/workflows/ratchet.yml"} {
+		if e, ok := byPath[p]; ok {
+			lab = append(lab, e)
+		}
 	}
 	units = append(units, Unit{Leg: Lab, Suite: Ratchet, Digest: digest(lab)})
 	if err := add(NicX520, lists["HW_SUITES_X520"]...); err != nil {

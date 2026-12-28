@@ -6,7 +6,7 @@
 # The release cycle's suites (ADR 0063 point 5): every suite directory
 # under tests/ in order, each run whatever the others did, the failed
 # ones listed at the end and the exit code theirs. The hardware hosts'
-# own suites are skipped here (tests/23 and tests/57 need the X520,
+# own suites are skipped here (tests/23, tests/57 and tests/80 need the X520,
 # tests/44, tests/49, tests/55, tests/66 and tests/67 the ConnectX-5;
 # tests/55 runs by hand only and tests/66 and tests/67 are hw.yml's leg
 # `load`), and tests/60-acceptance, which holds both nodes and is
@@ -23,7 +23,7 @@ if [ "${1:-}" = --list ]; then
   list=1
   shift
 fi
-skip=" 23-hw-x520 44-hw-mlx5 49-box-compose 55-scale-mlx5 57-host-packages-x520 60-acceptance 62-hw-lag 66-load-mlx5 67-load-steady 82-card-spread 83-vf-queues $* "
+skip=" 23-hw-x520 44-hw-mlx5 49-box-compose 55-scale-mlx5 57-host-packages-x520 60-acceptance 62-hw-lag 66-load-mlx5 67-load-steady 80-host-kvm 82-card-spread 83-vf-queues $* "
 # LAB_ONLY names the suites to run, any of them, and nothing is skipped
 # then: a failed suite of a cycle is run again alone (ADR 0141 point 3).
 # LAB_SHARD is this node's share, "1/2": the suites that are left, in

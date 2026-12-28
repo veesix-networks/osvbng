@@ -80,6 +80,7 @@ func TestTheProductDigestMovesWithTheProductAlone(t *testing.T) {
 	want := Product(entries)
 	for _, p := range []string{"tests/01-ipoe-punt/01.robot", "docs/index.md", "README.md", ".github/workflows/lab.yml",
 		"coverage-baseline.txt", "scripts/release-gate.sh", "scripts/lab-all.sh", "internal/cycle/cycle.go", "cmd/cycle/main.go",
+		"internal/cp/replica/followers_test.go",
 		"release-notes/1.2.0.md", ".claude/settings.json", "context", "mkdocs.yml"} {
 		r := release()
 		r[p] = "changed"
@@ -150,21 +151,31 @@ func TestAUnitsDigestMovesWithTheFilesItRuns(t *testing.T) {
 	if got := moved(".github/workflows/lab.yml"); !same(got, "lab/01-ipoe-punt", "lab/02-recovery", "lab/22-dpdk-vdev", "lab/ratchet") {
 		t.Errorf("a change to lab.yml moved %v", got)
 	}
-	// So is the script that runs the lab's suites. Its list is read
-	// with a suffix here, so the list itself stays what it was.
+	// The script that runs the lab's suites is no unit's. Its list is
+	// kept here and a line added after it.
 	r := release()
 	r["scripts/lab-all.sh"] += "# changed\n"
-	lab := 0
 	for name, d := range digests(t, r, "full") {
 		if d != base[name] {
-			lab++
-			if !strings.HasPrefix(name, "lab/") {
-				t.Errorf("a change to lab-all.sh moved %s", name)
-			}
+			t.Errorf("a change to lab-all.sh moved %s", name)
 		}
 	}
-	if lab != 4 {
-		t.Errorf("a change to lab-all.sh moved %d lab units, want 4", lab)
+	// A suite added to its list is a unit fewer, and the ratchet's
+	// over the suites that are left; the others are as they were.
+	r = release()
+	r["scripts/lab-all.sh"] = strings.Replace(r["scripts/lab-all.sh"], " 23-hw-x520 ", " 22-dpdk-vdev 23-hw-x520 ", 1)
+	fewer := digests(t, r, "full")
+	if _, ok := fewer["lab/22-dpdk-vdev"]; ok || len(fewer) != len(base)-1 {
+		t.Errorf("with suite 22 in the list: %v", fewer)
+	}
+	for name, d := range fewer {
+		if d != base[name] && name != "lab/ratchet" {
+			t.Errorf("a suite added to the list moved %s", name)
+		}
+	}
+	// A unit test is the ratchet's and no suite's.
+	if got := moved("internal/cp/replica/followers_test.go"); !same(got, "lab/ratchet") {
+		t.Errorf("a unit test moved %v", got)
 	}
 	// The baseline is the ratchet's alone.
 	if got := moved("coverage-baseline.txt"); !same(got, "lab/ratchet") {

@@ -1,0 +1,104 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The coverage ratchet of the release cycle (ADR 0027, ADR 0063, ADR
+# 0141 point 5), the lab leg's last unit. It runs no lab: it reads the
+# cycle's records, fetches the coverage profiles the lab runs kept for
+# each passing suite, and checks both columns against the baseline. So
+# it runs on a runner that holds no lab node, as soon as the suites
+# have their records, and does not wait for the hardware legs to give
+# a node back. lab.yml starts it when its suites end and
+# `make release-cycle` when it is all the lab leg lacks.
+
+name: ratchet
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ratchet-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Both columns against the baseline with every suite's profile
+  # present (ADR 0027 point 3 as ADR 0063 amended it). A drop fails
+  # here and is a defect to find, never a baseline edit. It runs when
+  # every lab suite has a passing record for this product, whichever
+  # run gave each (ADR 0141 point 5), from the profiles those runs
+  # kept; until then it says which suites it waits for.
+  ratchet:
+    runs-on: [self-hosted, vbng-trusted]
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # The baseline's bump is read from main alone.
+      WHOLE: 'true'
+    steps:
+      # The whole history: tests/56-host-packages builds the host
+      # packages, and the dataplane package's version is the date of
+      # the last change to its inputs (deploy/deb/build.sh).
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # context/ and vpp/ are public submodules, fetched over https.
+      - name: Submodules
+        run: git submodule update --init
+      # No cache, as in ci.yml: the runner keeps its own, and restoring
+      # the action's stalls the box's disk for minutes.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Coverage ratchet
+        run: |
+          scripts/cycle-records.sh fetch "$RUNNER_TEMP/records"
+          load=$(scripts/cycle-records.sh load)
+          left=$(go run ./cmd/cycle missing -records "$RUNNER_TEMP/records/records" -load "$load" | grep '^lab/' | grep -v '^lab/ratchet$' || true)
+          if [ -n "$left" ]; then
+            echo "the ratchet waits for a passing record of:" $left
+            exit 0
+          fi
+          rm -rf .cover/lab
+          scripts/cycle-records.sh profiles "$RUNNER_TEMP/records" .cover/lab
+          verdict=pass
+          make cover-check || verdict=fail
+          echo "lab/ratchet $verdict" > "$RUNNER_TEMP/cycle-verdicts.txt"
+          [ "$verdict" = pass ]
+      # A rise is the baseline's to keep: the bump as a PR, merged like
+      # any other. A PR the Actions token opens starts no pull_request
+      # workflow, so ci.yml is dispatched on the branch and its checks
+      # land on the PR's head commit.
+      # Only from a run of every suite on main: a Release PR's branch
+      # carries the release's own commit, which a bump must not.
+      - name: Baseline bump
+        if: env.WHOLE == 'true' && github.ref == 'refs/heads/main'
+        run: |
+          make cover-update
+          git diff --quiet coverage-baseline.txt && { echo "baseline unchanged"; exit 0; }
+          day=$(date -u +%Y-%m-%d)
+          branch="chore/coverage-baseline-$day"
+          git config user.name "osvbng lab"
+          git config user.email "lab@veesix.net"
+          git checkout -b "$branch"
+          git commit -am "chore: bump the coverage baseline from the lab run of $day"
+          git push -f origin "$branch"
+          gh pr create --title "chore: bump the coverage baseline from the lab run of $day" \
+            --body "The lab run's full coverage column (every suite's lab profile merged with the unit profile) measured above the baseline; this is \`make cover-update\` from that run (ADR 0063 point 4). The run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          ## LLM use
+
+          - No LLM was used for this change." \
+            || true
+          gh workflow run ci.yml --ref "$branch"
+      # The leg's status and the gate, both read from the records (ADR
+      # 0141 point 6): green when every lab suite and the ratchet have
+      # a passing record for this commit's product and their own files.
+      - name: Status
+        if: always()
+        run: scripts/cycle-records.sh finish lab
