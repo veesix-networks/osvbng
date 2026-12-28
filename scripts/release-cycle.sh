@@ -112,9 +112,11 @@ of() { echo "$missing" | sed -n "s|^$1/||p" | tr '\n' ' ' | sed 's/ $//'; }
 # left to it: hw.yml cancels a run in progress for a newer one of the
 # same branch, and a second lab run would repeat the suites the first
 # has not reached. What that run leaves without a passing record is
-# this command's again once it has ended.
+# this command's again once it has ended. Only a dispatched run counts:
+# the push this command has just made starts hw.yml for the pull
+# request too, which ends at once having run nothing.
 busy() {
-  [ -n "$(gh run list -R "$repo" --workflow "$1" --branch "$ref" --json status,databaseId \
+  [ -n "$(gh run list -R "$repo" --workflow "$1" --branch "$ref" --event workflow_dispatch --json status,databaseId \
     -q '.[] | select(.status != "completed") | .databaseId' | head -1)" ]
 }
 lab=$(of lab)
