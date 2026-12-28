@@ -83,6 +83,10 @@ ${cp2-data}         /tmp/vbng-lab/cp2-data
 ${LEASE_DURATION}   15
 ${RENEW_DEADLINE}   10
 ${RETRY_PERIOD}     2
+# A candidate reads the Lease every retry period stretched by up to a
+# fifth (the reference's jitter, internal/cp/replica): the longest it
+# goes between two reads.
+${RETRY_JITTERED}   2.4
 # Both replicas' accounting in one file, in the order the server
 # received it (config/freeradius/detail).
 ${RADIUS_DETAIL}    /var/log/freeradius/radacct/detail-*
@@ -253,7 +257,13 @@ Killing The Leader Moves The Lease Inside Its Duration
     ${acquired-at} =    Log Line Time    ${acquired}
     ${took} =    Evaluate    round(${acquired-at} - ${killed-at}, 2)
     Log    the Lease moved ${took} s after the kill    console=yes
-    Should Be True    ${took} <= ${LEASE_DURATION} + ${RETRY_PERIOD} + 1    the Lease moved ${took} s after the kill, its duration ${LEASE_DURATION} s
+    # The follower sees the leader's last renewal at its next read, up
+    # to a jittered retry period after it was made; the Lease is free
+    # its duration after that read; and the follower finds it free at
+    # the read after, up to a period later again. A second for the
+    # API's own calls. The bound had one period and no jitter, and
+    # passed whenever the reads fell well (osvbng #1009).
+    Should Be True    ${took} <= ${LEASE_DURATION} + 2 * ${RETRY_JITTERED} + 1    the Lease moved ${took} s after the kill, its duration ${LEASE_DURATION} s and two reads of ${RETRY_JITTERED} s
     Wait For New Log Line    ${FOLLOWER}    "msg":"sessions restored"    ${restores}    60s
     ${restored} =    Last Log Line    ${FOLLOWER}    "msg":"sessions restored"
     Should Contain    ${restored}    "count":3    the takeover restored: ${restored}
@@ -418,7 +428,8 @@ A Graceful Stop Releases The Lease At Once
     ${acquired-at} =    Log Line Time    ${acquired}
     ${took} =    Evaluate    round(${acquired-at} - ${released-at}, 2)
     Log    the follower acquired ${took} s after the release    console=yes
-    Should Be True    ${took} <= ${RETRY_PERIOD} + 1    the follower acquired ${took} s after the release, the retry period ${RETRY_PERIOD} s
+    # One read of the follower's, jittered, and a second for the API.
+    Should Be True    ${took} <= ${RETRY_JITTERED} + 1    the follower acquired ${took} s after the release, a read every ${RETRY_JITTERED} s at most
     Container Should Have Exited With    ${LEADER}    0
     Roles Are    ${FOLLOWER_NAME}    ${LEADER_NAME}
     The Old Leader Follows Again
