@@ -103,7 +103,9 @@ func TestInstallUsesTheFrontendsEntity(t *testing.T) {
 	if err := f.Commit(adm, bind, pppoeFill); err != nil {
 		t.Fatal(err)
 	}
-	if fe.entities != 3 || len(r.store.entities) != 2 {
+	// Two installs, the session's kind for its deletion, and once for
+	// the frontend, the kind Place counts a member's limit by.
+	if fe.entities != 4 || len(r.store.entities) != 2 {
 		t.Fatalf("entity built %d times, applied %d", fe.entities, len(r.store.entities))
 	}
 	sess := r.store.entities[1].GetPppoeSession()

@@ -350,13 +350,17 @@ func (f *FrameContext) Place(key, carried string) error {
 		pl = v.placementOf(acID, "")
 	default:
 		var err error
-		if pl, err = p.chooseAndHold(v, key, acID, cands, now); err != nil {
+		if pl, err = p.chooseAndHold(v, key, acID, f.entityType(), cands, now); err != nil {
 			p.count("place-refused")
 			return err
 		}
 	}
 	if !installed {
-		if err := f.refuseLine(key, acID, pl.members); err != nil {
+		err := f.refuseLine(key, acID, pl.members)
+		if err == nil {
+			err = f.refuseFull(v, key, pl)
+		}
+		if err != nil {
 			p.count("place-refused")
 			p.mu.Lock()
 			p.dropPending(key)
@@ -369,12 +373,12 @@ func (f *FrameContext) Place(key, carried string) error {
 	// on the subscriber's circuit (a server's reply from the core side)
 	// is no member's copy.
 	other := several && acID == f.trigger.ACID && !pl.isActive(f.trigger.LogicalUP)
-	if several && !installed {
+	if !installed {
 		p.mu.Lock()
 		// A dropped copy says nothing new of an attempt already
 		// pending: it does not keep an abandoned one alive.
 		if _, pending := p.pending[key]; !pending || !other {
-			p.placePending(key, acID, pl.group, now)
+			p.placePending(key, acID, pl.group, f.entityType(), now)
 		}
 		p.mu.Unlock()
 	}
@@ -398,9 +402,13 @@ func (f *FrameContext) Place(key, carried string) error {
 // is the client's to retry (RS-12), and the record takes over the
 // moment there is one. Dropped when the session is installed, when the
 // attempt ends, and when no frame has placed it for
-// pendingPlacementLife. Kept only for a circuit in several groups.
+// pendingPlacementLife. Kept for every circuit: it is also what the
+// members' session limit counts beside the sessions they hold
+// (refuseFull), so entityType is the kind of session it is on its way
+// to being.
 type pendingPlacement struct {
 	circuit, group string
+	entityType     string
 	seen           time.Time
 }
 
@@ -419,7 +427,7 @@ const pendingPlacementLife = 30 * time.Second
 // before the next reads the load. The key's own pending placement is
 // read again under the lock, since a copy of the same first frame from
 // another member may have been placed since Place looked.
-func (p *Pipeline) chooseAndHold(v *profilesView, key, acID string, cands []placement, now time.Time) (placement, error) {
+func (p *Pipeline) chooseAndHold(v *profilesView, key, acID, entityType string, cands []placement, now time.Time) (placement, error) {
 	p.placeMu.Lock()
 	defer p.placeMu.Unlock()
 	p.mu.Lock()
@@ -446,22 +454,22 @@ func (p *Pipeline) chooseAndHold(v *profilesView, key, acID string, cands []plac
 		return placement{}, err
 	}
 	p.mu.Lock()
-	p.placePending(key, acID, pl.group, now)
+	p.placePending(key, acID, pl.group, entityType, now)
 	p.mu.Unlock()
 	return pl, nil
 }
 
 // placePending records or refreshes the key's pending placement.
 // Caller holds p.mu.
-func (p *Pipeline) placePending(key, circuit, group string, now time.Time) {
+func (p *Pipeline) placePending(key, circuit, group, entityType string, now time.Time) {
 	if pend, ok := p.pending[key]; ok {
-		if pend.group == group && pend.circuit == circuit {
+		if pend.group == group && pend.circuit == circuit && pend.entityType == entityType {
 			pend.seen = now
 			return
 		}
 		p.dropPending(key)
 	}
-	pend := &pendingPlacement{circuit: circuit, group: group, seen: now}
+	pend := &pendingPlacement{circuit: circuit, group: group, entityType: entityType, seen: now}
 	p.pending[key] = pend
 	p.pendingChanged(pend, true)
 }
@@ -496,7 +504,7 @@ func (p *Pipeline) pendingChanged(pend *pendingPlacement, entered bool) {
 		p.load.valid = false
 		return
 	}
-	p.load.adjust(v.placementOf(pend.circuit, pend.group).forwarding(), entered)
+	p.load.adjust(v.placementOf(pend.circuit, pend.group), pend.entityType, entered)
 }
 
 // Group is the resilience group Place bound the frame to, "" for a
@@ -608,15 +616,30 @@ type sessionLoad struct {
 	view     uint64
 	valid    bool
 	byMember map[string]uint64
+	// held is the sessions of one kind on every member they are placed
+	// on, the backup members included: a member holds a session entity
+	// whether or not it forwards for it, and its table of that kind is
+	// what max-sessions bounds (refuseFull).
+	held map[heldKey]uint64
 }
 
-func (l *sessionLoad) adjust(up string, entered bool) {
-	switch {
-	case up == "":
-	case entered:
-		l.byMember[up]++
-	case l.byMember[up] > 0:
-		l.byMember[up]--
+type heldKey struct{ up, entityType string }
+
+func (l *sessionLoad) adjust(pl placement, entityType string, entered bool) {
+	if up := pl.forwarding(); up != "" {
+		if entered {
+			l.byMember[up]++
+		} else if l.byMember[up] > 0 {
+			l.byMember[up]--
+		}
+	}
+	for _, up := range pl.members {
+		k := heldKey{up, entityType}
+		if entered {
+			l.held[k]++
+		} else if l.held[k] > 0 {
+			l.held[k]--
+		}
 	}
 }
 
@@ -645,20 +668,27 @@ func (p *Pipeline) GroupSessions() map[string]uint64 {
 func (p *Pipeline) activeSessions(v *profilesView) map[string]uint64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.load.valid || p.load.view != v.seq {
-		p.load = sessionLoad{view: v.seq, valid: true, byMember: map[string]uint64{}}
-		for _, s := range p.sessions {
-			p.load.adjust(v.placementFor(s.sc).forwarding(), true)
-		}
-		for _, pend := range p.pending {
-			p.load.adjust(v.placementOf(pend.circuit, pend.group).forwarding(), true)
-		}
-	}
+	p.countLoad(v)
 	out := make(map[string]uint64, len(p.load.byMember))
 	for up, n := range p.load.byMember {
 		out[up] = n
 	}
 	return out
+}
+
+// countLoad makes the load the view's: counted again when it is of
+// another view, or was never counted. Caller holds p.mu.
+func (p *Pipeline) countLoad(v *profilesView) {
+	if p.load.valid && p.load.view == v.seq {
+		return
+	}
+	p.load = sessionLoad{view: v.seq, valid: true, byMember: map[string]uint64{}, held: map[heldKey]uint64{}}
+	for _, s := range p.sessions {
+		p.load.adjust(v.placementFor(s.sc), s.entityType, true)
+	}
+	for _, pend := range p.pending {
+		p.load.adjust(v.placementOf(pend.circuit, pend.group), pend.entityType, true)
+	}
 }
 
 // loadChanged adjusts the load for a session entering (true) or
@@ -670,7 +700,59 @@ func (p *Pipeline) loadChanged(s *session, entered bool) {
 		p.load.valid = false
 		return
 	}
-	p.load.adjust(v.placementFor(s.sc).forwarding(), entered)
+	p.load.adjust(v.placementFor(s.sc), s.entityType, entered)
+}
+
+// refuseFull is the gate of a member's session limit
+// (Capabilities.max_sessions: "hard limits the CP must respect when
+// placing load"). A user plane holds that many sessions of one kind and
+// refuses the next, so a subscriber admitted past it would have its
+// address and nothing forwarding for it (osvbng #1002). Asked at Place,
+// before an address is given, of every member the session would be
+// placed on: a backup member holds the entity too. What is counted is
+// the sessions of the frame's kind each member holds and the ones on
+// their way to it; the key's own pending placement is not held against
+// it. A member that is absent, or advertises no limit, is not held
+// against the others, as in refuseLine.
+func (f *FrameContext) refuseFull(v *profilesView, key string, pl placement) error {
+	p := f.p
+	entityType := f.entityType()
+	limits := make(map[string]uint64, len(pl.members))
+	for _, up := range pl.members {
+		if caps, ok := f.Capabilities(up); ok && caps.GetMaxSessions() > 0 {
+			limits[up] = caps.GetMaxSessions()
+		}
+	}
+	if len(limits) == 0 {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.countLoad(v)
+	var own uint64
+	if pend, ok := p.pending[key]; ok && pend.group == pl.group && pend.entityType == entityType {
+		own = 1
+	}
+	for _, up := range pl.members {
+		if max, ok := limits[up]; ok && p.load.held[heldKey{up, entityType}] >= max+own {
+			return fmt.Errorf("place stage: user plane %s holds the %d sessions of kind %s it has room for (max-sessions)", up, max, entityType)
+		}
+	}
+	return nil
+}
+
+// entityType is the kind of session the frame's frontend installs,
+// which is what a member's table and so its limit are of.
+// Asked of the frontend once: Place runs for every frame of a
+// subscriber that has no session yet.
+func (f *FrameContext) entityType() string {
+	proto := f.fe.AccessProtocol()
+	if kind, ok := f.p.kinds.Load(proto); ok {
+		return kind.(string)
+	}
+	kind := entityTypeOf(f.fe, &journalv1.SessionContext{AccessProtocol: proto}, "")
+	f.p.kinds.Store(proto, kind)
+	return kind
 }
 
 // bindingGroup is the group a bound lease belongs to: the group the

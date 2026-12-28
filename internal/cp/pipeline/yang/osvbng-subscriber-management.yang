@@ -843,7 +843,7 @@ module osvbng-subscriber-management {
       }
       leaf place-refused {
         type uint64;
-        description "Admissions refused at the Place stage because no candidate resilience group of the circuit has an active member that is associated with its logical ports up (TR-459 R-74).";
+        description "Admissions refused at the Place stage: no candidate resilience group of the circuit has an active member that is associated with its logical ports up (TR-459 R-74), a member cannot hold the subscriber to its line, or a member holds as many sessions of the subscriber's kind as it has room for (its max-sessions).";
       }
       leaf pool-of-another-group-refused {
         type uint64;

@@ -371,12 +371,13 @@ port no user plane holds; those refusals are on their pages.
 
 - `restart-dataplane` has no CLI verb.
 - A user plane holds 65,536 sessions of each access protocol: IPoE,
-  PPPoE and L2TP each have a table of that size. An IPoE subscriber
-  admitted past it is given its address and is not forwarded, and the
-  control plane logs `limit exceeded` for its session
-  ([#1002](https://github.com/veesix-networks/osvbng/issues/1002));
-  PPPoE and L2TP are not proven to do better. Keep a user plane's
-  subscribers of one protocol under that number.
+  PPPoE and L2TP each have a table of that size, which its
+  `max-sessions` says. A subscriber that would be the next on any
+  member of its resilience group, a backup member included, is not
+  answered and is counted `place-refused`; the subscribers online go
+  on, and it is admitted when one of them leaves. Before 1.2.1 an IPoE
+  subscriber past the limit was given its address and not forwarded
+  ([#1002](https://github.com/veesix-networks/osvbng/issues/1002)).
 - Aggregation: the links are physical ports, not virtual functions.
   It is proven against the Linux kernel's 802.3ad bond: with kernel
   interfaces as the links
