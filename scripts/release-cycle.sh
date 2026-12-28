@@ -108,15 +108,33 @@ fi
 echo "no passing record for ${sha::8}:"
 echo "$missing" | sed 's/^/  /'
 of() { echo "$missing" | sed -n "s|^$1/||p" | tr '\n' ' ' | sed 's/ $//'; }
+# A workflow with a run of this branch still queued or in progress is
+# left to it: hw.yml cancels a run in progress for a newer one of the
+# same branch, and a second lab run would repeat the suites the first
+# has not reached. What that run leaves without a passing record is
+# this command's again once it has ended.
+busy() {
+  [ -n "$(gh run list -R "$repo" --workflow "$1" --branch "$ref" --json status,databaseId \
+    -q '.[] | select(.status != "completed") | .databaseId' | head -1)" ]
+}
 lab=$(of lab)
-if [ -n "$lab" ]; then
-  every=$(go run ./cmd/cycle units -ref "$sha" -load "$load" | grep -c '^lab/')
-  if [ "$(echo "$lab" | wc -w)" = "$every" ]; then
+if [ "$lab" = ratchet ]; then
+  # The ratchet is no suite and has a workflow of its own, which reads
+  # the profiles kept with the suites' records.
+  if busy ratchet.yml; then
+    echo "ratchet.yml has a run of $ref in flight"
+  else
+    gh workflow run ratchet.yml -R "$repo" --ref "$ref"
+  fi
+elif [ -n "$lab" ] && busy lab.yml; then
+  echo "lab.yml has a run of $ref in flight: nothing more is started for the lab leg until it ends"
+elif [ -n "$lab" ]; then
+  suites=$(echo "$lab" | tr ' ' '\n' | grep -vx ratchet | tr '\n' ' ' | sed 's/ $//')
+  every=$(go run ./cmd/cycle units -ref "$sha" -load "$load" | grep '^lab/' | grep -vc '^lab/ratchet ')
+  if [ "$(echo "$suites" | wc -w)" = "$every" ]; then
     gh workflow run lab.yml -R "$repo" --ref "$ref"
   else
-    # The ratchet is no suite: named alone it runs nothing and the
-    # ratchet reads the profiles kept with the records.
-    gh workflow run lab.yml -R "$repo" --ref "$ref" -f suites="$lab"
+    gh workflow run lab.yml -R "$repo" --ref "$ref" -f suites="$suites"
   fi
 fi
 nic=$(echo "$(of nic-x520) $(of nic-cx5)" | sed 's/^ *//; s/ *$//')
@@ -124,7 +142,9 @@ acceptance=false
 [ -z "$(of acceptance)" ] || acceptance=true
 leg=none
 [ -z "$(of load)" ] || leg=$load
-if [ -n "$nic" ] || [ "$acceptance" = true ] || [ "$leg" != none ]; then
+if { [ -n "$nic" ] || [ "$acceptance" = true ] || [ "$leg" != none ]; } && busy hw.yml; then
+  echo "hw.yml has a run of $ref in flight: nothing more is started for the hardware legs until it ends"
+elif [ -n "$nic" ] || [ "$acceptance" = true ] || [ "$leg" != none ]; then
   gh workflow run hw.yml -R "$repo" --ref "$ref" -f nic=both -f suites="${nic:-none}" -f acceptance="$acceptance" -f load="$leg"
 fi
 # The statuses of the legs that already stand, on the commit as it is now.
