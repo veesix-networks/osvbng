@@ -221,7 +221,7 @@ ones that say a session was refused:
 
 | Counter | Counts |
 | --- | --- |
-| `place-refused` | Admissions refused because no candidate resilience group of the circuit had an active member associated with its ports up (TR-459 R-74). |
+| `place-refused` | Admissions refused before an address is given: no candidate resilience group of the circuit had an active member associated with its ports up (TR-459 R-74), a member could not hold the subscriber to its line, or a member held as many sessions of that kind as it has room for (its `max-sessions`). The control plane's log names the user plane. |
 | `pool-of-another-group-refused` | Admissions refused because the AAA reply or the local user named a pool bound to another group than the session's. |
 | `framed-routes-refused` | Admissions refused because a Framed-Route or Framed-IPv6-Route was covered by no advertised prefix of the circuit's group without `subscriber-routes`, or held by another session. |
 | `qos-policer-refused`, `qos-scheduler-refused`, `qos-hierarchy-refused` | Admissions refused because a member of the circuit's group lacks the QoS capability the service profile needs. |
