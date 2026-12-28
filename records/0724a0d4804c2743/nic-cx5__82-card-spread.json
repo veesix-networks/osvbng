@@ -1,10 +1,10 @@
 {
   "leg": "nic-cx5",
   "suite": "82-card-spread",
-  "digest": "4daf332b98cd3f20",
+  "digest": "1ab636d04d714ac0",
   "product": "0724a0d4804c2743",
   "pass": true,
-  "run": "52260581393",
-  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
-  "at": "2026-12-28T13:05:26Z"
+  "run": "52342828639",
+  "commit": "f07e67130fa47f8d90a49d6b7e70d0fd778524e2",
+  "at": "2026-12-28T17:47:42Z"
 }
