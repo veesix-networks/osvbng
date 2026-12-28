@@ -1,0 +1,10 @@
+{
+  "leg": "nic-x520",
+  "suite": "22-dpdk-vdev",
+  "digest": "46543a53a03b9d7b",
+  "product": "00c817aac0a797f3",
+  "pass": true,
+  "run": "52260581393",
+  "commit": "ee783d8d3bccb8776f765e63fa61a5e6e687a74b",
+  "at": "2026-12-28T12:45:35Z"
+}
