@@ -123,9 +123,6 @@ type Driver struct {
 	// ends with the read that has none, never with the first instance
 	// that is back.
 	bgpAwaited bool
-	// readGap is the least time between two reads once every instance
-	// has converged (watchConvergence): one second, ADR 0067 point 6.
-	readGap time.Duration
 	// protocols is the daemon set watchDaemons last read, every
 	// daemonsEvery (5 s). A Hello built while watchfrr restarts a
 	// daemon leaves its protocol out, and the CP refuses that UP's
@@ -150,7 +147,6 @@ func New(log *slog.Logger, cfg Config, onChange func()) *Driver {
 		sub:          newSubscriberRoutes(),
 		bgpd:         readBgpd,
 		convKick:     make(chan struct{}, 1),
-		readGap:      time.Second,
 		daemonsEvery: 5 * time.Second,
 	}
 }
