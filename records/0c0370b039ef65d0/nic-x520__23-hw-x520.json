@@ -1,0 +1,10 @@
+{
+  "leg": "nic-x520",
+  "suite": "23-hw-x520",
+  "digest": "45d146b3c4d35d81",
+  "product": "0c0370b039ef65d0",
+  "pass": true,
+  "run": "52460681049",
+  "commit": "7c56b6ed8f6ae91c5549165dc0570a87be388ba4",
+  "at": "2026-12-29T09:33:40Z"
+}
