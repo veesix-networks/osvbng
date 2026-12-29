@@ -196,31 +196,21 @@ func (d *Driver) waiting() bool {
 // watchConvergence runs one read per request until ctx ends and tells
 // the agent when an instance's status moved.
 //
-// While an instance is still waiting to connect every request is read
-// at once: that read is what ends a member's NOT_READY. Once all have
-// converged the requests are a table's withdrawals (onRoute) and the
-// period, and they are held readGap apart, so the churn of a full
-// table costs one read a second and never a vtysh per route.
+// Every request is read at once, whether an instance is still waiting
+// to connect or all have converged: the read that follows a route's
+// withdrawal is what tells the CP a member lost its neighbor (ADR 0142,
+// which takes the one second between a converged driver's reads out of
+// ADR 0067 point 6; rule 15). The requests that arrive while a read
+// runs are one request (kick), so the churn of a full table costs one
+// read after another and never a vtysh per route.
 func (d *Driver) watchConvergence(ctx context.Context) {
-	var last time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-d.convKick:
 		}
-		if wait := d.readGap - time.Since(last); wait > 0 && !d.waiting() {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-		}
 		d.readConvergence()
-		// From the read's end: from its start, a first vtysh call slower
-		// than the next left two calls under readGap apart (seen at
-		// 199.9 ms of 200 in the PR gate's test).
-		last = time.Now()
 		d.reportIfChanged()
 	}
 }
