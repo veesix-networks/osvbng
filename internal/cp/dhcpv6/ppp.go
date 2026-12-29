@@ -123,8 +123,13 @@ func (s *Server) ServePPP(now time.Time, info []byte, l PPPLink, sess PPPSession
 	// link-local source is on the link it arrived on, which is this
 	// session (L2TP-V6-10). The peer speaks from the link-local its
 	// identifier forms (rfc5072 sec 5); any other source is not this
-	// link's peer (v0 defect 19).
-	if !m.SrcIP.Equal(l.Peer) {
+	// link's peer (v0 defect 19). The one exception is the unicast
+	// message a relay forwards (ADR 0145), which a client sends from
+	// its leased address: the session it arrived in names the peer, a
+	// PPP link having one, and the relay speaks of it by its link-local
+	// all the same (relayPPP).
+	relayed := l.Mode == ModeRelay && m.Unicast() && relayedUnicast(m, l.Delivery.Servers)
+	if !m.SrcIP.Equal(l.Peer) && !relayed {
 		sess.Drop("dhcpv6 dropped: source is not the peer's link-local")
 		return
 	}

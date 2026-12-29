@@ -55,7 +55,7 @@ func (s *Server) relayPPP(now time.Time, m *Message, l PPPLink, sess PPPSession)
 	// is forwarded (19.1.1); under PROXY the Server Identifier is ours
 	// (ADR 0040 point 10).
 	d := l.Delivery
-	reason := ValidateRelay(m)
+	reason := ValidateRelay(m, d.Servers)
 	if l.Mode == ModeProxy {
 		reason = Validate(m, d.ServerDUID)
 	}
@@ -155,7 +155,7 @@ func (s *Server) relayPPP(now time.Time, m *Message, l PPPLink, sess PPPSession)
 	// 7. The record, before the forward, for every message a server
 	// answers, Release and Decline included (18.3.7, 18.3.8).
 	tx := &pppTx{
-		Key: l.Key, Access: l.Access, Mode: l.Mode, Gateway: l.RelayGateway.String(), Peer: m.SrcIP.String(), Xid: m.XID,
+		Key: l.Key, Access: l.Access, Mode: l.Mode, Gateway: l.RelayGateway.String(), Peer: l.Peer.String(), Xid: m.XID,
 		DUID: hex.EncodeToString(m.ClientID), Type: m.Type, Hostname: m.ClientFQDN, VendorClass: m.VendorClass, Started: now,
 	}
 	// What the session keeps of a message a Reply may bind it on
@@ -174,8 +174,10 @@ func (s *Server) relayPPP(now time.Time, m *Message, l PPPLink, sess PPPSession)
 	}
 	// 8. The forward (19.1, 19.1.1, 21.10, 21.18; rfc6939 5; rfc4649 3;
 	// rfc4580 2; PPR-1, PPR-2): hop-count 0, the link-address and the
-	// source the gateway, the peer-address the datagram's source, the
-	// message as received, the Interface-Id always.
+	// source the gateway, the peer-address the link's peer (the
+	// datagram's source, but for a message unicast from a leased
+	// address, ADR 0145: the Reply returns to the link-local either
+	// way), the message as received, the Interface-Id always.
 	opts := [][]byte{Option(OptInterfaceID, []byte(l.Circuit))}
 	if l.RemoteID != "" {
 		opts = append(opts, RemoteIDOption(VeesixEnterprise, []byte(l.RemoteID)))
@@ -186,7 +188,7 @@ func (s *Server) relayPPP(now time.Time, m *Message, l PPPLink, sess PPPSession)
 	if d.ClientLinkLayer && len(l.ClientMAC) == 6 {
 		opts = append(opts, ClientLinkLayerOption(l.ClientMAC))
 	}
-	fw := RelayForward(0, l.RelayGateway, m.SrcIP, raw, opts...)
+	fw := RelayForward(0, l.RelayGateway, l.Peer, raw, opts...)
 	if len(fw) > RelayBudget {
 		// rfc6221 5.3.1's rule for any relay of ours: what would exceed
 		// the outgoing MTU is discarded and logged.

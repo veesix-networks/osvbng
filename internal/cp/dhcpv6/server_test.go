@@ -559,23 +559,47 @@ func TestValidationDrops(t *testing.T) {
 	}
 	repl, _ := ParseMessage(RelayReply(Relay{}, clientMessage(TypeSolicit, cid, iaNA(1)), nil))
 	repl.DstIP = AllRelayAgentsAndServers
-	if Validate(repl, serverDU) != "relay-reply from the client side" || ValidateRelay(repl) != "relay-reply from the client side" {
+	if Validate(repl, serverDU) != "relay-reply from the client side" || ValidateRelay(repl, nil) != "relay-reply from the client side" {
 		t.Fatal("a relay-reply from the client side accepted")
 	}
 	other, _ := ParseMessage(clientMessage(TypeRequest, cid, Option(OptServerID, []byte("other")), iaNA(1)))
 	other.DstIP = AllRelayAgentsAndServers
-	if Validate(other, serverDU) != "foreign server identifier" || ValidateRelay(other) != "" {
+	if Validate(other, serverDU) != "foreign server identifier" || ValidateRelay(other, nil) != "" {
 		t.Fatal("the relay's foreign-server rule")
 	}
 	noID, _ := ParseMessage(clientMessage(TypeRequest, cid, iaNA(1)))
 	noID.DstIP = AllRelayAgentsAndServers
-	if ValidateRelay(noID) != "no server identifier" || ValidateRelay(u) != "unicast client message" {
+	if ValidateRelay(noID, nil) != "no server identifier" || ValidateRelay(u, []net.IP{gateway}) != "unicast client message" {
 		t.Fatal("the relay's 16.x rules")
 	}
 	info, _ := ParseMessage(clientMessage(TypeInfoRequest, cid, Option(OptServerID, []byte("other"))))
 	info.DstIP = AllRelayAgentsAndServers
-	if Validate(info, serverDU) != "foreign server identifier" || ValidateRelay(info) != "" {
+	if Validate(info, serverDU) != "foreign server identifier" || ValidateRelay(info, nil) != "" {
 		t.Fatal("the information-request's identifier rule")
+	}
+	// ADR 0145: the four messages rfc8415 21.12 has a client unicast
+	// are a relay's to forward when their destination is one of its
+	// servers, and nobody's otherwise; a server or a proxy takes none.
+	upstream, elsewhere := net.ParseIP("2001:db8:fe::2"), net.ParseIP("2001:db8:fe::9")
+	for _, typ := range []uint8{TypeRequest, TypeRenew, TypeRelease, TypeDecline} {
+		m, _ := ParseMessage(clientMessage(typ, cid, Option(OptServerID, []byte("other")), iaNA(1)))
+		m.DstIP = upstream
+		if got := ValidateRelay(m, []net.IP{elsewhere, upstream}); got != "" {
+			t.Errorf("type %d unicast to the circuit's server refused by its relay: %q", typ, got)
+		}
+		if ValidateRelay(m, []net.IP{elsewhere}) != "unicast client message" || ValidateRelay(m, nil) != "unicast client message" {
+			t.Errorf("type %d unicast to another address accepted by a relay", typ)
+		}
+		if Validate(m, []byte("other")) != "unicast client message" {
+			t.Errorf("type %d unicast accepted by a server", typ)
+		}
+	}
+	for _, typ := range []uint8{TypeSolicit, TypeConfirm, TypeRebind, TypeInfoRequest} {
+		m, _ := ParseMessage(clientMessage(typ, cid, iaNA(1)))
+		m.DstIP = upstream
+		if ValidateRelay(m, []net.IP{upstream}) != "unicast client message" {
+			t.Errorf("type %d unicast to the circuit's server accepted", typ)
+		}
 	}
 	// The engine answers an unhandled type with a drop too.
 	if res := (&Server{}).Handle(t0, req("k", "dual"), &Message{Type: TypeAdvertise}, Delivery{}, nil); res.Event != EventDrop {

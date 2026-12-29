@@ -135,26 +135,50 @@ func (s *Server) Handle(now time.Time, req pipeline.AddressRequest, m *Message, 
 // nested by the frontend, ADR 0040 point 9); a Relay-reply from the
 // client side is a server message there (16.14).
 func Validate(m *Message, serverDUID []byte) string {
-	return validate(m, serverDUID, false)
+	return validate(m, serverDUID, false, nil)
 }
 
 // ValidateRelay is Validate for a relay (19.1.1): a message naming
 // another server is forwarded, not dropped ("a recognized message type
 // for which it is not the intended target"), so the Server Identifier
-// is only required where 16.x requires one; everything else holds, a
-// relay "SHOULD NOT accept unicast messages from clients" (16) among
-// it.
-func ValidateRelay(m *Message) string {
-	return validate(m, nil, true)
+// is only required where 16.x requires one; everything else holds.
+//
+// One unicast message is accepted, against 16's "Relay agents SHOULD
+// NOT accept unicast messages from clients" (ADR 0145): a Request,
+// Renew, Release or Decline, the four rfc8415 21.12 has a client send
+// by unicast, whose destination is one of servers, the circuit's own.
+// An upstream that still sends the Server Unicast option is relayed
+// whole (19.2), a client that honours it speaks to that address, and
+// the user plane hands the datagram here whatever its destination, so
+// a message dropped here reaches nobody: a Renew waits for T2 and a
+// Release is never heard, the session staying until its lease ends.
+// It is forwarded as a multicast one is. Any other unicast message is
+// discarded.
+func ValidateRelay(m *Message, servers []net.IP) string {
+	return validate(m, nil, true, servers)
 }
 
-func validate(m *Message, serverDUID []byte, anyServer bool) string {
+// relayedUnicast reports the unicast message a relay forwards (ADR
+// 0145).
+func relayedUnicast(m *Message, servers []net.IP) bool {
+	switch m.Type {
+	case TypeRequest, TypeRenew, TypeRelease, TypeDecline:
+		for _, s := range servers {
+			if s.Equal(m.DstIP) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validate(m *Message, serverDUID []byte, anyServer bool, servers []net.IP) string {
 	for _, r := range m.Relays {
 		if r.Type == TypeRelayRepl {
 			return "relay-reply from the client side"
 		}
 	}
-	if m.Unicast() {
+	if m.Unicast() && !(anyServer && relayedUnicast(m, servers)) {
 		return "unicast client message"
 	}
 	switch m.Type {
