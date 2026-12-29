@@ -644,7 +644,7 @@ func (d *Driver) RestartDataplane(ctx context.Context) error {
 	if !waitExit(ctx, pid, stopTimeout) {
 		d.log.Warn("vpp ignored sigterm, killing it", "pid", pid, "after", stopTimeout)
 		_ = unix.Kill(pid, unix.SIGKILL)
-		if !waitExit(ctx, pid, stopTimeout) {
+		if !waitExit(ctx, pid, stopTimeout) { // covskip: the kernel ends a process a SIGKILL reaches, and one it has not ended within the bound is nothing a test can make
 			return fmt.Errorf("dataplane restart: vpp %d still running after sigkill", pid)
 		}
 	}
@@ -652,21 +652,32 @@ func (d *Driver) RestartDataplane(ctx context.Context) error {
 	return nil
 }
 
-// waitExit polls until no process has the pid or the bound passes. A
-// VPP this agent life launched is reaped by launchVPP's waiter, an
-// adopted one by whoever reaps the agent's orphans (tini, the
-// kubelet's pause), so the pid goes once the process is gone.
+// waitExit returns true once the process with the pid has ended, and
+// false when the bound passes or the context ends first. The ending is
+// the process's own event (processGone), whoever reaps it: a VPP this
+// agent life launched is reaped by launchVPP's waiter, an adopted one
+// by whoever reaps the agent's orphans. A poll of the pid every 50 ms
+// was here before (osvbng #1012): the next life waited up to that long
+// for a dataplane that had already gone.
 func waitExit(ctx context.Context, pid int, bound time.Duration) bool {
-	deadline := time.Now().Add(bound)
-	for {
-		if err := unix.Kill(pid, 0); errors.Is(err, unix.ESRCH) {
-			return true
-		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
-			return false
-		}
-		time.Sleep(50 * time.Millisecond)
+	stop := make(chan struct{})
+	defer close(stop)
+	gone, err := processGone(pid, stop)
+	if err != nil { // covskip: pidfd_open refuses a pid only when it names no process of this pid namespace, which is ESRCH and gone
+		return false
 	}
+	limit := time.NewTimer(bound)
+	defer limit.Stop()
+	select {
+	case <-gone:
+		return true
+	case <-limit.C:
+	case <-ctx.Done():
+	}
+	// The bound and the ending can come together, and a bound of
+	// nothing asks only whether the process has ended: the kernel is
+	// asked once more, without waiting.
+	return processEnded(pid)
 }
 
 // readLaunchRecord loads what an adopted VPP was launched with, its

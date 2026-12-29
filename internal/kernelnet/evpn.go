@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
@@ -243,16 +242,10 @@ func floodEvent(n netlink.Neigh, name string, add bool) (FloodEvent, bool) {
 // it, so the consumer can tell an empty set from one not read yet.
 // Blocks; run it in a goroutine.
 func (k *Handle) WatchFloodEntries(ctx context.Context, reset func(), fn func(FloodEvent), listed func()) {
-	for ctx.Err() == nil {
-		k.watchFloodOnce(ctx, reset, fn, listed)
-		select {
-		case <-ctx.Done():
-		case <-time.After(WatchRetry):
-		}
-	}
+	rewatch(ctx, func() bool { return k.watchFloodOnce(ctx, reset, fn, listed) })
 }
 
-func (k *Handle) watchFloodOnce(ctx context.Context, reset func(), fn func(FloodEvent), listed func()) {
+func (k *Handle) watchFloodOnce(ctx context.Context, reset func(), fn func(FloodEvent), listed func()) bool {
 	updates := make(chan netlink.NeighUpdate, 256)
 	done := make(chan struct{})
 	defer close(done)
@@ -261,7 +254,7 @@ func (k *Handle) watchFloodOnce(ctx context.Context, reset func(), fn func(Flood
 	// of family AF_BRIDGE on the neighbour group.
 	err := netlink.NeighSubscribeWithOptions(updates, done, netlink.NeighSubscribeOptions{Namespace: &k.ns})
 	if err != nil {
-		return
+		return false
 	}
 	reset()
 	// A device's name by its index, cached for this subscription: the
@@ -283,7 +276,7 @@ func (k *Handle) watchFloodOnce(ctx context.Context, reset func(), fn func(Flood
 	}
 	entries, err := dump(func() ([]netlink.Neigh, error) { return k.h.NeighList(0, unix.AF_BRIDGE) })
 	if err != nil {
-		return
+		return false
 	}
 	for _, n := range entries {
 		if ev, ok := floodEvent(n, name(n.LinkIndex), true); ok {
@@ -294,10 +287,10 @@ func (k *Handle) watchFloodOnce(ctx context.Context, reset func(), fn func(Flood
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return true
 		case u, ok := <-updates:
 			if !ok {
-				return
+				return true
 			}
 			if ev, ok := floodEvent(u.Neigh, name(u.LinkIndex), u.Type == unix.RTM_NEWNEIGH); ok {
 				fn(ev)

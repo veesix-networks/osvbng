@@ -20,6 +20,12 @@ import (
 // from a probe of its API socket on a three second deadline, 1.3 to
 // 2.7 s after the kill on tests/25 and tests/12, and a launch looked
 // for the API socket's file every 200 ms.
+//
+// Both descriptors are waited on by the Go runtime's own poller, as a
+// socket is: opened non-blocking and wrapped in an os.File, whose
+// Close is what ends a wait. A poll(2) loop of the driver's own was
+// here before, with an eventfd to wake it and a retry for a signal
+// that interrupted it (osvbng #1012).
 
 // processGone returns a channel that is closed when the process with
 // the pid ends, read from a pidfd (pidfd_open(2): readable when the
@@ -29,7 +35,7 @@ import (
 // that is already gone closes the channel at once.
 func processGone(pid int, stop <-chan struct{}) (<-chan struct{}, error) {
 	gone := make(chan struct{})
-	pidfd, err := unix.PidfdOpen(pid, 0)
+	pidfd, err := unix.PidfdOpen(pid, unix.PIDFD_NONBLOCK)
 	if errors.Is(err, unix.ESRCH) {
 		close(gone)
 		return gone, nil
@@ -37,37 +43,50 @@ func processGone(pid int, stop <-chan struct{}) (<-chan struct{}, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pidfd_open %d: %w", pid, err)
 	}
-	wake, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
-	if err != nil { // covskip: the kernel refuses an eventfd only for want of descriptors or memory
-		unix.Close(pidfd)
-		return nil, fmt.Errorf("eventfd: %w", err)
+	f := os.NewFile(uintptr(pidfd), "pidfd")
+	conn, err := f.SyscallConn()
+	if err != nil { // covskip: a file just made from an open descriptor has its connection
+		f.Close()
+		return nil, fmt.Errorf("pidfd %d: %w", pid, err)
 	}
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-stop:
-			one := []byte{1, 0, 0, 0, 0, 0, 0, 0}
-			_, _ = unix.Write(wake, one)
 		case <-done:
 		}
+		f.Close()
 	}()
 	go func() {
-		defer unix.Close(pidfd)
-		defer unix.Close(wake)
 		defer close(done)
-		fds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}, {Fd: int32(wake), Events: unix.POLLIN}}
-		for {
-			_, err := unix.Poll(fds, -1)
-			if errors.Is(err, unix.EINTR) {
-				continue
-			}
-			if err == nil && fds[0].Revents != 0 {
-				close(gone)
-			}
-			return
+		ended := false
+		// Read waits for the descriptor to be readable and asks again;
+		// a pidfd is never read, so the question is a poll that does
+		// not wait. An error is the file closed by stop.
+		_ = conn.Read(func(fd uintptr) bool {
+			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+			n, _ := unix.Poll(fds, 0)
+			ended = n > 0
+			return ended
+		})
+		if ended {
+			close(gone)
 		}
 	}()
 	return gone, nil
+}
+
+// processEnded reports whether the process with the pid has ended, as
+// processGone would say it, asked of the kernel now.
+func processEnded(pid int) bool {
+	pidfd, err := unix.PidfdOpen(pid, unix.PIDFD_NONBLOCK)
+	if err != nil {
+		return errors.Is(err, unix.ESRCH)
+	}
+	defer unix.Close(pidfd)
+	fds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
+	n, _ := unix.Poll(fds, 0)
+	return n > 0
 }
 
 // fileAppears returns a channel that is closed when a file of the name
@@ -92,38 +111,26 @@ func fileAppears(path string, stop <-chan struct{}) (<-chan struct{}, error) {
 		close(appeared)
 		return appeared, nil
 	}
-	wake, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
-	if err != nil { // covskip: the kernel refuses an eventfd only for want of descriptors or memory
-		unix.Close(ifd)
-		return nil, fmt.Errorf("eventfd: %w", err)
-	}
+	f := os.NewFile(uintptr(ifd), "inotify")
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-stop:
-			one := []byte{1, 0, 0, 0, 0, 0, 0, 0}
-			_, _ = unix.Write(wake, one)
 		case <-done:
 		}
+		f.Close()
 	}()
 	go func() {
-		defer unix.Close(ifd)
-		defer unix.Close(wake)
 		defer close(done)
-		fds := []unix.PollFd{{Fd: int32(ifd), Events: unix.POLLIN}, {Fd: int32(wake), Events: unix.POLLIN}}
 		buf := make([]byte, 4096)
 		for {
-			_, err := unix.Poll(fds, -1)
-			if errors.Is(err, unix.EINTR) {
-				continue
-			}
-			if err != nil || fds[1].Revents != 0 {
-				return
-			}
 			// The events say something was made in the directory;
 			// which is asked of the directory itself, so a name the
-			// buffer split is not misread.
-			_, _ = unix.Read(ifd, buf)
+			// buffer split is not misread. An error is the file
+			// closed by stop.
+			if _, err := f.Read(buf); err != nil {
+				return
+			}
 			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 				close(appeared)
 				return

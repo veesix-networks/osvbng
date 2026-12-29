@@ -557,19 +557,26 @@ func (t *Tracker) Reset() {
 	t.tables = map[uint32]map[routeKey]struct{}{}
 }
 
-// WatchRetry paces the resubscribe after the kernel drops a route
-// subscription (a receive buffer overrun during a full-table flood);
-// tests shorten it.
+// WatchRetry is the pause before a subscription that could not be
+// taken is tried again: it protects the kernel and this process from a
+// loop that is already failing (the namespace is going away, the
+// process is out of descriptors). It never delays a subscription that
+// was up and then dropped; tests shorten it.
 var WatchRetry = 2 * time.Second
 
-// WatchRoutes feeds every route of the namespace, the existing ones
-// first and then each change, to fn until ctx ends. A dropped
-// subscription is reopened after a pause with the existing routes
-// listed again, and reset is called before each listing so the
-// consumer can start its counts over. Blocks; run it in a goroutine.
-func (k *Handle) WatchRoutes(ctx context.Context, reset func(), fn func(RouteEvent)) {
+// rewatch keeps a subscription until ctx ends. once takes it, lists
+// what exists and feeds the changes, and reports whether it got as far
+// as the changes. One that did and was then dropped by the kernel (a
+// receive buffer overrun in a full-table flood) is taken again at once:
+// what the kernel sent meanwhile is lost until the next listing, and a
+// member's readiness and a group's move read these events (rule 15,
+// osvbng #1012, where every drop waited WatchRetry first). Only one
+// that could not be taken or listed waits.
+func rewatch(ctx context.Context, once func() bool) {
 	for ctx.Err() == nil {
-		k.watchOnce(ctx, reset, fn)
+		if once() {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(WatchRetry):
@@ -577,7 +584,16 @@ func (k *Handle) WatchRoutes(ctx context.Context, reset func(), fn func(RouteEve
 	}
 }
 
-func (k *Handle) watchOnce(ctx context.Context, reset func(), fn func(RouteEvent)) {
+// WatchRoutes feeds every route of the namespace, the existing ones
+// first and then each change, to fn until ctx ends. A dropped
+// subscription is reopened with the existing routes listed again
+// (rewatch), and reset is called before each listing so the consumer
+// can start its counts over. Blocks; run it in a goroutine.
+func (k *Handle) WatchRoutes(ctx context.Context, reset func(), fn func(RouteEvent)) {
+	rewatch(ctx, func() bool { return k.watchOnce(ctx, reset, fn) })
+}
+
+func (k *Handle) watchOnce(ctx context.Context, reset func(), fn func(RouteEvent)) bool {
 	updates := make(chan netlink.RouteUpdate, 1024)
 	done := make(chan struct{})
 	defer close(done)
@@ -592,7 +608,7 @@ func (k *Handle) watchOnce(ctx context.Context, reset func(), fn func(RouteEvent
 		Namespace: &k.ns,
 	})
 	if err != nil {
-		return
+		return false
 	}
 	reset()
 	routes, err := dump(func() ([]netlink.Route, error) {
@@ -600,7 +616,7 @@ func (k *Handle) watchOnce(ctx context.Context, reset func(), fn func(RouteEvent
 			&netlink.Route{Table: unix.RT_TABLE_UNSPEC}, netlink.RT_FILTER_TABLE)
 	})
 	if err != nil {
-		return
+		return false
 	}
 	for i := range routes {
 		fn(routeEvent(&routes[i], true))
@@ -608,12 +624,12 @@ func (k *Handle) watchOnce(ctx context.Context, reset func(), fn func(RouteEvent
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return true
 		case u, ok := <-updates:
 			if !ok {
 				// The library closes the channel when the socket
 				// errors; the caller resubscribes.
-				return
+				return true
 			}
 			fn(routeEvent(&u.Route, u.Type == unix.RTM_NEWROUTE))
 		}
@@ -654,16 +670,10 @@ func (k *Handle) LinkUp(name string) (bool, error) {
 // a resubscribe costs nothing when nothing moved. Blocks; run it in a
 // goroutine.
 func (k *Handle) WatchLinks(ctx context.Context, fn func(LinkEvent)) {
-	for ctx.Err() == nil {
-		k.watchLinksOnce(ctx, fn)
-		select {
-		case <-ctx.Done():
-		case <-time.After(WatchRetry):
-		}
-	}
+	rewatch(ctx, func() bool { return k.watchLinksOnce(ctx, fn) })
 }
 
-func (k *Handle) watchLinksOnce(ctx context.Context, fn func(LinkEvent)) {
+func (k *Handle) watchLinksOnce(ctx context.Context, fn func(LinkEvent)) bool {
 	updates := make(chan netlink.LinkUpdate, 256)
 	done := make(chan struct{})
 	defer close(done)
@@ -673,11 +683,11 @@ func (k *Handle) watchLinksOnce(ctx context.Context, fn func(LinkEvent)) {
 		Namespace: &k.ns,
 	})
 	if err != nil {
-		return
+		return false
 	}
 	links, err := dump(k.h.LinkList)
 	if err != nil {
-		return
+		return false
 	}
 	for _, l := range links {
 		fn(linkEvent(l))
@@ -685,10 +695,10 @@ func (k *Handle) watchLinksOnce(ctx context.Context, fn func(LinkEvent)) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return true
 		case u, ok := <-updates:
 			if !ok {
-				return
+				return true
 			}
 			fn(linkEvent(u.Link))
 		}
