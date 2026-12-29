@@ -43,6 +43,7 @@ Resource            ../bngblaster.robot
 Resource            ../frr.robot
 Resource            ../dhcpclient.robot
 Resource            ../dhcp6client.robot
+Resource            ../l2tp.robot
 
 Suite Setup         Deploy Relay Lab
 Suite Teardown      Destroy Relay Lab
@@ -56,6 +57,7 @@ ${up2}              clab-${lab-name}-up2
 ${core}             clab-${lab-name}-core
 ${kea1}             clab-${lab-name}-kea1
 ${kea2}             clab-${lab-name}-kea2
+${pppclient}        clab-${lab-name}-pppclient
 ${freeradius}       clab-${lab-name}-freeradius
 ${subscribers}      clab-${lab-name}-subscribers
 ${bridge}           osvbng-acc
@@ -921,12 +923,80 @@ A Proxied PPPoE Session's Renewal Is Answered From The Record
     Verify No Session Flaps    ${subscribers}
     [Teardown]    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
 
+A pppd Client Is Given An Address Over The Relayed PPPoE Session And Renews And Releases It By Unicast
+    [Documentation]    PPR-1, PPR-4 and ADR 0145 (rfc9915 16, 19.1.1,
+    ...    19.2; rfc8415 18.2.4, 18.2.7, 21.12): pppd opens a PPPoE
+    ...    session on the relayed circuit and dhcp6c asks over it for
+    ...    an address and a prefix, which BNG Blaster's PPPoE client
+    ...    does not. The Reply binds both on the session, the member
+    ...    routes them, and the address reaches the core. The client
+    ...    then renews and releases the address as one that honours the
+    ...    Server Unicast option does: from the leased address to the
+    ...    server's own, inside the session. The relay forwards both,
+    ...    the server logs them, and the Release takes the address off
+    ...    the session at once. dhcp6c holds port 546, so the Replies
+    ...    are its to receive and are read here from the relay.
+    [Setup]    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    Docker Exec Should Succeed    ${pppclient}    pppd call relay updetach
+    Wait Until Keyword Succeeds    20s    500ms    PPPoE Client Has A Link-Local
+    ${replies} =    Count Log Lines    ${cp}    dhcpv6 over ppp relayed reply
+    Start dhcp6c    ${pppclient}
+    ${address} =    Wait Until Keyword Succeeds    20s    500ms    PPPoE Client's Leased Address
+    ${line} =    Last Log Line    ${cp}    "msg":"dhcpv6 over ppp relayed reply"    "key":"ac-ppp-relay/02:00:00:00:08:99"
+    Should Contain    ${line}    "ipv6":"${address}"    the relayed Reply did not bind the client's address: ${line}
+    Should Match Regexp    ${line}    "prefix":"2001:db8:1[0-9a-f:]+/56"    the relayed Reply delegated no prefix: ${line}
+    ${upstream} =    Get Regexp Matches    ${line}    "upstream":"([0-9a-f]+)"    1
+    ${server} =    Set Variable If    "${upstream}[0]" == "${kea1-duid}"    ${kea1-ip6}    ${kea2-ip6}
+    Member Routes The Address    ${up1}    ${address}
+    Docker Exec Should Succeed    ${pppclient}    ip -6 route replace default dev ppp0
+    Docker Exec Should Succeed    ${pppclient}    ping -6 -c 3 -W 1 -I ${address} ${server}
+    ${renews} =    Kea6 Log Count    RENEW
+    ${releases} =    Kea6 Log Count    RELEASE
+    ${replies} =    Count Log Lines    ${cp}    dhcpv6 over ppp relayed reply
+    Docker Exec Should Succeed    ${pppclient}
+    ...    python3 /lib/dhcp6-unicast.py --iface ppp0 --duid-file /var/lib/dhcpv6/dhcp6c_duid --server ${server} --server-duid ${upstream}[0] renew --na-addr ${address}
+    Wait Until Keyword Succeeds    5s    200ms    Kea6 Log Count Exceeds    RENEW    ${renews}
+    Wait For New Log Line    ${cp}    dhcpv6 over ppp relayed reply    ${replies}    5s
+    Member Routes The Address    ${up1}    ${address}
+    Docker Exec Should Succeed    ${pppclient}
+    ...    python3 /lib/dhcp6-unicast.py --iface ppp0 --duid-file /var/lib/dhcpv6/dhcp6c_duid --server ${server} --server-duid ${upstream}[0] release --na-addr ${address}
+    Wait Until Keyword Succeeds    5s    200ms    Kea6 Log Count Exceeds    RELEASE    ${releases}
+    Wait Until Keyword Succeeds    5s    200ms    Member Does Not Route The Address    ${up1}    ${address}
+    [Teardown]    Stop The PPPoE Client
+
 *** Keywords ***
 PPPoE Proxy Has Answered Locally
     [Arguments]    ${before}
     ${now} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-proxy-answered-locally
     Should Be True    ${now} > ${before}    no proxied renewal of a PPPoE session was answered from the record
 
+
+PPPoE Client Has A Link-Local
+    ${ll} =    pppd IPv6 Addresses    ${pppclient}    ppp0    link
+    Should Not Be Empty    ${ll}    IPv6CP has not opened in ${pppclient}
+
+PPPoE Client's Leased Address
+    [Documentation]    The address dhcp6c put on the pppd interface: the
+    ...    /128 of its IA_NA, not what the kernel made from the Router
+    ...    Advertisement's prefix.
+    ${rc}    ${out} =    Docker Exec    ${pppclient}    ip -6 -o addr show dev ppp0 scope global
+    ${leased} =    Get Regexp Matches    ${out}    inet6 ([0-9a-f:]+)/128    1
+    Should Not Be Empty    ${leased}    dhcp6c holds no address on ppp0 yet: ${out}
+    RETURN    ${leased}[0]
+
+Member Routes The Address
+    [Arguments]    ${up}    ${address}
+    ${out} =    Execute VPP Command    ${up}    show ip6 fib ${address}/128
+    Should Contain    ${out}    ${address}/128    ${up} has no route for ${address}
+
+Member Does Not Route The Address
+    [Arguments]    ${up}    ${address}
+    ${out} =    Execute VPP Command    ${up}    show ip6 fib ${address}/128
+    Should Not Contain    ${out}    ${address}/128    ${up} still routes ${address}
+
+Stop The PPPoE Client
+    Run Keyword And Ignore Error    Kill dhcp6c    ${pppclient}
+    Run Keyword And Ignore Error    Docker Exec    ${pppclient}    pkill -TERM -x pppd
 
 IPoE Client Should Be Programmed
     [Documentation]    The member holds a session for the client's MAC.
