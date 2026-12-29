@@ -332,6 +332,17 @@ An NS For The Gateway's Link-Local And Global Is Answered By The Active Member O
     ${replied}    ${backup} =    SRG NA Replied In VPP    ${up1}
     Should Be True    ${replied} >= 2    the active member answered ${replied} NS
 
+An Echo From The Subscriber's Link-Local To The Gateway's Is Answered
+    [Documentation]    rfc4443 4.2 (osvbng #1043): a CPE tests its
+    ...    default router by pinging the address its Router
+    ...    Advertisements come from, and one whose WAN holds a
+    ...    link-local alone does it from that. The reply leaves through
+    ...    the session, by the route to the client's link-local in the
+    ...    circuit's link-local table: from the gateway's link-local and
+    ...    the virtual MAC, to the client's. Unanswered, the reply met a
+    ...    glean that solicits a client whose advertisements are dropped.
+    Gateway Link-Local Answers The Subscriber's Echo
+
 A DAD NS For The Gateway Is Defended
     [Documentation]    rfc4862 5.4.3 and 5.4.5 (DH6-427, DH6-428): a probe
     ...    from the unspecified address for the gateway's address is
@@ -520,6 +531,12 @@ The Gateway Answers A Ping From up2 Only
     [Documentation]    The refusal follows the group's state (rule 10):
     ...    up2 answers now and up1, backup, refuses.
     Gateway Pings Are Answered By The Active Alone    ${up2}    ${up1}    up-lab-1    acc-up2
+
+The Gateway's Link-Local Answers The Subscriber's Echo Through up2
+    [Documentation]    osvbng #1043 after the move (rule 10): the route
+    ...    to the client's link-local is on every member, and the member
+    ...    that is active now answers.
+    Gateway Link-Local Answers The Subscriber's Echo
 
 Renewals Arrive Through up2 And Are Acked From The Same Lease
     [Documentation]    DH4-29 (rfc2131 4.4.5, ADR 0028): the 60 s lease
@@ -1089,6 +1106,15 @@ A Circuit Removed By A Commit Takes Its Session With It On Both Members
     Should Be Equal As Integers    ${now}    ${refused2}    up2 refused a delete
 
 *** Keywords ***
+Gateway Link-Local Answers The Subscriber's Echo
+    Forget MAC On Bridge    acc-up1    ${virtual-mac}
+    Forget MAC On Bridge    acc-up2    ${virtual-mac}
+    ${reply} =    Client Echo Request    ${subscribers}    eth1    ${client-mac}    ${gateway6-ll}
+    Should Not Be Equal    ${reply}    ${None}    the gateway's link-local did not answer an echo from ${client-ll}
+    Should Be Equal    ${reply}[src]    ${gateway6-ll}    the echo reply left from ${reply}[src]
+    Should Be Equal    ${reply}[dst]    ${client-ll}    the echo reply went to ${reply}[dst]
+    Should Be Equal    ${reply}[src_mac]    ${virtual-mac}    the echo reply left from ${reply}[src_mac]
+
 A Subscriber Solicits On The RS Circuit
     [Documentation]    The group on up1, the case's circuit committed,
     ...    the subscriber answering the router's probes in the

@@ -227,6 +227,15 @@ def build_na(args):
     return args.target, ALL_ROUTERS, icmp
 
 
+def build_echo(args):
+    # rfc4443 4.1: an Echo Request, type 128, from the client's
+    # link-local unless the suite names a source. A CPE tests its
+    # default router this way (osvbng #1043).
+    src = args.src or args.link_local
+    icmp = struct.pack("!BBHHH", 128, 0, 0, 0x1043, 1) + b"osvbng" * 4
+    return src, args.target, icmp
+
+
 def parse_options(data):
     opts = []
     i = 0
@@ -323,6 +332,11 @@ def parse(data):
         for o in out["options"]:
             if o["type"] == 1:
                 out["source_link_layer"] = o["mac"]
+    elif kind == 129 and len(icmp) >= 8:
+        # rfc4443 4.2: an Echo Reply, read for the client's own request
+        # (echo).
+        out["kind"] = "echo"
+        out["identifier"], out["sequence"] = struct.unpack("!HH", icmp[4:8])
     else:
         return None
     return out
@@ -530,6 +544,9 @@ def main():
     na.add_argument("target", help="the client's own address the NA announces")
     na.add_argument("--count", type=int, default=3, help="MAX_NEIGHBOR_ADVERTISEMENT by default (rfc4861 10)")
     na.add_argument("--interval", type=float, default=1.0, help="RetransTimer in seconds (rfc9131 6.1.2)")
+    echo = sub.add_parser("echo")
+    echo.add_argument("target", help="the address the Echo Request is sent to")
+    echo.add_argument("--src", help="the request's source; the client's link-local when unset")
     send = sub.add_parser("send")
     send.add_argument("--src", required=True)
     send.add_argument("--dst", required=True)
@@ -559,6 +576,8 @@ def main():
         out = cmd_ns_answer(args)
     elif args.command == "na":
         out = cmd_na(args)
+    elif args.command == "echo":
+        out = cmd_solicit(args, build_echo, "echo")
     else:
         out = cmd_send(args)
     json.dump(out, sys.stdout)

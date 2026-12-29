@@ -44,6 +44,14 @@ Client Neighbor Solicitation
     ${out} =    ND Client    ${container}    ${iface}    ${mac}    ns ${target}    ${extra}
     RETURN    ${out}[reply]
 
+Client Echo Request
+    [Documentation]    rfc4443 4.1: one Echo Request to the target, from
+    ...    the client's link-local unless ${extra} names a source;
+    ...    returns the Echo Reply or None (silence).
+    [Arguments]    ${container}    ${iface}    ${mac}    ${target}    ${extra}=${EMPTY}
+    ${out} =    ND Client    ${container}    ${iface}    ${mac}    echo ${target}    ${extra}
+    RETURN    ${out}[reply]
+
 Client Listens For RAs
     [Arguments]    ${container}    ${iface}    ${mac}    ${seconds}
     ${out} =    ND Client    ${container}    ${iface}    ${mac}    ra-listen    pre=--timeout ${seconds}
