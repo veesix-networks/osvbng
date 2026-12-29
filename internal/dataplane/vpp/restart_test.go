@@ -168,12 +168,14 @@ func TestRestartDataplaneKeepsTheRunningVPPWhenTheNextWouldNotStart(t *testing.T
 	}
 }
 
-// A pid that outlives SIGKILL (a dead VPP nobody reaps, a zombie) is
-// an error and the attachment is kept; so is a pid the agent may not
-// signal.
+// A VPP that has ended is gone whether or not anyone has reaped it:
+// the exit is the process's own event (osvbng #1012), where a poll of
+// the pid took a zombie for a VPP still running and refused the
+// restart for as long as nobody reaped it. A pid the agent may not
+// signal is an error and the attachment is kept.
 func TestRestartDataplaneFailures(t *testing.T) {
 	prev := stopTimeout
-	stopTimeout = 100 * time.Millisecond
+	stopTimeout = 5 * time.Second
 	t.Cleanup(func() { stopTimeout = prev })
 	cmd := exec.Command("/bin/sh", "-c", "exec sleep 60")
 	if err := cmd.Start(); err != nil {
@@ -183,9 +185,15 @@ func TestRestartDataplaneFailures(t *testing.T) {
 	d := New(slog.Default(), Config{LaunchVPP: true}, nil)
 	ended := false
 	d.vppPID, d.endAttach = cmd.Process.Pid, func() { ended = true }
-	mustFail(t, d.RestartDataplane(context.Background()), "still running after sigkill")
-	if ended {
-		t.Fatal("the attachment ended with its vpp still there")
+	began := time.Now()
+	if err := d.RestartDataplane(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !ended {
+		t.Fatal("the attachment outlived a vpp that had ended")
+	}
+	if took := time.Since(began); took > time.Second {
+		t.Fatalf("the restart waited %v for a vpp that ended at its signal", took)
 	}
 	if os.Geteuid() != 0 { // as root the signal to pid 1 would be delivered
 		d.vppPID = 1
