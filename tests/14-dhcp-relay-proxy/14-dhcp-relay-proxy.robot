@@ -683,6 +683,10 @@ A Relayed Client Sent The Server Unicast Option Renews And Releases Through The 
     ${adv} =    Client Solicit    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --no-pd
     Reply6 Should Be    ${adv}    advertise
     Should Be Equal    ${adv}[server_id]    ${kea1-duid}
+    # A relayed Advertise leaves from the group's link-local too
+    # (osvbng #1041); the Reply to a unicast Renew, below, from the
+    # gateway's global address to the leased one.
+    Should Start With    ${adv}[src]    fe80::    the relayed Advertise left from ${adv}[src]
     ${address} =    IA NA Address    ${adv}
     ${reply} =    Client Request    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}    --na-addr ${address} --no-pd
     Reply6 Should Be    ${reply}    reply
@@ -702,6 +706,7 @@ A Relayed Client Sent The Server Unicast Option Renews And Releases Through The 
     ${bound} =    IA NA Address    ${renew}
     Should Be Equal    ${bound}    ${address}
     Should Be Equal    ${renew}[dst]    ${address}    the renew's reply did not return to the address it came from
+    Should Be Equal    ${renew}[src]    ${gateway6}    the reply to the leased address left from ${renew}[src]
     Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt    ${punted}
     Kea6 Log Count Exceeds    RENEW    ${renews}    ${mac-unicast6}
     IPoE Client Should Be Programmed    ${up1}    ${mac-unicast6}

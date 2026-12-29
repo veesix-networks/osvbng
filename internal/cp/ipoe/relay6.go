@@ -669,9 +669,10 @@ func (f *Frontend) retire6(fctx *pipeline.FrameContext, alloc pipeline.Allocator
 // Interface-Id): a Relay-reply for an LDRA chain from the group's
 // link-local to our level's peer-address, UDP 547 to 547 (rfc6221 6.2,
 // DH6-254, DH6-257, DH6-147); a bare Advertise or Reply from the
-// gateway's global address, 547 to 546 (7.2, 18.3.10).
+// address the server's own leave from (Delivery.ReplySource), 547 to
+// 546 (7.2, 18.3.10).
 func (f *Frontend) deliver6(fctx *pipeline.FrameContext, tx *transaction, d6 dhcpv6.Delivery, inner []byte, name string) {
-	src, dport := d6.Gateway, uint16(dhcpv6.ClientPort)
+	src, dport := d6.ReplySource(net.ParseIP(tx.Peer)), uint16(dhcpv6.ClientPort)
 	if tx.Relayed {
 		if d6.GatewayLinkLocal == nil {
 			f.drop("dhcpv6 relay dropped: no link-local source for the relay-reply")

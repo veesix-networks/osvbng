@@ -432,3 +432,9 @@ address     last-reply-at
   18.3.5). Give such servers a shared lease database or failover.
 - A Relay-forward from an LDRA on a port in no resilience group is
   dropped.
+- DHCPv6 replies to a subscriber leave from its resilience group's
+  link-local address, as the Router Advertisements do. On a port in
+  no group they leave from the gateway's global address, which a CPE
+  whose firewall accepts DHCPv6 only from link-local sources drops
+  (MikroTik's default does). Put an IPv6 access port in a group, of
+  one member if there is one user plane.

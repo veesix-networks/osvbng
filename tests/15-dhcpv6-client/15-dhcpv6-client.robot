@@ -141,6 +141,9 @@ Rapid Commit On Takes The Two-Message Exchange
     ...    with the profile's lifetimes and T1 and T2 (ADR 0040 point
     ...    6), and the session installs on the UP with both.
     ${reply} =    Client Rapid Exchange    ${subscribers}    ${dual}    ${mac-a}
+    # From the group's link-local, as the circuit's RAs are: a CPE may
+    # accept DHCPv6 from fe80::/10 alone (osvbng #1041).
+    Should Be Equal    ${reply}[src]    ${gateway6-ll}    the Reply left from ${reply}[src]
     ${address} =    IA NA Address    ${reply}
     ${prefix} =    IA PD Prefix    ${reply}
     Should Start With    ${address}    2001:db8:2:    IA_NA address ${address}

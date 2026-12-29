@@ -59,6 +59,25 @@ type Delivery struct {
 	GatewayLinkLocal   net.IP
 }
 
+// ReplySource is the address an Advertise or a Reply to a client that
+// is not behind an LDRA leaves from (18.3.10 says where it goes, not
+// where from): the group's link-local for a link-local destination,
+// which is every client's but one that unicast from its lease (ADR
+// 0145), and the gateway's global address otherwise. A reply to a
+// link-local destination from a global source is one no host's own
+// address selection sends, and a CPE's firewall may accept DHCPv6 from
+// fe80::/10 alone: MikroTik's default does, and such a client was
+// given nothing (osvbng #1041). The link-local is the one the
+// circuit's Router Advertisements come from. A circuit on a port in no
+// resilience group has none the control plane can name, and keeps the
+// global address.
+func (d Delivery) ReplySource(dst net.IP) net.IP {
+	if d.GatewayLinkLocal != nil && dst.IsLinkLocalUnicast() {
+		return d.GatewayLinkLocal
+	}
+	return d.Gateway
+}
+
 // Event is what the engine did, for the frontend to act on.
 type Event int
 

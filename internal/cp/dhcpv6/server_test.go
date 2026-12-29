@@ -633,3 +633,22 @@ func TestTimersAndLifetimes(t *testing.T) {
 		}
 	}
 }
+
+// osvbng #1041 (rfc9915 18.3.10): a reply to a client's link-local
+// leaves from the group's link-local, which a CPE that accepts DHCPv6
+// from fe80::/10 alone takes; to a leased address (ADR 0145), and on a
+// port in no group, from the gateway's global address.
+func TestAReplyToALinkLocalLeavesFromTheGroupsLinkLocal(t *testing.T) {
+	groupLL := net.ParseIP("fe80::5eff:fe00:101")
+	leased := net.ParseIP("2001:db8:2::5")
+	grouped := Delivery{Gateway: gateway, GatewayLinkLocal: groupLL}
+	if got := grouped.ReplySource(clientLL); !got.Equal(groupLL) {
+		t.Errorf("to a link-local on a grouped port: from %s", got)
+	}
+	if got := grouped.ReplySource(leased); !got.Equal(gateway) {
+		t.Errorf("to a leased address on a grouped port: from %s", got)
+	}
+	if got := (Delivery{Gateway: gateway}).ReplySource(clientLL); !got.Equal(gateway) {
+		t.Errorf("to a link-local on a port in no group: from %s", got)
+	}
+}

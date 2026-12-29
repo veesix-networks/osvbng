@@ -620,7 +620,7 @@ func TestRelayedReplyInstallsTheIPv6Session(t *testing.T) {
 	l.reply6(t, serverFrame6{typ: dhcpv6.TypeAdvertise, na: true, pd: true})
 	adv := l.toClient6(t, 2)
 	if len(adv) != 1 || !adv[0].toCircuit || adv[0].mac != subMAC.String() || adv[0].m.Type != dhcpv6.TypeAdvertise || adv[0].m.Relayed() ||
-		!bytes.Equal(adv[0].m.ServerID, keaDUID) || adv[0].m.Preference != 10 || !adv[0].src.Equal(gateway6) || !adv[0].dst.Equal(clientLL) || adv[0].sport != 547 || adv[0].dport != 546 {
+		!bytes.Equal(adv[0].m.ServerID, keaDUID) || adv[0].m.Preference != 10 || !adv[0].src.Equal(groupLL) || !adv[0].dst.Equal(clientLL) || adv[0].sport != 547 || adv[0].dport != 546 {
 		t.Fatalf("advertise to the client: %+v", adv)
 	}
 	b, held := l.alloc.Lookup(keyRelay6)
@@ -1323,6 +1323,11 @@ func TestRelay6ForwardsAMessageUnicastToOneOfItsServers(t *testing.T) {
 	rep := l.toClient6(t, mark)
 	if len(rep) != 1 || rep[0].m.Type != dhcpv6.TypeReply || !rep[0].dst.Equal(keaAddr) || rep[0].mac != subMAC.String() {
 		t.Fatalf("the renew's reply was not delivered to the leased address: %+v", rep)
+	}
+	// To a global destination the source is the gateway's global
+	// address, not the group's link-local (Delivery.ReplySource).
+	if !rep[0].src.Equal(gateway6) {
+		t.Fatalf("a reply to the leased address left from %s", rep[0].src)
 	}
 	if nextHop() != clientLL.String() {
 		t.Fatalf("a unicast renewal moved the session's next hop to %q", nextHop())
