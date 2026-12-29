@@ -281,7 +281,7 @@ func reply6Leaf(prefix, name string) string {
 }
 
 func (f *Frontend) reply6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d dhcpv6.Delivery, res dhcpv6.Result, name string) {
-	payload := dhcpv6.Datagram(d.Gateway, m.SrcIP, dhcpv6.ServerPort, dhcpv6.ClientPort, res.Reply)
+	payload := dhcpv6.Datagram(d.ReplySource(m.SrcIP), m.SrcIP, dhcpv6.ServerPort, dhcpv6.ClientPort, res.Reply)
 	if m.Relayed() {
 		payload = dhcpv6.Datagram(d.GatewayLinkLocal, m.SrcIP, dhcpv6.ServerPort, dhcpv6.ServerPort, dhcpv6.WrapReply(m.Relays, res.Reply))
 		name = "relay-reply"
