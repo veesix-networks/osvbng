@@ -18,17 +18,31 @@ func setWatchRetry(t *testing.T, pause time.Duration) {
 	t.Cleanup(func() { WatchRetry = prev })
 }
 
+// watching runs rewatch until the test ends, and has ended before the
+// pause is put back.
+func watching(t *testing.T, once func(ctx context.Context) bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		rewatch(ctx, func() bool { return once(ctx) })
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
 // Rule 15, osvbng #1012: a subscription the kernel dropped is taken
 // again at once, with no pause of the product's own between the drop
 // and the listing that makes up for what was lost. WatchRetry is an
 // hour here, so a resubscribe that waited for it would not come.
 func TestADroppedSubscriptionIsTakenAgainAtOnce(t *testing.T) {
 	setWatchRetry(t, time.Hour)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	taken := make(chan struct{}, 4)
 	times := 0
-	go rewatch(ctx, func() bool {
+	watching(t, func(ctx context.Context) bool {
 		times++
 		taken <- struct{}{}
 		if times == 3 {
@@ -50,10 +64,8 @@ func TestADroppedSubscriptionIsTakenAgainAtOnce(t *testing.T) {
 // and that one waits WatchRetry before the next try.
 func TestASubscriptionThatCouldNotBeTakenWaits(t *testing.T) {
 	setWatchRetry(t, 50*time.Millisecond)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	tries := make(chan time.Time, 8)
-	go rewatch(ctx, func() bool {
+	watching(t, func(context.Context) bool {
 		select {
 		case tries <- time.Now():
 		default:
