@@ -132,6 +132,11 @@ type Driver struct {
 	protocols      []upv1.RoutingProtocol
 	protocolsKnown bool
 	daemonsEvery   time.Duration
+	// zebraGone is set while the last read of the daemons listed no
+	// zebra: nothing a protocol learns reaches the kernel or the
+	// dataplane then, whatever its neighbors say, and no instance is
+	// connected (InstanceStatuses; osvbng #981).
+	zebraGone bool
 }
 
 func New(log *slog.Logger, cfg Config, onChange func()) *Driver {
@@ -180,7 +185,7 @@ func (d *Driver) Protocols() []upv1.RoutingProtocol {
 	if known {
 		return slices.Clone(protos)
 	}
-	protos, _ = d.queryProtocols()
+	protos, _, _ = d.queryProtocols()
 	return protos
 }
 
@@ -213,7 +218,7 @@ func (d *Driver) watchDaemons(ctx context.Context) {
 // set and straight back, two full syncs for nothing. The last set
 // stands until a read succeeds.
 func (d *Driver) checkDaemons() {
-	protos, ok := d.queryProtocols()
+	protos, zebra, ok := d.queryProtocols()
 	if !ok {
 		return
 	}
@@ -224,31 +229,41 @@ func (d *Driver) checkDaemons() {
 		d.bgpdGoneLocked()
 	}
 	d.protocols, d.protocolsKnown = protos, true
+	zebraMoved := d.zebraGone == zebra
+	d.zebraGone = !zebra
 	d.mu.Unlock()
+	if zebraMoved {
+		d.log.Info("zebra", "running", zebra)
+	}
 	if changed {
 		d.log.Info("routing daemons changed", "protocols", protos)
 		d.changed()
+	}
+	// A zebra gone or back moves every instance's status, which the
+	// daemon set, the protocols' daemons alone, does not show.
+	if zebraMoved {
+		d.reportIfChanged()
 	}
 }
 
 // queryProtocols asks vtysh; false when FRR did not answer, for which
 // the Hello advertises nothing (ADR 0038 point 3).
-func (d *Driver) queryProtocols() ([]upv1.RoutingProtocol, bool) {
+func (d *Driver) queryProtocols() (protos []upv1.RoutingProtocol, zebra, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := d.run(ctx, d.cfg.Vtysh, "-c", "show daemons")
 	if err != nil {
 		d.log.Warn("frr not answering", "err", err, "output", strings.TrimSpace(out))
-		return nil, false
+		return nil, false, false
 	}
-	var protos []upv1.RoutingProtocol
 	for _, f := range strings.Fields(out) {
 		if p, ok := daemonProtocols[f]; ok {
 			protos = append(protos, p)
 		}
+		zebra = zebra || f == "zebra"
 	}
 	slices.Sort(protos)
-	return protos, true
+	return protos, zebra, true
 }
 
 func (d *Driver) ApplyEntity(typeName, id string, e *upv1.Entity) error {
@@ -690,7 +705,7 @@ func (d *Driver) InstanceStatuses() []*upv1.NetworkInstanceStatus {
 	vrfs := d.instanceVrfs()
 	tables := d.tables()
 	d.mu.Lock()
-	conv := d.conv
+	conv, zebraGone := d.conv, d.zebraGone
 	d.mu.Unlock()
 	out := make([]*upv1.NetworkInstanceStatus, 0, len(vrfs))
 	for _, v := range vrfs {
@@ -699,6 +714,14 @@ func (d *Driver) InstanceStatuses() []*upv1.NetworkInstanceStatus {
 		up := false
 		var detail string
 		switch {
+		case zebraGone:
+			// Before the table and the neighbors: with no zebra the
+			// kernel keeps every route it had, since nothing sweeps
+			// them until a zebra starts, and ospfd and bgpd keep
+			// their neighbors, so both would say connected for as
+			// long as watchfrr waits to restart it (osvbng #981: 375 s
+			// reported UP on a zebra that died twice).
+			detail = "zebra is not running"
 		case !ok:
 			detail = "the instance's vrf device is not present"
 		case !d.tracker.Connected(t):

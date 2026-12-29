@@ -473,6 +473,37 @@ An FRR Restart On The Active Member Moves The Routes With The Group
     Wait Until Keyword Succeeds    30s    1s
     ...    Core Should Hold No Path From    ${core}    ${subscriber-route}    ${lo-up2}
 
+A Member Whose Zebra Is Away Is Not Ready
+    [Documentation]    ADR 0066 point 2 as ADR 0143 amends it (osvbng
+    ...    #981): zebra killed twice on the backup member. The first
+    ...    death is restarted at once (ADR 0140); the second, seconds
+    ...    after, waits out watchfrr's own backoff for a daemon that
+    ...    keeps dying, over a minute and a half. Through that wait the
+    ...    kernel keeps every route and ospfd and bgpd keep their
+    ...    neighbors, which is all readiness asked, so the member said
+    ...    UP for a routing stack that could install nothing. It says
+    ...    DOWN, a member that was connected and is cut off (ADR 0067
+    ...    point 1), for as long as zebra is away, and UP again when
+    ...    watchfrr has brought it back.
+    [Tags]    slow
+    Wait For Member Ready    ${cp}    up-lab-2
+    Kill FRR Daemon    ${up2}    zebra
+    Wait Until Keyword Succeeds    60s    1s    FRR Daemon Should Run    ${up2}    zebra
+    Wait For Member Ready    ${cp}    up-lab-2    90s
+    Kill FRR Daemon    ${up2}    zebra
+    Wait Until Keyword Succeeds    20s    1s
+    ...    Member Condition Should Be    ${cp}    up-lab-2    DOWN
+    # Still away, and still said so: the wait is watchfrr's, not ours.
+    FOR    ${sample}    IN RANGE    6
+        FRR Daemon Should Not Run    ${up2}    zebra
+        Member Condition Should Be    ${cp}    up-lab-2    DOWN
+        Sleep    5s    one sample of a wait that lasts over a minute and a half
+    END
+    Wait For Log Line    ${up2}    "msg":"zebra","running":false    5s
+    Wait Until Keyword Succeeds    300s    2s    FRR Daemon Should Run    ${up2}    zebra
+    Wait For Member Ready    ${cp}    up-lab-2    120s
+    SRG State Should Be    ${cp}    up-lab-1    ACTIVE
+
 A VPP Restart On The Active Member Keeps The Group And Its Routes
     [Documentation]    ADR 0120 points 6 and 7 (rule 10), which replace
     ...    ADR 0118 point 8's withdrawal: the active member's VPP, older
