@@ -122,6 +122,11 @@ type channel struct {
 	rtoAt   time.Time
 	// When the ZLB is due, zero while nothing is owed.
 	ackAt time.Time
+	// The in-order messages received since an acknowledgement last
+	// left, on a message or as a ZLB. At the window we advertise the
+	// peer has sent all it may and waits for that acknowledgement
+	// (owe).
+	unacked int
 	// Set when the window has opened for a waiting message, which
 	// leaves at the next tick and not inside receive: it carries the
 	// current Nr, and the owner has not yet applied the effect of the
@@ -340,6 +345,7 @@ func (c *channel) receive(now time.Time, b []byte) (delivery, bool, headerDrop) 
 	c.nr++
 	c.dirty = true
 	c.counters.received++
+	c.unacked++
 	c.owe(now)
 	m, v, r := parseMessage(body, c.secret)
 	return delivery{sessionID: h.sessionID, m: m, v: v, r: r}, true, headerOK
@@ -406,6 +412,7 @@ func (c *channel) tick(now time.Time) (bool, error) {
 		// 5.8: the ZLB carries the Ns the next message will take and
 		// does not take it (Appendix B.1).
 		c.ackAt = time.Time{}
+		c.unacked = 0
 		c.transmit(header{tunnelID: c.peerTunnelID, ns: c.ns, nr: c.nr}.marshal(nil))
 	}
 	return false, nil
@@ -471,6 +478,7 @@ func (c *channel) pump(now time.Time) {
 func (c *channel) emit(b []byte) {
 	binary.BigEndian.PutUint16(b[headerNrAt:], c.nr)
 	c.ackAt = time.Time{}
+	c.unacked = 0
 	// A copy: the queue's own bytes are written again at the next
 	// retransmission, after the owner's inject may have kept these.
 	c.transmit(slices.Clone(b))
@@ -480,7 +488,21 @@ func (c *channel) emit(b []byte) {
 // a message just received, unless an earlier message already did.
 // 5.8: the acknowledgement is "piggybacked on a message in queue, or
 // explicitly via a ZLB ACK".
+//
+// The wait ends at once when the peer cannot send: 5.8, "Once N have
+// been sent, it must wait for an acknowledgment that advances the
+// window before sending new control messages", N being the Receive
+// Window Size we advertised. A window of messages we have nothing to
+// say to (a LAC's ICCNs) waited zlbDelay with the peer's window shut,
+// which paced a tunnel to one window every 100 ms (osvbng #964). A
+// peer still in its slow start is stopped by fewer than N, which this
+// channel cannot see, and its acknowledgement waits for a piggyback
+// as before.
 func (c *channel) owe(now time.Time) {
+	if c.window > 0 && c.unacked >= c.window {
+		c.ackAt = now
+		return
+	}
 	if c.ackAt.IsZero() {
 		c.ackAt = now.Add(zlbDelay)
 	}
