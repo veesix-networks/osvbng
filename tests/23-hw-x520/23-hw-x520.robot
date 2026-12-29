@@ -299,7 +299,7 @@ The VF's Filter Passes A Programmed Outer VID And Drops Any Other
     Wait Until Keyword Succeeds    5s    0.5s    Unknown VLAN Frames Should Reach    ${up1}    ${unknown0 + 100}
     ${unknown1} =    Unknown VLAN Frames    ${up1}
     Send Frames    ${virtual-mac}    8100:102,8100:5    100
-    Sleep    2s
+    Sleep    2s    two seconds in which none of the hundred frames may reach VPP
     ${unknown2} =    Unknown VLAN Frames    ${up1}
     Should Be Equal As Integers    ${unknown2}    ${unknown1}    frames on outer VID 102 reached VPP: the filter is not on
 
@@ -331,7 +331,7 @@ A Circuit Leaving Keeps Its Sibling's Outer VID And The Last Releases It
     Wait Until Keyword Succeeds    30s    1s    Interface Should Not Exist    ${up1}    ${sub-inner-any}
     ${unknown1} =    Unknown VLAN Frames    ${up1}
     Send Frames    ${virtual-mac}    8100:101,8100:5    100
-    Sleep    2s
+    Sleep    2s    two seconds in which none of the hundred frames may reach VPP
     ${unknown2} =    Unknown VLAN Frames    ${up1}
     Should Be Equal As Integers    ${unknown2}    ${unknown1}    outer VID 101 outlived its last sub-interface
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/config.json
@@ -364,12 +364,12 @@ Switchover To up2 Moves The Sessions Onto Its VF
     ...    leaves, the announce moves the far side's path, the core's
     ...    best path moves, and no subscriber lost more than a second
     ...    of traffic in either direction.
-    Sleep    10s
+    Sleep    10s    traffic before the move, the baseline its loss is measured from
     ${up}    ${down} =    Loss Of Every Session
     Activate Member And Time The Move    ${up2}    ${CURDIR}/config/cp/active-up2.json    2
     Wait For SRG State    ${cp}    up-lab-2    ACTIVE
     Wait For SRG State    ${cp}    up-lab-1    BACKUP
-    Sleep    10s
+    Sleep    10s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Verify No Session Flaps    ${subscribers}
 
@@ -385,12 +385,12 @@ The Virtual MAC Follows The Group To up2's VF
     Should Be True    ${seen} < 50    up1 received ${seen} frames while backup
 
 Switchover Back To up1 Moves The Sessions Back
-    Sleep    10s
+    Sleep    10s    traffic before the move, the baseline its loss is measured from
     ${up}    ${down} =    Loss Of Every Session
     Activate Member And Time The Move    ${up1}    ${CURDIR}/config/cp/active-up1.json    1
     Wait For SRG State    ${cp}    up-lab-1    ACTIVE
     Wait For SRG State    ${cp}    up-lab-2    BACKUP
-    Sleep    10s
+    Sleep    10s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Verify No Session Flaps    ${subscribers}
 
@@ -575,8 +575,8 @@ A Full Filter Pool Refuses The Activation On up2 By Name
     ${groups} =    Execute VPP Command    ${up2}    show bng srg
     Should Not Contain    ${groups}    active    a refused activation went active: ${groups}
     ${before} =    Session Traffic Field    ${subscribers}    1    downstream-ipv4-rx-packets
-    Sleep    3s
-    Session Traffic Field Exceeds    ${subscribers}    1    downstream-ipv4-rx-packets    ${before}
+    Wait Until Keyword Succeeds    3s    200ms
+    ...    Session Traffic Field Exceeds    ${subscribers}    1    downstream-ipv4-rx-packets    ${before}
 
 The Activation Goes Through Once The Pool Has Room
     [Documentation]    DPP-20: VF 62's MACs gone, the agent's retry adds

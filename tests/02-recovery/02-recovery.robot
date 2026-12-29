@@ -73,7 +73,7 @@ CP Kill
     Restart CP    ${cp}
     Wait For New Log Line    ${cp}    "msg":"leases restored","count":1    ${restores}    60s
     Wait For New Audit Clean    ${cp}    ${audits}    60s
-    Sleep    5s
+    Sleep    5s    five seconds of traffic after the recovery, which the report then answers for
     Stop BNG Blaster    ${subscribers}
     Verify Report    ${subscribers}    ${session-count}    flows=${flows}
 
@@ -120,7 +120,7 @@ Redis Outage
     Verify Report    ${subscribers}    ${session-count}    flows=${flows}
     Sessions In VPP Should Be    ${up1}    ${session-count}
     Start BNG Blaster In Background    ${subscribers}
-    Sleep    3s
+    Sleep    3s    three seconds in which no session may establish
     Sessions Established Should Be    ${subscribers}    0
     Start Redis    ${redis}
     Wait For Sessions Established    ${subscribers}    ${session-count}
@@ -141,7 +141,7 @@ Agent Kill
     Wait For Log Line    ${up1}    dataplane adopted, mirror re-applied    10s
     ${new} =    VPP PID    ${up1}
     Should Be Equal    ${new}    ${pid}    VPP restarted across the agent kill
-    Sleep    5s
+    Sleep    5s    five seconds of traffic after the recovery, which the report then answers for
     Stop BNG Blaster    ${subscribers}
     Verify Report    ${subscribers}    ${session-count}    flows=${flows}
 
@@ -266,7 +266,7 @@ CP State Loss
     ...    again, which only a withdrawal in between makes a new path.
     ...    The subscriber re-establishes.
     # A second's gap so the path the setup converged on is older.
-    Sleep    1s
+    Sleep    1s    a second's gap, as the comment above has it
     ${lost} =    Get Time    epoch
     Stop CP    ${cp}
     Wipe CP Journal
@@ -297,7 +297,7 @@ CP Fault Window
     ...    Core Prefix Should Be Absent    ${core}    ${pool}
     Core Route Should Be Absent    ${core}    ${pool}
     ${back} =    Get Time    epoch
-    Sleep    5s
+    Sleep    5s    five seconds in which the prefix must stay absent
     Core Prefix Should Be Absent    ${core}    ${pool}
     Start CP    ${cp}
     Wait For Log Line    ${cp}    "reason":"up connectivity fault"    60s
@@ -317,7 +317,7 @@ Hitless Redeploy
     Wait For New Log Line    ${up1}    "msg":"apply","type":"attachment_circuit"    ${applies}    20s
     Sessions In VPP Should Be    ${up1}    ${session-count}
     Wait For New Audit Clean    ${cp}    ${audits}
-    Sleep    5s
+    Sleep    5s    five seconds of traffic after the recovery, which the report then answers for
     Stop BNG Blaster    ${subscribers}
     Verify Report    ${subscribers}    ${session-count}    flows=${flows}
 
@@ -345,7 +345,7 @@ The Staged Commit Shows Pending Dataplane Restart Until Acknowledged
     Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/launch-settings.json    dataplane-restart
     Wait For State Leaf    ${cp}    ${pending}    True
     State Leaf Should Be    ${cp}    /user-planes/user-plane[name=up-lab-1]/dataplane/state/workers    1
-    Sleep    5s
+    Sleep    5s    five seconds in which a staged commit must not restart VPP
     ${same} =    VPP PID    ${up1}
     Should Be Equal    ${same}    ${pid}    VPP was restarted by a staged commit
     ${after} =    Count Log Lines    ${up1}    dataplane epoch started

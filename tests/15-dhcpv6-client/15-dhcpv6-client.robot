@@ -174,7 +174,7 @@ A Subscriber's Unsolicited NA Is Counted And Dropped Without A Punt
     Client Announces Its Address    ${subscribers}    ${dual}    ${mac-a}    ${address}
     Wait Until Keyword Succeeds    10s    1s
     ...    Subscriber NAs Accounted For Should Exceed    ${cp}    up-lab-1    ${dropped + 2}
-    Sleep    1s
+    Sleep    1s    one second in which no NA may be punted
     ${now} =    Punts Through    ${cp}    up-lab-1
     Should Be Equal As Integers    ${now}    ${punts}    an NA from the subscriber was punted to the CP
     IPv6 Sessions In VPP Should Be    ${up1}    1
