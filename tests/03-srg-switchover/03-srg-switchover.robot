@@ -418,7 +418,7 @@ Switchover To up2 Announces The Sessions And Moves The Core's Path
     ...    best path moves to up2 within the budget, so the downstream
     ...    is counted on up2 and no subscriber lost more than a second
     ...    in either direction.
-    Sleep    10s
+    Sleep    10s    traffic before the move, the baseline its loss is measured from
     ${up}    ${down} =    Loss Of Every Session
     Set Suite Variable    ${loss-before-move}    ${up}
     Set Suite Variable    ${downstream-before-move}    ${down}
@@ -479,7 +479,7 @@ Traffic Crosses up2 While It Is Active
     ...    downstream to up2, so no subscriber lost more than a second
     ...    of traffic across the move.
     ${before} =    Access RX Frames    ${up2}
-    Sleep    15s
+    Sleep    15s    the 15 s up2's access frames are counted over
     ${after} =    Access RX Frames    ${up2}
     ${delta} =    Evaluate    ${after} - ${before}
     Log    up2 access rx while active: ${delta} frames    console=yes
@@ -569,7 +569,7 @@ The Drained Member's Dataplane Restarts Without Touching The Sessions
     Wait For SRG State    ${cp}    up-lab-1    BACKUP
     Wait For SRG State    ${cp}    up-lab-2    ACTIVE
     Wait For Sessions In VPP    ${up1}    ${session-count}
-    Sleep    5s
+    Sleep    5s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${loss-before-move}    ${downstream-before-move}
     Verify No Session Flaps    ${subscribers}
 
@@ -590,7 +590,7 @@ Switchover Back To up1
     Wait For SRG State    ${cp}    up-lab-1    ACTIVE
     Wait For SRG State    ${cp}    up-lab-2    BACKUP
     Wait For Log Line    ${up1}    "msg":"srg announced"    10s    "entries":${announce-entries}
-    Sleep    10s
+    Sleep    10s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${loss-before-move}    ${downstream-before-move}
     Verify No Session Flaps    ${subscribers}
     Core Best Path Should Be From    ${core}    ${pool}    ${lo-up1}
@@ -834,7 +834,7 @@ The CP Promotes The Healthy Member When The Active Member Reports Its Port Down
     Wait For New Log Line    ${cp}    "msg":"component converged","component":"access"    ${converged}    30s
     Set Bridge Port Link    acc-up1    up
     Wait For Port Link    ${cp}    up-lab-1    access0    up
-    Sleep    3s
+    Sleep    3s    three seconds in which the group must not move back: there is nothing to wait for
     SRG State Should Be    ${cp}    up-lab-1    BACKUP
     SRG State Should Be    ${cp}    up-lab-2    ACTIVE
     ${after} =    Count Log Lines    ${cp}    "msg":"promoted on port down"
@@ -902,7 +902,7 @@ Tracking Off Hands The Group Back To The CP
     Wait For New Log Line    ${cp}    "msg":"component converged","component":"access"    ${converged}    30s
     Set Bridge Port Link    acc-up1    up
     Wait For Port Link    ${cp}    up-lab-1    access0    up
-    Sleep    3s
+    Sleep    3s    three seconds in which the group must not move back: there is nothing to wait for
     SRG State Should Be    ${cp}    up-lab-1    BACKUP
     SRG State Should Be    ${cp}    up-lab-2    ACTIVE
     Verify No Session Flaps    ${subscribers}
@@ -1174,7 +1174,7 @@ Gateway Pings Are Answered By The Active Alone
     ICMP Clients Start    ${subscribers}
     FOR    ${i}    IN RANGE    10
         Forget MAC On Bridge    ${active-port}    ${virtual-mac}
-        Sleep    0.5s
+        Sleep    0.5s    the pace of ten forgets over the five seconds the clients send in
     END
     Wait Until Keyword Succeeds    15s    1s
     ...    ICMP Clients Sent At Least    ${subscribers}    ${session-count}    10
@@ -1255,7 +1255,7 @@ Activate Member And Time The Move
     # capture is: the closing announce (ADR 0083) can leave after the
     # downstream is first counted (the nightly of 2026-12-08 read 3 of
     # 6 at 0.62 s with the sixth on the bridge at 0.72 s).
-    Sleep    1s
+    Sleep    1s    the second the capture waits, as the comment above has it
     ${announced} =    SRG Announced In VPP    ${up}
     ${sent} =    Evaluate    ${announced} - ${announced0}
     ${na} =    SRG NA Sent In VPP    ${up}

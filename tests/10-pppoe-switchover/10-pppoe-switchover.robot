@@ -173,7 +173,7 @@ The Link's RA Comes From The Active Member Only
     # Every frame from the virtual MAC: tcpdump's "pppoes" does not look
     # past the session's tags, the keyword's regexp does.
     ${capture} =    Start Bridge Capture    ${bridge}    ether src ${virtual-mac}    ${capture-file}
-    Sleep    14s
+    Sleep    14s    the capture's window, which the RAs at the link's interval fall inside
     ${out} =    Stop Bridge Capture    ${capture}    ${bridge}    ${capture-file}
     ${times} =    PPPoE RA Times In Capture    ${out}    ${virtual-mac}
     ${n} =    Get Length    ${times}
@@ -217,7 +217,7 @@ A Packet Too Large For The Session Is Answered With What Fits
     ...    such frame stopped the port for good (osvbng-vpp patch 0030).
     The Core Is Told What Fits The Session    ${core}    ${up1}    bng_pppoe
     ${before} =    Session Downstream Received    ${subscribers}
-    Sleep    3s
+    Sleep    3s    the 3 s the downstream is counted over, at ten packets a second
     ${after} =    Session Downstream Received    ${subscribers}
     Should Be True    ${after} - ${before} >= 20    ten packets a second were sent and ${after} - ${before} arrived in 3 s: ${up1}'s port stopped at a frame its access network refused
 
@@ -304,7 +304,7 @@ Switchover To up2 Announces The Session At Once
     ...    before up1 is even told BACKUP. ADR 0038 point 6: the core's
     ...    best path moves to up2 within the budget and the downstream
     ...    is encapsulated there.
-    Sleep    5s
+    Sleep    5s    traffic after the move, so a loss that came with it is in the count
     ${loss} =    Session Upstream Loss    ${subscribers}
     ${down} =    Session Downstream Loss    ${subscribers}
     Set Suite Variable    ${loss-before-move}    ${loss}
@@ -378,7 +378,7 @@ Echoes Stop On The Backup And Start On The New Active
     ...    PPPoE Echo Requests Sent Exceed    ${up2}    0
     Wait Until Keyword Succeeds    20s    1s
     ...    PPPoE Echoes Flow In VPP    ${up2}
-    Sleep    10s
+    Sleep    10s    ten seconds in which the backup member must generate no Echo-Request
     ${after} =    PPPoE Echo Requests Sent    ${up1}
     Should Be Equal As Integers    ${after}    ${sent-up1}    up1 generated Echo-Requests while backup
     ${answered} =    PPPoE Echo Requests Answered    ${cp}    up-lab-1
@@ -390,7 +390,7 @@ Traffic Crosses up2 While It Is Active
     ...    upstream (10 pps for 10 s) once the bridge moved the virtual
     ...    MAC on the announce.
     ${before} =    PPPoE Session RX Packets    ${up2}
-    Sleep    10s
+    Sleep    10s    the 10 s up2's session frames are counted over
     ${after} =    PPPoE Session RX Packets    ${up2}
     ${delta} =    Evaluate    ${after} - ${before}
     Log    up2 decapsulated ${delta} packets while active    console=yes
@@ -454,7 +454,7 @@ Switchover Back To up1 Moves The Echoes Back
     ${sent-up2} =    PPPoE Echo Requests Sent    ${up2}
     Wait Until Keyword Succeeds    15s    1s
     ...    PPPoE Echo Requests Sent Exceed    ${up1}    ${sent-up1}
-    Sleep    10s
+    Sleep    10s    ten seconds in which the backup member must generate no Echo-Request
     ${after} =    PPPoE Echo Requests Sent    ${up2}
     Should Be Equal As Integers    ${after}    ${sent-up2}    up2 generated Echo-Requests while backup
     Loss Since The Move Should Be Within A Second    ${loss-before-move}    ${downstream-before-move}
@@ -620,7 +620,7 @@ Gateway Pings Are Answered By The Active Alone
     ICMP Clients Start    ${subscribers}
     FOR    ${i}    IN RANGE    10
         Forget MAC On Bridge    ${active-port}    ${virtual-mac}
-        Sleep    0.5s
+        Sleep    0.5s    the pace of ten forgets over the five seconds the clients send in
     END
     Wait Until Keyword Succeeds    15s    1s
     ...    ICMP Clients Sent At Least    ${subscribers}    1    10
