@@ -663,19 +663,21 @@ An IPv6 Decline Reaches Kea
     Wait Until Keyword Succeeds    5s    1s    Kea6 Log Count Exceeds    DECLINE    ${declines}
     Wait For New Log Line    ${cp}    ipv6 address declined by subscriber    ${declined}    5s
 
-A Relayed Client Sent The Server Unicast Option Is Unanswered By Unicast And Rebinds Through The Relay
-    [Documentation]    rfc8415 21.12 and 18.2.4, rfc9915 16 and 21.12
-    ...    (DH6-160, DH6-222, DH6-223, DH6-473): an upstream that still
-    ...    sends the Server Unicast option is relayed whole (19.2), and
-    ...    a client that honours it renews by unicast from its leased
-    ...    address to the server's own. The user plane hands that
-    ...    datagram to the control plane whatever its destination and
-    ...    the relay does not accept it, so Kea never sees it; the
-    ...    client's Rebind by multicast is relayed and answered. On the
-    ...    circuit with one server, so the Rebind has one answer. Routed
-    ...    past the control plane instead, Kea answered the Renew and
-    ...    the session ended at the expiry of a lease its client had
-    ...    renewed.
+A Relayed Client Sent The Server Unicast Option Renews And Releases Through The Relay
+    [Documentation]    ADR 0145 (rfc9915 16, 19.1.1, 19.2, 21.12; rfc8415
+    ...    18.2.4, 18.2.7; DH6-160, DH6-223, DH6-473): an upstream that
+    ...    still sends the Server Unicast option is relayed whole, and
+    ...    a client that honours it renews and releases by unicast from
+    ...    its leased address to the server's own. The user plane hands
+    ...    that datagram to the control plane whatever its destination,
+    ...    and the relay forwards it as it forwards a multicast one:
+    ...    Kea answers the Renew through the relay, and the Release
+    ...    ends the session when it is sent. Discarded, as it was, the
+    ...    Renew waited for the rebinding time and the Release was
+    ...    never heard: the session stayed until its lease ran out
+    ...    (osvbng #1039). On the circuit with one server. A Renew to
+    ...    an address that is not the circuit's server is discarded
+    ...    still.
     ${adv} =    Client Solicit    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --no-pd
     Reply6 Should Be    ${adv}    advertise
     Should Be Equal    ${adv}[server_id]    ${kea1-duid}
@@ -684,22 +686,28 @@ A Relayed Client Sent The Server Unicast Option Is Unanswered By Unicast And Reb
     Reply6 Should Be    ${reply}    reply
     Should Contain    ${reply}[option_codes]    ${12}    the relay did not pass the Server Unicast option: ${reply}
     ${renews} =    Kea6 Log Count    RENEW    ${mac-unicast6}
-    ${rebinds} =    Kea6 Log Count    REBIND    ${mac-unicast6}
+    ${releases} =    Kea6 Log Count    RELEASE    ${mac-unicast6}
     ${drops} =    Count Log Lines    ${cp}    unicast client message
     ${punted} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt
+    ${stray} =    Client Renew    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}
+    ...    --na-addr ${address} --no-pd --unicast ${kea2-ip6}    --link-local ${address} --dst-mac ${virtual-mac}
+    Reply6 Should Be Silence    ${stray}
+    Wait For New Log Line    ${cp}    unicast client message    ${drops}    5s
     ${renew} =    Client Renew    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}
     ...    --na-addr ${address} --no-pd --unicast ${kea1-ip6}    --link-local ${address} --dst-mac ${virtual-mac}
-    Reply6 Should Be Silence    ${renew}
-    Wait For New Log Line    ${cp}    unicast client message    ${drops}    5s
-    Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt    ${punted}
-    ${seen} =    Kea6 Log Count    RENEW    ${mac-unicast6}
-    Should Be Equal As Integers    ${seen}    ${renews}    the unicast Renew reached Kea past the relay
-    ${rebind} =    Client Rebind    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --na-addr ${address} --no-pd
-    Reply6 Should Be    ${rebind}    reply
-    ${bound} =    IA NA Address    ${rebind}
+    Reply6 Should Be    ${renew}    reply
+    Should Be Equal    ${renew}[server_id]    ${kea1-duid}
+    ${bound} =    IA NA Address    ${renew}
     Should Be Equal    ${bound}    ${address}
-    Kea6 Log Count Exceeds    REBIND    ${rebinds}    ${mac-unicast6}
-    [Teardown]    Client Release    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}    --na-addr ${address} --no-pd
+    Should Be Equal    ${renew}[dst]    ${address}    the renew's reply did not return to the address it came from
+    Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt    ${punted}
+    Kea6 Log Count Exceeds    RENEW    ${renews}    ${mac-unicast6}
+    IPoE Client Should Be Programmed    ${up1}    ${mac-unicast6}
+    ${release} =    Client Release    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}
+    ...    --na-addr ${address} --no-pd --unicast ${kea1-ip6}    --link-local ${address} --dst-mac ${virtual-mac}
+    Reply6 Should Be    ${release}    reply
+    Kea6 Log Count Exceeds    RELEASE    ${releases}    ${mac-unicast6}
+    Wait Until Keyword Succeeds    5s    200ms    IPoE Client Should Not Be Programmed    ${up1}    ${mac-unicast6}
 
 With kea1 Stopped A New Session Comes Up Through kea2
     [Documentation]    DH4-35, DH4-64 (ADR 0039 point 5): every request
@@ -919,6 +927,17 @@ PPPoE Proxy Has Answered Locally
     ${now} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-proxy-answered-locally
     Should Be True    ${now} > ${before}    no proxied renewal of a PPPoE session was answered from the record
 
+
+IPoE Client Should Be Programmed
+    [Documentation]    The member holds a session for the client's MAC.
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    Should Contain    ${out}    client ${mac}    ${up} holds no session for ${mac}
+
+IPoE Client Should Not Be Programmed
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    Should Not Contain    ${out}    client ${mac}    ${up} still holds a session for ${mac}
 
 Circuit Entries Should Be
     [Documentation]    How many entries of the subscribers tree name the
