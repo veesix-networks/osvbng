@@ -276,8 +276,9 @@ func TestConvergenceIsReadOnAKickOffTheCaller(t *testing.T) {
 // ADR 0067 point 6 (SWR-16; TR-459 R-118): once an instance is
 // connected, a dynamic route leaving its table asks for a read, so a
 // neighbor lost is known with the protocol's own detection and not at
-// the next period; a route arriving asks for none, and the reads of a
-// converged driver are held readGap apart.
+// the next period; a route arriving asks for none, and the removals
+// that come while a read runs are one read more, never one each (ADR
+// 0142).
 func TestARouteRemovedAsksForAReadOnceConnected(t *testing.T) {
 	d, f, _ := testDriver(t)
 	var changes atomic.Int32
@@ -319,7 +320,6 @@ func TestARouteRemovedAsksForAReadOnceConnected(t *testing.T) {
 	// The BGP session is lost and one of its routes leaves; others
 	// remain, so the tracker has no edge and only the read finds it.
 	f.answers["vtysh show bgp neighbors json"] = `{}`
-	d.readGap = 150 * time.Millisecond
 	watch := func() (stop func()) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
@@ -340,22 +340,45 @@ func TestARouteRemovedAsksForAReadOnceConnected(t *testing.T) {
 		t.Fatalf("default instance after the removal: %v", s)
 	}
 
-	// The session returns and the internet VRF's routes churn: the
-	// reads of a converged driver come no closer than readGap.
+	// The session returns and the internet VRF's routes churn while a
+	// read is held in its first show: the twenty removals are one
+	// read more, which starts when the held one ends.
 	converge(t, f)
 	d.readConvergence()
-	before := len(f.runs)
+	run := d.run
+	entered, release := make(chan struct{}, 64), make(chan struct{})
+	var shows atomic.Int32
+	d.run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if shows.Add(1) == 1 {
+			entered <- struct{}{}
+			<-release
+		}
+		return run(ctx, name, args...)
+	}
 	stop = watch()
-	first := time.Now()
-	for i := range 20 {
-		d.onRoute(bgp(3, "10.20.0.0/16", i%2 == 0))
-		time.Sleep(5 * time.Millisecond)
+	d.onRoute(bgp(3, "10.20.0.0/16", false))
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the removal was not read at once")
+	}
+	for range 20 {
+		d.onRoute(bgp(3, "10.21.0.0/16", false))
+	}
+	close(release)
+	// Three shows a read (OSPF and BGP in the default instance, BGP in
+	// the VRF): the held read and the one for everything that came
+	// meanwhile.
+	deadline = time.Now().Add(5 * time.Second)
+	for shows.Load() < 6 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d shows, want the 6 of two reads", shows.Load())
+		}
+		time.Sleep(2 * time.Millisecond)
 	}
 	stop()
-	// Three shows a read (OSPF and BGP in the default instance, BGP in
-	// the VRF).
-	if reads, most := (len(f.runs)-before)/3, int(time.Since(first)/d.readGap)+1; reads > most {
-		t.Fatalf("%d reads in %s with a gap of %s", reads, time.Since(first), d.readGap)
+	if n := shows.Load(); n != 6 {
+		t.Fatalf("%d shows for twenty removals during a read, want the 6 of two reads", n)
 	}
 }
 
@@ -466,9 +489,11 @@ func TestABgpdReplacedBetweenTwoReadsIsARestart(t *testing.T) {
 	}
 }
 
-// ADR 0067 point 6: a converged driver's reads are held readGap apart,
-// so a table's churn costs a read per gap; the second kick waits.
-func TestAConvergedDriversReadsAreHeldApart(t *testing.T) {
+// ADR 0142 (rule 15, osvbng #1012): a converged driver's read follows
+// its request with no time of the product's own between them, where
+// ADR 0067 point 6 held two reads a second apart. Each of three
+// requests, made as the read before it ends, is read at once.
+func TestAConvergedDriversReadFollowsItsRequestAtOnce(t *testing.T) {
 	d, f, _ := testDriver(t)
 	var reads atomic.Int32
 	d.onChange = func() {}
@@ -490,26 +515,26 @@ func TestAConvergedDriversReadsAreHeldApart(t *testing.T) {
 		}
 		return run(ctx, name, args...)
 	}
-	d.readGap = 200 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go d.watchConvergence(ctx)
-	d.kick()
-	deadline := time.Now().Add(5 * time.Second)
-	for reads.Load() < 1 && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
-	}
-	d.kick()
-	for reads.Load() < 2 && time.Now().Before(deadline) {
-		time.Sleep(2 * time.Millisecond)
+	began := time.Now()
+	deadline := began.Add(5 * time.Second)
+	for want := int32(1); want <= 3; want++ {
+		d.kick()
+		for reads.Load() < want && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(at) < 2 {
-		t.Fatalf("%d reads, want 2", len(at))
+	if len(at) != 3 {
+		t.Fatalf("%d reads, want 3", len(at))
 	}
-	if gap := at[1].Sub(at[0]); gap < d.readGap {
-		t.Fatalf("a converged driver read again after %s, under the %s gap", gap, d.readGap)
+	// The gap that was here made this two seconds; the reads are the
+	// scripted vtysh's, which answers at once.
+	if took := at[2].Sub(began); took > 500*time.Millisecond {
+		t.Fatalf("three requests were read over %s: something held them apart", took)
 	}
 }
 
