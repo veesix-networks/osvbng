@@ -270,7 +270,7 @@ A GRE Packet Is Refused With ICMP Protocol Unreachable
     ${mine} =    Set Variable    ${m}[portless-drops]
     ${capture}    ${file} =    Start Subscriber Capture    ${sub1}    gre    icmp
     Docker Exec Should Succeed    ${sub1}    python3 ${UDP_TOOL} gre --dst ${host} --count 4
-    Sleep    1s
+    Sleep    1s    tcpdump hands on what it saw within its buffer's second, and the capture is read after it
     ${frames} =    Stop Subscriber Capture    ${capture}    ${file}
     Should Contain    ${frames}    ICMP ${host} protocol 47 unreachable    no Protocol Unreachable reached sub1: ${frames}
     Should Contain    ${frames}    IP ${gateway} > ${SUB1_IP}    the refusal came from elsewhere: ${frames}
@@ -287,7 +287,7 @@ A Fragmented Datagram Reaches The Host And Comes Back
     ...    sub1 whole; the pool counts the fragments both ways.
     ${fragments} =    CGNAT Pool Field    ${up1}    1    fragments
     ${echo} =    Start Process    docker    exec    ${internet}    python3    ${UDP_TOOL}    echo    --port    9999    --seconds    20
-    Sleep    1s
+    Sleep    1s    the echo server binds its port, which the tool does not say
     ${text} =    Docker Exec Should Succeed    ${sub1}    python3 ${UDP_TOOL} send --dst ${host} --dport 9999 --sport 40002 --size 2000 --wait-reply 8
     ${out} =    Evaluate    json.loads($text)    modules=json
     Should Be Equal    ${out}[reply_from]    ${host}    the echo never came back: ${out}
@@ -365,7 +365,7 @@ Start UDP Listener
     ...    within the timeout.
     [Arguments]    ${container}    ${port}    ${timeout}=10
     ${handle} =    Start Process    docker    exec    ${container}    python3    ${UDP_TOOL}    listen    --port    ${port}    --timeout    ${timeout}
-    Sleep    0.5s
+    Sleep    0.5s    the listener binds its port, which the tool does not say
     RETURN    ${handle}
 
 Listener Result
@@ -413,7 +413,7 @@ Start Host Capture
 
 Stop Host Capture
     [Arguments]    ${handle}    ${file}
-    Sleep    1s
+    Sleep    1s    tcpdump hands on what it saw within its buffer's second, and the capture is read after it
     Run And Return Rc And Output    docker exec ${internet} pkill -INT tcpdump
     Wait For Process    ${handle}    timeout=10s
     ${out} =    Get File    ${file}

@@ -351,7 +351,7 @@ The Receive Ring Holds A Burst That Arrives While VPP Is Away
     ...    than the sender sent.
     ${rx0} =    Interface RX    ${up1}    ${sub-inner-any}
     Host Should Succeed    ${hw} send-held ${virtual-mac} ${probe-src} ${probe-tags} 500
-    Sleep    2s
+    Sleep    2s    the frames sent are counted at the interface
     ${rx1} =    Interface RX    ${up1}    ${sub-inner-any}
     ${received} =    Evaluate    ${rx1} - ${rx0}
     Should Be Equal As Integers    ${received}    500    the ring passed ${received} of 500 frames sent while VPP was stopped
@@ -364,12 +364,12 @@ Switchover To up2 Moves The Sessions Off The mlx5 Port
     ...    direction. Every flow of every session is then seen moving
     ...    through up2: a gap is counted only when a flow's next packet
     ...    arrives, so the loss alone cannot see a flow that stopped.
-    Sleep    5s
+    Sleep    5s    traffic before the move, the baseline its loss is measured from
     ${up}    ${down} =    Loss Of Every Session
     Activate Member And Time The Move    ${up2}    ${cp-config}/active-up2.json    2
     Wait For SRG State    ${cp}    up-lab-2    ACTIVE
     Wait For SRG State    ${cp}    up-lab-1    BACKUP
-    Sleep    5s
+    Sleep    5s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Verify No Session Flaps    ${subscribers}
     Every Session Flow Moves    ${subscribers}    ${session-count}
@@ -394,12 +394,12 @@ Switchover Back To up1 Moves The Sessions Onto The mlx5 Port
     ...    virtual MAC's filter entry within a second of the
     ...    activation, and every flow of every session moves through
     ...    the port again.
-    Sleep    5s
+    Sleep    5s    traffic before the move, the baseline its loss is measured from
     ${up}    ${down} =    Loss Of Every Session
     Activate Member And Time The Move    ${up1}    ${cp-config}/active-up1.json    1
     Wait For SRG State    ${cp}    up-lab-1    ACTIVE
     Wait For SRG State    ${cp}    up-lab-2    BACKUP
-    Sleep    5s
+    Sleep    5s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Verify No Session Flaps    ${subscribers}
     Every Session Flow Moves    ${subscribers}    ${session-count}
@@ -522,7 +522,7 @@ Probe Frames Received
     [Arguments]    ${dst}
     ${rx0} =    Interface RX    ${up1}    ${sub-inner-any}
     Send Frames    ${dst}    ${probe-tags}    500
-    Sleep    2s
+    Sleep    2s    the frames sent are counted at the interface
     ${rx1} =    Interface RX    ${up1}    ${sub-inner-any}
     ${received} =    Evaluate    ${rx1} - ${rx0}
     RETURN    ${received}

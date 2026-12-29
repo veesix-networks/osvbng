@@ -263,7 +263,7 @@ Both Members Forward Their Half
     ${own2} =    Upstream Packets Of Pool    ${up2}    10.1.2
     ${other2} =    Upstream Packets Of Pool    ${up2}    10.1.1
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=2
-    Sleep    2s
+    Sleep    2s    two seconds of traffic, which the counts by pool below are read after
     ${n} =    Upstream Packets Of Pool    ${up1}    10.1.1
     Should Be True    ${n} > ${own1}    up1 forwarded nothing of srg-1 (${n}, was ${own1})
     ${n} =    Upstream Packets Of Pool    ${up2}    10.1.2
@@ -296,7 +296,7 @@ A Placed Session Keeps Its Group Across Its Renewals
     ...    address, and nothing moves.
     [Tags]    slow
     ${before} =    Subscribers By Group    ${cp}
-    Sleep    20s
+    Sleep    20s    twenty seconds in which no session may change its group
     ${after} =    Subscribers By Group    ${cp}
     Should Be Equal    ${before}    ${after}    a renewal moved a session
     Verify No Session Flaps    ${subscribers}
@@ -367,7 +367,7 @@ A Switchover Of One Group Is Hitless And The Other Group Does Not See It
         ...    Core Best Path Should Be From    ${core}    ${pool-2}    ${lo}
         Wait Until Keyword Succeeds    30s    1s
         ...    Group Should Be Forwarded By    srg-2    ${to}
-        Sleep    5s
+        Sleep    5s    traffic after the move, so a loss that came with it is in the count
         Session Losses Since Should Be Within    ${own}    ${own_before}    10
         Session Losses Since Should Be Within    ${other}    ${other_before}    0
         SRG State Should Be    ${cp}    up-lab-1    ACTIVE    srg-1
@@ -491,7 +491,7 @@ A Rebalance After The Member Returns Moves One Group Back
     ...    Core Best Path Should Be From    ${core}    ${pool-2}    ${lo-up2}
     Wait Until Keyword Succeeds    30s    1s
     ...    Group Should Be Forwarded By    srg-2    up-lab-2
-    Sleep    5s
+    Sleep    5s    traffic after the move, so a loss that came with it is in the count
     Session Losses Since Should Be Within    ${own}    ${own_before}    10
     Session Losses Since Should Be Within    ${other}    ${other_before}    0
     Verify No Session Flaps    ${subscribers}
@@ -555,7 +555,7 @@ With A Member Away The Third Member Takes A Group At The Rebalance
         ...    Core Best Path Should Be From    ${core}    ${pool-2}    ${lo-up3}
         Wait Until Keyword Succeeds    30s    1s
         ...    Group Should Be Forwarded By    srg-2    up-lab-3
-        Sleep    5s
+        Sleep    5s    traffic after the move, so a loss that came with it is in the count
         Session Losses Since Should Be Within    ${own}    ${own_before}    10
         Wait Until Keyword Succeeds    30s    2s
         ...    Every Session Flow Moves    ${subscribers}    ${session-count}
@@ -595,7 +595,7 @@ The Operator's Own Active Member Stands On A Balanced Group
     ...    Core Best Path Should Be From    ${core}    ${pool-2}    ${lo-up2}
     Wait Until Keyword Succeeds    30s    2s
     ...    Every Session Flow Moves    ${subscribers}    ${session-count}
-    Sleep    3s
+    Sleep    3s    three seconds in which neither group may move
     Active Member Should Be    srg-1    up-lab-1
     Active Member Should Be    srg-2    up-lab-2
     ${n} =    Count Log Lines    ${cp}    "msg":"balanced active member written"
@@ -653,7 +653,7 @@ The Active Member's Core Cut Moves Its Group To The Ready Member
         ...    Group Should Be Forwarded By    srg-1    up-lab-2
         Wait Until Keyword Succeeds    30s    2s
         ...    Every Session Flow Moves    ${subscribers}    ${session-count}
-        Sleep    3s
+        Sleep    3s    traffic after the move, so a loss that came with it is in the count
         Session Losses Since Should Be Within    ${own}    ${own_before}    120
         Session Losses Since Should Be Within    ${other}    ${other_before}    0
         ${after} =    Count Log Lines    ${cp}    "msg":"promoted on isolation"
@@ -688,7 +688,7 @@ With Both Members' Cores Cut Nothing Moves
         TRY
             Wait Until Keyword Succeeds    30s    1s
             ...    Member Condition Should Be    ${cp}    up-lab-2    DOWN    srg-1
-            Sleep    5s
+            Sleep    5s    both groups' promotions are owed and logged
             ${now} =    Count Log Lines    ${cp}    "msg":"no member ready to promote, the promotion waits for one"    "trigger":"promote-on-isolation"
             Should Be True    ${now} >= ${owed} + 2    the two groups' promotions were not owed (${now}, was ${owed})
             ${after} =    Count Log Lines    ${cp}    "msg":"configuration committed"
@@ -740,7 +740,7 @@ An Operator's Switchover Onto A Member That Is Not Ready Is Held And Completes B
         ${wrong} =    Counter Of    ${cp}    ${sm-counters}    punts-dropped-not-the-groups-active
         Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/actives-back.json
         Wait For New Log Line    ${cp}    srg-1 on up-lab-1, held while it is not ready: DOWN    ${held}    30s
-        Sleep    20s
+        Sleep    20s    twenty seconds in which the held group must not move
         # The applied leaf: the commit is taken and not yet applied.
         Active Member Should Be    srg-1    up-lab-2
         SRG State Should Be    ${cp}    up-lab-2    ACTIVE    srg-1
@@ -760,7 +760,7 @@ An Operator's Switchover Onto A Member That Is Not Ready Is Held And Completes B
     ...    Core Best Path Should Be From    ${core}    ${pool-1}    ${lo-up1}
     Wait Until Keyword Succeeds    30s    1s
     ...    Group Should Be Forwarded By    srg-1    up-lab-1
-    Sleep    3s
+    Sleep    3s    traffic after the move, so a loss that came with it is in the count
     Session Losses Since Should Be Within    ${own}    ${before}    10
     Active Member Should Be    srg-1    up-lab-1
     Active Member Should Be    srg-2    up-lab-2

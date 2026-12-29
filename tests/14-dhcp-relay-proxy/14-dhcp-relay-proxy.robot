@@ -324,7 +324,7 @@ A Proxied IPv6 Renewal Before The Upstream's T1 Is Answered Locally
     Reply6 Should Be    ${reply}    reply
     Should Be Equal    ${reply}[server_id]    ${our-duid}
     Should Be True    0 < ${reply}[ia_na][0][addresses][0][valid] <= 60    the local renewal's lifetime is not capped: ${reply}
-    Sleep    1s
+    Sleep    1s    one second in which nothing may reach Kea
     ${after} =    Kea6 Log Count    RENEW    ${mac-proxy6}
     Should Be Equal As Integers    ${after}    ${renews}    a local IPv6 renewal reached Kea
 
@@ -337,13 +337,13 @@ A Proxied IPv6 Renewal After The Upstream's T1 Reaches Kea
     ...    15 s; the client lease of 60 s would otherwise run out before
     ...    the upstream's T1), still answered locally.
     ${renews} =    Kea6 Log Count    RENEW    ${mac-proxy6}
-    Sleep    40s
+    Sleep    40s    forty seconds into Kea's renew timer of 60 s: a renewal now is still before it
     ${reply} =    Client Renew    ${subscribers}    ${iface-proxy6}    ${mac-proxy6}    ${our-duid}    --na-addr ${scripted-proxy-address6} --no-pd
     Reply6 Should Be    ${reply}    reply
     Should Be Equal    ${reply}[server_id]    ${our-duid}
     ${mid} =    Kea6 Log Count    RENEW    ${mac-proxy6}
     Should Be Equal As Integers    ${mid}    ${renews}    a renewal before the upstream's T1 reached Kea
-    Sleep    20s
+    Sleep    20s    twenty more: Kea's renew timer of 60 s has passed
     ${reply} =    Client Renew    ${subscribers}    ${iface-proxy6}    ${mac-proxy6}    ${our-duid}    --na-addr ${scripted-proxy-address6} --no-pd
     Reply6 Should Be    ${reply}    reply
     Should Be Equal    ${reply}[server_id]    ${our-duid}
@@ -407,7 +407,7 @@ A Proxied Renewal Before The Upstream's T1 Is Answered Locally
     Reply Should Be    ${ack}    ack
     Should Be Equal    ${ack}[server_id]    ${gateway}
     Should Be Equal As Integers    ${ack}[lease]    60
-    Sleep    1s
+    Sleep    1s    one second in which nothing may reach Kea
     ${after} =    Kea Log Count    DHCPREQUEST    ${mac-proxy}
     Should Be Equal As Integers    ${after}    ${requests}    a local renewal reached Kea
     ${forwarded} =    Count Log Lines    ${cp}    "msg":"dhcpv4 relayed"    "mode":"PROXY","giaddr":"${gateway}","servers":2,"inserted82":false
@@ -420,7 +420,7 @@ A Proxied Renewal After The Upstream's T1 Reaches Kea
     ...    proxy hands the client a fresh 60 s lease under its own
     ...    identifier.
     ${requests} =    Kea Log Count    DHCPREQUEST    ${mac-proxy}
-    Sleep    61s
+    Sleep    61s    past Kea's renew timer of 60 s
     ${ack} =    DHCP Client    ${subscribers}    ${iface-proxy}    ${mac-proxy}
     ...    request --ciaddr ${scripted-proxy-address} --unicast ${virtual-mac},${gateway}    ${opt82-proxy}
     Reply Should Be    ${ack}    ack
@@ -760,7 +760,7 @@ INFORM And DECLINE Under Each Mode
     Reply Should Be    ${ack}    ack
     Should Be Equal    ${ack}[server_id]    ${gateway}
     Reply Should Not Carry    ${ack}    51
-    Sleep    1s
+    Sleep    1s    one second in which nothing may reach Kea
     ${after} =    Kea Log Count    DHCPINFORM
     Should Be Equal As Integers    ${after}    ${informs}    the proxy forwarded an INFORM
     ${ack} =    Client Exchange    ${subscribers}    ${iface-plain}    02:00:00:00:07:06

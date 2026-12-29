@@ -158,7 +158,7 @@ Run Wave
     # group of batches none is left after 2 s. A window of 4 batches
     # still left the drain at the release rate, up to 2830 programmed at
     # the stop; at 32 none is (vbng #304, ADR 0010 point 13).
-    Sleep    5s
+    Sleep    5s    five seconds after the release, as the comment above has it
     ${left} =    Sessions In VPP    ${up1}    10.1
     Log    ${left} sessions still programmed 5 s after the release    console=yes
     # A RELEASE is sent once (rfc2131 4.4.6: the client sends it and

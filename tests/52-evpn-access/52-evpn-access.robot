@@ -234,7 +234,7 @@ Switchover To up2 Moves The VTEP And Keeps Every Session
     Wait For SRG State    ${cp}    up-lab-1    BACKUP
     Wait Until Keyword Succeeds    30s    0.5s
     ...    Core Route Should Be Via    ${core}    ${vtep-route}    10.100.2.1
-    Sleep    10s
+    Sleep    10s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Verify No Session Flaps    ${subscribers}
     Wait Until Keyword Succeeds    30s    1s
@@ -247,7 +247,7 @@ Switchover Back To up1 Moves The VTEP Back
     Wait For SRG State    ${cp}    up-lab-2    BACKUP
     Wait Until Keyword Succeeds    30s    0.5s
     ...    Core Route Should Be Via    ${core}    ${vtep-route}    10.100.1.1
-    Sleep    10s
+    Sleep    10s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Verify No Session Flaps    ${subscribers}
     Wait Until Keyword Succeeds    30s    1s
@@ -269,7 +269,7 @@ A bgpd Restart Under Graceful Restart Keeps The Remote
     # Turning graceful restart on renegotiates the sessions (tests/12),
     # which is a routing event of its own: the baseline is taken once
     # it is over and no flow is losing packets.
-    Sleep    3s
+    Sleep    3s    the sessions go down to renegotiate before they are waited for again
     Wait For Core BGP Peer Established    ${core}    ${lo-up1}
     Wait For Core BGP Peer Established    ${core}    ${lo-up2}
     Wait Until Keyword Succeeds    60s    1s
@@ -288,7 +288,7 @@ A bgpd Restart Under Graceful Restart Keeps The Remote
     Kill FRR Daemon    ${up1}    bgpd
     FOR    ${i}    IN RANGE    30
         VXLAN Tunnel Should Be    ${up1}    ${vtep}    ${leaf-vtep}
-        Sleep    0.5s
+        Sleep    0.5s    half a second between thirty samples of the tunnel
     END
     Wait Until Keyword Succeeds    60s    1s
     ...    bgpd Restarted    ${up1}    ${pid}
@@ -307,7 +307,7 @@ Loss Should Have Settled
     [Documentation]    No flow lost a packet across two seconds; the
     ...    counts are returned as the baseline.
     ${up}    ${down} =    Loss Of Every Session
-    Sleep    2s
+    Sleep    2s    the two seconds no flow may lose a packet across
     ${up2}    ${down2} =    Loss Of Every Session
     Should Be Equal    ${up}    ${up2}    upstream still losing: ${up} then ${up2}
     Should Be Equal    ${down}    ${down2}    downstream still losing: ${down} then ${down2}

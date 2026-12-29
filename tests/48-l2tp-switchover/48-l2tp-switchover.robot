@@ -243,7 +243,7 @@ The LNS Group Switches Over With xl2tpd's Call Up
     ${ours}    ${sub} =    Ensure LAC Call
     ${log} =    pppd Log    ${lac}    plain
     ${pings} =    Ping Through The Call    move    200
-    Sleep    3s
+    Sleep    3s    three seconds of pings before the move, the baseline it is judged from
     Switch Groups    lns-up4.json    1    4
     The LNS Call Held    ${ours}    ${sub}    ${up4}    ${up3}    ${log}
     Ping Should Have Lost At Most    move    ${MOVE_LOSS}
@@ -305,7 +305,7 @@ The LNS Group Switches Back To up3 With xl2tpd's Call Up
     Switch Groups    lns-up4.json    1    4
     ${log} =    pppd Log    ${lac}    plain
     ${pings} =    Ping Through The Call    back    200
-    Sleep    3s
+    Sleep    3s    three seconds of pings before the move, the baseline it is judged from
     Switch Groups    lns-up3.json    1    3
     The LNS Call Held    ${ours}    ${sub}    ${up3}    ${up4}    ${log}
     Ping Should Have Lost At Most    back    ${MOVE_LOSS}

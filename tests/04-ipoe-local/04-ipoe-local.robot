@@ -291,7 +291,7 @@ A Client Without A Remote Id Is Refused
     ${replies} =    Count Log Lines    ${cp}    "msg":"dhcp reply"
     Start BNG Blaster In Background    ${subscribers}    /config/config-no-access-line.json
     Wait For New Log Line    ${cp}    produced an empty username    ${refusals}    30s
-    Sleep    6s
+    Sleep    6s    six seconds in which no session may establish
     Sessions Established Should Be    ${subscribers}    0
     ${after} =    Count Log Lines    ${cp}    "msg":"dhcp reply"
     Should Be Equal As Integers    ${after}    ${replies}    a reply went out to a client with no username

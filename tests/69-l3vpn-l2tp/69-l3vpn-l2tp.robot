@@ -198,7 +198,7 @@ An Agent Kill On The Active Member Drops No Call
     Kill Agent    ${up1}
     FOR    ${i}    IN RANGE    10
         The Session Routes Are At The PE From    ${lo-up1}
-        Sleep    1s
+        Sleep    1s    a second between ten samples of the routes
     END
     Wait For New Log Line    ${up1}    "msg":"dataplane adopted    ${adoptions}    60s
     The Calls Held And Ping

@@ -104,16 +104,16 @@ Downstream Keeps Arriving
     [Documentation]    Blaster's session 1 receives IPv4 from the core in
     ...    the next three seconds.
     ${before} =    Session Traffic Field    ${subscribers}    1    downstream-ipv4-rx-packets
-    Sleep    3s
-    Session Traffic Field Exceeds    ${subscribers}    1    downstream-ipv4-rx-packets    ${before}
+    Wait Until Keyword Succeeds    3s    200ms
+    ...    Session Traffic Field Exceeds    ${subscribers}    1    downstream-ipv4-rx-packets    ${before}
 
 Upstream Keeps Arriving
     [Documentation]    Blaster's network side receives session 1's IPv4
     ...    in the next three seconds: the active member took it from the
     ...    virtual MAC.
     ${before} =    Session Traffic Field    ${subscribers}    1    upstream-ipv4-rx-packets
-    Sleep    3s
-    Session Traffic Field Exceeds    ${subscribers}    1    upstream-ipv4-rx-packets    ${before}
+    Wait Until Keyword Succeeds    3s    200ms
+    ...    Session Traffic Field Exceeds    ${subscribers}    1    upstream-ipv4-rx-packets    ${before}
 
 Activate Member And Time The Move
     [Documentation]    tests/03's move, on hardware: commits the

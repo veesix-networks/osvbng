@@ -359,7 +359,7 @@ A Switchover Writes No Record
     Wait For SRG State    ${cp}    up-lab-2    BACKUP
     Wait Until Keyword Succeeds    30s    1s    Core Best Path Should Be From    ${core}    ${outside}    ${lo-up1}
     Stream Flows Move    ${subscribers}    ${ALL-FLOWS}
-    Sleep    12s
+    Sleep    12s    twelve seconds in which the switchover must write no block record
     ${after} =    Collector Block Record Count    ${tcp-log}
     Should Be Equal As Integers    ${after}    ${before}    the switchover wrote ${${after} - ${before}} block records
     Sessions Flapped Should Be    ${subscribers}    ${FLAPS}
@@ -445,7 +445,7 @@ A CP Restart Resumes From The Cursor
     Wait For New Log Line    ${cp}    "msg":"sessions restored"    ${restores}    60s
     Wait Until Keyword Succeeds    30s    1s    Collector Should Have Template Messages    ${tcp-log}    ${${tmpl} + 1}
     Wait Until Keyword Succeeds    30s    1s    Collector Should Have Records    ${tcp-log}    template    260    ${${configs} + 1}
-    Sleep    10s
+    Sleep    10s    ten seconds in which the restart must replay no allocation record
     ${after} =    Collector Record Count    ${tcp-log}    natEvent    16
     Should Be Equal As Integers    ${after}    ${before}    the restart replayed ${${after} - ${before}} allocation records
     ${s} =    Set Variable    ${BY_USER}[DEV-3]
@@ -483,7 +483,7 @@ Aged Events Are Dropped And Counted
     Wait For State Leaf    ${cp}    ${col-tcp-state}/connected    False
     Stop Session    ${subscribers}    4
     Wait Until Keyword Succeeds    30s    1s    Collector Should Have Records    ${udp-log}    natEvent    17    ${${udp_before} + 1}
-    Sleep    70s
+    Sleep    70s    seventy seconds: past the retention of sixty, as the case has it
     Start Collector    tcp
     Wait For State Leaf    ${cp}    ${col-tcp-state}/connected    True
     Wait Until Keyword Succeeds    20s    1s    Collector Dropped Should Reach    col-tcp    ${${dropped}[dropped] + 1}

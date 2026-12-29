@@ -214,7 +214,7 @@ Raw Frames Leave As
     [Arguments]    ${tags}    ${type}    ${vlan}    ${src}    ${dst}
     ${capture} =    Start Bridge Capture    ${bridge}    ether src ${src}    ${capture-file}
     Docker Exec Should Succeed    ${subscribers}    python3 /lib/raw-frames.py eth1 ${dst} ${src} ${tags} 20
-    Sleep    1s
+    Sleep    1s    tcpdump hands on what the bridge carried within its buffer's second, and the capture is read after it
     ${out} =    Stop Bridge Capture    ${capture}    ${bridge}    ${capture-file}
     ${lines} =    Get Lines Matching Regexp    ${out}    .*\\(0x${type}\\).* vlan ${vlan},.* vlan 7,.*
     ${n} =    Get Line Count    ${lines}

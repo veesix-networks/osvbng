@@ -194,7 +194,7 @@ The Advertisement Survives The CP
     ...    and audits clean.
     ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
     Stop CP    ${cp}
-    Sleep    10s
+    Sleep    10s    ten seconds with the control plane stopped, in which the advertisement must stay
     Core Best Path Should Be From    ${core}    ${pool}    ${lo-up1}
     Core Route Should Be Via    ${core}    ${pool}    10.100.1.1
     Core Path Count Should Be    ${core}    ${pool}    1
@@ -247,7 +247,7 @@ Graceful Restart Enables Over gNMI
     Wait For New Log Line    ${up1}    "msg":"routing configuration reloaded"    ${reloads}    30s
     ${running} =    Vtysh On UP    ${up1}    show running-config
     Should Contain    ${running}    bgp graceful-restart    graceful restart is not in up1's running configuration
-    Sleep    3s
+    Sleep    3s    the sessions go down to renegotiate before they are waited for again
     Wait For Core BGP Peer Established    ${core}    ${lo-up1}
     Wait For Core BGP Peer Established    ${core}    ${lo-up2}
     Wait Until Keyword Succeeds    30s    1s
@@ -288,7 +288,7 @@ bgpd Killed With Graceful Restart Keeps The Prefix At The Core
         Core Route Should Be Via    ${core}    ${pool}    10.100.1.1
         ${gr} =    Core BGP Peer Graceful Restart    ${core}    ${lo-up1}
         IF    ${gr}[established] > ${before}[established] and ${gr}[eor]    BREAK
-        Sleep    0.5s
+        Sleep    0.5s    half a second between two reads of the peer
     END
     Should Be True    ${gr}[fbit]    up1's restarted bgpd claimed no forwarding preserved: ${gr}
     Core Route Should Be Via    ${core}    ${pool}    10.100.1.1

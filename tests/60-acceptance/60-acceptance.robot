@@ -1665,7 +1665,7 @@ Session Flows Should Move
     ...    grows over two seconds: forwarding now, both ways.
     [Arguments]    ${id}    @{fields}
     ${before} =    Session Traffic    ${subscribers}    ${id}
-    Sleep    2s
+    Sleep    2s    the two seconds the session's counts must grow over
     ${after} =    Session Traffic    ${subscribers}    ${id}
     ${still} =    Evaluate    [f for f in $fields if $after.get(f, 0) <= $before.get(f, 0)]
     Should Be Empty    ${still}    session ${id}: nothing on ${still}: ${after}

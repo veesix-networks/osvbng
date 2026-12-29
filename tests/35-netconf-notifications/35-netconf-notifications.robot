@@ -348,7 +348,7 @@ A Slow Subscriber Drops A Batch And Not The CP
     ${n} =    Netconf Take Event    ems    netconf-config-change
     Should Not Be Empty    ${n}    the EMS got no record while another subscriber is frozen
     Config Leaf Should Be    ${cp}    ${description}    slow-1
-    Sleep    15s
+    Sleep    15s    the 15 s the frozen subscriber's records are counted over
     ${after} =    Netopeer2 Sent Records    ems
     Should Be True    ${after} - ${before} < 10    the frozen subscriber was still being fed ${before} to ${after} records in 15 s
     ${elapsed} =    Evaluate    int(time.time()) - int($started)    modules=time

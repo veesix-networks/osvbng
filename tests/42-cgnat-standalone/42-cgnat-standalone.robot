@@ -417,7 +417,7 @@ Start UDP Listener
     ELSE
         ${handle} =    Start Process    docker    exec    ${container}    python3    ${UDP_TOOL}    listen    --port    ${port}    --timeout    ${timeout}
     END
-    Sleep    0.5s
+    Sleep    0.5s    the listener binds its port, which the tool does not say
     RETURN    ${handle}
 
 Listener Result
@@ -437,7 +437,7 @@ TCP Connect
     # argument. create_server sets SO_REUSEADDR itself.
     ${server} =    Start Process    docker    exec    ${to}    python3    -c
     ...    import socket; print(*socket.create_server(('', ${port})).accept()[1])
-    Sleep    0.5s
+    Sleep    0.5s    the server binds its port, which the snippet does not say
     # The addresses ride on argv: a quoted string inside the snippet
     # would end Docker Exec's own quoting.
     Docker Exec Should Succeed    ${from}    python3 -c "import socket,sys; s=socket.socket(); s.bind((sys.argv[1], 0)); s.settimeout(5); s.connect((sys.argv[2], int(sys.argv[3]))); s.close()" ${bind} ${internet-ip} ${port}

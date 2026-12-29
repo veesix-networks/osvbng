@@ -167,7 +167,7 @@ Switchover To up2 Sends No RADIUS Packet And Keeps The Address
     Wait For SRG State    ${cp}    up-lab-1    BACKUP
     Wait For PPPoE Backup Gate    ${up1}    srg-1 backup
     Wait For Log Line    ${cp}    "msg":"component converged","component":"access"    30s
-    Sleep    5s
+    Sleep    5s    five seconds in which no Access-Request may leave
     ${after} =    Radius Log Count    ${freeradius}    Received Access-Request
     Should Be Equal As Integers    ${after}    ${requests}    an Access-Request left during the switchover
     ${starts-after} =    Radius Event Count    ${freeradius}    Start
@@ -185,7 +185,7 @@ The Baseline Folds up1's Forwarding When up2 Reports
     Wait Until Keyword Succeeds    30s    1s
     ...    PPPoE Echoes Flow In VPP    ${up2}
     ${before} =    PPPoE Session RX Packets    ${up2}
-    Sleep    10s
+    Sleep    10s    the 10 s up2's session frames are counted over
     ${after} =    PPPoE Session RX Packets    ${up2}
     Should Be True    ${after} - ${before} >= 50    traffic did not move to up2
     Wait Until Keyword Succeeds    90s    5s
@@ -215,7 +215,7 @@ Switchover Back To up1 Keeps Counting
     ...    Core Best Path Should Be From    ${core}    ${radius-pool}    ${lo-up1}
     Wait For SRG State    ${cp}    up-lab-2    BACKUP
     Wait For PPPoE Backup Gate    ${up2}    srg-1 backup
-    Sleep    10s
+    Sleep    10s    ten seconds of traffic in which no session may flap
     Verify No Session Flaps    ${subscribers}
 
 The Framed Route Forwards On up1 Again
@@ -292,13 +292,13 @@ The Accounting Clear Gives Up A Pending Stop
         Wait Until Keyword Succeeds    15s    1s    No Subscribers Over gNMI    ${cp}
         # A send in flight at the clear finishes its schedule (two sends,
         # 1 s each) before the port opens, so nothing of it lands later.
-        Sleep    5s
+        Sleep    5s    a send in flight finishes its two sends, as the comment above has it
     FINALLY
         Restore RADIUS Accounting    ${freeradius}
     END
     # Past the provider's backoff cap: a Stop still queued would have
     # gone by now.
-    Sleep    65s
+    Sleep    65s    past the provider's backoff cap, as the comment above has it
     ${last} =    Radius Detail Last    ${freeradius}    Stop    Acct-Session-Id
     Should Not Contain    ${last}    ${sid}    a Stop for the cleared session reached the server
     ${dropped} =    Counter Of    ${cp}    /subscriber-management/statistics/state/counters    accounting-given-up
@@ -366,7 +366,7 @@ A Framed-Route No Advertised Prefix Covers Is Refused By Name
     Wait For Log Line    ${cp}    "msg":"pppoe admission refused"    10s    192.0.2.0/24
     ${refused} =    Counter Of    ${cp}    /subscriber-management/statistics/state/counters    framed-routes-refused
     Should Be True    ${refused} > ${refused0}    framed-routes-refused did not move (still ${refused})
-    Sleep    3s
+    Sleep    3s    three seconds in which no session may come up
     Sessions Established Should Be    ${subscribers}    0
     No PPPoE Sessions In VPP    ${up1}
     No PPPoE Sessions In VPP    ${up2}
@@ -561,7 +561,7 @@ Core Path Should Stay From
     [Arguments]    ${core}    ${prefix}    ${peer}    ${seconds}
     FOR    ${i}    IN RANGE    ${{ int(${seconds}) * 2 }}
         Core Path From    ${core}    ${prefix}    ${peer}
-        Sleep    0.5s
+        Sleep    0.5s    half a second between two samples of the path
     END
 
 Group Refused Exceeds
