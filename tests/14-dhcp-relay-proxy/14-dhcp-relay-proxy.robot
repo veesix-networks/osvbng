@@ -43,6 +43,7 @@ Resource            ../bngblaster.robot
 Resource            ../frr.robot
 Resource            ../dhcpclient.robot
 Resource            ../dhcp6client.robot
+Resource            ../l2tp.robot
 
 Suite Setup         Deploy Relay Lab
 Suite Teardown      Destroy Relay Lab
@@ -56,6 +57,7 @@ ${up2}              clab-${lab-name}-up2
 ${core}             clab-${lab-name}-core
 ${kea1}             clab-${lab-name}-kea1
 ${kea2}             clab-${lab-name}-kea2
+${pppclient}        clab-${lab-name}-pppclient
 ${freeradius}       clab-${lab-name}-freeradius
 ${subscribers}      clab-${lab-name}-subscribers
 ${bridge}           osvbng-acc
@@ -663,19 +665,21 @@ An IPv6 Decline Reaches Kea
     Wait Until Keyword Succeeds    5s    1s    Kea6 Log Count Exceeds    DECLINE    ${declines}
     Wait For New Log Line    ${cp}    ipv6 address declined by subscriber    ${declined}    5s
 
-A Relayed Client Sent The Server Unicast Option Is Unanswered By Unicast And Rebinds Through The Relay
-    [Documentation]    rfc8415 21.12 and 18.2.4, rfc9915 16 and 21.12
-    ...    (DH6-160, DH6-222, DH6-223, DH6-473): an upstream that still
-    ...    sends the Server Unicast option is relayed whole (19.2), and
-    ...    a client that honours it renews by unicast from its leased
-    ...    address to the server's own. The user plane hands that
-    ...    datagram to the control plane whatever its destination and
-    ...    the relay does not accept it, so Kea never sees it; the
-    ...    client's Rebind by multicast is relayed and answered. On the
-    ...    circuit with one server, so the Rebind has one answer. Routed
-    ...    past the control plane instead, Kea answered the Renew and
-    ...    the session ended at the expiry of a lease its client had
-    ...    renewed.
+A Relayed Client Sent The Server Unicast Option Renews And Releases Through The Relay
+    [Documentation]    ADR 0145 (rfc9915 16, 19.1.1, 19.2, 21.12; rfc8415
+    ...    18.2.4, 18.2.7; DH6-160, DH6-223, DH6-473): an upstream that
+    ...    still sends the Server Unicast option is relayed whole, and
+    ...    a client that honours it renews and releases by unicast from
+    ...    its leased address to the server's own. The user plane hands
+    ...    that datagram to the control plane whatever its destination,
+    ...    and the relay forwards it as it forwards a multicast one:
+    ...    Kea answers the Renew through the relay, and the Release
+    ...    ends the session when it is sent. Discarded, as it was, the
+    ...    Renew waited for the rebinding time and the Release was
+    ...    never heard: the session stayed until its lease ran out
+    ...    (osvbng #1039). On the circuit with one server. A Renew to
+    ...    an address that is not the circuit's server is discarded
+    ...    still.
     ${adv} =    Client Solicit    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --no-pd
     Reply6 Should Be    ${adv}    advertise
     Should Be Equal    ${adv}[server_id]    ${kea1-duid}
@@ -684,22 +688,28 @@ A Relayed Client Sent The Server Unicast Option Is Unanswered By Unicast And Reb
     Reply6 Should Be    ${reply}    reply
     Should Contain    ${reply}[option_codes]    ${12}    the relay did not pass the Server Unicast option: ${reply}
     ${renews} =    Kea6 Log Count    RENEW    ${mac-unicast6}
-    ${rebinds} =    Kea6 Log Count    REBIND    ${mac-unicast6}
+    ${releases} =    Kea6 Log Count    RELEASE    ${mac-unicast6}
     ${drops} =    Count Log Lines    ${cp}    unicast client message
     ${punted} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt
+    ${stray} =    Client Renew    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}
+    ...    --na-addr ${address} --no-pd --unicast ${kea2-ip6}    --link-local ${address} --dst-mac ${virtual-mac}
+    Reply6 Should Be Silence    ${stray}
+    Wait For New Log Line    ${cp}    unicast client message    ${drops}    5s
     ${renew} =    Client Renew    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}
     ...    --na-addr ${address} --no-pd --unicast ${kea1-ip6}    --link-local ${address} --dst-mac ${virtual-mac}
-    Reply6 Should Be Silence    ${renew}
-    Wait For New Log Line    ${cp}    unicast client message    ${drops}    5s
-    Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt    ${punted}
-    ${seen} =    Kea6 Log Count    RENEW    ${mac-unicast6}
-    Should Be Equal As Integers    ${seen}    ${renews}    the unicast Renew reached Kea past the relay
-    ${rebind} =    Client Rebind    ${subscribers}    ${iface-insert}    ${mac-unicast6}    --na-addr ${address} --no-pd
-    Reply6 Should Be    ${rebind}    reply
-    ${bound} =    IA NA Address    ${rebind}
+    Reply6 Should Be    ${renew}    reply
+    Should Be Equal    ${renew}[server_id]    ${kea1-duid}
+    ${bound} =    IA NA Address    ${renew}
     Should Be Equal    ${bound}    ${address}
-    Kea6 Log Count Exceeds    REBIND    ${rebinds}    ${mac-unicast6}
-    [Teardown]    Client Release    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}    --na-addr ${address} --no-pd
+    Should Be Equal    ${renew}[dst]    ${address}    the renew's reply did not return to the address it came from
+    Node Error Count Exceeds    ${cp}    up-lab-1    bng-ipoe-input6    dhcp_punt    ${punted}
+    Kea6 Log Count Exceeds    RENEW    ${renews}    ${mac-unicast6}
+    IPoE Client Should Be Programmed    ${up1}    ${mac-unicast6}
+    ${release} =    Client Release    ${subscribers}    ${iface-insert}    ${mac-unicast6}    ${kea1-duid}
+    ...    --na-addr ${address} --no-pd --unicast ${kea1-ip6}    --link-local ${address} --dst-mac ${virtual-mac}
+    Reply6 Should Be    ${release}    reply
+    Kea6 Log Count Exceeds    RELEASE    ${releases}    ${mac-unicast6}
+    Wait Until Keyword Succeeds    5s    200ms    IPoE Client Should Not Be Programmed    ${up1}    ${mac-unicast6}
 
 With kea1 Stopped A New Session Comes Up Through kea2
     [Documentation]    DH4-35, DH4-64 (ADR 0039 point 5): every request
@@ -913,12 +923,91 @@ A Proxied PPPoE Session's Renewal Is Answered From The Record
     Verify No Session Flaps    ${subscribers}
     [Teardown]    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
 
+A pppd Client Is Given An Address Over The Relayed PPPoE Session And Renews And Releases It By Unicast
+    [Documentation]    PPR-1, PPR-4 and ADR 0145 (rfc9915 16, 19.1.1,
+    ...    19.2; rfc8415 18.2.4, 18.2.7, 21.12): pppd opens a PPPoE
+    ...    session on the relayed circuit and dhcp6c asks over it for
+    ...    an address and a prefix, which BNG Blaster's PPPoE client
+    ...    does not. The Reply binds both on the session, the member
+    ...    routes them, and the address reaches the core. The client
+    ...    then renews and releases the address as one that honours the
+    ...    Server Unicast option does: from the leased address to the
+    ...    server's own, inside the session. The relay forwards both,
+    ...    the server logs them, and the Release takes the address off
+    ...    the session at once. dhcp6c holds port 546, so the Replies
+    ...    are its to receive and are read here from the relay.
+    [Setup]    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    Docker Exec Should Succeed    ${pppclient}    pppd call relay updetach
+    Wait Until Keyword Succeeds    20s    500ms    PPPoE Client Has A Link-Local
+    ${replies} =    Count Log Lines    ${cp}    dhcpv6 over ppp relayed reply
+    Start dhcp6c    ${pppclient}
+    ${address} =    Wait Until Keyword Succeeds    20s    500ms    PPPoE Client's Leased Address
+    ${line} =    Last Log Line    ${cp}    "msg":"dhcpv6 over ppp relayed reply"    "key":"ac-ppp-relay/02:00:00:00:08:99"
+    Should Contain    ${line}    "ipv6":"${address}"    the relayed Reply did not bind the client's address: ${line}
+    Should Match Regexp    ${line}    "prefix":"2001:db8:1[0-9a-f:]+/56"    the relayed Reply delegated no prefix: ${line}
+    ${upstream} =    Get Regexp Matches    ${line}    "upstream":"([0-9a-f]+)"    1
+    ${server} =    Set Variable If    "${upstream}[0]" == "${kea1-duid}"    ${kea1-ip6}    ${kea2-ip6}
+    Member Routes The Address    ${up1}    ${address}
+    Docker Exec Should Succeed    ${pppclient}    ip -6 route replace default dev ppp0
+    Docker Exec Should Succeed    ${pppclient}    ping -6 -c 3 -W 1 -I ${address} ${server}
+    ${renews} =    Kea6 Log Count    RENEW
+    ${releases} =    Kea6 Log Count    RELEASE
+    ${replies} =    Count Log Lines    ${cp}    dhcpv6 over ppp relayed reply
+    Docker Exec Should Succeed    ${pppclient}
+    ...    python3 /lib/dhcp6-unicast.py --iface ppp0 --duid-file /var/lib/dhcpv6/dhcp6c_duid --server ${server} --server-duid ${upstream}[0] renew --na-addr ${address}
+    Wait Until Keyword Succeeds    5s    200ms    Kea6 Log Count Exceeds    RENEW    ${renews}
+    Wait For New Log Line    ${cp}    dhcpv6 over ppp relayed reply    ${replies}    5s
+    Member Routes The Address    ${up1}    ${address}
+    Docker Exec Should Succeed    ${pppclient}
+    ...    python3 /lib/dhcp6-unicast.py --iface ppp0 --duid-file /var/lib/dhcpv6/dhcp6c_duid --server ${server} --server-duid ${upstream}[0] release --na-addr ${address}
+    Wait Until Keyword Succeeds    5s    200ms    Kea6 Log Count Exceeds    RELEASE    ${releases}
+    Wait Until Keyword Succeeds    5s    200ms    Member Does Not Route The Address    ${up1}    ${address}
+    [Teardown]    Stop The PPPoE Client
+
 *** Keywords ***
 PPPoE Proxy Has Answered Locally
     [Arguments]    ${before}
     ${now} =    Counter Of    ${cp}    /subscriber-management/pppoe/statistics/state/counters    dhcpv6-proxy-answered-locally
     Should Be True    ${now} > ${before}    no proxied renewal of a PPPoE session was answered from the record
 
+
+PPPoE Client Has A Link-Local
+    ${ll} =    pppd IPv6 Addresses    ${pppclient}    ppp0    link
+    Should Not Be Empty    ${ll}    IPv6CP has not opened in ${pppclient}
+
+PPPoE Client's Leased Address
+    [Documentation]    The address dhcp6c put on the pppd interface: the
+    ...    /128 of its IA_NA, not what the kernel made from the Router
+    ...    Advertisement's prefix.
+    ${rc}    ${out} =    Docker Exec    ${pppclient}    ip -6 -o addr show dev ppp0 scope global
+    ${leased} =    Get Regexp Matches    ${out}    inet6 ([0-9a-f:]+)/128    1
+    Should Not Be Empty    ${leased}    dhcp6c holds no address on ppp0 yet: ${out}
+    RETURN    ${leased}[0]
+
+Member Routes The Address
+    [Arguments]    ${up}    ${address}
+    ${out} =    Execute VPP Command    ${up}    show ip6 fib ${address}/128
+    Should Contain    ${out}    ${address}/128    ${up} has no route for ${address}
+
+Member Does Not Route The Address
+    [Arguments]    ${up}    ${address}
+    ${out} =    Execute VPP Command    ${up}    show ip6 fib ${address}/128
+    Should Not Contain    ${out}    ${address}/128    ${up} still routes ${address}
+
+Stop The PPPoE Client
+    Run Keyword And Ignore Error    Kill dhcp6c    ${pppclient}
+    Run Keyword And Ignore Error    Docker Exec    ${pppclient}    pkill -TERM -x pppd
+
+IPoE Client Should Be Programmed
+    [Documentation]    The member holds a session for the client's MAC.
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    Should Contain    ${out}    client ${mac}    ${up} holds no session for ${mac}
+
+IPoE Client Should Not Be Programmed
+    [Arguments]    ${up}    ${mac}
+    ${out} =    Execute VPP Command    ${up}    show bng_ipoe sessions
+    Should Not Contain    ${out}    client ${mac}    ${up} still holds a session for ${mac}
 
 Circuit Entries Should Be
     [Documentation]    How many entries of the subscribers tree name the

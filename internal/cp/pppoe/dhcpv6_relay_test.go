@@ -448,3 +448,49 @@ func TestARelayedReplyForASessionThatEndedIsDropped(t *testing.T) {
 	}
 	var _ pipeline.ReplyTaker = l.fe
 }
+
+// ADR 0145 (rfc9915 16, 19.1.1; rfc8415 18.2.4, 18.2.7, 21.12): a
+// client that honours an upstream's Server Unicast option speaks from
+// its leased address to the server's own, inside its session. Under
+// RELAY that message is forwarded with the link's peer as the
+// peer-address, as every other is, so the Reply finds the session and
+// its next hop stays the peer's link-local; a Release frees what it
+// names. To an address that is not the circuit's server it is not this
+// link's peer's, as before.
+func TestAMessageUnicastToTheRelaysServerInsideAPppoeSessionIsForwarded(t *testing.T) {
+	l, c := relayRig(t, "ac-relay")
+	forward6(t, c.send6(clientMessage(dhcpv6.TypeSolicit, 0x000501, nil, false)))
+	delivered6(t, l.fromServer(serverMessage(dhcpv6.TypeAdvertise, 0x000501, lifecycleDUID, 3600, 7200), lifecyclePeer))
+	forward6(t, c.send6(clientMessage(dhcpv6.TypeRequest, 0x000502, relayKeaDUID, true)))
+	delivered6(t, l.fromServer(serverMessage(dhcpv6.TypeReply, 0x000502, lifecycleDUID, 3600, 7200), lifecyclePeer))
+	unicast := func(dst net.IP, msg []byte) []injected {
+		l.inj.frames = nil
+		l.punt(c.acID, cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, c.mac,
+			BuildSession(c.id, protoIP6, dhcpv6.Datagram(relayAddr, dst, dhcpv6.ClientPort, dhcpv6.ServerPort, msg)))
+		out := l.inj.frames
+		l.inj.frames = nil
+		return out
+	}
+
+	renew := clientMessage(dhcpv6.TypeRenew, 0x000503, relayKeaDUID, true)
+	fw, _ := forward6(t, unicast(relayServer, renew))
+	if level := fw.Relays[0]; !level.PeerAddress.Equal(lifecyclePeer) || !bytes.Equal(level.Message, renew) {
+		t.Fatalf("a renew unicast to the server: peer-address %s, message %x", level.PeerAddress, level.Message)
+	}
+	rep := delivered6(t, l.fromServer(serverMessage(dhcpv6.TypeReply, 0x000503, lifecycleDUID, 3600, 7200), lifecyclePeer))
+	if rep.Type != dhcpv6.TypeReply || !rep.DstIP.Equal(lifecyclePeer) {
+		t.Fatalf("the renew's reply: %+v", rep)
+	}
+	if e := l.store.last(t).GetAddressing(); e.GetIpv6Address() != relayAddr.String() || e.GetIpv6NextHop() != lifecyclePeer.String() {
+		t.Fatalf("entity after a unicast renewal %+v", e)
+	}
+
+	if out := unicast(net.ParseIP("2001:db8:ffff::9"), clientMessage(dhcpv6.TypeRenew, 0x000504, relayKeaDUID, true)); len(out) != 0 || l.dropped("dhcpv6 dropped: source is not the peer's link-local") != 1 {
+		t.Fatalf("a renew unicast to another address: %d frames, dropped %d", len(out), l.dropped("dhcpv6 dropped: source is not the peer's link-local"))
+	}
+
+	forward6(t, unicast(relayServer, clientMessage(dhcpv6.TypeRelease, 0x000505, relayKeaDUID, true)))
+	if bind, _ := l.alloc.Lookup(c.key); bind.NA != nil || bind.PD != nil || l.counter("dhcpv6-releases") != 1 {
+		t.Fatalf("after the unicast release: binding %+v, releases %d", bind, l.counter("dhcpv6-releases"))
+	}
+}

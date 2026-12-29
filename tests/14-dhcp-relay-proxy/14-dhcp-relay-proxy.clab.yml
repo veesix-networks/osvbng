@@ -179,6 +179,29 @@ topology:
         - ip link set eth1.700 up promisc on
         - ip link set eth1.750 up promisc on
 
+    # A PPPoE client that is pppd with dhcp6c, on the relayed PPPoE
+    # circuit (VLAN 800): the suite's IA_NA over a relayed PPPoE session
+    # and its client that unicasts to the server (ADR 0145). Started by
+    # the last case.
+    pppclient:
+      kind: linux
+      image: osvbng-xl2tpd:local
+      image-pull-policy: Never
+      cap-add: [NET_ADMIN, NET_RAW, SYS_ADMIN]
+      sysctls:
+        net.ipv6.conf.all.disable_ipv6: 0
+        net.ipv6.conf.default.disable_ipv6: 0
+      cmd: sleep infinity
+      binds:
+        - config/pppclient/peer:/etc/ppp/peers/relay:ro
+        - config/pppclient/dhcp6c.conf:/etc/wide-dhcpv6/dhcp6c.conf:ro
+        - ../lib/dhcp6-unicast.py:/lib/dhcp6-unicast.py:ro
+      exec:
+        - sh -c "[ -c /dev/ppp ] || mknod /dev/ppp c 108 0"
+        - ip link set eth1 address 02:00:00:00:08:99
+        - ip link add link eth1 name eth1.800 type vlan id 800
+        - ip link set eth1.800 up
+
     osvbng-acc:
       kind: bridge
 
@@ -188,6 +211,8 @@ topology:
     - endpoints: [up2:eth1, osvbng-acc:acc-up2]
       mtu: 1500
     - endpoints: [subscribers:eth1, osvbng-acc:acc-sub]
+      mtu: 1500
+    - endpoints: [pppclient:eth1, osvbng-acc:acc-ppp]
       mtu: 1500
     - endpoints: [up1:eth2, core:eth1]
       mtu: 1500

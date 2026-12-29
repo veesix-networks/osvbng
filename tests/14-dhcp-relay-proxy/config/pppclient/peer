@@ -1,0 +1,22 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# pppd peer for tests/14-dhcp-relay-proxy: one PPPoE session on the
+# relayed circuit (VLAN 800), IPv6 alone, for dhcp6c to ask an IA_NA
+# and an IA_PD over. BNG Blaster's PPPoE client asks for a prefix only.
+
+plugin pppoe.so
+eth1.800
+user ppp1
+password test
+noauth
+noip
++ipv6
+lcp-echo-interval 5
+lcp-echo-failure 3
+mtu 1492
+mru 1492
+linkname relay
+debug
+logfile /var/log/pppd.log

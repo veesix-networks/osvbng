@@ -419,10 +419,16 @@ address     last-reply-at
 - The DHCPv6 relay sends unicast to the servers listed; there is no
   All_DHCP_Servers multicast.
 - A subscriber's DHCPv6 message sent straight to a server's address is
-  dropped and counted, not routed to it (RFC 9915 section 16). A
-  client that an upstream server sent the Server Unicast option is
-  unanswered until it rebinds by multicast at T2, and its Release is
-  lost; do not configure that option on a server behind the relay.
+  never routed to it. Under `RELAY`, a Request, Renew, Release or
+  Decline addressed to one of the circuit's own servers is relayed as
+  a multicast one is, so a client that an upstream server sent the
+  Server Unicast option renews and releases through the relay. Any
+  other such message is dropped and counted (RFC 9915 section 16).
   Under `PROXY` the option is removed from what the client is sent.
+- Upstream servers behind one relay that share no lease state can
+  move a subscriber's address when its client rebinds: a server that
+  does not hold the lease may assign another address, and the first
+  Reply is the one the client and the session take (RFC 9915 section
+  18.3.5). Give such servers a shared lease database or failover.
 - A Relay-forward from an LDRA on a port in no resilience group is
   dropped.

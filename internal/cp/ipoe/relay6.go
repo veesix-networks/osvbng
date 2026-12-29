@@ -56,7 +56,7 @@ func (f *Frontend) relay6(fctx *pipeline.FrameContext, m *dhcpv6.Message, d Deli
 	// 2. Validation (16.x; DH6-32 to DH6-44, DH6-223): under RELAY a
 	// message naming another server is forwarded (19.1.1); under PROXY
 	// the Server Identifier is ours (ADR 0040 point 10).
-	reason := dhcpv6.ValidateRelay(m)
+	reason := dhcpv6.ValidateRelay(m, d.V6.Servers)
 	if d.Mode == ModeProxy {
 		reason = dhcpv6.Validate(m, d.V6.ServerDUID)
 	}
@@ -597,6 +597,12 @@ func (f *Frontend) upstream6(fctx *pipeline.FrameContext) {
 			}
 			fill := func(sc *journalv1.SessionContext) {
 				sc.AccessProtocol = "IPOE"
+				// A renewal by unicast speaks from the leased address
+				// (ADR 0145): the link-local the session's next hop is
+				// read from (Entity) stays the one it was bound with.
+				if prev := sc.GetDhcpv6().GetLinkLocal(); !linkLocal(ev.LinkLocal) && linkLocal(prev) {
+					ev.LinkLocal = prev
+				}
 				sc.Dhcpv6 = ev
 			}
 			if err := fctx.Commit(adm, f.slaacArm(fctx, key, tx.AC, adm, d, bound), fill); err != nil {

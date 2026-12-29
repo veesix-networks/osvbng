@@ -1294,3 +1294,59 @@ func TestRelay6ForwardsWhatItIsNotTheTargetOf(t *testing.T) {
 		t.Fatalf("relayed replies %+v %v", rep, l.fe.counted())
 	}
 }
+
+// ADR 0145 (rfc9915 16, 19.1.1; rfc8415 18.2.4, 18.2.7, 21.12): a bound
+// client that honours an upstream's Server Unicast option renews and
+// releases from its leased address to the server's own. Under RELAY
+// the message is forwarded to every server with the datagram's source
+// as the peer-address, the Reply returns to that address, the
+// session's next hop stays the link-local it was bound with, and a
+// Release ends the session. To an address that is none of the
+// circuit's servers, and under PROXY, it is discarded.
+func TestRelay6ForwardsAMessageUnicastToOneOfItsServers(t *testing.T) {
+	l := relay6Rig(t)
+	bringRelayed6(t, l)
+	nextHop := func() string {
+		return l.store.entities[len(l.store.entities)-1].GetIpoeSession().GetAddressing().GetIpv6NextHop()
+	}
+	if nextHop() != clientLL.String() {
+		t.Fatalf("next hop before the renewal %q", nextHop())
+	}
+	mark := len(l.inj.frames)
+	renew := v6Frame{typ: dhcpv6.TypeRenew, mac: subMAC, serverID: keaDUID, na: true, naAddr: keaAddr, pd: true, pdPrefix: keaPrefix, xid: 0x000010, unicast: kea1v6, srcIP: keaAddr}
+	l.punt6On(t, "ac-relay6", "access0", 300, renew)
+	fw := l.forwards6(t, mark)
+	if len(fw) != 2 || fw[0].m.Type != dhcpv6.TypeRenew || !fw[0].m.Relays[0].PeerAddress.Equal(keaAddr) || !fw[0].dst.Equal(kea1v6) || !fw[1].dst.Equal(kea2v6) {
+		t.Fatalf("a renew unicast to kea1 was not forwarded to both servers from the leased address: %+v", fw)
+	}
+	l.reply6(t, serverFrame6{typ: dhcpv6.TypeReply, na: true, pd: true, xid: 0x000010, t1: 60, t2: 96, peer: keaAddr})
+	rep := l.toClient6(t, mark)
+	if len(rep) != 1 || rep[0].m.Type != dhcpv6.TypeReply || !rep[0].dst.Equal(keaAddr) || rep[0].mac != subMAC.String() {
+		t.Fatalf("the renew's reply was not delivered to the leased address: %+v", rep)
+	}
+	if nextHop() != clientLL.String() {
+		t.Fatalf("a unicast renewal moved the session's next hop to %q", nextHop())
+	}
+
+	// None of the circuit's servers, and a proxied circuit: discarded.
+	mark = len(l.inj.frames)
+	stray := renew
+	stray.unicast, stray.xid = net.ParseIP("2001:db8:fe:9::2"), 0x000011
+	l.punt6On(t, "ac-relay6", "access0", 300, stray)
+	proxied := renew
+	proxied.serverID, proxied.xid = serverDU, 0x000012
+	l.punt6On(t, "ac-proxy6", "access0", 400, proxied)
+	if n := len(l.inj.frames) - mark; n != 0 || l.fe.counted()["dhcpv6 relay dropped: unicast client message"] != 2 {
+		t.Fatalf("%d frames for unicast messages nobody relays, counted %v", n, l.fe.counted())
+	}
+
+	// The Release, by unicast: forwarded, and the session ends now.
+	mark = len(l.inj.frames)
+	l.punt6On(t, "ac-relay6", "access0", 300, v6Frame{typ: dhcpv6.TypeRelease, mac: subMAC, serverID: keaDUID, na: true, naAddr: keaAddr, pd: true, pdPrefix: keaPrefix, xid: 0x000013, unicast: kea1v6, srcIP: keaAddr})
+	if fw := l.forwards6(t, mark); len(fw) != 2 || fw[0].m.Type != dhcpv6.TypeRelease {
+		t.Fatalf("a release unicast to kea1 was not forwarded: %+v", fw)
+	}
+	if _, held := l.alloc.Lookup(keyRelay6); held || sessionUp(l, keyRelay6) {
+		t.Fatal("the unicast release left the session")
+	}
+}
