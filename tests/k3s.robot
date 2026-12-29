@@ -170,7 +170,6 @@ gNMI Forward Should Answer
     IF    ${result.rc} != 0
         Run Process    docker    exec    -d    ${k3s}    kubectl    port-forward    -n    ${cp-ns}    pod/osvbng-cp-0
         ...    19339:9339    --address    127.0.0.1
-        Sleep    1s
     END
     Get State    ${k3s}    /user-planes
 

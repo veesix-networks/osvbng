@@ -240,12 +240,9 @@ Every Stream Flow Moves
         ${n} =    Stream Flow RX Packets    ${container}    ${id}
         Append To List    ${before}    ${n}
     END
-    Sleep    ${window}
-    FOR    ${id}    IN RANGE    1    ${flows} + 1
-        ${n} =    Stream Flow RX Packets    ${container}    ${id}
-        ${was} =    Get From List    ${before}    ${id - 1}
-        Should Be True    ${n} > ${was}    stream flow ${id}: no packets for ${window} (still ${n})
-    END
+    ${ids} =    Evaluate    list(range(1, ${flows} + 1))
+    Wait Until Keyword Succeeds    ${window}    200ms
+    ...    Stream Flows Should Have Moved    ${container}    ${ids}    ${before}    ${window}
 
 Wait For Stream Flows Verified
     [Arguments]    ${container}    ${expected}    ${timeout}=60s
@@ -308,7 +305,14 @@ Every Session Flow Moves
         ${t} =    Session Traffic    ${container}    ${id}
         Append To List    ${before}    ${t}
     END
-    Sleep    ${window}
+    Wait Until Keyword Succeeds    ${window}    200ms
+    ...    Session Flows Should Have Moved    ${container}    ${sessions}    ${before}    ${window}
+
+Session Flows Should Have Moved
+    [Documentation]    Every flow of every session has received a packet
+    ...    since its count in ${before}; asked until it holds (Stream
+    ...    Flows Should Have Moved).
+    [Arguments]    ${container}    ${sessions}    ${before}    ${window}
     FOR    ${id}    IN RANGE    1    ${sessions} + 1
         ${t} =    Session Traffic    ${container}    ${id}
         ${was} =    Get From List    ${before}    ${id - 1}
@@ -366,7 +370,7 @@ Stream Flow Should Lose Nothing Over
     ...    served ahead of the others shows while they are cut.
     [Arguments]    ${container}    ${flow_id}    ${window}=5s
     ${before} =    Stream Flow Loss    ${container}    ${flow_id}
-    Sleep    ${window}
+    Sleep    ${window}    the window the flow is watched over: nothing lost is a count that stays, and only time shows it
     ${after} =    Stream Flow Loss    ${container}    ${flow_id}
     Should Be Equal As Integers    ${after}    ${before}    flow ${flow_id} lost ${${after} - ${before}} packets over ${window}
 
@@ -443,7 +447,7 @@ Reset Streams
     Should Be Equal As Integers    ${rc}    0    stream-stop failed: ${out}
     ${rc}    ${out} =    BNG Blaster CLI Command    ${container}    stream-reset
     Should Be Equal As Integers    ${rc}    0    stream-reset failed: ${out}
-    Sleep    1s
+    Sleep    1s    a transmit tick of every downstream flow with its upstream silent; blaster says nothing when a flow drops its packet
     ${rc}    ${out} =    BNG Blaster CLI Command    ${container}    stream-start direction upstream
     Should Be Equal As Integers    ${rc}    0    stream-start failed: ${out}
 
@@ -457,7 +461,15 @@ Stream Flows Move
         ${n} =    Stream Flow RX Packets    ${container}    ${id}
         Append To List    ${before}    ${n}
     END
-    Sleep    ${window}
+    Wait Until Keyword Succeeds    ${window}    200ms
+    ...    Stream Flows Should Have Moved    ${container}    ${flows}    ${before}    ${window}
+
+Stream Flows Should Have Moved
+    [Documentation]    Every flow named has received a packet since its
+    ...    count in ${before}, the counts in the flows' order. Asked
+    ...    until it holds, so a window is the longest a flow may stay
+    ...    still and not a time every caller waits out.
+    [Arguments]    ${container}    ${flows}    ${before}    ${window}
     FOR    ${i}    ${id}    IN ENUMERATE    @{flows}
         ${n} =    Stream Flow RX Packets    ${container}    ${id}
         Should Be True    ${n} > ${before}[${i}]    stream flow ${id}: no packets for ${window} (still ${n})
