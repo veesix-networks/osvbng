@@ -482,7 +482,8 @@ A Member Whose Zebra Is Away Is Not Ready
     ...    kernel keeps every route and ospfd and bgpd keep their
     ...    neighbors, which is all readiness asked, so the member said
     ...    UP for a routing stack that could install nothing. It says
-    ...    NOT_READY for as long as zebra is away, and UP again when
+    ...    DOWN, a member that was connected and is cut off (ADR 0067
+    ...    point 1), for as long as zebra is away, and UP again when
     ...    watchfrr has brought it back.
     [Tags]    slow
     Wait For Member Ready    ${cp}    up-lab-2
@@ -491,11 +492,11 @@ A Member Whose Zebra Is Away Is Not Ready
     Wait For Member Ready    ${cp}    up-lab-2    90s
     Kill FRR Daemon    ${up2}    zebra
     Wait Until Keyword Succeeds    20s    1s
-    ...    Member Condition Should Be    ${cp}    up-lab-2    NOT_READY
+    ...    Member Condition Should Be    ${cp}    up-lab-2    DOWN
     # Still away, and still said so: the wait is watchfrr's, not ours.
     FOR    ${sample}    IN RANGE    6
         FRR Daemon Should Not Run    ${up2}    zebra
-        Member Condition Should Be    ${cp}    up-lab-2    NOT_READY
+        Member Condition Should Be    ${cp}    up-lab-2    DOWN
         Sleep    5s    one sample of a wait that lasts over a minute and a half
     END
     Wait For Log Line    ${up2}    "msg":"zebra","running":false    5s
