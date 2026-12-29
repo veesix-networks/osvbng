@@ -269,7 +269,7 @@ A bgpd Restart Under Graceful Restart Keeps The Remote
     # Turning graceful restart on renegotiates the sessions (tests/12),
     # which is a routing event of its own: the baseline is taken once
     # it is over and no flow is losing packets.
-    Sleep    3s
+    Sleep    3s    the sessions go down to renegotiate before they are waited for again
     Wait For Core BGP Peer Established    ${core}    ${lo-up1}
     Wait For Core BGP Peer Established    ${core}    ${lo-up2}
     Wait Until Keyword Succeeds    60s    1s

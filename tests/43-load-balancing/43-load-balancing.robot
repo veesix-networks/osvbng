@@ -688,7 +688,7 @@ With Both Members' Cores Cut Nothing Moves
         TRY
             Wait Until Keyword Succeeds    30s    1s
             ...    Member Condition Should Be    ${cp}    up-lab-2    DOWN    srg-1
-            Sleep    5s
+            Sleep    5s    both groups' promotions are owed and logged
             ${now} =    Count Log Lines    ${cp}    "msg":"no member ready to promote, the promotion waits for one"    "trigger":"promote-on-isolation"
             Should Be True    ${now} >= ${owed} + 2    the two groups' promotions were not owed (${now}, was ${owed})
             ${after} =    Count Log Lines    ${cp}    "msg":"configuration committed"

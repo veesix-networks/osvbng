@@ -651,7 +651,7 @@ The Announce Action Sends The Group's Announcement
     Wait For New Log Line    ${up1}    "msg":"srg announce done"    ${lines}    10s
     ${line} =    Last Log Line    ${up1}    "msg":"srg announced"
     Should Contain    ${line}    "entries":${announce-entries}    the operator's announce went to another entry count: ${line}
-    Sleep    2s
+    Sleep    2s    tcpdump hands on what the bridge carried within its buffer's second, and the capture is read after it
     ${frames} =    Stop Bridge Capture    ${capture}    ${bridge}    ${capture-file}
     ${times} =    ARP Announcement Times In Capture    ${frames}    ${virtual-mac}    ${gateway}
     Length Should Be    ${times}    ${session-count}    one ARP Announcement of the gateway per encapsulation
@@ -1178,7 +1178,7 @@ Gateway Pings Are Answered By The Active Alone
     END
     Wait Until Keyword Succeeds    15s    1s
     ...    ICMP Clients Sent At Least    ${subscribers}    ${session-count}    10
-    Sleep    1s
+    Sleep    1s    the replies to the last requests arrive
     ICMP Clients Should Have Every Reply    ${subscribers}
     ${refused} =    VPP Node Error Count    ${cp}    ${backup-logical}    ethernet-input    l3 mac mismatch
     Log    ${backup} refused ${refused} frames for a MAC that is not its while backup (was ${refused0})    console=yes

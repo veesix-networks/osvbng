@@ -247,7 +247,7 @@ Graceful Restart Enables Over gNMI
     Wait For New Log Line    ${up1}    "msg":"routing configuration reloaded"    ${reloads}    30s
     ${running} =    Vtysh On UP    ${up1}    show running-config
     Should Contain    ${running}    bgp graceful-restart    graceful restart is not in up1's running configuration
-    Sleep    3s
+    Sleep    3s    the sessions go down to renegotiate before they are waited for again
     Wait For Core BGP Peer Established    ${core}    ${lo-up1}
     Wait For Core BGP Peer Established    ${core}    ${lo-up2}
     Wait Until Keyword Succeeds    30s    1s

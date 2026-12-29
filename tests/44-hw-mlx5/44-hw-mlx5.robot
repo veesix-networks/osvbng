@@ -351,7 +351,7 @@ The Receive Ring Holds A Burst That Arrives While VPP Is Away
     ...    than the sender sent.
     ${rx0} =    Interface RX    ${up1}    ${sub-inner-any}
     Host Should Succeed    ${hw} send-held ${virtual-mac} ${probe-src} ${probe-tags} 500
-    Sleep    2s
+    Sleep    2s    the frames sent are counted at the interface
     ${rx1} =    Interface RX    ${up1}    ${sub-inner-any}
     ${received} =    Evaluate    ${rx1} - ${rx0}
     Should Be Equal As Integers    ${received}    500    the ring passed ${received} of 500 frames sent while VPP was stopped
@@ -522,7 +522,7 @@ Probe Frames Received
     [Arguments]    ${dst}
     ${rx0} =    Interface RX    ${up1}    ${sub-inner-any}
     Send Frames    ${dst}    ${probe-tags}    500
-    Sleep    2s
+    Sleep    2s    the frames sent are counted at the interface
     ${rx1} =    Interface RX    ${up1}    ${sub-inner-any}
     ${received} =    Evaluate    ${rx1} - ${rx0}
     RETURN    ${received}

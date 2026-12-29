@@ -244,7 +244,7 @@ A VPP Kill On The Active Member Comes Back Active And Announces Once Its Session
     Kill VPP    ${up1}
     Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
     Wait For New Log Line    ${up1}    "msg":"srg announced after the dataplane restart"    ${announces}    30s
-    Sleep    2s
+    Sleep    2s    tcpdump hands on what the bridge carried within its buffer's second, and the capture is read after it
     ${frames} =    Stop Bridge Capture    ${capture}    ${bridge}    ${capture-file}
     ${restored} =    Last Log Line    ${up1}    dataplane epoch started, reprogrammed from mirror
     ${restored-at} =    Log Line Time    ${restored}

@@ -155,7 +155,7 @@ The Relay-Reply Toward The LDRA Is Link-Local To Link-Local On 547 With The Inte
     Should Be Equal    ${level}[peer]    ${reply}[dst]
     Should Be Equal    ${level}[interface_id]    olt 0/7
     Should Contain Any    ${reply}[server_id]    ${kea1-duid}    ${kea2-duid}    under RELAY the Server Identifier is an upstream's (the fan-out's first Advertise)
-    Sleep    2s
+    Sleep    2s    tcpdump hands on what the bridge carried within its buffer's second, and the capture is read after it
     ${out} =    Stop Bridge Capture    ${capture-handle}    ${bridge}    ${capture}
     ${replies} =    Get Regexp Matches    ${out}    ${group-ll}\\.547 > (fe80::[0-9a-f:]+)\\.547: dhcp6 relay-repl    1
     ${n} =    Get Length    ${replies}

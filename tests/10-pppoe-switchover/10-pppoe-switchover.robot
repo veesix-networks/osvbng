@@ -624,7 +624,7 @@ Gateway Pings Are Answered By The Active Alone
     END
     Wait Until Keyword Succeeds    15s    1s
     ...    ICMP Clients Sent At Least    ${subscribers}    1    10
-    Sleep    1s
+    Sleep    1s    the replies to the last requests arrive
     ICMP Clients Should Have Every Reply    ${subscribers}
     ${refused} =    VPP Node Error Count    ${cp}    ${backup-logical}    ethernet-input    l3 mac mismatch
     Log    ${backup} refused ${refused} frames for a MAC that is not its while backup (was ${refused0})    console=yes

@@ -385,7 +385,7 @@ A Session Ending While Its Member Is Dead With Nobody To Promote To Stops At Onc
     # not yet installed, and DEV-1 would idle out for want of traffic.
     ${rx} =    IPoE Sessions RX Packets    ${up1}
     Wait Until Keyword Succeeds    30s    1s    IPoE Sessions RX Packets Exceed    ${up1}    ${rx}
-    Sleep    5s
+    Sleep    5s    five seconds of forwarding before the clients release, as the comment above has it
     Stop BNG Blaster    ${subscribers}
     # Every session that started has its Stop. DEV-2's client keeps
     # running after the Disconnect-Request, so a renewal (T1 30 s) that
