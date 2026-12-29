@@ -194,7 +194,7 @@ The Advertisement Survives The CP
     ...    and audits clean.
     ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
     Stop CP    ${cp}
-    Sleep    10s
+    Sleep    10s    ten seconds with the control plane stopped, in which the advertisement must stay
     Core Best Path Should Be From    ${core}    ${pool}    ${lo-up1}
     Core Route Should Be Via    ${core}    ${pool}    10.100.1.1
     Core Path Count Should Be    ${core}    ${pool}    1
@@ -288,7 +288,7 @@ bgpd Killed With Graceful Restart Keeps The Prefix At The Core
         Core Route Should Be Via    ${core}    ${pool}    10.100.1.1
         ${gr} =    Core BGP Peer Graceful Restart    ${core}    ${lo-up1}
         IF    ${gr}[established] > ${before}[established] and ${gr}[eor]    BREAK
-        Sleep    0.5s
+        Sleep    0.5s    half a second between two reads of the peer
     END
     Should Be True    ${gr}[fbit]    up1's restarted bgpd claimed no forwarding preserved: ${gr}
     Core Route Should Be Via    ${core}    ${pool}    10.100.1.1

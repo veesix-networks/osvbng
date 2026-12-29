@@ -143,7 +143,7 @@ The Upstream From The Framed Prefix Is Admitted For DEV-1 Alone
     ...    while the nine others fail the MAC check behind the same
     ...    lookup: one flow of the ten verified, the rest dropped.
     Wait For Stream Flows Verified    ${subscribers}    1
-    Sleep    3s
+    Sleep    3s    three seconds in which no second flow may verify
     Stream Flows Verified Should Be    ${subscribers}    1
     ${framed} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    framed
     ${wrong} =    VPP Node Error Count    ${cp}    up-lab-1    bng-ipoe-input    wrong_mac

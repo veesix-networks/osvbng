@@ -201,7 +201,7 @@ Switchover To up2 Moves The VTEP And Keeps Every Session
     Wait For SRG State    ${cp}    up-lab-1    BACKUP
     Wait Until Keyword Succeeds    30s    0.5s
     ...    Core Route Should Be Via    ${core}    ${vtep-route}    10.100.2.1
-    Sleep    10s
+    Sleep    10s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Verify No Session Flaps    ${subscribers}
     Wait Until Keyword Succeeds    30s    1s
@@ -214,7 +214,7 @@ Switchover Back To up1 Moves The VTEP Back
     Wait For SRG State    ${cp}    up-lab-2    BACKUP
     Wait Until Keyword Succeeds    30s    0.5s
     ...    Core Route Should Be Via    ${core}    ${vtep-route}    10.100.1.1
-    Sleep    10s
+    Sleep    10s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Verify No Session Flaps    ${subscribers}
     Wait Until Keyword Succeeds    30s    1s

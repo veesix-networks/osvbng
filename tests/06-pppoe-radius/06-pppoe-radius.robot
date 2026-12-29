@@ -366,7 +366,7 @@ Accounting-On Went Once At The Fresh Journal And Not On A CP Restart
     Wait For New Log Line    ${cp}    "msg":"sessions restored"    ${restored}    60s
     Log Line Present    ${cp}    "msg":"sessions restored"    "count":1
     Wait For Audit Clean    ${cp}    up-lab-1
-    Sleep    5s
+    Sleep    5s    five seconds in which no Accounting-On may be repeated
     ${after} =    Radius Event Count    ${freeradius}    Accounting-On
     Should Be Equal As Integers    ${after}    ${before}    Accounting-On repeated on the restart
     Verify No Session Flaps    ${subscribers}

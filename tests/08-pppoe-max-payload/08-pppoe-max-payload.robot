@@ -157,7 +157,7 @@ An Oversized Downstream Packet Draws ICMP Instead Of Forwarding
     Wait For Traffic Flowing    ${subscribers}    1
     Wait Until Keyword Succeeds    30s    2s
     ...    Encap Refused An Oversized Packet    ${up1}
-    Sleep    10s
+    Sleep    10s    ten seconds in which the oversized flow must not verify
     ${verified} =    Stream Flows Verified    ${subscribers}
     Should Be True    ${verified} < 2    the oversized downstream flow verified (${verified} flows)
     Stop BNG Blaster    ${subscribers}

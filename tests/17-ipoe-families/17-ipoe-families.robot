@@ -124,7 +124,7 @@ Clearing IPv6 On The Live Profile Ends The IPv6 Arms And Keeps IPv4 Flowing
     Wait For Log Line    ${cp}    "msg":"family ended by the profile"    10s    "ac":"ac-dual","profile":"dual","ipv4":true,"ipv6":false
     Wait For IPv6 Sessions In VPP    ${up1}    1
     IPv4 Sessions In VPP Should Be Exactly    ${up1}    2
-    Sleep    5s
+    Sleep    5s    five seconds of traffic across the toggle, in which the IPv4 upstream may lose nothing
     ${loss1} =    Session Upstream Loss    ${subscribers}    1
     Should Be Equal As Integers    ${loss1}    ${loss0}    the IPv4 upstream lost packets across the IPv6 toggle
     Session Traffic Field Exceeds    ${subscribers}    1    downstream-ipv4-rx-packets    ${rx0}

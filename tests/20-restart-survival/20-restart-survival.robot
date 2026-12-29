@@ -266,7 +266,7 @@ A VPP Kill On The Backup Comes Back Backup With The Echo Gate Held
     Wait For New Dataplane Epoch    ${up2}    ${epochs}    60s
     Wait For PPPoE Backup Gate    ${up2}    srg-1 backup
     Wait For Sessions In VPP    ${up2}    1    prefix=10.1.9
-    Sleep    15s
+    Sleep    15s    three echo intervals in which the backup must generate no Echo-Request
     ${sent} =    PPPoE Echo Requests Sent    ${up2}
     Should Be Equal As Integers    ${sent}    0    the backup generated ${sent} Echo-Requests in three echo intervals
     ${announced} =    SRG Announced In VPP    ${up2}

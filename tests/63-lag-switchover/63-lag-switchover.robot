@@ -135,7 +135,7 @@ A Member Lost On The Active's Port Moves Nothing
     Docker Exec Should Succeed    ${sw}    ip link set eth1 down
     Wait For State Leaf    ${cp}    /user-planes/user-plane[name=up-lab-1]/ports/port[name=access0]/aggregation/members/member[index=0]/state/in-aggregate    False
     Port Link Should Be    ${cp}    up-lab-1    access0    up
-    Sleep    3s
+    Sleep    3s    three seconds in which the group must not move
     SRG State Should Be    ${cp}    up-lab-1    ACTIVE
     SRG State Should Be    ${cp}    up-lab-2    BACKUP
     ${after} =    Count Log Lines    ${cp}    "msg":"promoted on port down"
@@ -203,7 +203,7 @@ Move The Group
     ...    IPoE Sessions RX Packets Exceed    ${to}    ${rx0}
     Wait Until Keyword Succeeds    10s    0.5s
     ...    IPoE Sessions TX Packets Exceed    ${to}    ${tx0}
-    Sleep    5s
+    Sleep    5s    traffic after the move, so a loss that came with it is in the count
     Loss Since The Move Should Be Within A Second    ${up}    ${down}
     Sessions Flapped Should Be    ${subscribers}    ${flapped}
 
