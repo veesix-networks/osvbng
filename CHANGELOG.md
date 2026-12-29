@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.1](https://github.com/veesix-networks/osvbng/compare/v1.2.0...v1.2.1) (2026-12-29)
+
+
+### Fixed
+
+* **pipeline:** a user plane at its session limit admits no further subscriber ([#1021](https://github.com/veesix-networks/osvbng/issues/1021)) ([74d4fb2](https://github.com/veesix-networks/osvbng/commit/74d4fb203011900aabf62acc8b4eeb09e6db0e7c))
+* **routing:** a member whose zebra is away is not ready for its groups ([#1028](https://github.com/veesix-networks/osvbng/issues/1028)) ([eedebb6](https://github.com/veesix-networks/osvbng/commit/eedebb64d1f52690ce31b3925b337910de8c5df9))
+* **routing:** a member's lost neighbour is read at once, not up to a second after the route left ([#1025](https://github.com/veesix-networks/osvbng/issues/1025)) ([4033486](https://github.com/veesix-networks/osvbng/commit/403348671c9be12b4f9e4d4d36d78e65d32facf8))
+* **up:** a stopped dataplane's exit and a dropped kernel subscription are acted on at once ([#1024](https://github.com/veesix-networks/osvbng/issues/1024)) ([5ecb72f](https://github.com/veesix-networks/osvbng/commit/5ecb72fe1c848214cdf285862718edfed786316a))
+
+
+### Performance
+
+* **l2tp:** an lns acknowledges a full receive window at once, not 100 ms later ([#1026](https://github.com/veesix-networks/osvbng/issues/1026)) ([7fba0b2](https://github.com/veesix-networks/osvbng/commit/7fba0b20cee73330581279a142bf2c84e27d17c1))
+
 ## [1.2.0](https://github.com/veesix-networks/osvbng/compare/v1.1.0...v1.2.0) (2026-12-28)
 
 
