@@ -137,7 +137,13 @@ port.
 | Calls | Up after | Calls a second |
 | --- | --- | --- |
 | 20,000 | 73 s | 348 |
-| 50,000 | 166 s | 351 |
+| 50,000 | 126 s | 450 |
+
+The 50,000 row is of 2026-12-29, one run, with the LNS acknowledging
+a full receive window at once. Until then it acknowledged a window of
+ICCNs only after 100 ms, which held a LAC to one window every 100 ms
+a tunnel: the same wave on the same day without the change came up in
+150 s, 384 a second. The 20,000 row is of 2026-12-14.
 
 Every wave held and no frame was shed. The LACs start LCP when their
 ICCN is acknowledged, as a subscriber behind a real LAC answers the
