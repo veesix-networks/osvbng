@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "39-cgnat-vrf-bypass",
+  "digest": "f30cf9e4535d83fa",
+  "product": "0c0370b039ef65d0",
+  "pass": true,
+  "run": "52460676302",
+  "commit": "7c56b6ed8f6ae91c5549165dc0570a87be388ba4",
+  "at": "2026-12-29T08:59:12Z"
+}
