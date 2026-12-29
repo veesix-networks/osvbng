@@ -954,6 +954,18 @@ Kill FRR Daemon
     [Arguments]    ${up}    ${daemon}
     Docker Exec Should Succeed    ${up}    pkill -9 -x ${daemon}
 
+FRR Daemon Should Run
+    [Documentation]    The daemon answers vtysh: `show daemons` lists
+    ...    those that do, which is what the routing driver reads too.
+    [Arguments]    ${up}    ${daemon}
+    ${out} =    Docker Exec Should Succeed    ${up}    vtysh -c "show daemons"
+    Should Contain    ${out.split()}    ${daemon}    ${daemon} does not run on ${up}: ${out}
+
+FRR Daemon Should Not Run
+    [Arguments]    ${up}    ${daemon}
+    ${out} =    Docker Exec Should Succeed    ${up}    vtysh -c "show daemons"
+    Should Not Contain    ${out.split()}    ${daemon}    ${daemon} runs on ${up}: ${out}
+
 A Dead Daemon Was Restarted At Once
     [Documentation]    ADR 0140: watchfrr starts the restart when it sees
     ...    the daemon gone, not at its next poll, which came up to five
