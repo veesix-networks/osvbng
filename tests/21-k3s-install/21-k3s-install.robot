@@ -351,7 +351,7 @@ An Agent Kill Keeps VPP And The Traffic
     Should Be Equal    ${new}    ${pid}    VPP restarted across the agent kill
     ${after} =    UP Container Restarts
     Should Be Equal    ${after}    ${restarts}    the container restarted
-    Sleep    5s
+    Sleep    5s    five seconds of traffic after the recovery, which the report then answers for
     Stop BNG Blaster    ${subscribers}
     Verify Report    ${subscribers}    ${session-count}    flows=6
     Start BNG Blaster In Background    ${subscribers}
@@ -384,7 +384,7 @@ A Helm Upgrade Leaves The UP Pod Running Until It Is Deleted
     ...    -f    ${CURDIR}/config/up-values.yaml    --set    logLevel=info
     ${generation} =    Kubectl Should Succeed    get    ds    -n    ${up-ns}    osvbng-up    -o    jsonpath={.metadata.generation}
     Should Be Equal    ${generation}    2
-    Sleep    10s
+    Sleep    10s    ten seconds in which the upgrade must not replace the user plane's pod
     ${same} =    UP Pod
     Should Be Equal    ${same}    ${up}    the upgrade replaced the UP pod
     ${still} =    VPP PID In Pod
@@ -529,13 +529,13 @@ Downstream Keeps Arriving
     ...    in the next three seconds: the downstream path through the UP
     ...    is up now, whatever happened to it earlier.
     ${before} =    Session Traffic Field    ${subscribers}    1    downstream-ipv4-rx-packets
-    Sleep    3s
-    Session Traffic Field Exceeds    ${subscribers}    1    downstream-ipv4-rx-packets    ${before}
+    Wait Until Keyword Succeeds    3s    200ms
+    ...    Session Traffic Field Exceeds    ${subscribers}    1    downstream-ipv4-rx-packets    ${before}
 
 Upstream Keeps Arriving
     ${before} =    Session Traffic Field    ${subscribers}    1    upstream-ipv4-rx-packets
-    Sleep    3s
-    Session Traffic Field Exceeds    ${subscribers}    1    upstream-ipv4-rx-packets    ${before}
+    Wait Until Keyword Succeeds    3s    200ms
+    ...    Session Traffic Field Exceeds    ${subscribers}    1    upstream-ipv4-rx-packets    ${before}
 
 Expand CPU List
     [Documentation]    A kernel CPU list ("2,12-14") as a list of

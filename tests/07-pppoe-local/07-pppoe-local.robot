@@ -212,7 +212,7 @@ IPv6CP Closing Alone Takes Both Prefixes And The Client Solicits Again On The Sa
     # Our IPv6CP is Stopping for one Restart time after the peer's
     # Terminate-Request (rfc1661 4.2) and takes a Configure-Request
     # once it has stopped.
-    Sleep    4s
+    Sleep    4s    one Restart time, as the comment above has it
     ${rc}    ${out} =    BNG Blaster CLI Command    ${subscribers}    ip6cp-open session-id 1
     Should Be Equal As Integers    ${rc}    0    ip6cp-open failed: ${out}
     Wait For PPPoE Session Holding IPv6    ${up1}    2001:db8:3    2001:db8:3
@@ -241,7 +241,7 @@ An IPv6 Source Outside The Session's Prefixes Is Dropped And Counted
     # Router Solicitation from before stays counted; what matters is
     # that the stream adds nothing while it runs.
     ${rx6} =    PPPoE Session RX6 Packets    ${up1}
-    Sleep    3s
+    Sleep    3s    three seconds in which the spoofed stream must add nothing
     ${rx6-after} =    PPPoE Session RX6 Packets    ${up1}
     Should Be Equal As Integers    ${rx6-after}    ${rx6}    the spoofed stream was decapsulated (${rx6} then ${rx6-after})
     ${stats} =    BNG Blaster Stream Stats    ${subscribers}

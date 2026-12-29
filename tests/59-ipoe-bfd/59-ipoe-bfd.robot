@@ -191,7 +191,7 @@ A Switchover Is No Down At The Gateway
         Wait For State Leaf    ${cp}    /access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=${member}]/state/operational-state    ACTIVE    30s
         Wait Until Keyword Succeeds    20s    1s    BFD Leaf Should Be    state    UP
         # A detection time on from the move: still Up at the gateway.
-        Sleep    4s
+        Sleep    4s    a detection time on from the move, as the comment above has it
         Gateway Peer Should Be    up
         Gateway Session Downs Should Be    ${downs}
         ${peer} =    Gateway Peer

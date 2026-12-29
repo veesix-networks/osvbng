@@ -189,7 +189,7 @@ No Start Stop Or Access-Request Leaves For A Live Session Across The Death
     ...    not a session event to the server; the sessions are live on
     ...    up2, so no Access-Request, Start or Stop leaves for them, and
     ...    each still has exactly one Start.
-    Sleep    5s
+    Sleep    5s    five seconds in which no Access-Request, Start or Stop may leave
     ${requests} =    Radius Log Count    ${freeradius}    Received Access-Request
     ${starts} =    Radius Event Count    ${freeradius}    Start
     ${stops} =    Radius Event Count    ${freeradius}    Stop
@@ -262,7 +262,7 @@ Switchover Back To up1 Over gNMI Sends No RADIUS Packet And Keeps The Addresses
     Wait For Log Line    ${cp}    "msg":"component converged","component":"access"    30s
     Wait Until Keyword Succeeds    30s    2s
     ...    Every Session Flow Moves    ${subscribers}    ${sessions}
-    Sleep    5s
+    Sleep    5s    five seconds in which no Access-Request may leave
     ${after} =    Radius Log Count    ${freeradius}    Received Access-Request
     Should Be Equal As Integers    ${after}    ${requests}    an Access-Request left during the switchover
     ${starts-after} =    Radius Event Count    ${freeradius}    Start
@@ -351,7 +351,7 @@ A Session Ending While Its Member Is Dead With Nobody To Promote To Stops At Onc
         # DEV-1's idle timeout passes with its member dead. A member
         # with no association reports no group state, so the group's
         # placement is read from active-member, which nobody moved.
-        Sleep    40s
+        Sleep    40s    DEV-1's idle timeout passes, as the comment above has it
         ${after} =    Count Log Lines    ${cp}    "msg":"promoted on member loss"
         Should Be Equal As Integers    ${after}    ${promotions}    a member was promoted with the leaf cleared
         ${active} =    State Leaf    ${cp}    /access/resilience-groups/resilience-group[name=srg-1]/state/active-member
