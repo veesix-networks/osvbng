@@ -344,7 +344,7 @@ Every Server Dead Refuses The Subscriber Until One Answers
     ${rc}    ${out} =    Run And Return Rc And Output    docker start ${freeradius}
     Should Be Equal As Integers    ${rc}    0    ${out}
     FreeRADIUS Ready    ${freeradius}
-    Sleep    22s
+    Sleep    22s    the server's dead time of 20 s passes, as the comment above has it
     Start BNG Blaster In Background    ${subscribers}
     Wait For Log Line    ${cp}    "msg":"radius server alive"    60s    "server":"172.31.100.20"
     Wait For New Log Line    ${cp}    "msg":"pppoe session installed"    ${installed}    60s

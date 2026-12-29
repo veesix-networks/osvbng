@@ -262,7 +262,7 @@ A Retransmission Is Answered From The Cache
     TRY
         ${handle} =    Start Process    docker    exec    -i    ${freeradius}    radclient    -x    -t    2    -r    3
         ...    ${das}    disconnect    ${coa-secret}    stdin=Acct-Session-Id = "${s}[acct]"\n    stderr=STDOUT
-        Sleep    3s
+        Sleep    3s    three seconds of radclient's retransmissions with the replies held
     FINALLY
         Pass Replies From The DAS
     END
@@ -288,7 +288,7 @@ A CoA Session-Timeout Ends The Session At The New Deadline
     Should Contain    ${out}    Received CoA-ACK
     Should Not Contain    ${out}    Error-Cause
     ${acked} =    Get Time    epoch
-    Sleep    15s
+    Sleep    15s    fifteen of the twenty seconds: the session is still live before its new deadline
     Session Should Be Live    ${s}
     Wait Until Keyword Succeeds    20s    1s    Session Should Be Gone From VPP    ${s}
     ${gone} =    Get Time    epoch

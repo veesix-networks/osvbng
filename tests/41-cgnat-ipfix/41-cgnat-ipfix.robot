@@ -483,7 +483,7 @@ Aged Events Are Dropped And Counted
     Wait For State Leaf    ${cp}    ${col-tcp-state}/connected    False
     Stop Session    ${subscribers}    4
     Wait Until Keyword Succeeds    30s    1s    Collector Should Have Records    ${udp-log}    natEvent    17    ${${udp_before} + 1}
-    Sleep    70s
+    Sleep    70s    seventy seconds: past the retention of sixty, as the case has it
     Start Collector    tcp
     Wait For State Leaf    ${cp}    ${col-tcp-state}/connected    True
     Wait Until Keyword Succeeds    20s    1s    Collector Dropped Should Reach    col-tcp    ${${dropped}[dropped] + 1}

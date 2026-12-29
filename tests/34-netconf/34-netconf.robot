@@ -348,7 +348,7 @@ A Confirmed Commit Reverts On Timeout And Is Kept When Confirmed
     Reply Should Be Ok    ${r}    confirmed commit
     ${r} =    Netconf Commit    ems
     Reply Should Be Ok    ${r}    confirming commit
-    Sleep    3s
+    Sleep    3s    three seconds in which the confirmed change must stay
     Config Leaf Should Be    ${cp}    ${description}    confirmed
     Netconf Close    ems
 
