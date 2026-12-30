@@ -106,6 +106,7 @@ topology:
         - config/lac/dhcp6c.conf:/etc/wide-dhcpv6/dhcp6c.conf:ro
         - ../lib/udp-tool.py:/lib/udp-tool.py:ro
         - ../lib/rs-send.py:/lib/rs-send.py:ro
+        - ../lib/ns-send.py:/lib/ns-send.py:ro
 
     # The kernel data path: the host's pppol2tp carries the frames and
     # xl2tpd the control channel alone. This peer's entry in the tunnel
@@ -133,6 +134,7 @@ topology:
         - config/lac/dhcp6c.conf:/etc/wide-dhcpv6/dhcp6c.conf:ro
         - ../lib/udp-tool.py:/lib/udp-tool.py:ro
         - ../lib/rs-send.py:/lib/rs-send.py:ro
+        - ../lib/ns-send.py:/lib/ns-send.py:ro
 
     core:
       kind: linux
