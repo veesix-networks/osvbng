@@ -29,6 +29,18 @@ filter pool exhausted and the loss measured while groups leave. The PF
 phase: the node rebinds the whole of ens2f0, up1 forwards on it, and a
 carrier loss on the wire is the port's link down.
 
+The PPPoE clients keep a two minute keepalive (blaster's interval 5,
+retry 24) and never reconnect. The reset cases take the wire's carrier
+away on purpose, for as long as the rig takes to read both ports down,
+change the PF's MTU and bring the far port back: 9.5 s on a quiet node
+and 16.2 s on a busy one (osvbng #1058, where a 15 s keepalive ended
+both sessions and a later case's check reported them). What the suite
+asserts of its sessions is that a reset costs none, so its clients
+outlast any cut a case can make and still pass: its two waits for the
+ports are bounded at twenty seconds each. The user plane's own echo offload
+stays at the profile's 5 s by 3: it counts nothing while its group is
+held backup for want of the port.
+
 The core role is af_packet on veths to tests/03's FRR core (the
 amendment's point 3). The lab images are the coverage builds of
 tests/build-images.sh; up1's chart sets no GOCOVERDIR, so only the CP
