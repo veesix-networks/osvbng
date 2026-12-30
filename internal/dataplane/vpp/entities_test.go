@@ -26,7 +26,11 @@ type fakeAPI struct {
 	hostMAC      net.HardwareAddr
 	hostRxQueues uint16
 	failNext     string // substring; the matching call fails once
-	failDump     string // the dump that fails, see dump
+	// failWith is what the call failNext names fails with, wrapped as
+	// the binapi client wraps a plugin's return value; nil is an error
+	// of no kind.
+	failWith error
+	failDump string // the dump that fails, see dump
 	// failDumpSkip is how many times failDump still answers first.
 	failDumpSkip int
 
@@ -210,6 +214,9 @@ func (f *fakeAPI) record(format string, args ...any) error {
 	f.calls = append(f.calls, call)
 	if f.failNext != "" && strings.Contains(call, f.failNext) {
 		f.failNext = ""
+		if f.failWith != nil {
+			return fmt.Errorf("injected failure at %s: %w", call, f.failWith)
+		}
 		return fmt.Errorf("injected failure at %s", call)
 	}
 	return nil

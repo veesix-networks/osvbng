@@ -11,7 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"go.fd.io/govpp/api"
+
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 )
 
 func pppoeEntity(id string, mutate ...func(*upv1.PppoeSession)) *upv1.Entity {
@@ -665,4 +668,52 @@ func TestKeepaliveTimeoutsBecomeSessionEvents(t *testing.T) {
 	}
 	api.watchErr = errors.New("no events here")
 	d.watchKeepalives(context.Background(), api)
+}
+
+// ADR 0147 (#1023): what bng_ipoe and bng_pppoe answer to a session's
+// add is marked for the agent. A value the plugin refuses, a line
+// without its tags and a feature it does not have are rejections; the
+// session limit and a conflict with another session are no room; an
+// interface or a table not there yet, and an error that is no answer
+// of the plugin's, carry neither. The text the operator reads is the
+// same either way.
+func TestASessionPluginsAnswerIsMarkedForTheAgent(t *testing.T) {
+	for _, c := range []struct {
+		answer             error
+		rejected, crowding bool
+	}{
+		{api.INVALID_VALUE, true, false},
+		{api.INVALID_VLAN, true, false},
+		{api.FEATURE_DISABLED, true, false},
+		{api.LIMIT_EXCEEDED, false, true},
+		{api.ENTRY_ALREADY_EXISTS, false, true},
+		{api.INVALID_SW_IF_INDEX, false, false},
+		{api.NO_SUCH_FIB, false, false},
+		{nil, false, false},
+	} {
+		d, fake := withPppoe(t)
+		d.mu.Lock()
+		d.caps.Ipoe = ipoeCaps()
+		d.mu.Unlock()
+		if err := d.ApplyEntity("attachment_circuit", "ac-1", qinqAC(upv1.PuntProtocol_PUNT_PROTOCOL_PPPOE_SESSION, upv1.PuntProtocol_PUNT_PROTOCOL_DHCPV4)); err != nil {
+			t.Fatal(err)
+		}
+		ipoe := &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: &upv1.IpoeSession{
+			Id: "sess-2", AcId: "ac-1", ClientMac: "02:00:00:00:00:08",
+			Addressing: &upv1.SubscriberAddressing{Ipv4Address: "10.1.1.20"},
+		}}}
+		for _, s := range []struct {
+			typeName, id, call string
+			entity             *upv1.Entity
+		}{{"pppoe_session", "sess-1", "pppoe add", pppoeEntity("sess-1")}, {"ipoe_session", "sess-2", "ipoe add", ipoe}} {
+			fake.failNext, fake.failWith = s.call, c.answer
+			err := d.ApplyEntity(s.typeName, s.id, s.entity)
+			if err == nil || !strings.HasPrefix(err.Error(), s.typeName+" "+s.id+": injected failure at "+s.call) {
+				t.Fatalf("%s answered %v: err = %v", s.typeName, c.answer, err)
+			}
+			if errors.Is(err, contract.ErrRejected) != c.rejected || errors.Is(err, contract.ErrNoRoom) != c.crowding {
+				t.Fatalf("%s answered %v: rejected %v, no room %v", s.typeName, c.answer, errors.Is(err, contract.ErrRejected), errors.Is(err, contract.ErrNoRoom))
+			}
+		}
+	}
 }

@@ -337,7 +337,7 @@ func (d *Driver) applyPppoeSession(id string, sess *upv1.PppoeSession) error {
 	}
 	idx, err := api.PppoeSessionAdd(ctx, &want.pppoeDetail)
 	if err != nil {
-		return fmt.Errorf("pppoe_session %s: %w", id, err)
+		return fmt.Errorf("pppoe_session %s: %w", id, sessionVerdict(err))
 	}
 	want.Index = idx
 	if prev != nil {

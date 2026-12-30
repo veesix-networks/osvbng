@@ -5,6 +5,7 @@
 package contract
 
 import (
+	"errors"
 	"time"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
@@ -17,6 +18,34 @@ type Refusal struct {
 	Reason   string
 	Since    time.Time
 }
+
+// What a dataplane says of an entity it did not take, beyond "not now"
+// (ADR 0147). A driver marks the error of an apply with one of them
+// and the agent turns it into the entity's ApplyResult; an error that
+// carries neither waits for something (a circuit, a table, the
+// dataplane itself) and is APPLY_RESULT_ERROR for as long as it lasts.
+var (
+	// ErrRejected: the dataplane will not take the entity as it stands,
+	// whatever else changes on the user plane. APPLY_RESULT_REJECTED,
+	// "permanent until the CP changes it".
+	ErrRejected = errors.New("rejected")
+	// ErrNoRoom: the dataplane has no room for the entity or holds
+	// another that conflicts with it. A deletion may lift it, and a
+	// batch applies its deletions after its upserts, so it is an error
+	// when first met and a rejection when it stands at a retry.
+	ErrNoRoom = errors.New("no room")
+)
+
+// Rejected and NoRoom mark err with its verdict and leave its text as
+// it was: the text is what the operator reads under the user plane's
+// refusals.
+func Rejected(err error) error { return verdict{ErrRejected, err} }
+func NoRoom(err error) error   { return verdict{ErrNoRoom, err} }
+
+type verdict struct{ kind, err error }
+
+func (v verdict) Error() string   { return v.err.Error() }
+func (v verdict) Unwrap() []error { return []error{v.kind, v.err} }
 
 // Orders is the CP's own orders: one placed entity by key (cp.Server).
 // A member's Srg entity carries the state the CP last requested of it.

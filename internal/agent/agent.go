@@ -15,6 +15,7 @@ package agent
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -1650,7 +1651,7 @@ func (a *Agent) applyBatch(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.
 				applyErr = a.mirror.Stage(typeName, id, e, gen.GetValue(), epoch)
 			}
 			if applyErr != nil {
-				status.Result = upv1.ApplyResult_APPLY_RESULT_ERROR
+				status.Result = resultOf(applyErr, false)
 				status.Detail = applyErr.Error()
 				failed++
 				a.mu.Lock()
@@ -1923,21 +1924,38 @@ func (a *Agent) retryPending(stream grpc.BidiStreamingClient[upv1.UpMessage, upv
 	return moved
 }
 
+// resultOf is the ApplyResult of an entity the dataplane did not take
+// (ADR 0147): rejected when the dataplane will not take it as it
+// stands, and when it had no room for it at a retry, by which time the
+// deletions of the batch it came in have been applied; an error, which
+// the retry loop keeps trying, otherwise.
+func resultOf(err error, retried bool) upv1.ApplyResult {
+	if errors.Is(err, contract.ErrRejected) || retried && errors.Is(err, contract.ErrNoRoom) {
+		return upv1.ApplyResult_APPLY_RESULT_REJECTED
+	}
+	return upv1.ApplyResult_APPLY_RESULT_ERROR
+}
+
 // stillRefused tells the CP the reason a pending entity is refused for
-// now, when it is not the one it was last told.
+// now, when it is not the one it was last told. A rejection is told at
+// every retry: the CP acts on one only from the member that forwards
+// for the session (ADR 0147 point 3), so a member that becomes active
+// with a rejection standing has to be heard again, and the retry is
+// the only event it has.
 func (a *Agent) stillRefused(stream grpc.BidiStreamingClient[upv1.UpMessage, upv1.CpMessage], key [2]string, p *pendingEntity, err error) {
+	result := resultOf(err, true)
 	a.mu.Lock()
 	same := p.told == err.Error()
 	p.told = err.Error()
 	a.mu.Unlock()
-	if same {
+	if same && result != upv1.ApplyResult_APPLY_RESULT_REJECTED {
 		return
 	}
 	_ = stream.Send(&upv1.UpMessage{Kind: &upv1.UpMessage_EntityStatus{
 		EntityStatus: &upv1.EntityStatus{
 			EntityType:        key[0],
 			EntityId:          key[1],
-			Result:            upv1.ApplyResult_APPLY_RESULT_ERROR,
+			Result:            result,
 			Detail:            err.Error(),
 			AppliedGeneration: p.gen,
 		}}})

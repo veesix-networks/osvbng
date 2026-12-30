@@ -30,6 +30,13 @@ const (
 	// contract's up.SessionEvent as it arrived; Key is the reporting
 	// logical UP, which the pipeline checks against placement.
 	TopicSessionEvents = "osvbng:events:sessions:event"
+	// TopicSessionRejected: a UP reported that it will not take a
+	// session's entity (APPLY_RESULT_REJECTED naming a session-class
+	// entity; ADR 0147) and the pipeline ends the session through its
+	// one routine when that UP forwards for it. Carries the contract's
+	// up.EntityStatus as it arrived; Key is the reporting logical UP,
+	// which the pipeline checks against placement.
+	TopicSessionRejected = "osvbng:events:sessions:rejected"
 	// TopicSessionStats: a UP reported a session's counters on the SCi
 	// (a push on the interval, the answer to a StatsQuery, the final
 	// report before a deletion; TR-459 4.5.46) and the pipeline's

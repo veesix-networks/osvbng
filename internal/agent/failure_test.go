@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 )
 
 // stubbornDataplane refuses every delete: a dataplane holding on to
@@ -283,6 +286,77 @@ type refusingDataplane struct{ *Mock }
 
 func (refusingDataplane) ApplyEntity(string, string, *upv1.Entity) error {
 	return errors.New("vpp driver: not connected to the vpp api")
+}
+
+// verdictDataplane answers a session's apply by its id: "s-rejected"
+// is one the dataplane will not take as it stands, "s-noroom" one it
+// has no room for, "s-waits" one that waits for something.
+type verdictDataplane struct{ *Mock }
+
+func (verdictDataplane) ApplyEntity(typeName, id string, _ *upv1.Entity) error {
+	switch id {
+	case "s-rejected":
+		return contract.Rejected(errors.New("ipoe_session s-rejected: Invalid value"))
+	case "s-noroom":
+		return contract.NoRoom(errors.New("ipoe_session s-noroom: limit exceeded"))
+	case "s-waits":
+		return errors.New("ipoe_session s-waits: attachment_circuit not programmed")
+	}
+	return nil
+}
+
+// ADR 0147 (#1023): what the dataplane says of a session it did not
+// take decides the result the CP is told. One it will not take as it
+// stands is APPLY_RESULT_REJECTED, naming the session, from the first
+// answer. One it has no room for is an error at first, since the
+// batch's deletions follow its upserts, and rejected when it stands at
+// a retry. One that waits for something is an error for as long as it
+// lasts, told once. A rejection is told again at every retry, so a
+// member that becomes active with one standing is heard; every one of
+// them stays pending and keeps its text.
+func TestWhatTheDataplaneSaysOfASessionIsTheResultTheCpIsTold(t *testing.T) {
+	a := New(slog.Default(), "node-1", "up-lab-1", verdictDataplane{NewMock()}, testMirror(t))
+	var sessions []*upv1.Entity
+	for _, id := range []string{"s-rejected", "s-noroom", "s-waits"} {
+		sessions = append(sessions, &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: &upv1.IpoeSession{Id: id}}})
+	}
+	script := append(cpScript()[:3],
+		&upv1.CpMessage{Kind: &upv1.CpMessage_Apply{Apply: &upv1.Apply{Generation: gen(2), Upserts: sessions}}})
+	st, err := runScript(t, a, 0, script)
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("serve ended with %v", err)
+	}
+	told := func(from int) map[string][]upv1.ApplyResult {
+		out := map[string][]upv1.ApplyResult{}
+		for _, m := range st.sentCopy()[from:] {
+			if s := m.GetEntityStatus(); s != nil && s.GetEntityType() == "ipoe_session" {
+				out[s.GetEntityId()] = append(out[s.GetEntityId()], s.GetResult())
+				if !strings.HasPrefix(s.GetDetail(), "ipoe_session "+s.GetEntityId()+": ") {
+					t.Fatalf("detail %q", s.GetDetail())
+				}
+			}
+		}
+		return out
+	}
+	rejected, failed := upv1.ApplyResult_APPLY_RESULT_REJECTED, upv1.ApplyResult_APPLY_RESULT_ERROR
+	want := map[string][]upv1.ApplyResult{"s-rejected": {rejected}, "s-noroom": {failed}, "s-waits": {failed}}
+	if got := told(0); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the batch's answers %v, want %v", got, want)
+	}
+	for retry := 0; retry < 2; retry++ {
+		from := len(st.sentCopy())
+		a.retryPending(st)
+		want = map[string][]upv1.ApplyResult{"s-rejected": {rejected}, "s-noroom": {rejected}}
+		if got := told(from); !reflect.DeepEqual(got, want) {
+			t.Fatalf("retry %d told %v, want %v", retry, got, want)
+		}
+	}
+	a.mu.Lock()
+	pending := len(a.pending)
+	a.mu.Unlock()
+	if pending != 3 {
+		t.Fatalf("%d entities pending, want the three", pending)
+	}
 }
 
 // UPS-6 (the mirror-aware sweep): a full sync that re-asserts an entity
