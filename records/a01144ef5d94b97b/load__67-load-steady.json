@@ -1,0 +1,10 @@
+{
+  "leg": "load",
+  "suite": "67-load-steady",
+  "digest": "f10d3e2fea5f6959",
+  "product": "a01144ef5d94b97b",
+  "pass": true,
+  "run": "52782166370",
+  "commit": "8dfc7c5e6ea8e59e8570d5dd8737478d0caa77f9",
+  "at": "2026-12-30T20:55:31Z"
+}
