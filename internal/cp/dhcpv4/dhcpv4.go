@@ -33,6 +33,9 @@ const (
 	// octets, which is a 576 octet message; rfc2132 9.10 lets the client
 	// raise the maximum.
 	minMessageSize = 576
+	// rfc951 sec 3: a BOOTP message is 300 octets, the least a DHCP
+	// message is sent as (rfc1542 2.1).
+	minBootpLen = 300
 
 	// rfc2132 option codes.
 	OptSubnetMask     = 1  // 3.3
@@ -577,6 +580,14 @@ func Build(req *Message, r Reply) (payload []byte, dropped82 bool) {
 	dhcp = append(dhcp, OptMessageType, 1, r.Type)
 	dhcp = append(dhcp, OptServerID, 4)
 	dhcp = append(dhcp, r.ServerID.To4()...)
+	// rfc6842 sec 3, which updates Table 3: a client identifier the
+	// client sent MUST be returned unaltered in the OFFER, ACK and NAK,
+	// and MUST NOT be sent to a client that sent none. A client drops a
+	// reply whose identifier is not its own.
+	if len(req.ClientID) > 0 {
+		dhcp = append(dhcp, OptClientID, byte(len(req.ClientID)))
+		dhcp = append(dhcp, req.ClientID...)
+	}
 	for _, o := range r.Options {
 		dhcp = append(dhcp, o.Code, byte(len(o.Data)))
 		dhcp = append(dhcp, o.Data...)
@@ -625,7 +636,17 @@ func Build(req *Message, r Reply) (payload []byte, dropped82 bool) {
 // (4.1.2). The UDP checksum is 0, legal for IPv4 (rfc768), which both
 // sections allow by asking for a recalculation only "if the message
 // has a checksum"; the IP checksum is computed.
+//
+// No message leaves shorter than a BOOTP message (rfc951 sec 3: 300
+// octets, the fixed fields and a 64 octet vendor area): rfc1542 2.1 has
+// clients, servers and relay agents discard a shorter one, so a short
+// payload is filled with pad options after its end option (rfc2132
+// 3.2). That holds for what Build renders and for what a relay passes
+// on, whose sender's padding Edit and Parse do not keep.
 func Datagram(src, dst net.IP, srcPort, dstPort uint16, dhcp []byte) []byte {
+	if short := minBootpLen - len(dhcp); short > 0 {
+		dhcp = append(dhcp[:len(dhcp):len(dhcp)], make([]byte, short)...)
+	}
 	udp := make([]byte, 8, 8+len(dhcp))
 	binary.BigEndian.PutUint16(udp[0:2], srcPort)
 	binary.BigEndian.PutUint16(udp[2:4], dstPort)
