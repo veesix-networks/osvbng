@@ -646,6 +646,7 @@ func (d *Driver) teardownCircuit(ctx context.Context, api apiClient, c *circuit)
 		if err := api.DeleteSubif(ctx, c.SwIfIndex); err != nil {
 			return fmt.Errorf("attachment_circuit %s: %w", c.ACID, err)
 		}
+		d.forgetSrgMember(c.SwIfIndex)
 		d.circuits.delete(c.ACID)
 		return nil
 	}

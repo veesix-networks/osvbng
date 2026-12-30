@@ -22,6 +22,10 @@ import (
 type fakeAPI struct {
 	calls   []string
 	nextIdx uint32
+	// reuseIdx has a deleted sub-interface's index given to the next
+	// one created, as VPP's interface pool does; freed is that index.
+	reuseIdx bool
+	freed    []uint32
 	// hostMAC is the address the last af_packet port was created with.
 	hostMAC      net.HardwareAddr
 	hostRxQueues uint16
@@ -224,8 +228,13 @@ func (f *fakeAPI) record(format string, args ...any) error {
 
 func (f *fakeAPI) CreateSubif(_ context.Context, parent, subID uint32,
 	flags interface_types.SubIfFlags, outer, inner uint16) (uint32, error) {
-	f.nextIdx++
-	idx := 100 + f.nextIdx
+	var idx uint32
+	if n := len(f.freed); f.reuseIdx && n > 0 {
+		idx, f.freed = f.freed[n-1], f.freed[:n-1]
+	} else {
+		f.nextIdx++
+		idx = 100 + f.nextIdx
+	}
 	if err := f.record("create_subif parent=%d sub=%d flags=%d %d/%d -> %d",
 		parent, subID, flags, outer, inner, idx); err != nil {
 		return 0, err
@@ -242,7 +251,11 @@ func (f *fakeAPI) SetInterfaceSTagType(_ context.Context, swIfIndex uint32, tpid
 }
 
 func (f *fakeAPI) DeleteSubif(_ context.Context, swIfIndex uint32) error {
-	return f.record("delete_subif %d", swIfIndex)
+	if err := f.record("delete_subif %d", swIfIndex); err != nil {
+		return err
+	}
+	f.freed = append(f.freed, swIfIndex)
+	return nil
 }
 
 func (f *fakeAPI) SetInterfaceUp(_ context.Context, swIfIndex uint32, up bool) error {

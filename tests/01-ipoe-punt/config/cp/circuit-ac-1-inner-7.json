@@ -1,0 +1,12 @@
+{
+  "access": {
+    "circuits": {
+      "circuit": [
+        {
+          "config": {"id": "ac-1"},
+          "handover": {"tags": {"tag": [{"config": {"position": 2, "vid": 7}}]}}
+        }
+      ]
+    }
+  }
+}

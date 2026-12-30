@@ -580,8 +580,10 @@ func TestATerminatorCircuitJoinsAGroupAsAPortCircuitDoes(t *testing.T) {
 	assertCalls(t, srgCalls(), []string{"srg srg-1 vmac=02:00:5e:00:01:01 members=[102] add=true"})
 	mustApply(t, d, "attachment_circuit", "ac-vx", vxlanAC("ac-vx", &upv1.Tag{Vid: 100}, &upv1.Tag{Vid: 200}))
 	assertCalls(t, srgCalls(), []string{"srg srg-1 vmac=02:00:5e:00:01:01 members=[102 103] add=true"})
+	// Its sub-interface goes with it, and the plugin drops a deleted
+	// interface from its groups by itself: no call.
 	mustDelete(t, d, "attachment_circuit", "ac-vx")
-	assertCalls(t, srgCalls(), []string{"srg srg-1 vmac=02:00:5e:00:01:01 members=[102] add=true"})
+	assertCalls(t, srgCalls(), nil)
 }
 
 // design/vxlan.md "Arrival": a punt from a circuit inside a terminator,
