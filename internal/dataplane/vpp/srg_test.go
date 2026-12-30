@@ -146,12 +146,13 @@ func TestSrgMembershipFollowsCircuits(t *testing.T) {
 	}
 	assertCalls(t, filterCalls(api.calls, "srg "), []string{"srg srg-1 vmac=02:00:5e:00:01:01 members=[101 102] add=true"})
 
-	// A circuit leaving: the one call without it.
+	// A circuit leaving with its sub-interface: no call, since the
+	// plugin drops a deleted interface from its groups by itself.
 	api.calls = nil
 	if err := d.DeleteEntity("attachment_circuit", "ac-1"); err != nil {
 		t.Fatal(err)
 	}
-	assertCalls(t, filterCalls(api.calls, "srg "), []string{"srg srg-1 vmac=02:00:5e:00:01:01 members=[102] add=true"})
+	assertCalls(t, filterCalls(api.calls, "srg "), nil)
 
 	// A retune is a new interface: the old circuit goes and the new one
 	// comes, and the group hears of both in one call.
@@ -175,6 +176,36 @@ func TestSrgMembershipFollowsCircuits(t *testing.T) {
 	if len(filterCalls(api.calls, "srg ")) != 0 {
 		t.Fatalf("group programmed without replace: %v", api.calls)
 	}
+}
+
+// VPP gives a new sub-interface the index the last deleted one had,
+// and bng_srg drops a deleted interface from its groups. A circuit
+// retuned on a grouped port so comes back with its old index and in
+// no group: the group is told of it all the same, or its subscribers
+// are answered by nobody (osvbng #1060).
+func TestARetunedCircuitThatKeepsItsIndexIsPutBackInItsGroup(t *testing.T) {
+	d, api := newEntityDriver(t)
+	api.reuseIdx = true
+	if err := d.ApplyEntity("srg", "srg-1", srgEntity(upv1.Srg_REQUESTED_STATE_ACTIVE, "10.1.1.1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ApplyEntity("attachment_circuit", "ac-1", qinqAC()); err != nil {
+		t.Fatal(err)
+	}
+	retuned := qinqAC()
+	retuned.GetAttachmentCircuit().GetVlan().InnerVlan = 202
+	api.calls = nil
+	if err := d.ApplyEntity("attachment_circuit", "ac-1", retuned); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, filterCalls(api.calls, "srg "), []string{"srg srg-1 vmac=02:00:5e:00:01:01 members=[101] add=true"})
+
+	// Unchanged after that: the re-assert sends nothing.
+	api.calls = nil
+	if err := d.ApplyEntity("attachment_circuit", "ac-1", retuned); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, filterCalls(api.calls, "srg "), nil)
 }
 
 // 6.7.6.1 for the logical ports: a changed port list is the delete

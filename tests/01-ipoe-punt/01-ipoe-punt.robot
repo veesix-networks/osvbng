@@ -276,7 +276,41 @@ A Port MTU Change Applies Live To The Port And Its Mirror
     Wait Until Keyword Succeeds    30s    1s    Port And Mirror MTU Should Be    1500
     Wait For OSPF Full Neighbors On Core    ${core}    1
 
+A Circuit Retuned On Its Grouped Port Stays In Its Group
+    [Documentation]    #1060: ac-1's inner tag goes from 7 to 8, which
+    ...    is a new sub-interface, and VPP gives it the index the old
+    ...    one had. bng_srg dropped the old one from the group when it
+    ...    was deleted, so the group is told of the new one or nobody
+    ...    answers its subscribers' ARP: a subscriber on the new tags
+    ...    comes online, its six flows forward (the gateway's MAC came
+    ...    from the group's ARP reply) and the group holds the circuit.
+    ...    The circuit is put back as the suite found it.
+    ${before} =    Group Row Field    4
+    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/circuit-ac-1-inner-8.json    entity-disruptive
+    Docker Exec Should Succeed    ${subscribers}    sh -c 'sed "s/\\\\(inner-vlan-m[a-z]*.: \\\\)7/\\\\18/" /config/config.json > /tmp/config-retuned.json'
+    Start BNG Blaster In Background    ${subscribers}    /tmp/config-retuned.json
+    Wait For Sessions Established    ${subscribers}    ${session-count}
+    Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=6
+    ${circuits} =    Group Row Field    2
+    Should Be Equal As Integers    ${circuits}    1    the group holds ${circuits} circuits after the retune
+    ${after} =    Group Row Field    4
+    Should Be True    ${after} > ${before}    the group answered no ARP on the retuned circuit (${before} before, ${after} after)
+    Stop BNG Blaster    ${subscribers}
+    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/circuit-ac-1-inner-7.json    entity-disruptive
+    Wait For Audit Clean    ${cp}    up-lab-1
+
 *** Keywords ***
+Group Row Field
+    [Documentation]    One column of srg-1's row in "show bng srg",
+    ...    counted from the state at 1: 2 is the circuits the group
+    ...    holds, 4 the ARP requests it has answered.
+    [Arguments]    ${column}
+    ${out} =    Execute VPP Command    ${up1}    show bng srg
+    ${row} =    Get Regexp Matches    ${out}    srg-1\\s+\\S+\\s+(.*)    1
+    Should Not Be Empty    ${row}    no group srg-1 in bng_srg: ${out}
+    ${fields} =    Split String    ${row}[0]
+    RETURN    ${fields}[${{int($column) - 1}}]
+
 Port And Mirror MTU Should Be
     [Arguments]    ${mtu}
     ${port} =    VPP Interface    ${up1}    host-eth2

@@ -575,6 +575,34 @@ func (d *Driver) refreshSrgMembers(ctx context.Context, api apiClient, ports ...
 	return nil
 }
 
+// forgetSrgMember drops a deleted sub-interface from what the driver
+// holds as the plugin's member sets, because the plugin dropped it
+// when VPP deleted the interface (bng_srg_sw_interface_add_del). VPP
+// gives the next sub-interface the freed index, so a circuit retuned
+// on a grouped port comes back with the index it had: a member set
+// still holding it compares equal in refreshSrgMembers, nothing is
+// sent, and the new circuit is in no group, with no virtual MAC and
+// no answer to ARP (osvbng #1060). Called where a circuit's own
+// sub-interface is deleted, never for a circuit on the bare port,
+// whose interface stays and stays in the plugin's set.
+func (d *Driver) forgetSrgMember(swIfIndex uint32) {
+	d.groupMu.Lock()
+	defer d.groupMu.Unlock()
+	d.srgMu.RLock()
+	var holders []*srgState
+	for _, s := range d.srgs {
+		if slices.Contains(s.members, swIfIndex) {
+			holders = append(holders, s)
+		}
+	}
+	d.srgMu.RUnlock()
+	for _, s := range holders {
+		next := *s
+		next.members = slices.DeleteFunc(slices.Clone(s.members), func(m uint32) bool { return m == swIfIndex })
+		d.putSrg(&next)
+	}
+}
+
 // replaceMembers is a membership change as bng_srg 1.3 takes it, the
 // one add over the existing group (ADR 0047): the circuits that stay
 // keep the virtual MAC, the responder and the group's pending
