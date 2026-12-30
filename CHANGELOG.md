@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.2.2](https://github.com/veesix-networks/osvbng/compare/v1.2.1...v1.2.2) (2026-12-30)
+
+
+### Fixed
+
+* **cp:** a dhcpdecline for an address that is not the client's withholds nothing ([#1051](https://github.com/veesix-networks/osvbng/issues/1051)) ([825d9c4](https://github.com/veesix-networks/osvbng/commit/825d9c4e1f4e7fed665060d8102a0895baa3ca61))
+* **cp:** a dhcpv4 reply returns the client identifier and is never shorter than a bootp message ([#1050](https://github.com/veesix-networks/osvbng/issues/1050)) ([2b25a55](https://github.com/veesix-networks/osvbng/commit/2b25a55d29a53149ccdfae0a6f2047a17a314660))
+* **cp:** a pppoe session of a linux client no longer waits a restart timer for our first configure-request ([#1052](https://github.com/veesix-networks/osvbng/issues/1052)) ([600a1bf](https://github.com/veesix-networks/osvbng/commit/600a1bfd4ae71a6f85afd6bbd5163eb13fec10ad))
+* **cp:** a session its user plane will not take ends with lost service instead of staying online unforwarded ([#1053](https://github.com/veesix-networks/osvbng/issues/1053)) ([1a2008c](https://github.com/veesix-networks/osvbng/commit/1a2008c080af361229f303d39215d15f3cbb3b3b))
+* **dhcpv6:** a release or renew a subscriber sends by unicast to its server is relayed, not discarded ([#1040](https://github.com/veesix-networks/osvbng/issues/1040)) ([fd443e4](https://github.com/veesix-networks/osvbng/commit/fd443e42b76fb226b90aa2a315f37487fd688f3b))
+* **dhcpv6:** replies to an ipoe subscriber leave from the group's link-local, which a cpe's firewall accepts ([#1042](https://github.com/veesix-networks/osvbng/issues/1042)) ([b57f007](https://github.com/veesix-networks/osvbng/commit/b57f007a02de3aac6bd2facc1087af4c6756cdc3))
+* **up:** a dataplane that has just died is not taken for a running one while the kernel reaps it ([#1056](https://github.com/veesix-networks/osvbng/issues/1056)) ([9790499](https://github.com/veesix-networks/osvbng/commit/97904991987783087bcfd9c24380bd2db1ff589d))
+* **up:** a kernel resynchronization that does not complete no longer removes addresses, neighbours and routes ([#1035](https://github.com/veesix-networks/osvbng/issues/1035)) ([0bae3f0](https://github.com/veesix-networks/osvbng/commit/0bae3f0340a2203ce8bfb2dc4c389182d1fa9261))
+* **up:** a subscriber's ping of its default router from its link-local is answered, on ipoe and inside pppoe ([#1045](https://github.com/veesix-networks/osvbng/issues/1045)) ([1090a85](https://github.com/veesix-networks/osvbng/commit/1090a858e1b6f0f49e6549072a41d24c61bcaa1b))
+* **up:** an lns answers a subscriber's ping and neighbor solicitation of its link-local, and solicits for none on the core ([#1046](https://github.com/veesix-networks/osvbng/issues/1046)) ([9ee72c0](https://github.com/veesix-networks/osvbng/commit/9ee72c0d252f6e3e3b20868043af7e1d89e6d909))
+
 ## [1.2.1](https://github.com/veesix-networks/osvbng/compare/v1.2.0...v1.2.1) (2026-12-29)
 
 
