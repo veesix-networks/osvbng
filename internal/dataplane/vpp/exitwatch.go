@@ -36,7 +36,7 @@ import (
 func processGone(pid int, stop <-chan struct{}) (<-chan struct{}, error) {
 	gone := make(chan struct{})
 	pidfd, err := unix.PidfdOpen(pid, unix.PIDFD_NONBLOCK)
-	if errors.Is(err, unix.ESRCH) {
+	if noProcess(pid, err) {
 		close(gone)
 		return gone, nil
 	}
@@ -76,12 +76,28 @@ func processGone(pid int, stop <-chan struct{}) (<-chan struct{}, error) {
 	return gone, nil
 }
 
+// noProcess reports whether pidfd_open's refusal says the pid names no
+// process. ESRCH is the pid free. EINVAL, for a pid that is one, is a
+// process being reaped: its task is already unhashed, so no thread
+// group is led by the pid, and the number is still allocated, so the
+// pid was found (pidfd_open(2) gives EINVAL for "pid is not valid").
+// The window is the reaper's few microseconds and is met in practice:
+// 2,904 of 20,000 children asked about while another goroutine reaped
+// them (osvbng #1055, which the 1.2.2 cycle found as a dataplane taken
+// for a running one straight after it had been waited for). A live
+// thread that leads no group answers EINVAL too; the pids asked about
+// here are processes, a VPP's own from its control ping or a child's.
+// A pid that is no pid at all is the caller's error and stays one.
+func noProcess(pid int, err error) bool {
+	return errors.Is(err, unix.ESRCH) || pid > 0 && errors.Is(err, unix.EINVAL)
+}
+
 // processEnded reports whether the process with the pid has ended, as
 // processGone would say it, asked of the kernel now.
 func processEnded(pid int) bool {
 	pidfd, err := unix.PidfdOpen(pid, unix.PIDFD_NONBLOCK)
 	if err != nil {
-		return errors.Is(err, unix.ESRCH)
+		return noProcess(pid, err)
 	}
 	defer unix.Close(pidfd)
 	fds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
