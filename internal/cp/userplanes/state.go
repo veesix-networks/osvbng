@@ -204,6 +204,7 @@ func capabilities(c *upv1.Capabilities) map[string]any {
 		"vxlan-evpn":        c.GetVxlanEvpn(),
 		"port-aggregation":  c.GetPortAggregation(),
 		"port-devices":      c.GetPortDevices(),
+		"port-descriptors":  c.GetPortDescriptors(),
 	}
 	if names := enumNames(len(c.GetAccessTechnologies()), func(i int) string { return c.GetAccessTechnologies()[i].String() }, "ACCESS_TECHNOLOGY_"); len(names) > 0 {
 		obj["access-technology"] = names

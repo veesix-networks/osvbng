@@ -51,7 +51,7 @@ func Registration(src Source) config.Registration {
 	r := config.Registration{
 		Component:   "user-planes",
 		Modules:     []config.Module{Module},
-		Verifiers:   map[string]config.Verifier{"dataplane-profile": verifyProfile},
+		Verifiers:   map[string]config.Verifier{"dataplane-profile": verifyProfile, "ring-descriptors": verifyDescriptors},
 		Classifiers: []config.Classifier{classifier(src)},
 		State:       []config.StateProvider{provider{src: src}},
 	}
@@ -86,6 +86,10 @@ type tree struct {
 					// Device is the devices of this UP that carry the
 					// role (ADR 0127), in order.
 					Device []string `json:"device"`
+					// The port's own ring sizes (ADR 0148), nil where
+					// the user plane's are left to stand.
+					RxDescriptors *uint32 `json:"rx-descriptors"`
+					TxDescriptors *uint32 `json:"tx-descriptors"`
 				} `json:"config"`
 				Aggregation struct {
 					Config *aggregationConfig `json:"config"`
