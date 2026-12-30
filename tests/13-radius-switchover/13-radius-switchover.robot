@@ -52,6 +52,9 @@ ${subscriber-route}    192.0.2.0/24
 ${static-address}    198.51.100.7
 ${lo-up1}           10.254.0.1
 ${lo-up2}           10.254.0.2
+# The circuit's sub-interface as both members' VPP name it (S-VLAN
+# 100, C-VLAN 7 on the access port).
+${circuit-interface}    host-eth1.409607
 
 *** Test Cases ***
 # --- Bootstrap ---
@@ -545,6 +548,60 @@ With Subscriber Routes Off The Routes Leave The Core
     Sessions Established Should Be    ${subscribers}    1
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
 
+A Session Its Active Member Will Not Take Ends With Lost Service
+    [Documentation]    ADR 0147, osvbng #1023: bng_pppoe on the active
+    ...    member holds a session, put there by hand, with the framed
+    ...    route the Accept gives user1, so the plugin answers the
+    ...    subscriber's add with "entry already exists". That is no room:
+    ...    an error at first and a rejection at the agent's retry, and
+    ...    the control plane ends the session the member that forwards
+    ...    for it will not take, with a Stop that says Lost Service
+    ...    (rfc2866 5.10). Before, the client stayed online with nothing
+    ...    forwarded for it. With the squatter gone the subscriber comes
+    ...    online, so the address went back.
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    Wait For PPPoE Sessions In VPP    ${up1}    0
+    Squat The Framed Route On    ${up1}
+    ${ended} =    Count Log Lines    ${cp}    session ended, its user plane will not take it
+    ${stops} =    Radius Detail Count    ${freeradius}    Acct-Terminate-Cause = Lost-Service
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For New Log Line    ${cp}    session ended, its user plane will not take it    ${ended}    30s
+    Log Line Present    ${cp}    session ended, its user plane will not take it    "logical_up":"up-lab-1","type":"pppoe_session"
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Lost Service Stops Exceed    ${stops}
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+    Leave The Framed Route On    ${up1}
+    Wait For PPPoE Sessions In VPP    ${up1}    0
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    1    30s
+    Wait For PPPoE Sessions In VPP    ${up1}    1
+    Wait For PPPoE Sessions In VPP    ${up2}    1
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+
+A Backup Member's Rejection Alone Ends Nothing
+    [Documentation]    ADR 0147 point 4: the same squatter on the backup
+    ...    member. up2 reports the session rejected and the control
+    ...    plane, which acts only on the member that forwards, leaves it:
+    ...    the subscriber is online through up1 and never flapped. When
+    ...    the squatter leaves, up2's retry takes the session.
+    Wait For PPPoE Sessions In VPP    ${up2}    0
+    Squat The Framed Route On    ${up2}
+    ${ended} =    Count Log Lines    ${cp}    session ended, its user plane will not take it
+    Start BNG Blaster In Background    ${subscribers}
+    Wait For Sessions Established    ${subscribers}    1    30s
+    Wait For Log Line    ${cp}    "logical_up":"up-lab-2","type":"pppoe_session"    30s    "result":3,
+    Sleep    3s    three seconds in which a rejection the control plane acted on would have ended the session
+    ${after} =    Count Log Lines    ${cp}    session ended, its user plane will not take it
+    Should Be Equal As Integers    ${after}    ${ended}    the backup's rejection ended the session
+    Sessions Established Should Be    ${subscribers}    1
+    Verify No Session Flaps    ${subscribers}
+    PPPoE Sessions In VPP Should Be    ${up1}    1
+    Leave The Framed Route On    ${up2}
+    Wait Until Keyword Succeeds    30s    1s
+    ...    FIB Entry Should Be The Session's Alone    ${up2}    ${framed-route}
+    Sessions Established Should Be    ${subscribers}    1
+    Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
+
 *** Keywords ***
 FIB Entry Should Be The Session's Alone
     [Documentation]    The prefix's FIB entry has bng-pppoe's source and
@@ -593,3 +650,22 @@ PPPoE Session RX Packets Final
     ${n} =    Get Regexp Matches    ${line}    "rx_packets":(\\d+)    1
     Should Not Be Empty    ${n}    no final report from ${logical_up} in the CP's log
     RETURN    ${n}[0]
+
+Squat The Framed Route On
+    [Documentation]    A session put into bng_pppoe by hand that holds
+    ...    user1's framed route: what the plugin refuses the
+    ...    subscriber's own add for (ENTRY_ALREADY_EXISTS). The
+    ...    sub-interface is the circuit's, 100.7 on the access port.
+    [Arguments]    ${up}
+    ${rc}    ${out} =    Docker Exec    ${up}    vppctl -s /run/vpp/cli.sock bng_pppoe session id 999 client-mac 02:00:00:00:ee:01 local-mac 02:00:5e:00:01:01 interface ${circuit-interface} outer-vlan 100 inner-vlan 7 client-ip 10.99.99.1 mtu 1492 framed-route ${framed-route}
+    Should Contain    ${out}    session    ${up} did not take the squatter: ${out}
+
+Leave The Framed Route On
+    [Arguments]    ${up}
+    ${rc}    ${out} =    Docker Exec    ${up}    vppctl -s /run/vpp/cli.sock bng_pppoe session del id 999 client-mac 02:00:00:00:ee:01 interface ${circuit-interface}
+    Should Not Contain    ${out}    bng_pppoe:    ${up} did not drop the squatter: ${out}
+
+Lost Service Stops Exceed
+    [Arguments]    ${previous}
+    ${now} =    Radius Detail Count    ${freeradius}    Acct-Terminate-Cause = Lost-Service
+    Should Be True    ${now} > ${previous}    no Stop with Lost Service yet (still ${now})

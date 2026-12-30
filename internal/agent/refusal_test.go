@@ -14,6 +14,7 @@ import (
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/contract"
+	"github.com/veesix-networks/osvbng/internal/cp/bus"
 )
 
 // refusingDP refuses one VRF for the reason a test gives, none taking it.
@@ -104,5 +105,45 @@ func TestARefusalStandsWithItsLatestReason(t *testing.T) {
 	none("dropped by the CP")
 	if h.server.Refusals("up-nowhere") != nil {
 		t.Fatal("a UP that is not associated refuses nothing")
+	}
+}
+
+// ADR 0147 (#1023) between an agent and the CP: a session the user
+// plane rejects reaches the CP's bus as the status it was, keyed by
+// this UP, for the pipeline to end, and is listed under the UP's
+// refusals like any other. A session that only waits reaches the
+// refusals and not the bus.
+func TestASessionTheUserPlaneRejectsReachesTheCpsBus(t *testing.T) {
+	h := newHarness(t)
+	b := bus.NewLocal(slog.Default(), 8)
+	defer b.Close()
+	events := make(chan bus.Event, 8)
+	b.Subscribe(bus.TopicSessionRejected, func(ev bus.Event) { events <- ev })
+	h.server.Bus = b
+
+	a := New(slog.Default(), "node-1", "up-lab-1", verdictDataplane{NewMock()}, testMirror(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx, h.dial(t)) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "association", func() bool { _, ok := h.server.Capabilities("up-lab-1"); return ok })
+
+	var sessions []*upv1.Entity
+	for _, id := range []string{"s-rejected", "s-waits"} {
+		sessions = append(sessions, &upv1.Entity{Kind: &upv1.Entity_IpoeSession{IpoeSession: &upv1.IpoeSession{Id: id}}})
+	}
+	if _, err := h.server.Apply(sessions, nil); err != nil {
+		t.Fatal(err)
+	}
+	ev := <-events
+	st, ok := ev.Msg.(*upv1.EntityStatus)
+	if !ok || ev.Key != "up-lab-1" || st.GetEntityType() != "ipoe_session" || st.GetEntityId() != "s-rejected" || st.GetResult() != upv1.ApplyResult_APPLY_RESULT_REJECTED {
+		t.Fatalf("event %+v", ev)
+	}
+	waitFor(t, "both refusals listed", func() bool { return len(h.server.Refusals("up-lab-1")) == 2 })
+	for len(events) > 0 {
+		if st := (<-events).Msg.(*upv1.EntityStatus); st.GetEntityId() != "s-rejected" {
+			t.Fatalf("a session that waits was published as rejected: %+v", st)
+		}
 	}
 }

@@ -18,7 +18,10 @@ import (
 	"strings"
 	"time"
 
+	"go.fd.io/govpp/api"
+
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/contract"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/interface_types"
 	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
@@ -44,6 +47,34 @@ var puntFromContract = map[upv1.PuntProtocol]uint8{
 // errAdopting refuses an apply or delete while the attachment's
 // adoption is rebuilding the registry (Driver.adopting).
 var errAdopting = errors.New("vpp driver: adoption in progress, the entity is retried after it")
+
+// sessionVerdict marks what a session plugin answered to an add (ADR
+// 0147), read from bng_ipoe's and bng_pppoe's add handlers:
+//
+//   - INVALID_VALUE, INVALID_VLAN, FEATURE_DISABLED: the plugin will
+//     not take the session as it stands (a field it refuses, a line
+//     without both tags on a circuit that matches any inner tag, a
+//     policer or a scheduler with no QoS plugin loaded). Rejected.
+//   - LIMIT_EXCEEDED, ENTRY_ALREADY_EXISTS: the session limit or the
+//     group table is full, or a framed route or an identity is another
+//     session's. No room.
+//
+// Every other answer names something not there yet (the circuit's
+// interface, a table) and is left as it is, as is an error that is not
+// the plugin's answer at all.
+func sessionVerdict(err error) error {
+	var rv api.VPPApiError
+	if !errors.As(err, &rv) {
+		return err
+	}
+	switch rv {
+	case api.INVALID_VALUE, api.INVALID_VLAN, api.FEATURE_DISABLED:
+		return contract.Rejected(err)
+	case api.LIMIT_EXCEEDED, api.ENTRY_ALREADY_EXISTS:
+		return contract.NoRoom(err)
+	}
+	return err
+}
 
 func (d *Driver) isAdopting() bool {
 	d.mu.Lock()
@@ -1392,7 +1423,7 @@ func (d *Driver) applyIpoeSession(id string, sess *upv1.IpoeSession) error {
 	det.BfdForwardingReset = want.Bfd.Enabled && prev == nil && d.restoringLost.Load()
 	idx, err := api.IpoeSessionAdd(ctx, det)
 	if err != nil {
-		return fmt.Errorf("ipoe_session %s: %w", id, err)
+		return fmt.Errorf("ipoe_session %s: %w", id, sessionVerdict(err))
 	}
 	want.Index = idx
 	d.circuits.putSession(want)

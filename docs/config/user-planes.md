@@ -334,7 +334,14 @@ plane takes the thing, or when the configuration no longer has it.
   epoch climbing; the user plane waits longer between each restart, up
   to 30 seconds;
 - `refused-entities`, how many things it refuses, and `refusals`, each
-  with its reason;
+  with its reason. A refusal that waits for something (a circuit or a
+  table not there yet) clears by itself. A subscriber session the
+  dataplane will not take at all, or has no room for, is ended by the
+  control plane when the user plane that refuses it is the one that
+  forwards for it: the subscriber gets a Stop with Lost Service and
+  can connect again, where it would otherwise sit online with nothing
+  forwarded. A backup member's refusal alone ends nothing and stays
+  listed here;
 - `host-findings`, what the host under the user plane lacks for the
   CPUs its dataplane polls on, read when the dataplane started and
   empty on a [prepared host](../deploy/host.md). A user plane with a

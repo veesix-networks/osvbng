@@ -2458,6 +2458,40 @@ func (p *Pipeline) OnSessionEvent(ev bus.Event) {
 	}
 }
 
+// OnSessionRejected is the bus handler for a session entity a UP will
+// not take (ADR 0147): the subscriber holds an address and a session
+// and the member forwards nothing for it, so the session ends through
+// the routine with Lost Service and its address goes back. Only the
+// word of the member that forwards for the session ends it: a backup's
+// rejection leaves a session its active member carries (point 3), and
+// is heard again at the UP's next retry should that member take over.
+// A rejection for an id that is no session on record (ended since, or
+// an entity of another kind) is dropped and counted, and a refused
+// ending (Redis away) is left to the UP's repeat.
+func (p *Pipeline) OnSessionRejected(ev bus.Event) {
+	st, ok := ev.Msg.(*upv1.EntityStatus)
+	if !ok {
+		return
+	}
+	p.mu.Lock()
+	s := p.sessions[st.GetEntityId()]
+	p.mu.Unlock()
+	if s == nil {
+		p.discard("rejection for a session not on record")
+		return
+	}
+	if !p.forwards(s, ev.Key) {
+		p.discard("rejection from a non-active member")
+		return
+	}
+	if err := p.Terminate(s.key, journalv1.TerminateCause_TERMINATE_CAUSE_LOST_SERVICE); err != nil {
+		p.discard("rejection refused")
+		p.sample.Error("ending a session its user plane rejected failed", "key", s.key, "err", err)
+		return
+	}
+	p.sample.Warn("session ended, its user plane will not take it", "key", s.key, "logical_up", ev.Key, "type", st.GetEntityType(), "detail", st.GetDetail())
+}
+
 // drainDrops ends every queued drop it can; what it cannot stays for
 // the next call.
 func (p *Pipeline) drainDrops() {

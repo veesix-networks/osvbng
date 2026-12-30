@@ -1156,6 +1156,12 @@ func (s *Server) Associate(stream grpc.BidiStreamingServer[upv1.UpMessage, upv1.
 			switch k := msg.GetKind().(type) {
 			case *upv1.UpMessage_EntityStatus:
 				s.noteRefusal(a, k.EntityStatus)
+				// A session the UP will not take is the pipeline's to end
+				// (ADR 0147): published as it arrived, keyed by the UP, as
+				// a session event is.
+				if st := k.EntityStatus; s.Bus != nil && st.GetResult() == upv1.ApplyResult_APPLY_RESULT_REJECTED && contract.IsSessionClass(st.GetEntityType()) {
+					s.Bus.Publish(bus.Event{Topic: bus.TopicSessionRejected, Key: logicalUP, At: time.Now(), Msg: st})
+				}
 				if k.EntityStatus.GetResult() != upv1.ApplyResult_APPLY_RESULT_OK {
 					s.sample.Warn("entity status",
 						"logical_up", logicalUP,

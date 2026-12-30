@@ -570,6 +570,7 @@ func main() {
 	srv.Bus = b
 	b.Subscribe(bus.TopicSessionsDropped, pipe.OnSessionsDropped)
 	b.Subscribe(bus.TopicSessionEvents, pipe.OnSessionEvent)
+	b.Subscribe(bus.TopicSessionRejected, pipe.OnSessionRejected)
 	b.Subscribe(bus.TopicSessionStats, pipe.OnSessionStats)
 	promoter := access.NewPromoter(log, cfg.Datastore(), srv, b)
 	promoter.SetReconcile(cfg.Reconcile)

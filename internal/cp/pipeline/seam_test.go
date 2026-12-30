@@ -278,6 +278,49 @@ func TestKeepaliveTimeoutEndsTheSessionThroughTheRoutine(t *testing.T) {
 	}
 }
 
+// ADR 0147 (#1023): a session entity its forwarding member will not
+// take ends the session through the routine with Lost Service, and the
+// record goes, so the address is free. A backup's rejection ends
+// nothing, nor does one for an id that is no session on record or a
+// message of another kind; an ending Redis refuses is counted and left
+// to the user plane's repeat.
+func TestASessionItsForwardingMemberRejectsEnds(t *testing.T) {
+	r, fe := pppoeRig(t)
+	r.p.HandlePunt("up1", &cpriv1.UpFrame{Circuit: &cpriv1.CircuitRef{AcId: "ac-g"}, Protocol: cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY})
+	f := fe.fctx
+	adm, _ := f.Admit("ac-g/aa", "aa", Evidence{}, Credentials{})
+	if err := f.Commit(adm, Binding{Address: net.IPv4(10, 1, 1, 10), Bound: true}, pppoeFill); err != nil {
+		t.Fatal(err)
+	}
+	id := SessionID("ac-g/aa")
+	rejected := func(up, id string) {
+		r.p.OnSessionRejected(bus.Event{Key: up, Msg: &upv1.EntityStatus{EntityType: "pppoe_session", EntityId: id,
+			Result: upv1.ApplyResult_APPLY_RESULT_REJECTED, Detail: "pppoe_session " + id + ": VPPApiError: Invalid value (-7)"}})
+	}
+	r.p.OnSessionRejected(bus.Event{Key: "up1", Msg: &upv1.Apply{}})
+	rejected("up2", id)
+	rejected("up1", "sess-unknown")
+	if n := r.p.counted(); len(fe.endings) != 0 || n["rejection from a non-active member"] != 1 || n["rejection for a session not on record"] != 1 {
+		t.Fatalf("endings %+v, counters %v", fe.endings, n)
+	}
+	rejected("up1", id)
+	if !reflect.DeepEqual(fe.endings, []ending{{"ac-g/aa", lostService}}) || len(r.live(t, journalv1.Kind_KIND_SESSION_CONTEXT)) != 0 {
+		t.Fatalf("endings %+v", fe.endings)
+	}
+	// The user plane repeats until the deletion reaches it: nothing more.
+	rejected("up1", id)
+	if len(fe.endings) != 1 {
+		t.Fatalf("a repeated rejection ended twice: %+v", fe.endings)
+	}
+	adm, _ = f.Admit("ac-g/aa", "aa", Evidence{}, Credentials{})
+	f.Commit(adm, Binding{Address: net.IPv4(10, 1, 1, 10), Bound: true}, pppoeFill)
+	r.redisAway()
+	rejected("up1", id)
+	if r.p.counted()["rejection refused"] != 1 || len(fe.endings) != 1 {
+		t.Fatalf("refused ending: %v %+v", r.p.counted(), fe.endings)
+	}
+}
+
 // ADR 0032 point 4 and 5, R-108, rule 10: an event from a member
 // placement does not name as the circuit's active is dropped and
 // counted (a backup never generates); the frame context names every
