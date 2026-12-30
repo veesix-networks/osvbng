@@ -532,8 +532,9 @@ func (f *Frontend) padr(fctx *pipeline.FrameContext, fr *Frame) {
 		f.sessions[key] = s
 		f.mu.Unlock()
 		// The link is up once the PADS leaves (rfc2516 sec 3: resources
-		// allocated once the session exists): LCP opens and the first
-		// Configure-Request follows the PADS.
+		// allocated once the session exists): LCP opens, and its first
+		// Configure-Request leaves when the host's first session frame
+		// shows it listening, or a Restart time from now (ADR 0146).
 		s.mu.Lock()
 		s.link.Open(now)
 		s.fctx = nil

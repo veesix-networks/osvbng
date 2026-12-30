@@ -200,10 +200,12 @@ func TestPeerMruBelow1280RefusesTheIpv6Half(t *testing.T) {
 	c := newClient(t, l, "ac-v6", 1)
 	rs := c.padi()
 	c.cookie, _ = rs[0].fr.Tag(tagACCookie)
-	rs = c.padr()
-	c.id = rs[0].fr.SessionID
-	c.ppp(protoLCP, packet{code: codeConfAck, id: rs[1].pkt.id, data: rs[1].pkt.data})
+	c.id = c.padr()[0].fr.SessionID
 	rs = c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions([]option{{typ: optMRU, data: be16(1200)}, {typ: optMagic, data: be32(c.magic)}})})
+	if len(rs) != 2 || rs[0].pkt.code != codeConfReq || rs[1].pkt.code != codeConfAck {
+		t.Fatalf("%s", describe(rs))
+	}
+	rs = append(rs[1:], c.ppp(protoLCP, packet{code: codeConfAck, id: rs[0].pkt.id, data: rs[0].pkt.data})...)
 	if len(rs) != 2 || rs[0].pkt.code != codeConfAck || rs[1].ppp != protoIPCP || l.fe.counted()["refused ipv6: peer mru below 1280"] != 1 {
 		t.Fatalf("%s %v", describe(rs), l.fe.counted())
 	}

@@ -543,9 +543,11 @@ func (c *client) ident() uint8 {
 	return c.nextID
 }
 
-// open runs discovery and LCP to Opened: the AC's Configure-Request
-// is acked as sent, the client's own (MRU 1492, its magic) is sent and
-// the AC's reply returned together with any packet that followed it.
+// open runs discovery and LCP to Opened: the PADS comes alone (ADR
+// 0146), the client's own Configure-Request (MRU 1492, its magic) draws
+// the AC's request and then its Configure-Ack, and the AC's request is
+// acked as sent. Returned are the AC's Configure-Ack and any packet
+// that followed the opening.
 func (c *client) open() []*reply {
 	c.t.Helper()
 	rs := c.padi()
@@ -553,17 +555,25 @@ func (c *client) open() []*reply {
 		c.t.Fatalf("padi answered with %+v", rs)
 	}
 	c.cookie, _ = rs[0].fr.Tag(tagACCookie)
-	rs = c.padr()
-	if len(rs) != 2 || rs[0].fr.Code != codePADS || rs[1].ppp != protoLCP || rs[1].pkt.code != codeConfReq {
+	req := c.start()
+	return append([]*reply{req[1]}, c.ppp(protoLCP, packet{code: codeConfAck, id: req[0].pkt.id, data: req[0].pkt.data})...)
+}
+
+// start sends the PADR and the client's first Configure-Request, and
+// returns the AC's own request and its Configure-Ack, in that order.
+func (c *client) start() []*reply {
+	c.t.Helper()
+	rs := c.padr()
+	if len(rs) != 1 || rs[0].fr.Code != codePADS {
 		c.t.Fatalf("padr answered with %d frames", len(rs))
 	}
 	c.id = rs[0].fr.SessionID
-	req := rs[1]
-	if out := c.ppp(protoLCP, packet{code: codeConfAck, id: req.pkt.id, data: req.pkt.data}); len(out) != 0 {
-		c.t.Fatalf("configure-ack answered with %+v", out[0])
-	}
 	opts := []option{{typ: optMRU, data: be16(pppoeMRU)}, {typ: optMagic, data: be32(c.magic)}}
-	return c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)})
+	rs = c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)})
+	if len(rs) != 2 || rs[0].ppp != protoLCP || rs[0].pkt.code != codeConfReq || rs[1].pkt.code != codeConfAck {
+		c.t.Fatalf("the first configure-request answered with %d frames", len(rs))
+	}
+	return rs
 }
 
 // chapResponse answers a Challenge for a user (rfc1994 4.1: MD5 over
@@ -644,8 +654,10 @@ func TestFullExchangeChapInstallsThePppoeSession(t *testing.T) {
 	if len(c.cookie) != 20 {
 		t.Fatalf("cookie %x", c.cookie)
 	}
+	// The PADS leaves alone: our Configure-Request waits for the host's
+	// first frame (ADR 0146).
 	rs = c.padr()
-	if len(rs) != 2 || rs[0].fr.Code != codePADS || rs[1].ppp != protoLCP {
+	if len(rs) != 1 || rs[0].fr.Code != codePADS {
 		t.Fatalf("padr answered with %d frames", len(rs))
 	}
 	c.id = rs[0].fr.SessionID
@@ -655,8 +667,14 @@ func TestFullExchangeChapInstallsThePppoeSession(t *testing.T) {
 	if hu, _ := rs[0].fr.Tag(tagHostUniq); string(hu) != string(c.hostUniq) {
 		t.Fatal("pads without the host-uniq")
 	}
-	req := rs[1]
-	if req.fr.SessionID != c.id || req.pkt.code != codeConfReq {
+	// The client's request draws ours ahead of its Configure-Ack.
+	opts := []option{{typ: optMRU, data: be16(pppoeMRU)}, {typ: optMagic, data: be32(c.magic)}}
+	rs = c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)})
+	if len(rs) != 2 || rs[1].pkt.code != codeConfAck {
+		t.Fatalf("client request answered with %d frames", len(rs))
+	}
+	req := rs[0]
+	if req.fr.SessionID != c.id || req.ppp != protoLCP || req.pkt.code != codeConfReq {
 		t.Fatalf("lcp request %+v", req)
 	}
 	if mru, _ := req.option(optMRU); u16(mru) != pppoeMRU {
@@ -671,15 +689,12 @@ func TestFullExchangeChapInstallsThePppoeSession(t *testing.T) {
 	if len(l.store.entities) != 0 {
 		t.Fatal("entity before the session")
 	}
-	// The client acks ours; its own request is acked and the Challenge
-	// follows, naming the AC.
-	c.ppp(protoLCP, packet{code: codeConfAck, id: req.pkt.id, data: req.pkt.data})
-	opts := []option{{typ: optMRU, data: be16(pppoeMRU)}, {typ: optMagic, data: be32(c.magic)}}
-	rs = c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)})
-	if len(rs) != 2 || rs[0].pkt.code != codeConfAck || rs[1].ppp != protoCHAP || rs[1].pkt.code != chapChallenge {
-		t.Fatalf("client request answered with %d frames", len(rs))
+	// The client acks ours and the Challenge follows, naming the AC.
+	rs = c.ppp(protoLCP, packet{code: codeConfAck, id: req.pkt.id, data: req.pkt.data})
+	if len(rs) != 1 || rs[0].ppp != protoCHAP || rs[0].pkt.code != chapChallenge {
+		t.Fatalf("the ack of our request answered with %d frames", len(rs))
 	}
-	challenge := rs[1]
+	challenge := rs[0]
 	if n := int(challenge.pkt.data[0]); n != challengeLen || string(challenge.pkt.data[1+n:]) != "vbng-lab" {
 		t.Fatalf("challenge %x", challenge.pkt.data)
 	}
