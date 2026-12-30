@@ -859,6 +859,44 @@ func TestDeclineWithholdsTheAddress(t *testing.T) {
 	}
 }
 
+// rfc2131 4.3.3, 4.4.1 Table 5 (DH4-13, #1048): a DECLINE is acted on
+// only when it names the address the client was given and no other
+// server. One that names another address, a client with none, or
+// another server's identifier withholds nothing and ends nothing, so a
+// client cannot take a pool's free addresses out of use.
+func TestADeclineOfAnAddressThatIsNotTheClientsWithholdsNothing(t *testing.T) {
+	l := rig(t)
+	stranger := net.HardwareAddr{2, 0, 0, 0, 0, 9}
+	// A client with no offer declines the first two addresses.
+	for _, ip := range []string{"10.1.1.10", "10.1.1.11"} {
+		l.punt(t, "ac-1", clientFrame{msgType: dhcpv4.TypeDecline, mac: stranger, requested: net.ParseIP(ip), serverID: serverIP})
+	}
+	l.punt(t, "ac-1", clientFrame{msgType: dhcpv4.TypeDiscover, mac: subMAC})
+	if got := l.inj.last(t).yiaddr; !got.Equal(net.IPv4(10, 1, 1, 10)) {
+		t.Fatalf("offered %v: a stranger's decline withheld the address", got)
+	}
+	// The client itself declines an address that is not its own, then
+	// its own to another server: the offer stands.
+	l.punt(t, "ac-1", clientFrame{msgType: dhcpv4.TypeDecline, mac: subMAC, requested: net.ParseIP("10.1.1.11"), serverID: serverIP})
+	l.punt(t, "ac-1", clientFrame{msgType: dhcpv4.TypeDecline, mac: subMAC, requested: net.ParseIP("10.1.1.10"), serverID: net.IPv4(192, 0, 2, 9)})
+	if bind, held := l.alloc.Lookup(key7); !held || !bind.Address.Equal(net.IPv4(10, 1, 1, 10)) {
+		t.Fatalf("the offer after two declines that were not about it: %+v %v", bind, held)
+	}
+	other := net.HardwareAddr{2, 0, 0, 0, 0, 8}
+	l.punt(t, "ac-1", clientFrame{msgType: dhcpv4.TypeDiscover, mac: other})
+	if got := l.inj.last(t).yiaddr; !got.Equal(net.IPv4(10, 1, 1, 11)) {
+		t.Fatalf("the next client was offered %v: 10.1.1.11 was withheld", got)
+	}
+	if c := l.fe.counted(); c["dhcpv4-declines"] != 0 {
+		t.Fatalf("counters %v", c)
+	}
+	// Its own address, naming us: withheld, the attempt over.
+	l.punt(t, "ac-1", clientFrame{msgType: dhcpv4.TypeDecline, mac: subMAC, requested: net.ParseIP("10.1.1.10"), serverID: serverIP})
+	if _, held := l.alloc.Lookup(key7); held || l.fe.counted()["dhcpv4-declines"] != 1 {
+		t.Fatalf("the client's own decline: held %v, counters %v", held, l.fe.counted())
+	}
+}
+
 // rfc2131 4.3.5 (DH4-15): an INFORM from a held client is answered to
 // ciaddr with the parameters and no lease, no yiaddr; anyone else gets
 // silence.

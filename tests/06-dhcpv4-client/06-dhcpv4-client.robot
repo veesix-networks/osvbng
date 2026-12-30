@@ -158,6 +158,23 @@ A Client Message With A Wrong UDP Checksum Is Dropped And Counted
     ${now} =    Count Log Lines    ${cp}    inform from a client we do not hold
     Should Be Equal As Integers    ${now}    ${seen}    the INFORM with a wrong checksum reached the control plane
 
+A Decline Of An Address That Is Not The Client's Changes Nothing
+    [Documentation]    4.3.3, 4.4.1 Table 5 (DH4-13, #1048): a DECLINE is
+    ...    about the address the client was given. One that names
+    ...    another address of the pool, or the client's own address and
+    ...    another server, is dropped with its reason: nothing is
+    ...    withheld, so a client cannot empty a pool, and the session
+    ...    stays.
+    ${reply} =    Client Decline    ${subscribers}    ${iface}    ${mac-a}    ${gateway}    10.1.1.50    ${opt82}
+    Reply Should Be Silence    ${reply}
+    Wait For Log Line    ${cp}    decline of an address that is not the client    5s
+    ${reply} =    Client Decline    ${subscribers}    ${iface}    ${mac-a}    192.0.2.9    ${address}    ${opt82}
+    Reply Should Be Silence    ${reply}
+    Wait For Log Line    ${cp}    decline names server 192.0.2.9    5s
+    ${withheld} =    Count Log Lines    ${cp}    address declined by subscriber, withheld
+    Should Be Equal As Integers    ${withheld}    0    a decline that was not about the client's lease was acted on
+    Wait For Sessions In VPP    ${up1}    1
+
 Decline Withholds The Address And Ends The Session
     [Documentation]    4.3.3 (DH4-13): the client found its address in
     ...    use; the server answers nothing, warns the operator, ends
