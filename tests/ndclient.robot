@@ -115,6 +115,14 @@ Reply Should Be Silence
     [Arguments]    ${reply}
     Should Be Equal    ${reply}    ${None}    expected silence, got ${reply}
 
+Client Echo Request Over PPPoE
+    [Documentation]    The Echo Request framed inside a live PPPoE
+    ...    session, from the peer's link-local (osvbng #1043).
+    [Arguments]    ${container}    ${iface}    ${mac}    ${session_id}    ${ac_mac}    ${target}    ${link_local}    ${vlan}=${EMPTY}
+    ${tags} =    Set Variable If    '${vlan}' != ''    --vlan ${vlan}    ${EMPTY}
+    ${out} =    ND Client    ${container}    ${iface}    ${mac}    echo ${target}    pre=--pppoe ${session_id} --dst-mac ${ac_mac} --link-local ${link_local} ${tags}
+    RETURN    ${out}[reply]
+
 Client Neighbor Solicitation Over PPPoE
     [Documentation]    The NS framed inside a live PPPoE session (rfc5072
     ...    sec 2) toward the AC's MAC: the router's NA on a PPP link
