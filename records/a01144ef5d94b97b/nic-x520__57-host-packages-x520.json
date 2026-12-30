@@ -1,0 +1,10 @@
+{
+  "leg": "nic-x520",
+  "suite": "57-host-packages-x520",
+  "digest": "18950a12f190cddc",
+  "product": "a01144ef5d94b97b",
+  "pass": true,
+  "run": "52782166370",
+  "commit": "8dfc7c5e6ea8e59e8570d5dd8737478d0caa77f9",
+  "at": "2026-12-30T19:04:07Z"
+}
