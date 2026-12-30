@@ -297,6 +297,51 @@ func TestBuildCopiesClientFieldsAndAddressesPerSection41(t *testing.T) {
 
 func first(p []byte, _ bool) []byte { return p }
 
+// rfc6842 sec 3 (DH4-65): the client identifier a client sent comes
+// back unaltered in the OFFER, the ACK and the NAK, and a client that
+// sent none is sent none.
+func TestBuildReturnsTheClientIdentifierTheClientSent(t *testing.T) {
+	id := []byte{1, 2, 0, 0, 0, 0, 1}
+	with := *req
+	with.ClientID = id
+	for _, typ := range []uint8{TypeOffer, TypeAck, TypeNak} {
+		d := decode(t, first(Build(&with, Reply{Type: typ, YourIP: your, ServerID: gw})))
+		if !bytes.Equal(d.opts[OptClientID], id) {
+			t.Fatalf("type %d: client identifier %x, want %x", typ, d.opts[OptClientID], id)
+		}
+		if d := decode(t, first(Build(req, Reply{Type: typ, YourIP: your, ServerID: gw}))); d.opts[OptClientID] != nil {
+			t.Fatalf("type %d: a client identifier was sent to a client that sent none", typ)
+		}
+	}
+}
+
+// rfc951 sec 3, rfc1542 2.1 (DH4-66): nothing leaves shorter than the
+// 300 octets of a BOOTP message; what a short payload is filled with
+// is pad options after its end option (rfc2132 3.2), and a payload
+// already that long is sent as it is.
+func TestNoMessageLeavesShorterThanABootpMessage(t *testing.T) {
+	p, _ := Build(req, Reply{Type: TypeNak, ServerID: gw})
+	dhcp := p[28:]
+	if len(dhcp) != minBootpLen || int(binary.BigEndian.Uint16(p[24:26])) != 8+minBootpLen || int(binary.BigEndian.Uint16(p[2:4])) != len(p) {
+		t.Fatalf("a nak of %d octets, udp length %d, ip length %d of %d", len(dhcp), binary.BigEndian.Uint16(p[24:26]), binary.BigEndian.Uint16(p[2:4]), len(p))
+	}
+	end := bytes.IndexByte(dhcp[headerLen+4:], OptEnd)
+	if end < 0 || !bytes.Equal(dhcp[headerLen+4+end+1:], make([]byte, len(dhcp)-headerLen-4-end-1)) {
+		t.Fatalf("the fill after the end option is not pad options: %x", dhcp[headerLen+4:])
+	}
+	// A relayed payload shorter than that is filled the same way, and
+	// the caller's slice is left as it was.
+	short := append(make([]byte, headerLen, headerLen+200), MagicCookie...)
+	short = append(short, OptMessageType, 1, TypeDiscover, OptEnd)
+	if out := Datagram(gw, your, ServerPort, ServerPort, short); len(out) != 28+minBootpLen || len(short) != headerLen+8 {
+		t.Fatalf("a relayed payload of %d octets left as %d", len(short), len(out)-28)
+	}
+	long := make([]byte, 400)
+	if out := Datagram(gw, your, ServerPort, ClientPort, long); len(out) != 28+400 {
+		t.Fatalf("a 400 octet payload left as %d", len(out)-28)
+	}
+}
+
 // rfc3046 2.2 (DH4-20): the whole option 82 comes back as the last
 // option; when it cannot fit the client's maximum message size the
 // reply goes without it and the caller counts.
