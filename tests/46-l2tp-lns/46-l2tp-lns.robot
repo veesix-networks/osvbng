@@ -1022,6 +1022,41 @@ A Session With No SLAAC Source Is Addressed By DHCPv6 Alone
     ...    Docker Exec Should Succeed    ${lac1}    ping -6 -c 3 -i 0.3 -W 2 -I ${address} ${core-ip6}
     [Teardown]    Put The Dual Profile Back
 
+The Link's Router Answers An Echo And A Neighbor Solicitation For Its Link-Local
+    [Documentation]    ADR 0087's amendment of 2026-12-30 (osvbng #1044;
+    ...    rfc4443 4.2, rfc4861 7.2.4, 4.6.1): a CPE tests its default
+    ...    router by pinging the address its Router Advertisements come
+    ...    from, and a host probes it with a Neighbor Solicitation. A
+    ...    session has no interface, so that address is no address of
+    ...    the member's: bng_srg answers for it as the link's router, in
+    ...    the session the request came out of. The echo is answered
+    ...    from the peer's link-local and from its SLAAC address; the
+    ...    advertisement has R, S and O set and no link-layer option
+    ...    (24 octets); a solicitation for another link-local draws
+    ...    nothing. Unanswered, each of these was looked up on the
+    ...    core port and solicited for there.
+    Quiet The LACs
+    Start xl2tpd    ${lac1}
+    LAC Places A Call    ${lac1}    plain
+    Wait Until Keyword Succeeds    45s    1s    Only Session Is    ${lac1}    ${lac1-ip}    plain
+    Wait For pppd Log    ${lac1}    plain    remote LL address fe80::
+    Wait Until Keyword Succeeds    20s    1s    pppd Should Hold A Global Address In    ${lac1}    ppp0    2001:db8:
+    ${router} =    The Link's Router    ${lac1}    ppp0
+    ${global} =    pppd IPv6 Addresses    ${lac1}    ppp0    global
+    Docker Exec Should Succeed    ${lac1}    ping -6 -c 3 -i 0.3 -W 2 ${router}%ppp0
+    Docker Exec Should Succeed    ${lac1}    ping -6 -c 3 -i 0.3 -W 2 -I ${global}[0] ${router}%ppp0
+    FOR    ${how}    IN    ${EMPTY}    --multicast
+        ${text} =    Docker Exec Should Succeed    ${lac1}    python3 /lib/ns-send.py --iface ppp0 --target ${router} ${how}
+        ${out} =    Evaluate    json.loads($text)    modules=json
+        Should Not Be Equal    ${out}[na]    ${None}    the link's router did not answer a solicitation for ${router} sent to ${out}[sent_to]
+        Should Be Equal    ${out}[na][src]    ${router}
+        Should Be True    ${out}[na][router] and ${out}[na][solicited] and ${out}[na][override]    the advertisement's flags: ${out}[na]
+        Should Be Equal As Integers    ${out}[na][length]    24    a link-layer option on a PPP link: ${out}[na]
+    END
+    ${text} =    Docker Exec Should Succeed    ${lac1}    python3 /lib/ns-send.py --iface ppp0 --target fe80::dead --timeout 1
+    ${out} =    Evaluate    json.loads($text)    modules=json
+    Should Be Equal    ${out}[na]    ${None}    a solicitation for an address that is not the router's was answered: ${out}
+
 A Release Withdraws The Delegated Prefix
     [Documentation]    design/l2tp.md "DHCPv6" (a Release answers and
     ...    reinstalls; rfc8415 18.3.7): dhcp6c, stopped, releases what
@@ -1387,6 +1422,16 @@ Session And Tunnel Should End
     Wait For L2TP Sessions In VPP    ${up1}    0
     Wait For No Established L2TP Tunnels    ${cp}    ${lac-ip}    20s
     Wait For pppd Gone    ${lac}    ${section}    20s
+
+The Link's Router
+    [Documentation]    The link-local at the other end of a pppd
+    ...    interface: the peer address IPv6CP gave the kernel, which is
+    ...    the address the link's Router Advertisements come from.
+    [Arguments]    ${lac}    ${ifname}
+    ${rc}    ${out} =    Docker Exec    ${lac}    ip -6 -o addr show dev ${ifname} scope link
+    ${peer} =    Get Regexp Matches    ${out}    peer ([0-9a-f:]+)    1
+    Should Not Be Empty    ${peer}    ${ifname} in ${lac} has no IPv6 peer: ${out}
+    RETURN    ${peer}[0]
 
 LAC Pings Through
     [Documentation]    Three pings from the LAC node out of a pppd
