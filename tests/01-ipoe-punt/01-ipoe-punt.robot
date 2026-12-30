@@ -287,7 +287,7 @@ A Circuit Retuned On Its Grouped Port Stays In Its Group
     ...    The circuit is put back as the suite found it.
     ${before} =    Group Row Field    4
     Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/circuit-ac-1-inner-8.json    entity-disruptive
-    Docker Exec Should Succeed    ${subscribers}    sh -c 'sed "s/\\\\(inner-vlan-m[a-z]*.: \\\\)7/\\\\18/" /config/config.json > /tmp/config-retuned.json'
+    Docker Exec Should Succeed    ${subscribers}    sed "s/\\\\(inner-vlan-m[a-z]*.: \\\\)7/\\\\18/" /config/config.json > /tmp/config-retuned.json
     Start BNG Blaster In Background    ${subscribers}    /tmp/config-retuned.json
     Wait For Sessions Established    ${subscribers}    ${session-count}
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=6
