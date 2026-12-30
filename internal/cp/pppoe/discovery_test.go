@@ -88,11 +88,11 @@ func TestDiscoveryOnAPortInTwoGroupsFollowsThePlacedGroup(t *testing.T) {
 	if out := discover(one, "up2", codePADR); len(out) != 0 {
 		t.Fatalf("the other member's padr was answered: %+v", out)
 	}
-	// From up1: the PADS and the first LCP Configure-Request, both
-	// through up1 naming srg-1.
+	// From up1: the PADS, through up1 naming srg-1. The first LCP
+	// Configure-Request waits for the host's first frame (ADR 0146).
 	out = discover(one, "up1", codePADR)
-	if len(out) != 2 || out[0].up != "up1" || out[0].frame.GetSrgId() != "srg-1" || out[1].up != "up1" || out[1].frame.GetSrgId() != "srg-1" || out[1].frame.GetProtocol() != cpriv1.Protocol_PROTOCOL_PPPOE_SESSION {
-		t.Fatalf("pads and lcp: %+v", out)
+	if len(out) != 1 || out[0].up != "up1" || out[0].frame.GetSrgId() != "srg-1" {
+		t.Fatalf("pads: %+v", out)
 	}
 	if s := l.session(one.key); s == nil || s.group != "srg-1" {
 		t.Fatalf("the link's group: %+v", s)
@@ -157,7 +157,7 @@ func TestAServiceNameErrorLeavesALinksPlacement(t *testing.T) {
 		l.puntFrom("up2", "ac-gl", disc, linked.mac, BuildDiscovery(codePADR, 0, []Tag{{Type: tagServiceName, Value: []byte(name)}, {Type: tagHostUniq, Value: linked.hostUniq}, {Type: tagACCookie, Value: linked.cookie}}))
 		return l.inj.take(t)
 	}
-	if rs := padr(""); len(rs) != 2 || rs[0].fr.Code != codePADS || rs[0].fr.SessionID == 0 {
+	if rs := padr(""); len(rs) != 1 || rs[0].fr.Code != codePADS || rs[0].fr.SessionID == 0 {
 		t.Fatalf("padr answered with %s", describe(rs))
 	}
 	if rs := padr("tv"); len(rs) != 1 || rs[0].fr.SessionID != 0 || rs[0].fr.count(tagServiceNameError) != 1 {
@@ -275,7 +275,7 @@ func TestTheOtherMembersCopyIsDroppedAtEveryStepOfALink(t *testing.T) {
 	c.cookie, _ = pado.fr.Tag(tagACCookie)
 	l.puntFrom("up2", "ac-g", disc, c.mac, BuildDiscovery(codePADR, 0, []Tag{{Type: tagServiceName}, {Type: tagHostUniq, Value: c.hostUniq}, {Type: tagACCookie, Value: c.cookie}}))
 	rs = l.inj.take(t)
-	if len(rs) != 2 || rs[0].fr.Code != codePADS || rs[1].ppp != protoLCP || rs[1].pkt.code != codeConfReq {
+	if len(rs) != 1 || rs[0].fr.Code != codePADS {
 		t.Fatalf("padr answered with %s", describe(rs))
 	}
 	c.id = rs[0].fr.SessionID
@@ -283,15 +283,16 @@ func TestTheOtherMembersCopyIsDroppedAtEveryStepOfALink(t *testing.T) {
 		t.Fatalf("the link's group: %+v", s)
 	}
 
-	// The client's Configure-Request: up1's copy is not answered, up2's
-	// is.
+	// The client's Configure-Request: up1's copy is not answered and
+	// does not bring LCP up, up2's draws our own request and the
+	// Configure-Ack (ADR 0146).
 	opts := []option{{typ: optMRU, data: be16(pppoeMRU)}, {typ: optMagic, data: be32(c.magic)}}
 	req := BuildSession(c.id, protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)}.encode())
 	l.puntFrom("up1", "ac-g", sess, c.mac, req)
 	l.inj.none(t)
 	l.puntFrom("up2", "ac-g", sess, c.mac, req)
-	if ack := l.inj.one(t); ack.up != "up2" || ack.ppp != protoLCP || ack.pkt.code != codeConfAck {
-		t.Fatalf("up2's configure-request answered with %+v", ack.pkt)
+	if rs = l.inj.take(t); len(rs) != 2 || rs[0].up != "up2" || rs[0].pkt.code != codeConfReq || rs[1].up != "up2" || rs[1].ppp != protoLCP || rs[1].pkt.code != codeConfAck {
+		t.Fatalf("up2's configure-request answered with %s", describe(rs))
 	}
 
 	// The PADT: up1's copy leaves the session as it was, up2's ends it.
@@ -445,7 +446,7 @@ func TestPadrNeedsAValidCookie(t *testing.T) {
 		t.Fatalf("dropped %d", n)
 	}
 	l.now = t0.Add(60 * time.Second)
-	if rs := c.padr(); len(rs) != 2 || rs[0].fr.Code != codePADS {
+	if rs := c.padr(); len(rs) != 1 || rs[0].fr.Code != codePADS {
 		t.Fatalf("previous bucket refused: %d frames", len(rs))
 	}
 	c2 := newClient(t, l, "ac-1", 3)
@@ -477,7 +478,7 @@ func TestPadoCarriesAcNameServiceNameCookieAndEchoesHostUniq(t *testing.T) {
 	p = BuildDiscovery(codePADR, 0, []Tag{{Type: tagServiceName, Value: []byte("isp")}, {Type: tagACCookie, Value: c.cookie}, {Type: tagHostUniq, Value: c.hostUniq}})
 	l.punt("ac-1", cpriv1.Protocol_PROTOCOL_PPPOE_DISCOVERY, c.mac, p)
 	rs := l.inj.take(t)
-	if len(rs) != 2 || rs[0].fr.Code != codePADS || rs[0].fr.count(tagServiceName) != 1 {
+	if len(rs) != 1 || rs[0].fr.Code != codePADS || rs[0].fr.count(tagServiceName) != 1 {
 		t.Fatalf("pads %+v", rs)
 	}
 	if sn, _ := rs[0].fr.Tag(tagServiceName); string(sn) != "isp" {
@@ -669,7 +670,7 @@ func TestPadsAllocatesAPerPairRandomSessionId(t *testing.T) {
 	}
 	c := newClient(t, l, "ac-none", 3)
 	c.cookie, _ = c.padi()[0].fr.Tag(tagACCookie)
-	if rs := c.padr(); len(rs) != 2 || rs[0].fr.SessionID != 4242 {
+	if rs := c.padr(); len(rs) != 1 || rs[0].fr.SessionID != 4242 {
 		t.Fatalf("the one free id not chosen: %+v", rs)
 	}
 	c.id = 4242
@@ -702,7 +703,7 @@ func TestDuplicatePadrReemitsOrReplaces(t *testing.T) {
 	}
 	c.hostUniq = []byte{9}
 	rs := c.padr()
-	if len(rs) != 3 || rs[0].fr.Code != codePADT || rs[0].fr.SessionID != c.id || rs[1].fr.Code != codePADS || rs[1].fr.SessionID == c.id {
+	if len(rs) != 2 || rs[0].fr.Code != codePADT || rs[0].fr.SessionID != c.id || rs[1].fr.Code != codePADS || rs[1].fr.SessionID == c.id {
 		t.Fatalf("restarted client answered with %d frames", len(rs))
 	}
 	c.id = rs[1].fr.SessionID
@@ -710,9 +711,12 @@ func TestDuplicatePadrReemitsOrReplaces(t *testing.T) {
 		t.Fatalf("counters %v", n)
 	}
 	// Installed, then forgotten by a restart: the record ends it.
-	c.ppp(protoLCP, packet{code: codeConfAck, id: rs[2].pkt.id, data: rs[2].pkt.data})
 	opts := []option{{typ: optMRU, data: be16(pppoeMRU)}, {typ: optMagic, data: be32(c.magic)}}
-	out := c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)})
+	rs = c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)})
+	if len(rs) != 2 || rs[0].pkt.code != codeConfReq {
+		t.Fatalf("the first configure-request after the restart answered with %s", describe(rs))
+	}
+	out := append(rs[1:], c.ppp(protoLCP, packet{code: codeConfAck, id: rs[0].pkt.id, data: rs[0].pkt.data})...)
 	if len(out) != 2 {
 		t.Fatalf("lcp open after the restart answered with %d frames; counters %v; session %+v", len(out), l.fe.counted(), l.session(c.key))
 	}
@@ -723,15 +727,18 @@ func TestDuplicatePadrReemitsOrReplaces(t *testing.T) {
 	l.fe.mu.Unlock()
 	c.hostUniq = []byte{10}
 	rs = c.padr()
-	if len(rs) != 3 || rs[0].fr.Code != codePADT || rs[0].fr.SessionID != old || rs[1].fr.Code != codePADS {
+	if len(rs) != 2 || rs[0].fr.Code != codePADT || rs[0].fr.SessionID != old || rs[1].fr.Code != codePADS {
 		t.Fatalf("restarted client after a cp restart answered with %d frames", len(rs))
 	}
 	if len(l.store.deletions) != 1 || l.store.deletions[0].GetEntityType() != "pppoe_session" {
 		t.Fatalf("deletions %+v", l.store.deletions)
 	}
 	c.id = rs[1].fr.SessionID
-	c.ppp(protoLCP, packet{code: codeConfAck, id: rs[2].pkt.id, data: rs[2].pkt.data})
-	out = c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)})
+	rs = c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions(opts)})
+	if len(rs) != 2 || rs[0].pkt.code != codeConfReq {
+		t.Fatalf("the first configure-request after the second restart answered with %s", describe(rs))
+	}
+	out = append(rs[1:], c.ppp(protoLCP, packet{code: codeConfAck, id: rs[0].pkt.id, data: rs[0].pkt.data})...)
 	if len(out) != 2 {
 		t.Fatalf("lcp open after the second restart answered with %d frames", len(out))
 	}
@@ -902,9 +909,13 @@ func TestSessionFrameHasNoHdlcFields(t *testing.T) {
 	c := newClient(t, l, "ac-none", 1)
 	c.cookie, _ = c.padi()[0].fr.Tag(tagACCookie)
 	c.id = c.padr()[0].fr.SessionID
-	// Before LCP Opened nothing is rejected (rfc1661 5.7).
+	// Before LCP Opened nothing is rejected (rfc1661 5.7): the host's
+	// first frame brings LCP up, so our Configure-Request leaves (ADR
+	// 0146), and nothing else does.
 	l.punt("ac-none", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, c.mac, BuildSession(c.id, 0x8057, []byte{1, 1, 0, 4}))
-	l.inj.none(t)
+	if first := l.inj.one(t); first.ppp != protoLCP || first.pkt.code != codeConfReq {
+		t.Fatalf("the first frame of a host was answered with %+v", first.pkt)
+	}
 	c = newClient(t, l, "ac-none", 2)
 	establish(t, c)
 	l.punt("ac-none", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, c.mac, BuildSession(c.id, 0xff03, append(be16(protoLCP), 9, 1, 0, 8, 0, 0, 0, 0)))

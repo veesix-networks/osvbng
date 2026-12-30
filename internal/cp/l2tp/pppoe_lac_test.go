@@ -121,17 +121,19 @@ func (s *subscriber) connect() (acRequest, ownRequest, challenge, response []byt
 		s.t.Fatalf("the PADR was answered with code %#x", confirm.fr.Code)
 	}
 	s.id = confirm.fr.SessionID
-	request := s.next("the AC's Configure-Request")
-	if request.protocol != lcp || request.code != confReq {
-		s.t.Fatalf("after the PADS the AC sent protocol %#x code %d", request.protocol, request.code)
-	}
-	acRequest = request.data
-	s.ppp(lcp, confAck, request.id, request.data)
+	// The host speaks first on PPPoE (ADR 0146): its Configure-Request
+	// draws the AC's own, then the Configure-Ack.
 	ownRequest = []byte{optMRU, 4, 0x05, 0xd4, optMagic, 6, 1, 2, 3, 4}
 	s.ppp(lcp, confReq, 1, ownRequest)
+	request := s.next("the AC's Configure-Request")
+	if request.protocol != lcp || request.code != confReq {
+		s.t.Fatalf("our Configure-Request drew protocol %#x code %d first", request.protocol, request.code)
+	}
+	acRequest = request.data
 	if ack := s.next("the AC's Configure-Ack"); ack.protocol != lcp || ack.code != confAck {
 		s.t.Fatalf("our Configure-Request was answered with protocol %#x code %d", ack.protocol, ack.code)
 	}
+	s.ppp(lcp, confAck, request.id, request.data)
 	// The profile's default authentication is CHAP with MD5 (rfc1994
 	// 4.1): the Response is MD5 over the Identifier, the secret and
 	// the Challenge Value, then the Name.

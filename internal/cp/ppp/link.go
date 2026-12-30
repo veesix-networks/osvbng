@@ -110,6 +110,16 @@ type Inputs struct {
 	// accepted all the same. False is PPPoE, where rfc2516 sec 7 bans
 	// both and the dataplane reads the Protocol field at a fixed offset.
 	ReceivesCompressed bool
+	// PeerSpeaksFirst is a transport whose peer may not yet hear us
+	// when it comes up (ADR 0146). On PPPoE a host whose PPP runs in its
+	// kernel discards session frames from the PADS until it has
+	// connected its session socket, so a Configure-Request sent with the
+	// PADS is lost and the link waits one Restart time for the resend.
+	// LCP's Up event (rfc1661 4.3: the lower layer is ready to carry
+	// packets) is then the peer's first frame, which proves it listens,
+	// or one Restart time after Open for a peer that waits for us. False
+	// is a transport that is ready when it exists: Up at Open.
+	PeerSpeaksFirst bool
 	// Proxy is another end's record of this link, handed over with it
 	// (ADR 0077 point 1), nil when there is none. AdoptLCP and
 	// AdoptAuthentication are the operator's word on each half (point
@@ -235,6 +245,11 @@ type Link struct {
 	closeCause journalv1.TerminateCause
 	reason     string
 
+	// upAt is when LCP's Up event is due on a link whose peer speaks
+	// first and has not spoken yet (Inputs.PeerSpeaksFirst); zero once
+	// LCP is up, and on every other link.
+	upAt time.Time
+
 	// What Open took over from Inputs.Proxy, for Adopted.
 	adoptedLCP  bool
 	adoptedAuth bool
@@ -285,13 +300,29 @@ func Restore(host Host, cfg Config, in Inputs, st State, v4 IPv4, v4Opened bool,
 
 // Open brings the link up under LCP: the transport is there, so the
 // first Configure-Request leaves (rfc1661 3.4), unless the link was
-// handed over with a record that is adopted.
+// handed over with a record that is adopted. On a transport whose peer
+// speaks first the link is opened and LCP waits in Starting for its
+// lower layer (4.2: "a lower layer Up event is still pending"), which
+// lowerUp reports.
 func (l *Link) Open(now time.Time) {
 	l.at = now
 	if l.adopt(now) {
 		return
 	}
 	l.lcp.a.handle(evOpen, now)
+	if l.in.PeerSpeaksFirst {
+		l.upAt = now.Add(l.cfg.RestartTimer)
+		return
+	}
+	l.lcp.a.handle(evUp, now)
+}
+
+// lowerUp is LCP's Up event on a link that waited for it (ADR 0146):
+// from Receive at the peer's first frame, before the frame is handled,
+// so our Configure-Request leaves ahead of the answer to the peer's;
+// from Tick one Restart time after Open, for a peer that sent nothing.
+func (l *Link) lowerUp(now time.Time) {
+	l.upAt = time.Time{}
 	l.lcp.a.handle(evUp, now)
 }
 
@@ -347,6 +378,9 @@ func (l *Link) Adopted() (lcp, authentication bool) { return l.adoptedLCP, l.ado
 // read on a link that receives compressed frames (split).
 func (l *Link) Receive(frame []byte, now time.Time) {
 	l.at = now
+	if !l.upAt.IsZero() {
+		l.lowerUp(now)
+	}
 	protocol, info, ok := split(frame, l.in.ReceivesCompressed)
 	if !ok {
 		l.host.Count("protocol-rejects")
@@ -414,6 +448,9 @@ func (l *Link) Receive(frame []byte, now time.Time) {
 // frontend through Host as a frame's decision does.
 func (l *Link) Tick(now time.Time) {
 	l.at = now
+	if !l.upAt.IsZero() && !now.Before(l.upAt) {
+		l.lowerUp(now)
+	}
 	l.lcp.a.tick(now)
 	l.ipcp.a.tick(now)
 	if l.ipv6cp != nil {

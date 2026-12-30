@@ -117,7 +117,9 @@ type pppSession struct {
 // above it, verifyMaxPayload), and the AC-Name as the CHAP Name
 // (research/pppoe.md, AC-Name).
 func (s *pppSession) inputs() ppp.Inputs {
-	in := ppp.Inputs{MRUCeiling: pppoeMRU, Name: s.d.acName}
+	// A host may not hear a session frame that follows the PADS at once
+	// (ADR 0146), so LCP comes up at its first frame.
+	in := ppp.Inputs{MRUCeiling: pppoeMRU, Name: s.d.acName, PeerSpeaksFirst: true}
 	if s.maxPayload > pppoeMRU {
 		in.MRUCeiling = min(s.maxPayload, s.d.maxPayload)
 	}

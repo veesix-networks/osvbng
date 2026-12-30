@@ -28,17 +28,19 @@ func TestMruIsCappedAt1492UnlessMaxPayload(t *testing.T) {
 	c.tags = []Tag{{Type: tagPPPMaxPayload, Value: be16(1500)}}
 	pado := c.padi()[0]
 	c.cookie, _ = pado.fr.Tag(tagACCookie)
-	rs := c.padr()
-	c.id = rs[0].fr.SessionID
-	if _, ok := rs[1].option(optMRU); ok {
-		t.Fatal("mru option at the 1500 default")
-	}
-	c.ppp(protoLCP, packet{code: codeConfAck, id: rs[1].pkt.id, data: rs[1].pkt.data})
-	rs = c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions([]option{{typ: optMRU, data: be16(1500)}, {typ: optMagic, data: be32(c.magic)}})})
-	if len(rs) != 2 || rs[0].pkt.code != codeConfAck {
+	c.id = c.padr()[0].fr.SessionID
+	rs := c.ppp(protoLCP, packet{code: codeConfReq, id: c.ident(), data: encodeOptions([]option{{typ: optMRU, data: be16(1500)}, {typ: optMagic, data: be32(c.magic)}})})
+	if len(rs) != 2 || rs[0].pkt.code != codeConfReq || rs[1].pkt.code != codeConfAck {
 		t.Fatalf("jumbo mru: %+v", rs)
 	}
-	c.ipcp(rs[1])
+	if _, ok := rs[0].option(optMRU); ok {
+		t.Fatal("mru option at the 1500 default")
+	}
+	rs = c.ppp(protoLCP, packet{code: codeConfAck, id: rs[0].pkt.id, data: rs[0].pkt.data})
+	if len(rs) != 1 {
+		t.Fatalf("the ack of our request answered with %d frames", len(rs))
+	}
+	c.ipcp(rs[0])
 	if sess := l.store.last(t); sess.GetPppMtu() != 1500 {
 		t.Fatalf("ppp mtu %d", sess.GetPppMtu())
 	}
@@ -46,8 +48,8 @@ func TestMruIsCappedAt1492UnlessMaxPayload(t *testing.T) {
 	d := newClient(t, l, "ac-jumbo", 2)
 	d.tags = []Tag{{Type: tagPPPMaxPayload, Value: be16(1600)}}
 	d.cookie, _ = d.padi()[0].fr.Tag(tagACCookie)
-	rs = d.padr()
-	if m, ok := rs[1].option(optMRU); !ok || u16(m) != pppoeMRU {
+	rs = d.start()
+	if m, ok := rs[0].option(optMRU); !ok || u16(m) != pppoeMRU {
 		t.Fatalf("cap raised without an echo: %x", m)
 	}
 }
@@ -65,9 +67,14 @@ func TestNonLcpPacketsAreDiscardedOutsidePhase(t *testing.T) {
 	c.cookie, _ = c.padi()[0].fr.Tag(tagACCookie)
 	rs := c.padr()
 	c.id = rs[0].fr.SessionID
-	req := rs[1]
 	zero := []byte{0, 0, 0, 0}
-	c.ppp(protoIPCP, packet{code: codeConfReq, id: 1, data: encodeOptions([]option{{typ: ipcpAddress, data: zero}})})
+	// The first frame of the host brings LCP up, whatever it is (ADR
+	// 0146): our Configure-Request leaves and the frame is discarded.
+	rs = c.ppp(protoIPCP, packet{code: codeConfReq, id: 1, data: encodeOptions([]option{{typ: ipcpAddress, data: zero}})})
+	if len(rs) != 1 || rs[0].ppp != protoLCP || rs[0].pkt.code != codeConfReq {
+		t.Fatalf("the first frame answered with %s", describe(rs))
+	}
+	req := rs[0]
 	c.ppp(protoPAP, packet{code: papRequest, id: 1, data: []byte{1, 'a', 1, 'b'}})
 	c.ppp(protoCHAP, packet{code: chapResponse, id: 1, data: []byte{1, 0}})
 	l.punt("ac-chap", cpriv1.Protocol_PROTOCOL_PPPOE_SESSION, c.mac, BuildSession(c.id, protoIP, []byte{0x45, 0, 0, 20}))
@@ -151,9 +158,18 @@ func TestMaxConfigureAbandons(t *testing.T) {
 	c.cookie, _ = c.padi()[0].fr.Tag(tagACCookie)
 	rs := c.padr()
 	c.id = rs[0].fr.SessionID
-	if len(rs) != 2 || rs[1].pkt.code != codeConfReq {
+	if len(rs) != 1 {
 		t.Fatalf("pads %+v", rs)
 	}
+	// A host that sends nothing: LCP comes up one Restart time after
+	// the PADS (ADR 0146), and the first Configure-Request leaves then.
+	l.fe.Tick(t0.Add(500 * time.Millisecond))
+	l.inj.none(t)
+	l.fe.Tick(t0.Add(time.Second))
+	if rs := l.inj.take(t); len(rs) != 1 || rs[0].pkt.code != codeConfReq {
+		t.Fatalf("the first request %+v", rs)
+	}
+	t0 := t0.Add(time.Second)
 	l.fe.Tick(t0.Add(500 * time.Millisecond))
 	l.inj.none(t)
 	l.fe.Tick(t0.Add(time.Second))

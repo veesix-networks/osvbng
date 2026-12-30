@@ -9,6 +9,9 @@ import (
 	"encoding/hex"
 	"net"
 	"testing"
+	"time"
+
+	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
 )
 
 // rfc1661 sec 2: the Protocol field's low octet has its least
@@ -102,5 +105,74 @@ func TestRestoredLinkIsOpenedWithoutRenegotiation(t *testing.T) {
 	l = Restore(host, stdConfig(), Inputs{MRUCeiling: ceiling}, st, v4, false, v6)
 	if l.auth.replyCode != chapSuccess || l.ipcp.a.opened() || !l.lcp.magicRejected || l.IPv6Opened() || l.PeerLinkLocal() != nil || l.State().LocalInterfaceID != "" {
 		t.Fatalf("restored without ipcp and ipv6cp: %+v", l.State())
+	}
+}
+
+// ADR 0146, rfc1661 4.2 Starting, 4.3 Up (PP-119): on a transport whose
+// peer speaks first, Open sends nothing and LCP waits in Starting; the
+// peer's first frame is the Up event, so our Configure-Request leaves
+// ahead of the Configure-Ack of the peer's, once; a peer that sends
+// nothing gets the request one Restart time after Open, and the
+// Restart timer runs from there; a link closed while it waits finishes
+// with nothing sent (4.1: Close in Starting is tlf).
+func TestLcpComesUpAtThePeersFirstFrameOrOneRestartTimeAfterOpen(t *testing.T) {
+	make := func() (*Link, *recordingHost) {
+		host := &recordingHost{counts: map[string]uint64{}}
+		l := New(host, stdConfig(), Inputs{MRUCeiling: ceiling, Name: "vbng-lab", PeerSpeaksFirst: true})
+		host.link = l
+		l.Open(t0)
+		if rs := host.take(t); len(rs) != 0 || l.lcp.a.state != stStarting {
+			t.Fatalf("open sent %d packets in %s", len(rs), l.lcp.a.state)
+		}
+		return l, host
+	}
+	peers := append(be16(ProtoLCP), packet{code: codeConfReq, id: 1, data: encodeOptions([]option{{typ: optMRU, data: be16(ceiling)}, {typ: optMagic, data: be32(0x2222)}})}.encode()...)
+
+	// The peer speaks: our request, then the ack of its own.
+	l, host := make()
+	l.Tick(t0.Add(time.Second))
+	if rs := host.take(t); len(rs) != 0 {
+		t.Fatalf("a tick before the restart time sent %+v", rs)
+	}
+	l.Receive(peers, t0.Add(time.Second))
+	rs := host.take(t)
+	if len(rs) != 2 || rs[0].pkt.code != codeConfReq || rs[1].pkt.code != codeConfAck || l.lcp.a.state != stAckSent {
+		t.Fatalf("the peer's first frame drew %d packets in %s", len(rs), l.lcp.a.state)
+	}
+	// The same request again is acked again and ours is not repeated.
+	l.Receive(peers, t0.Add(1100*time.Millisecond))
+	if rs := host.take(t); len(rs) != 1 || rs[0].pkt.code != codeConfAck {
+		t.Fatalf("the peer's second frame drew %+v", rs)
+	}
+	// The Restart timer runs from the Up, not from Open.
+	l.Tick(t0.Add(3 * time.Second))
+	if rs := host.take(t); len(rs) != 0 {
+		t.Fatalf("a retransmission %v after the request", 2*time.Second)
+	}
+	l.Tick(t0.Add(4 * time.Second))
+	if rs := host.take(t); len(rs) != 1 || rs[0].pkt.code != codeConfReq {
+		t.Fatalf("no retransmission one restart time after the request: %+v", rs)
+	}
+
+	// The peer says nothing: the request at one Restart time, once.
+	l, host = make()
+	l.Tick(t0.Add(2900 * time.Millisecond))
+	if rs := host.take(t); len(rs) != 0 {
+		t.Fatalf("a request before the restart time: %+v", rs)
+	}
+	l.Tick(t0.Add(3 * time.Second))
+	if rs := host.take(t); len(rs) != 1 || rs[0].pkt.code != codeConfReq || l.lcp.a.state != stReqSent {
+		t.Fatalf("a silent peer got %d packets in %s", len(rs), l.lcp.a.state)
+	}
+	l.Tick(t0.Add(3100 * time.Millisecond))
+	if rs := host.take(t); len(rs) != 0 {
+		t.Fatalf("the request was repeated at once: %+v", rs)
+	}
+
+	// Closed while it waits: finished, nothing sent, no Up afterwards.
+	l, host = make()
+	l.Close(journalv1.TerminateCause_TERMINATE_CAUSE_ADMIN_RESET, "test", t0)
+	if rs := host.take(t); len(rs) != 0 || len(host.events) != 1 || host.events[0] != "finished" || l.lcp.a.state != stInitial {
+		t.Fatalf("closed while waiting: sent %d, events %v, %s", len(rs), host.events, l.lcp.a.state)
 	}
 }
