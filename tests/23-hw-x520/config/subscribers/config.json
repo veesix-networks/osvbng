@@ -24,7 +24,7 @@
   "pppoe": {"reconnect": false, "discovery-timeout": 5, "discovery-retry": 10, "host-uniq": true},
   "ppp": {
     "authentication": {"username": "user1", "password": "test", "timeout": 10, "retry": 10},
-    "lcp": {"conf-request-timeout": 5, "conf-request-retry": 10, "keepalive-interval": 5, "keepalive-retry": 3},
+    "lcp": {"conf-request-timeout": 5, "conf-request-retry": 10, "keepalive-interval": 5, "keepalive-retry": 24},
     "ipcp": {"enable": true},
     "ip6cp": {"enable": true}
   }
