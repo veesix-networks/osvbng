@@ -130,6 +130,10 @@ accounting.
   another one is dropped and counted as `wrong_line`.
 - A home that needs different settings gets a circuit with its exact
   C-VLAN beside the one with `any`. The exact circuit wins.
+- The port must be in a [resilience group](../resilience/groups.md), a
+  group of one user plane included. The group answers ARP for the
+  gateway on this circuit. On a port in no group a home gets its
+  address and no answer to ARP, so it has no service.
 - Every user plane of the group must support it. One from before 1.1.0
   does not, and the subscriber is refused with that user plane named in
   the control plane's log.
