@@ -144,7 +144,7 @@ module osvbng-user-planes {
        rx-descriptors wins over it. Unset, a port keeps the user
        plane's size for its card: 1024, and 8192 on a Mellanox
        ConnectX port. packet-buffers, unset, grows with the rings. A
-       card that does not take the size leaves its port down.";
+       size past the largest ring the port's card takes is cut to it.";
       reference "ADR 0148";
     }
     leaf tx-descriptors {
@@ -156,7 +156,7 @@ module osvbng-user-planes {
        plane that is run under DPDK, a power of two. A port's own
        tx-descriptors wins over it. Unset, a port keeps the user
        plane's size for its card: 1024. packet-buffers, unset, grows with the rings. A
-       card that does not take the size leaves its port down.";
+       size past the largest ring the port's card takes is cut to it.";
       reference "ADR 0148";
     }
     leaf heap-size {

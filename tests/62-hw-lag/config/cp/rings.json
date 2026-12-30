@@ -1,0 +1,7 @@
+{
+  "user-planes": {"user-plane": [
+    {"config": {"name": "up-box-1"},
+     "dataplane": {"config": {"tx-descriptors": 2048}},
+     "ports": {"port": [{"config": {"name": "core0", "rx-descriptors": 4096}}]}}
+  ]}
+}
