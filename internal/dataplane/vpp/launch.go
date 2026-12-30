@@ -109,6 +109,60 @@ type launchSettings struct {
 	// rest. One string, roles sorted, so the struct stays comparable.
 	// Empty on a node that aggregates nothing.
 	Aggregations string `json:"aggregations,omitempty"`
+	// RxDesc and TxDesc are the descriptors of a queue of every DPDK
+	// port, and PortRings the ports that have their own, as
+	// `role:rx:tx` joined by commas with the roles sorted, so the
+	// struct stays comparable (ADR 0148). Zero, and a role not named,
+	// are the driver's own sizes for the port's card (ring).
+	RxDesc    uint32 `json:"rx_descriptors,omitempty"`
+	TxDesc    uint32 `json:"tx_descriptors,omitempty"`
+	PortRings string `json:"port_rings,omitempty"`
+}
+
+// ring is the descriptors of one receive and one transmit queue of a
+// DPDK port under these settings: the port's own where its role has
+// them, else the user plane's, else the driver's size for the card
+// (rxDesc, txDesc, and mlx5RxDesc for a ConnectX port's receive ring).
+// A member of an aggregate takes its role's.
+func (ls launchSettings) ring(p dpdkPort) (rx, tx uint32) {
+	rx, tx = ls.RxDesc, ls.TxDesc
+	role := p.Role
+	if p.Of != "" {
+		role = p.Of
+	}
+	for _, f := range strings.Split(ls.PortRings, ",") {
+		part := strings.Split(f, ":")
+		if len(part) != 3 || part[0] != role {
+			continue
+		}
+		if n, _ := strconv.ParseUint(part[1], 10, 32); n != 0 {
+			rx = uint32(n)
+		}
+		if n, _ := strconv.ParseUint(part[2], 10, 32); n != 0 {
+			tx = uint32(n)
+		}
+	}
+	if rx == 0 {
+		rx = rxDesc
+		if p.mlx5() {
+			rx = mlx5RxDesc
+		}
+	}
+	if tx == 0 {
+		tx = txDesc
+	}
+	return rx, tx
+}
+
+// portRings is DataplaneLaunch.port_descriptors as launchSettings
+// carries it.
+func portRings(ports []*upv1.PortDescriptors) string {
+	out := make([]string, 0, len(ports))
+	for _, p := range ports {
+		out = append(out, fmt.Sprintf("%s:%d:%d", p.GetPort(), p.GetRxDescriptors(), p.GetTxDescriptors()))
+	}
+	slices.Sort(out)
+	return strings.Join(out, ",")
 }
 
 // desiredSettings is what the next launch starts with: the held
@@ -163,7 +217,7 @@ func (lc launchConfig) settings(e *upv1.DataplaneLaunch) launchSettings {
 	pool := s.PacketBuffers
 	size := func() {
 		if e.GetPacketBuffers() == 0 {
-			s.PacketBuffers = pool + rxRingBuffers(lc.DPDK, s.Workers) + txRingBuffers(lc.DPDK, s.Workers)
+			s.PacketBuffers = pool + rxRingBuffers(lc.DPDK, s) + txRingBuffers(lc.DPDK, s)
 		}
 	}
 	size()
@@ -209,7 +263,8 @@ func (lc launchConfig) place(s *launchSettings, auto bool) {
 // defaults (no entity held).
 func settingsOf(e *upv1.DataplaneLaunch) launchSettings {
 	s := launchSettings{Workers: e.GetWorkers(), PacketBuffers: e.GetPacketBuffers(), HeapSizeMB: e.GetHeapSizeMb(),
-		StatsSizeMB: e.GetStatsSizeMb(), Profile: profileBNG, Jumbo: e.GetJumboFrames()}
+		StatsSizeMB: e.GetStatsSizeMb(), Profile: profileBNG, Jumbo: e.GetJumboFrames(),
+		RxDesc: e.GetRxDescriptors(), TxDesc: e.GetTxDescriptors(), PortRings: portRings(e.GetPortDescriptors())}
 	if s.PacketBuffers == 0 {
 		s.PacketBuffers = defaultPacketBuffers
 	}
@@ -391,6 +446,9 @@ func (lc launchConfig) checkLaunch(ls launchSettings) error {
 				ls.Workers, ls.Workers, n, formatCPUList(cpus))
 		}
 	}
+	if err := checkDescriptors(ls); err != nil {
+		return err
+	}
 	if err := lc.checkRings(ls); err != nil {
 		return err
 	}
@@ -486,14 +544,57 @@ func checkPuntRegion(shmPath string, workers uint32) error {
 // stops forwarding the first time the transmit rings back up
 // (txRingBuffers), so it is refused as well.
 func (lc launchConfig) checkRings(ls launchSettings) error {
-	rx := rxRingBuffers(lc.DPDK, ls.Workers)
+	rx := rxRingBuffers(lc.DPDK, ls)
 	if rx >= ls.PacketBuffers {
-		return fmt.Errorf("%w: the receive rings of the ports hold %d packet buffers (a queue a worker, %d descriptors a queue on a ConnectX port and %d on any other), packet-buffers is %d",
+		return fmt.Errorf("%w: the receive rings of the ports hold %d packet buffers (a queue a worker; unless rx-descriptors says otherwise, %d descriptors a queue on a ConnectX port and %d on any other), packet-buffers is %d",
 			errRingsFill, rx, mlx5RxDesc, rxDesc, ls.PacketBuffers)
 	}
-	if tx := txRingBuffers(lc.DPDK, ls.Workers); rx > 0 && rx+tx >= ls.PacketBuffers {
-		return fmt.Errorf("%w: the receive rings of the ports hold %d packet buffers and their transmit rings can hold %d more (%d descriptors a queue, a queue a thread), packet-buffers is %d",
+	if tx := txRingBuffers(lc.DPDK, ls); rx > 0 && rx+tx >= ls.PacketBuffers {
+		return fmt.Errorf("%w: the receive rings of the ports hold %d packet buffers and their transmit rings can hold %d more (a queue a thread; %d descriptors a queue unless tx-descriptors says otherwise), packet-buffers is %d",
 			errRingsFill, rx, tx, txDesc, ls.PacketBuffers)
+	}
+	return nil
+}
+
+// errDescriptors is checkDescriptors' refusal.
+var errDescriptors = errors.New("ring sizes refused")
+
+// minDesc and maxDesc bound a ring the operator sizes (ADR 0148): 64
+// is the least the Intel drivers take and 32768 the most any card
+// here does. What one card takes inside them is its driver's to say
+// when VPP starts.
+const (
+	minDesc = 64
+	maxDesc = 32768
+)
+
+// checkDescriptors refuses ring sizes no poll-mode driver takes: not a
+// power of two (the mlx5 and ixgbe rings are indexed by mask) or
+// outside minDesc to maxDesc. Which port a size lands on is not judged
+// here: a role this node does not bind has its DataplanePort refused,
+// and one it runs on a kernel interface has no ring of VPP's to size,
+// which the CP refuses where the operator named the device (ADR 0148
+// point 4).
+func checkDescriptors(ls launchSettings) error {
+	sized := func(what string, n uint32) error {
+		if n != 0 && (n < minDesc || n > maxDesc || n&(n-1) != 0) {
+			return fmt.Errorf("%w: %s is %d, a ring is a power of two from %d to %d", errDescriptors, what, n, minDesc, maxDesc)
+		}
+		return nil
+	}
+	if err := errors.Join(sized("rx-descriptors", ls.RxDesc), sized("tx-descriptors", ls.TxDesc)); err != nil {
+		return err
+	}
+	if ls.PortRings == "" {
+		return nil
+	}
+	for _, f := range strings.Split(ls.PortRings, ",") {
+		part := strings.Split(f, ":")
+		rx, _ := strconv.ParseUint(part[1], 10, 32)
+		tx, _ := strconv.ParseUint(part[2], 10, 32)
+		if err := errors.Join(sized("port "+part[0]+" rx-descriptors", uint32(rx)), sized("port "+part[0]+" tx-descriptors", uint32(tx))); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -860,7 +961,7 @@ func renderStartupConf(lc launchConfig, ls launchSettings, shmPath, eventSocket 
 		shmPath, eventSocket)
 	if len(lc.DPDK) > 0 {
 		cpus, _ := lc.cpus()
-		renderDPDK(&b, lc.DPDK, ls.Workers, lc.FilePrefix, ls.Jumbo, ls.workersOn(cpus, lc.MainCore))
+		renderDPDK(&b, lc.DPDK, ls, lc.FilePrefix, ls.workersOn(cpus, lc.MainCore))
 	}
 	if lc.Netns != "" {
 		// lcp-sync pushes VPP's interface state and addresses to the

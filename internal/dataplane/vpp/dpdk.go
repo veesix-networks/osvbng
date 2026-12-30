@@ -135,23 +135,21 @@ func (d *Driver) sizeDPDKKernel(id, name string, mtu uint32) error {
 // 16384, and the load rig's box on the X520 had none free and dropped
 // every DHCPDISCOVER (`rx-no-buf`; osvbng #719). A vdev's ring is its
 // kernel interface's and holds none of the pool.
-func rxRingBuffers(ports []dpdkPort, workers uint32) uint32 {
+func rxRingBuffers(ports []dpdkPort, ls launchSettings) uint32 {
 	var n uint32
 	for _, p := range ports {
-		switch {
-		case p.vdev():
-		case p.mlx5():
-			n += max(workers, 1) * mlx5RxDesc
-		default:
-			n += max(workers, 1) * rxDesc
+		if !p.vdev() {
+			rx, _ := ls.ring(p)
+			n += max(ls.Workers, 1) * rx
 		}
 	}
 	return n
 }
 
 // rxDesc and txDesc are the descriptors of one receive and one
-// transmit queue of a DPDK port, VPP's defaults, which nothing here
-// changes but an mlx5 port's receive ring (mlx5RxDesc).
+// transmit queue of a DPDK port, VPP's defaults, which a port keeps
+// unless the operator sized its rings (ADR 0148) or it is an mlx5
+// port, whose receive ring is mlx5RxDesc.
 const (
 	rxDesc = 1024
 	txDesc = 1024
@@ -166,11 +164,12 @@ const (
 // way backed the rings up, the receive queues of five workers of
 // eight could no longer be refilled, those workers then sent nothing,
 // and their rings never gave the buffers back.
-func txRingBuffers(ports []dpdkPort, workers uint32) uint32 {
+func txRingBuffers(ports []dpdkPort, ls launchSettings) uint32 {
 	var n uint32
 	for _, p := range ports {
 		if !p.vdev() {
-			n += (workers + 1) * txDesc
+			_, tx := ls.ring(p)
+			n += (ls.Workers + 1) * tx
 		}
 	}
 	return n
@@ -339,8 +338,10 @@ func dpdkFilePrefix() string {
 // lab). One receive queue per worker, at least one (DPP-15); a vdev
 // takes the queues from dev default and its own qpairs, which bound
 // what the PMD offers. A 100 ms link poll for R-117 (DPP-19). No RSS
-// or strip option (DPP-23, DPP-28), and one descriptor option: an mlx5
-// port's receive ring (mlx5RxDesc, MLX-15).
+// or strip option (DPP-23, DPP-28). A port's descriptor options are
+// its rings where they are not VPP's own size: an mlx5 port's receive
+// ring always (mlx5RxDesc, MLX-15) and what the operator sized (ADR
+// 0148).
 //
 // no-multi-seg unless the user plane carries jumbo frames (ADR 0114):
 // VPP otherwise asks every port for scattered receive, and a port
@@ -350,8 +351,8 @@ func dpdkFilePrefix() string {
 // nearly empty, and held 45 without it. The option is the section's,
 // every port's at once, and it bounds a port's frame at one buffer
 // (singleSegmentMTU).
-func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix string, jumbo bool, on []int) {
-	queues := max(workers, 1)
+func renderDPDK(b *strings.Builder, ports []dpdkPort, ls launchSettings, prefix string, on []int) {
+	queues := max(ls.Workers, 1)
 	pci := false
 	for _, p := range ports {
 		if !p.vdev() {
@@ -365,7 +366,7 @@ func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix str
 		b.WriteString("  no-pci\n")
 	}
 	fmt.Fprintf(b, "  file-prefix %s\n", prefix)
-	if !jumbo {
+	if !ls.Jumbo {
 		b.WriteString("  no-multi-seg\n")
 	}
 	b.WriteString("  link-state-poll-interval 0.1\n")
@@ -382,11 +383,18 @@ func renderDPDK(b *strings.Builder, ports []dpdkPort, workers uint32, prefix str
 		if mine := portWorkers(hostKernel, on, p.PCI); len(mine) > 0 {
 			n, own = uint32(len(mine)), " workers "+hostprep.FormatCPUs(mine)
 		}
-		if p.mlx5() {
-			fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d num-rx-desc %d%s }\n", p.PCI, p.Role, n, mlx5RxDesc, own)
-			continue
+		// A ring left at VPP's own size is not written, so a user
+		// plane that sizes none starts with the configuration it had
+		// before the setting (RestartPending compares the two).
+		rx, tx := ls.ring(p)
+		desc := ""
+		if p.mlx5() || rx != rxDesc {
+			desc += fmt.Sprintf(" num-rx-desc %d", rx)
 		}
-		fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d%s }\n", p.PCI, p.Role, n, own)
+		if tx != txDesc {
+			desc += fmt.Sprintf(" num-tx-desc %d", tx)
+		}
+		fmt.Fprintf(b, "  dev %s { name %s num-rx-queues %d%s%s }\n", p.PCI, p.Role, n, desc, own)
 	}
 	if vdevs > 0 {
 		fmt.Fprintf(b, "  dev default { num-rx-queues %d }\n", queues)

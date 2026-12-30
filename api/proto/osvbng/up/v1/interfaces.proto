@@ -161,6 +161,25 @@ message DataplaneLaunch {
   // False with workers zero, it was left unset, and the UP does what its
   // node says of that: no workers, or as many as with workers_auto.
   bool workers_given = 9;
+  // Contract v0.37 (ADR 0148): the descriptors of one receive and one
+  // transmit queue of every port of the UP that has such a ring (a
+  // port run by a poll-mode driver; a kernel interface's ring is the
+  // kernel's). Zero is the UP's default for the port's card. A power
+  // of two; anything else refuses the entity.
+  uint32 rx_descriptors = 10;
+  uint32 tx_descriptors = 11;
+  // The same for one port, by its role name, which wins over the two
+  // above. A role this UP does not hold, or runs on a kernel interface,
+  // has nothing sized by it.
+  repeated PortDescriptors port_descriptors = 12;
+}
+
+// PortDescriptors is one port's own ring sizes (ADR 0148). Zero leaves
+// that ring to DataplaneLaunch's value for every port.
+message PortDescriptors {
+  string port = 1;
+  uint32 rx_descriptors = 2;
+  uint32 tx_descriptors = 3;
 }
 
 message Vrf {

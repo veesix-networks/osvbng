@@ -898,6 +898,9 @@ func (d *Driver) Capabilities() *upv1.Capabilities {
 	// names are bound at a launch, which only a driver that launches
 	// VPP makes.
 	caps.PortDevices = d.cfg.LaunchVPP
+	// The rings are startup.conf's, so a driver that launches VPP sizes
+	// them (ADR 0148).
+	caps.PortDescriptors = d.cfg.LaunchVPP
 	if p := d.caps.Pppoe; p != nil {
 		caps.PluginVersions["bng_pppoe"] = fmt.Sprintf("%d.%d", p.APIVersion>>16, p.APIVersion&0xffff)
 		caps.AccessTechnologies = append(caps.AccessTechnologies, upv1.AccessTechnology_ACCESS_TECHNOLOGY_PPPOE)

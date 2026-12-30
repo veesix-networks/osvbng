@@ -189,7 +189,7 @@ func TestWorkersStopAtTheMemory(t *testing.T) {
 	}
 	more := s
 	more.Workers++
-	more.PacketBuffers += rxRingBuffers(lc.DPDK, 1) + txDesc
+	more.PacketBuffers += rxRingBuffers(lc.DPDK, launchSettings{Workers: 1}) + txDesc
 	if lc.checkLaunch(more) == nil {
 		t.Errorf("one more worker fits: %+v", more)
 	}
