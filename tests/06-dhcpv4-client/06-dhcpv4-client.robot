@@ -167,7 +167,7 @@ A Decline Of An Address That Is Not The Client's Changes Nothing
     ...    stays.
     ${reply} =    Client Decline    ${subscribers}    ${iface}    ${mac-a}    ${gateway}    10.1.1.50    ${opt82}
     Reply Should Be Silence    ${reply}
-    Wait For Log Line    ${cp}    decline of an address that is not the client's    5s
+    Wait For Log Line    ${cp}    decline of an address that is not the client    5s
     ${reply} =    Client Decline    ${subscribers}    ${iface}    ${mac-a}    192.0.2.9    ${address}    ${opt82}
     Reply Should Be Silence    ${reply}
     Wait For Log Line    ${cp}    decline names server 192.0.2.9    5s
