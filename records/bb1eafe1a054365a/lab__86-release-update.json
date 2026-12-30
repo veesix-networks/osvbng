@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "86-release-update",
+  "digest": "0f2cd4ee54e91894",
+  "product": "bb1eafe1a054365a",
+  "pass": true,
+  "run": "52725995009",
+  "commit": "28928205b554997e20f7626a54b21da92b3270ba",
+  "at": "2026-12-30T12:56:02Z"
+}

@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "69-l3vpn-l2tp",
+  "digest": "3dcf70ccf5010c59",
+  "product": "bb1eafe1a054365a",
+  "pass": true,
+  "run": "52725995009",
+  "commit": "28928205b554997e20f7626a54b21da92b3270ba",
+  "at": "2026-12-30T12:55:52Z"
+}
