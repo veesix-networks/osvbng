@@ -663,7 +663,7 @@ func waitExit(ctx context.Context, pid int, bound time.Duration) bool {
 	stop := make(chan struct{})
 	defer close(stop)
 	gone, err := processGone(pid, stop)
-	if err != nil { // covskip: pidfd_open refuses a pid only when it names no process of this pid namespace, which is ESRCH and gone
+	if err != nil { // covskip: a pid that names no process is gone (noProcess); pidfd_open refuses a live one only for want of descriptors or memory
 		return false
 	}
 	limit := time.NewTimer(bound)

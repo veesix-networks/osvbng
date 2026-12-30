@@ -9,7 +9,50 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+// osvbng #1055: a process that has ended is gone whichever instant it
+// is asked about, the instant of its reaping included. There the kernel
+// answers pidfd_open with EINVAL, the task unhashed and the number not
+// yet free, and that was taken for a running process: the 1.2.2 cycle
+// met it as a dataplane "still running" straight after its restart had
+// waited for it. Each child here is known to have exited (its pidfd is
+// readable) before one goroutine reaps it while this one asks; of 300
+// children some tens are met in the window, and without the fix the
+// test fails at the first of them.
+func TestAProcessBeingReapedIsGone(t *testing.T) {
+	for i := 0; i < 300; i++ {
+		child := exec.Command("/bin/true")
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		pid := child.Process.Pid
+		if !waitExit(context.Background(), pid, time.Minute) {
+			t.Fatalf("child %d did not end", i)
+		}
+		reaped := make(chan struct{})
+		go func() { _ = child.Wait(); close(reaped) }()
+		for asking := true; asking; {
+			select {
+			case <-reaped:
+				asking = false
+			default:
+			}
+			if !processEnded(pid) {
+				t.Fatalf("child %d, ended, was taken for a running process", i)
+			}
+			if !waitExit(context.Background(), pid, 0) {
+				t.Fatalf("child %d, ended, was not waited out", i)
+			}
+			if unix.Kill(pid, 0) == unix.ESRCH {
+				asking = false
+			}
+		}
+		<-reaped
+	}
+}
 
 // Each way out of waitExit, taken alone, so that none is reached only
 // when two events happen to fall in one order (osvbng #1012): the
