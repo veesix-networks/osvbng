@@ -227,6 +227,20 @@ func (e *Engine) Handle(now time.Time, req pipeline.AddressRequest, m *dhcpv4.Me
 		if m.RequestedIP == nil {
 			return Result{Reason: "decline without a requested address"}
 		}
+		// The address a client declines is the one it was given (4.4.1:
+		// it declines after its own probe of the address in the ACK), and
+		// the message names the server that gave it (Table 5). One that
+		// names another address or another server's is not about a lease
+		// of ours: acting on it would let one client withhold every free
+		// address of a pool, a DECLINE at a time (#1048). A DECLINE that
+		// names no server is judged by its address alone, as a RELEASE is.
+		bind, held := lookup4(b, req.Key)
+		if !held || !m.RequestedIP.Equal(bind.Address) {
+			return Result{Reason: "decline of an address that is not the client's"}
+		}
+		if m.ServerID != nil && !d.isOurs(m.ServerID) {
+			return Result{Reason: "decline names server " + m.ServerID.String()}
+		}
 		b.Decline(req.Key, m.RequestedIP, now.Add(d.DeclineHold))
 		return Result{Event: EventDecline, Reason: "address " + m.RequestedIP.String() + " declined"}
 	case dhcpv4.TypeRelease:
