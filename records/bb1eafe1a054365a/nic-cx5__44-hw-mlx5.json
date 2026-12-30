@@ -1,0 +1,10 @@
+{
+  "leg": "nic-cx5",
+  "suite": "44-hw-mlx5",
+  "digest": "ae6526bc0c936419",
+  "product": "bb1eafe1a054365a",
+  "pass": true,
+  "run": "52726001665",
+  "commit": "28928205b554997e20f7626a54b21da92b3270ba",
+  "at": "2026-12-30T13:49:54Z"
+}
