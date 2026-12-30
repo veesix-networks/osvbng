@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "13-routing-policy",
+  "digest": "72fd849ad32df3be",
+  "product": "a01144ef5d94b97b",
+  "pass": true,
+  "run": "52782158105",
+  "commit": "8dfc7c5e6ea8e59e8570d5dd8737478d0caa77f9",
+  "at": "2026-12-30T18:29:07Z"
+}
