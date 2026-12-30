@@ -147,6 +147,22 @@ An NS For The Gateway's Link-Local Over The Link Is Answered Without A Link-Laye
     Should Be Equal As Integers    ${na}[hop_limit]    255
     Dictionary Should Not Contain Key    ${na}    target_link_layer    a link-layer option on a PPP link
 
+An Echo From The Peer's Link-Local To Ours Is Answered Inside The Session
+    [Documentation]    rfc4443 4.2 (osvbng #1043): a CPE whose WAN holds
+    ...    a link-local alone, the usual PPPoE client with a delegated
+    ...    prefix, tests its default router by pinging our link-local
+    ...    from its own. The reply leaves inside the session, by the
+    ...    route to the peer's link-local in the circuit's link-local
+    ...    table. Unanswered, it met a glean that solicits a neighbour no
+    ...    PPP link has.
+    ${sid} =    PPPoE Session Id In VPP    ${up1}
+    ${ll} =    Session Link Local In VPP    ${up1}
+    ${reply} =    Client Echo Request Over PPPoE    ${subscribers}    eth1    ${client-mac}    ${sid}    ${virtual-mac}    ${gateway6-ll}    ${ll}    ${client-vlan}
+    Should Not Be Equal    ${reply}    ${None}    our link-local did not answer an echo from ${ll} inside the session
+    Should Be Equal    ${reply}[kind]    echo
+    Should Be Equal    ${reply}[src]    ${gateway6-ll}
+    Should Be Equal    ${reply}[dst]    ${ll}
+
 The UP Answers The Echoes And The CP Sees None
     [Documentation]    PP-84, PP-86: the client's Echo-Requests are
     ...    answered in the dataplane and ours leave on the interval;

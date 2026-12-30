@@ -44,6 +44,14 @@ Client Neighbor Solicitation
     ${out} =    ND Client    ${container}    ${iface}    ${mac}    ns ${target}    ${extra}
     RETURN    ${out}[reply]
 
+Client Echo Request
+    [Documentation]    rfc4443 4.1: one Echo Request to the target, from
+    ...    the client's link-local unless ${extra} names a source;
+    ...    returns the Echo Reply or None (silence).
+    [Arguments]    ${container}    ${iface}    ${mac}    ${target}    ${extra}=${EMPTY}
+    ${out} =    ND Client    ${container}    ${iface}    ${mac}    echo ${target}    ${extra}
+    RETURN    ${out}[reply]
+
 Client Listens For RAs
     [Arguments]    ${container}    ${iface}    ${mac}    ${seconds}
     ${out} =    ND Client    ${container}    ${iface}    ${mac}    ra-listen    pre=--timeout ${seconds}
@@ -106,6 +114,14 @@ Reply Should Be Silence
     ...    design's drops are a timeout here.
     [Arguments]    ${reply}
     Should Be Equal    ${reply}    ${None}    expected silence, got ${reply}
+
+Client Echo Request Over PPPoE
+    [Documentation]    The Echo Request framed inside a live PPPoE
+    ...    session, from the peer's link-local (osvbng #1043).
+    [Arguments]    ${container}    ${iface}    ${mac}    ${session_id}    ${ac_mac}    ${target}    ${link_local}    ${vlan}=${EMPTY}
+    ${tags} =    Set Variable If    '${vlan}' != ''    --vlan ${vlan}    ${EMPTY}
+    ${out} =    ND Client    ${container}    ${iface}    ${mac}    echo ${target}    pre=--pppoe ${session_id} --dst-mac ${ac_mac} --link-local ${link_local} ${tags}
+    RETURN    ${out}[reply]
 
 Client Neighbor Solicitation Over PPPoE
     [Documentation]    The NS framed inside a live PPPoE session (rfc5072
