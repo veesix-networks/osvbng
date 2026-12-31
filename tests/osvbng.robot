@@ -65,6 +65,16 @@ Delete CP Config Should Succeed
     ${result} =    Run Process    ${CONFIGURE_CP}    ${cp}    --delete    ${path}    stderr=STDOUT
     Should Be Equal As Integers    ${result.rc}    0    gNMI delete of ${path} refused: ${result.stdout}
 
+Delete CP Config In One Commit Should Succeed
+    [Documentation]    One gNMI Set deleting several paths, so one
+    ...    commit: a user plane leaves a resilience group with the
+    ...    group's port, which two commits cannot do, since a circuit's
+    ...    port is in a group on every user plane that holds it (ADR
+    ...    0149).
+    [Arguments]    ${cp}    @{paths}
+    ${result} =    Run Process    ${CONFIGURE_CP}    ${cp}    --delete    @{paths}    stderr=STDOUT
+    Should Be Equal As Integers    ${result.rc}    0    gNMI delete of ${paths} refused: ${result.stdout}
+
 Delete CP Config Acknowledging Should Succeed
     [Documentation]    The same delete with the impact acknowledgement,
     ...    for a path whose going drops sessions: a circuit (ADR 0110).

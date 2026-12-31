@@ -76,7 +76,7 @@ The Group Is Left With One Member Before Any Subscriber
     ...    group of one: up1 active, and up2 a user plane that holds
     ...    nothing of it. The core still reaches the pool through up1.
     Wait For SRG State    ${cp}    up-lab-1    ACTIVE
-    Member Leaves With Its Port    ${member-up2}    ${port-up2}
+    Delete CP Config In One Commit Should Succeed    ${cp}    ${member-up2}    ${port-up2}
     Wait For Log Line    ${cp}    "msg":"component converged","component":"access"    30s
     Wait For SRG State    ${cp}    up-lab-1    ACTIVE
     Wait Until Keyword Succeeds    30s    1s
@@ -140,7 +140,7 @@ The Active Member Cannot Be Committed Out Of The Group
     ...    verifier refuses it by name, since the group's active-member
     ...    must be one of its members; the operator moves the group
     ...    first.
-    ${rc}    ${output} =    Run Keyword And Ignore Error    Member Leaves With Its Port    ${member-up2}    ${port-up2}
+    ${rc}    ${output} =    Run Keyword And Ignore Error    Delete CP Config In One Commit Should Succeed    ${cp}    ${member-up2}    ${port-up2}
     Should Be Equal    ${rc}    FAIL    the active member was committed out of its group: ${output}
     Should Contain    ${output}    active-member "up-lab-2" is not a member
     Wait For SRG State    ${cp}    up-lab-2    ACTIVE
@@ -165,7 +165,7 @@ A Backup Member Leaves And The Subscribers Do Not Notice
     ...    every session of the group; the subscribers stay online on
     ...    up2 and lose no packet.
     ${up}    ${down} =    Loss Of Every Session
-    Member Leaves With Its Port    ${member-up1}    ${port-up1}
+    Delete CP Config In One Commit Should Succeed    ${cp}    ${member-up1}    ${port-up1}
     Wait For Sessions Gone From VPP    ${up1}
     Wait For IPv6 Sessions Gone From VPP    ${up1}
     Wait For SRG State    ${cp}    up-lab-2    ACTIVE
@@ -206,13 +206,6 @@ No Session Flapped And Every Flow Is Verified
     Should Be Equal As Integers    ${flapped}    0    ${flapped} session(s) renegotiated while the group's members changed
 
 *** Keywords ***
-Member Leaves With Its Port
-    [Documentation]    One commit takes a user plane out of the group
-    ...    and the group's port off that user plane.
-    [Arguments]    ${member}    ${port}
-    ${result} =    Run Process    ${CONFIGURE_CP}    ${cp}    --delete    ${member}    ${port}    stderr=STDOUT
-    Should Be Equal As Integers    ${result.rc}    0    the member and its port were refused: ${result.stdout}
-
 Sessions In VPP Should Be Exactly
     [Arguments]    ${up}    ${expected}
     ${n} =    Sessions In VPP    ${up}

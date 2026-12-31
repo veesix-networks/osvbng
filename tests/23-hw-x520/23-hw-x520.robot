@@ -825,8 +825,9 @@ Enter The PF Phase
     # placed on every UP holding its port and up2's fault window would
     # otherwise end the sessions placed there.
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
-    Delete CP Config Should Succeed    ${cp}    /access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=up-lab-2]
-    Delete CP Config Should Succeed    ${cp}    /user-planes/user-plane[name=up-lab-2]/ports/port[name=access0]
+    Delete CP Config In One Commit Should Succeed    ${cp}
+    ...    /access/resilience-groups/resilience-group[name=srg-1]/members/member[user-plane=up-lab-2]
+    ...    /user-planes/user-plane[name=up-lab-2]/ports/port[name=access0]
 
 Deploy Hardware Lab
     ${standing} =    Lab Is Standing    ${lab-file}

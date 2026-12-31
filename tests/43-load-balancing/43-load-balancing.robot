@@ -608,12 +608,16 @@ The Third Member Leaves Both Groups And Keeps No Session
     [Documentation]    The member's leave (ADR 0065 point 6): up3 was a
     ...    backup for both groups, so its leaving moves neither; its
     ...    sessions and its groups go with its membership, and its
-    ...    access port after them. The lab is as the suite found it.
+    ...    access port with the last of them. The lab is as the suite found it.
     Delete CP Config Should Succeed    ${cp}    ${groups}/resilience-group[name=srg-1]/members/member[user-plane=up-lab-3]
-    Delete CP Config Should Succeed    ${cp}    ${groups}/resilience-group[name=srg-2]/members/member[user-plane=up-lab-3]
     Wait For Sessions Gone From VPP    ${up3}    prefix=10.1.1
+    # The last group goes with the port in one commit: a user plane that
+    # held the port and was in no group would serve its circuits alone,
+    # and is refused (ADR 0149).
+    Delete CP Config In One Commit Should Succeed    ${cp}
+    ...    ${groups}/resilience-group[name=srg-2]/members/member[user-plane=up-lab-3]
+    ...    /user-planes/user-plane[name=up-lab-3]/ports/port[name=access0]
     Wait For Sessions Gone From VPP    ${up3}    prefix=10.1.2
-    Delete CP Config Should Succeed    ${cp}    /user-planes/user-plane[name=up-lab-3]/ports/port[name=access0]
     Active Member Should Be    srg-1    up-lab-1
     Active Member Should Be    srg-2    up-lab-2
     Wait For Traffic Flowing    ${subscribers}    ${session-count}    flows=2
