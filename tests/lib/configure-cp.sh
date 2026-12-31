@@ -15,7 +15,7 @@
 # request, so the request is written as one.
 #
 #   configure-cp.sh <cp container> <config.json>
-#   configure-cp.sh <cp container> --delete <path>
+#   configure-cp.sh <cp container> --delete <path> [<path> ...]
 #   configure-cp.sh <cp container> --acknowledge <impact class> <config.json>
 #   configure-cp.sh <cp container> --acknowledge <impact class> --delete <path>
 
@@ -25,8 +25,14 @@ cp_container=$1
 GNMIC_IMAGE=${GNMIC_IMAGE:-ghcr.io/openconfig/gnmic:0.49.0}
 
 if [ "$2" = "--delete" ]; then
+  # Every path given is deleted in the one Set, so the one commit: a
+  # member leaves its group with its port (ADR 0149).
+  deletes=()
+  for path in "${@:3}"; do
+    deletes+=(--delete "$path")
+  done
   docker run --rm --network "container:$cp_container" "$GNMIC_IMAGE" \
-    -a 127.0.0.1:9339 --insecure set --delete "$3" >/dev/null
+    -a 127.0.0.1:9339 --insecure set "${deletes[@]}" >/dev/null
   exit 0
 fi
 
