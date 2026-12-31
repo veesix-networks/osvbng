@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.3](https://github.com/veesix-networks/osvbng/compare/v1.2.2...v1.2.3) (2026-12-31)
+
+
+### Fixed
+
+* **up:** a circuit retuned on a grouped port is put back in its group ([#1061](https://github.com/veesix-networks/osvbng/issues/1061)) ([b07269b](https://github.com/veesix-networks/osvbng/commit/b07269b502ce93c21df1a15dd1149edfe1a5a30a))
+* **up:** a resynchronization with the kernel drops a path the kernel dropped ([#1070](https://github.com/veesix-networks/osvbng/issues/1070)) ([f1cee1e](https://github.com/veesix-networks/osvbng/commit/f1cee1e73f05e219be96fc9c659346eab25847b1))
+* **up:** an x710 port carries a full-size packet behind two tags ([#1068](https://github.com/veesix-networks/osvbng/issues/1068)) ([91702e6](https://github.com/veesix-networks/osvbng/commit/91702e6704c0671a520868494270de145d63a880))
+
 ## [1.2.2](https://github.com/veesix-networks/osvbng/compare/v1.2.1...v1.2.2) (2026-12-30)
 
 
