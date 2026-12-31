@@ -38,12 +38,13 @@ to a later round, not this one.
 
 Finding facts is your job, never Brandon's. When a frontier question
 needs a fact from the environment (the tree, the ADRs and design docs
-under context/, the research notes and their ledgers, v0 in
-../osvbng, the lab suites, a tool), look it up or dispatch a
-sub-agent; never ask for anything you could find yourself. Do not
-block on it: a running exploration is an unsettled prerequisite, so
-only the questions downstream of it wait for the result; ask the rest
-of the frontier now. The decisions are Brandon's: put each to him and
+under context/, the research notes and their ledgers, v0 on this
+repository's `v0` branch, the lab suites, a tool), look it up
+yourself, inline: no subagent unless Brandon asks for one (rule 13).
+Never ask for anything you could find yourself. Do not block the
+round on it: a fact still to be looked up is an unsettled
+prerequisite, so only the questions downstream of it wait; ask the
+rest of the frontier now. The decisions are Brandon's: put each to him and
 wait.
 
 Keep the rules of CLAUDE.md in view while grilling. A question that

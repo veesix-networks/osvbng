@@ -50,7 +50,12 @@ session (a follow-up PR when the code changes).
    A defect in what the session built is not one of these: it was
    fixed before this skill ran.
 4. Set the issue's state: closed by its PR, or `status: blocked` with
-   the blocker in the comment, or back to Ready on the board.
+   the blocker in the comment, or left open for the next session.
+   The card follows in the same turn, since closing an issue does not
+   move it: Done, Blocked or Ready, moved by a maintainer's session,
+   which then reads the board back. A contributor's session never
+   moves a card; its comment says where the issue stands and a
+   maintainer moves it.
 5. A maintainer only: if the session learned something about the
    test environment that cannot be public (a node, an address, a
    credential's location), put it in `../osvbng-internal` and push
