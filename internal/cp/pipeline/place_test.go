@@ -264,6 +264,27 @@ func TestTheReplyLeavesFromTheGroupsActiveAndTheOtherPuntIsDropped(t *testing.T)
 	}
 }
 
+// A group that names no active member (placement balanced) and has not
+// been ordered yet, the moment between its commit and its first
+// reconcile (contract.Serving): its first member forwards and every
+// member's punt is taken, so nothing is dropped in that moment. A
+// placement of nothing, which a circuit of a configuration stored
+// before ADR 0149 with no group has, forwards through nobody.
+func TestAGroupNotOrderedYetForwardsThroughItsFirstMember(t *testing.T) {
+	pl := placement{group: "srg-b", members: []string{"up1", "up2"}}
+	if pl.forwarding() != "up1" || !pl.isActive("up1") || !pl.isActive("up2") || pl.isActive("up3") {
+		t.Fatalf("not ordered yet: forwarding %q, active up1 %v up2 %v up3 %v", pl.forwarding(), pl.isActive("up1"), pl.isActive("up2"), pl.isActive("up3"))
+	}
+	pl.active = "up2"
+	if pl.forwarding() != "up2" || pl.isActive("up1") || !pl.isActive("up2") {
+		t.Fatalf("ordered: forwarding %q", pl.forwarding())
+	}
+	var none placement
+	if none.forwarding() != "" || none.isActive("up1") {
+		t.Fatalf("a placement of nothing forwards through %q", none.forwarding())
+	}
+}
+
 // ADR 0065 point 3, the record-first rule: a key with a session
 // context, an attempt in flight or a group the protocol carried back is
 // placed in that group whatever the load says; a carried group the

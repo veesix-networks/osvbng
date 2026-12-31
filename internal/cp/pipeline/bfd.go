@@ -319,9 +319,6 @@ func (p *Pipeline) capabilitiesByUP(pv *profilesView) map[string][]*upv1.Capabil
 	for _, pl := range pv.groups {
 		add(pl)
 	}
-	for _, pl := range pv.holders {
-		add(pl)
-	}
 	return out
 }
 

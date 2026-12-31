@@ -63,7 +63,6 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 	"github.com/veesix-networks/osvbng/internal/cp/nat"
 	"github.com/veesix-networks/osvbng/internal/cp/qos"
-	"github.com/veesix-networks/osvbng/internal/cp/userplanes"
 	"github.com/veesix-networks/osvbng/internal/logging"
 )
 
@@ -1192,11 +1191,9 @@ type profilesView struct {
 	byCircuit map[string]string
 	service   map[string]string // subscriber profile -> service profile
 	services  map[string]serviceProfile
-	// A circuit's candidate groups in name order (ADR 0065 point 2),
-	// and the holders of the port of a circuit in no group. A session
-	// is resolved to one of them by placementOf (place.go).
+	// A circuit's candidate groups in name order (ADR 0065 point 2). A
+	// session is resolved to one of them by placementOf (place.go).
 	candidates map[string][]placement
-	holders    map[string]placement
 	// Every group by name, for an inject addressed to an entity of the
 	// group and to no circuit (handoff.go InjectEntity).
 	groups map[string]placement
@@ -1316,7 +1313,6 @@ func (p *Pipeline) view() *profilesView {
 	_ = tree.Decode(accessPath, &access)
 	_ = tree.Decode(smPath, &sm)
 	_ = tree.Decode(instancesPath, &instances)
-	ports, _ := userplanes.DecodePorts(tree)
 	// The default instance is "" in the entity's vrf_id convention, as
 	// the allocator renders a pool's instance (ipam poolsView).
 	defaultInstance := ""
@@ -1334,7 +1330,7 @@ func (p *Pipeline) view() *profilesView {
 	p.viewSeq++
 	candidates, groups := access.candidates(p.store)
 	v := &profilesView{generation: gen, orders: orders, seq: p.viewSeq, byCircuit: map[string]string{}, service: map[string]string{}, services: map[string]serviceProfile{},
-		candidates: candidates, groups: groups, holders: map[string]placement{},
+		candidates: candidates, groups: groups,
 		portOf: map[string]string{}, trees: map[string]map[string]bool{}, lines: map[string]lineCircuit{},
 		advertised: map[string][]advertisedPrefix{}, poolInstance: map[string]string{}, poolGroup: map[string]string{}, profilePools: map[string]profilePools{}, natPools: map[string]bool{},
 		subscriberRoutes: map[string]bool{}, instances: map[string]string{}, schedulers: map[string]bool{}}
@@ -1382,12 +1378,6 @@ func (p *Pipeline) view() *profilesView {
 		if c.anyInner() {
 			v.lines[c.Config.ID] = lineCircuit{parent: port, terminator: c.Handover.Config.VxlanTerminator != ""}
 		}
-		if len(v.candidates[c.Config.ID]) > 0 {
-			continue
-		}
-		holders := append([]string(nil), ports[port]...)
-		sort.Strings(holders)
-		v.holders[c.Config.ID] = placement{members: holders}
 	}
 	for _, sp := range sm.SubscriberProfiles.SubscriberProfile {
 		v.service[sp.Config.Name] = sp.Config.ServiceProfile

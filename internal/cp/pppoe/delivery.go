@@ -330,12 +330,9 @@ func render(tree *config.Tree, gen uint64) *deliveryView {
 
 // forGroup is the delivery with the facts of the session's group: the
 // link-local our IPv6CP identifier and the in-band DHCPv6 replies are
-// formed from is the EUI-64 of that group's virtual MAC. A session in
-// no group keeps what the circuit rendered.
+// formed from is the EUI-64 of that group's virtual MAC. Every session
+// is in a group (ADR 0149).
 func (f *Frontend) forGroup(d delivery, group string) delivery {
-	if group == "" {
-		return d
-	}
 	f.refreshView()
 	f.mu.Lock()
 	defer f.mu.Unlock()

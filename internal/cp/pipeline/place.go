@@ -171,8 +171,10 @@ func CircuitGroups(t *config.Tree) map[string][]string {
 }
 
 // placementOf is where a session of a circuit lives: its group's
-// placement when the circuit is in groups, the holders of the port
-// otherwise. The group is the session's record's; a record that names
+// placement, every circuit being in a group (ADR 0149). A circuit of
+// a configuration stored before that rule that is in none is placed
+// nowhere, and so serves nobody until it is given one. The group is
+// the session's record's; a record that names
 // none, or one the circuit no longer has, resolves to the circuit's
 // one group when it has exactly one (a record written before ADR
 // 0065, a group renamed under its sessions), which is what the
@@ -182,8 +184,7 @@ func CircuitGroups(t *config.Tree) map[string][]string {
 // session where sessions are read (vbng #513): its entry of the
 // subscribers list has neither resilience-group nor forwarding-member,
 // and statistics/sessions counts it in the one ESTABLISHED row whose
-// resilience-group and user-plane are both empty, which no session of
-// an ungrouped circuit shares (its port's holder forwards for it).
+// resilience-group and user-plane are both empty.
 func (v *profilesView) placementOf(acID, group string) placement {
 	cands := v.candidates[acID]
 	for _, pl := range cands {
@@ -191,10 +192,7 @@ func (v *profilesView) placementOf(acID, group string) placement {
 			return pl
 		}
 	}
-	switch len(cands) {
-	case 0:
-		return v.holders[acID]
-	case 1:
+	if len(cands) == 1 {
 		return cands[0]
 	}
 	return placement{}
@@ -246,7 +244,9 @@ func (v *profilesView) placementFor(sc interface {
 }
 
 // forwarding is the member that forwards for a placement: the group's
-// active member, or the first holder of an ungrouped circuit's port.
+// active member, or its first member while a group that names none
+// (placement balanced) has not been ordered yet, which is the moment
+// between its commit and its first reconcile (contract.Serving).
 func (pl placement) forwarding() string {
 	if pl.active != "" {
 		return pl.active
@@ -258,7 +258,8 @@ func (pl placement) forwarding() string {
 }
 
 // isActive reports whether a UP forwards for the placement: the
-// group's named active, or any holder of an ungrouped circuit's port.
+// group's active member, or any member in the moment forwarding
+// describes.
 func (pl placement) isActive(logicalUP string) bool {
 	if pl.active != "" {
 		return pl.active == logicalUP
