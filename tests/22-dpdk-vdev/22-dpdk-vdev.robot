@@ -191,7 +191,7 @@ A Port That Is Down Is Asked For Promiscuous Mode At Once
     Execute VPP Command    ${up1}    set interface state core0 down
     Execute VPP Command    ${up1}    set interface promiscuous on core0
     ${state} =    Execute VPP Command    ${up1}    show interface core0
-    Should Match Regexp    ${state}    core0\s+\d+\s+down
+    Should Match Regexp    ${state}    core0\\s+\\d+\\s+down
     Kernel Promiscuity Should Be    eth2    1
     Execute VPP Command    ${up1}    set interface promiscuous off core0
     Kernel Promiscuity Should Be    eth2    0
