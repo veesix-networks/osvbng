@@ -56,7 +56,7 @@ func secondMemberDocument(first string) string {
 	return `{
 	  "user-planes": {"user-plane": [{"config": {"name": "up2"}, "ports": {"port": [{"config": {"name": "access0"}}]}}]},
 	  "access": {"resilience-groups": {"resilience-group": [
-	    {"config": {"name": "`+first+`", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "active-member": "up1"},
+	    {"config": {"name": "` + first + `", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "active-member": "up1"},
 	     "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up2", "logical-port": ["access0"]}}]}},
 	    {"config": {"name": "srg-z", "virtual-mac": "02:00:5e:00:01:0a", "active-member": "up2"},
 	     "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up2", "logical-port": ["access0"]}}]}}
