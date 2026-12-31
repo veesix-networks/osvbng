@@ -340,7 +340,12 @@ A Confirmed Commit Reverts On Timeout And Is Kept When Confirmed
     Reply Should Be Ok    ${r}    edit-config
     ${r} =    Netconf Commit    ems    confirmed=${True}    timeout=2
     Reply Should Be Ok    ${r}    confirmed commit
-    Config Leaf Should Be    ${cp}    ${description}    reverts
+    # Read over the session already open, a tenth of a second: the gNMI
+    # oracle is a container run, which took 3.09 s on a busy node in
+    # the 1.2.3 cycle and so read the leaf a second after the timer had
+    # rightly reverted it (committed 02:19:43.524, reverted 45.525).
+    ${r} =    Netconf Get Config    ems    running    ${system-filter}
+    Should Contain    ${r}[xml]    <description>reverts</description>    the confirmed commit is not running
     Wait Until Keyword Succeeds    20s    1s    Config Leaf Should Be    ${cp}    ${description}    ${base}
     ${r} =    Netconf Edit Config    ems    candidate    ${{ '<system xmlns="urn:v6n:osvbng:system"><config><description>confirmed</description></config></system>' }}
     Reply Should Be Ok    ${r}    edit-config
