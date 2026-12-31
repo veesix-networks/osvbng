@@ -353,7 +353,7 @@ Route Next Hops Should Be
     ...    prefix holds, exactly.
     [Arguments]    ${prefix}    @{expected}
     ${fib} =    Execute VPP Command    ${up1}    show ip fib ${prefix}
-    ${paths} =    Get Regexp Matches    ${fib}    path:\\[\\d+\\][^\\n]*\\n\\s+\\[@\\d+\\]: (?:ipv4|arp-ipv4:) via (\\S+)    1
+    ${paths} =    Get Regexp Matches    ${fib}    path:\\[\\d+\\][^\\n]*\\n\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+) \\S+    1
     ${have} =    Evaluate    sorted(set($paths))
     ${want} =    Evaluate    sorted($expected)
     Should Be Equal    ${have}    ${want}    the paths of ${prefix}: ${fib}
