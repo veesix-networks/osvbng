@@ -85,7 +85,27 @@ if grep -q 'acceptance-rig\.sh' "$suite"/*.robot 2>/dev/null; then
   tests/lib/host-vm.sh down /tmp/vbng-lab/acceptance/box-a || true
 fi
 
+# A suite whose user plane is a pod on a real port (tests/23-hw-x520)
+# has its namespace deleted first, as its own teardown does: the pod's
+# VPP then ends through its main loop and takes the X520's PF out of
+# the two-tag mode, which the card keeps through every reset and which
+# would leave the next suite's virtual functions deaf to two tags (ADR
+# 0130 point 6). Destroying the node alone kills that VPP.
+var() { sed -n "s|^\${$1}  *||p" "$suite"/*.robot 2>/dev/null | head -1; }
+ns=$(var up-ns)
+if [ -n "$ns" ] && [ -n "$(var k3s)" ]; then
+  sudo docker exec "clab-$(var lab-name)-k3s" kubectl delete namespace "$ns" --wait=true --timeout=90s || true
+fi
+
 sudo containerlab destroy -t "$topology" --cleanup || true
+# What a hardware suite took of the node and of its peer is given back
+# by its own helper's reset, as its teardown does once the containers
+# that held the ports are gone. Without it a lab taken down here left
+# the peer node held and the card as the suite had it (2026-12-31).
+hw=$(var hw | sed -n 's|^\${CURDIR}/\.\./lib/||p')
+if [ -n "$hw" ] && [ -x "tests/lib/$hw" ]; then
+  if [ "$(id -u)" = 0 ]; then timeout 300 "tests/lib/$hw" reset || true; else sudo -E timeout 300 "tests/lib/$hw" reset || true; fi
+fi
 if [ -n "$rig" ]; then
   # Root, as the suite runs it; sudo from root would name root as the
   # user who reaches the peer, and only the node's own user can.
