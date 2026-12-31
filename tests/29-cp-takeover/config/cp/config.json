@@ -131,7 +131,9 @@
     "resilience-groups": {"resilience-group": [
       {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1", "10.2.0.1"], "gateway-ipv6-address": ["2001:db8:1::1", "2001:db8:5::1"],
                   "active-member": "up-lab-1", "advertise-when-backup": true},
-       "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up-lab-2", "logical-port": ["access0"]}}]}}
+       "members": {"member": [{"config": {"user-plane": "up-lab-1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up-lab-2", "logical-port": ["access0"]}}]}},
+      {"config": {"name": "srg-solo", "virtual-mac": "02:00:5e:00:01:09", "gateway-ipv4-address": ["10.1.9.1"], "active-member": "up-lab-2"},
+       "members": {"member": [{"config": {"user-plane": "up-lab-2", "logical-port": ["access1"]}}]}}
     ]}
   }
 }

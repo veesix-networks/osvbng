@@ -13,7 +13,7 @@ on the k3s node and keep their configuration in its Secrets; the UPs
 dial both and reach the one that serves. The follower is fed the
 leader's journal and serves nothing else. On tests/20's sessions (an
 IPoE and a PPPoE dual-stack subscriber on the group of up1 and up2,
-RADIUS accounted, and an ungrouped subscriber on up2) the leader is
+RADIUS accounted, and a subscriber of a group of one on up2) the leader is
 killed with records its follower had not taken, cut from the API, and
 stopped gracefully, and the group is switched over under the new
 leader. After every case the sessions held: no flap, every flow
@@ -33,7 +33,7 @@ address the DAC sent to, so radclient reaches whichever replica leads
 at its own address and the follower answers nothing. A CoA moves the
 IPoE session's profile on both members before the first takeover, the
 change holds across it and a CoA to the new leader lands, and a
-Disconnect on the replica that leads at the end ends the ungrouped
+Disconnect on the replica that leads at the end ends the solo
 session (tests/18's cases on two replicas).
 
 *** Settings ***
@@ -193,20 +193,20 @@ The Grouped Subscribers Come Online On Both Members With One Start Each
     Members Hold The Grouped Sessions    ${up2}
     Wait Until Keyword Succeeds    30s    1s    Follower Lag Should Be Zero
 
-The Ungrouped Subscriber Comes Online On up2 Alone
-    [Documentation]    access1 is a port of up2 only and in no group
+The Subscriber Of A Group Of One Comes Online On up2 Alone
+    [Documentation]    access1 is a port of up2 only, in a group of that one member
     ...    (tests/20): its session is on up2 and nowhere else, and it
     ...    survives every takeover below as the grouped ones do.
     Start BNG Blaster In Background    ${solo}
     Wait For Sessions Established    ${solo}    1
     Wait For Sessions In VPP    ${up2}    1    prefix=10.1.9
     ${n} =    Sessions In VPP    ${up1}    10.1.9
-    Should Be Equal As Integers    ${n}    0    up1 holds the ungrouped session
+    Should Be Equal As Integers    ${n}    0    up1 holds the session of the group of one
     Wait Until Keyword Succeeds    60s    2s
     ...    Radius Event Count Should Be    ${freeradius}    Start    3
     ${table} =    Session Table    ${LEADER}
     ${row} =    Evaluate    next(s for s in $table if s['acct'].startswith('sess-ac-solo-'))
-    Set Suite Variable    ${UNGROUPED}    ${row}
+    Set Suite Variable    ${SOLO}    ${row}
     ${since} =    Get Time    epoch
     Wait Until Keyword Succeeds    60s    2s    Audit Clean Since    up-lab-1    ${since}
     Wait Until Keyword Succeeds    60s    2s    Audit Clean Since    up-lab-2    ${since}
@@ -323,7 +323,7 @@ A Renewal During The Takeover Is Answered From The Shipped Lease
     Should Be Equal As Integers    ${committed}    0    the new leader admitted ${committed} sessions anew
     ${table} =    Session Table    ${LEADER}
     ${accts} =    Evaluate    sorted(s['acct'] for s in $table)
-    ${expected} =    Evaluate    sorted([$IPOE['acct'], $PPPOE['acct'], $UNGROUPED['acct']])
+    ${expected} =    Evaluate    sorted([$IPOE['acct'], $PPPOE['acct'], $SOLO['acct']])
     Should Be Equal    ${accts}    ${expected}    the sessions on the new leader
 
 The Old Leader Returns As A Follower By Snapshot
@@ -486,7 +486,7 @@ The Takeover Restores The Storm's Sessions
     ...    dual-stack IPoE sessions come up on the group under the
     ...    leader and the follower is level with them; the leader is
     ...    killed. The time from the follower's acquisition to its
-    ...    sessions restored, with the ungrouped session among them, is
+    ...    sessions restored, with the session of the group of one among them, is
     ...    the number hot standby waits for, recorded in
     ...    design/cp-performance-and-logging.md.
     ${restores} =    Count Log Lines    ${FOLLOWER}    "msg":"sessions restored"
@@ -516,20 +516,20 @@ The Takeover Restores The Storm's Sessions
     The Old Leader Follows Again    120s
     Stop BNG Blaster    ${storm}
 
-A Disconnect To The Replica That Leads Ends The Ungrouped Session
+A Disconnect To The Replica That Leads Ends The Session Of The Group Of One
     [Documentation]    DA-1, DA-23, DA-35 (rfc5176 2.1, 2.3; TR-459
     ...    4.5.45) on the replica that leads after the last takeover:
     ...    the Disconnect-Request to its address is ACKed with
-    ...    Admin-Reset from that address and port, the ungrouped
+    ...    Admin-Reset from that address and port, the solo
     ...    session leaves up2 through the one routine and its Stop
     ...    carries Admin-Reset.
-    ${out} =    Radclient    disconnect    Acct-Session-Id = "${UNGROUPED}[acct]"
+    ${out} =    Radclient    disconnect    Acct-Session-Id = "${SOLO}[acct]"
     Should Contain    ${out}    Received Disconnect-ACK
     Should Contain    ${out}    Acct-Terminate-Cause = Admin-Reset
     Should Not Contain    ${out}    Error-Cause
     Wait For Sessions Gone From VPP    ${up2}    prefix=10.1.9
-    Wait For Log Line    ${LEADER}    "msg":"accounting stop acknowledged"    120s    "acct_session_id":"${UNGROUPED}[acct]"
-    ${cause} =    Radius Detail Last For    ${freeradius}    ${UNGROUPED}[acct]    Stop    Acct-Terminate-Cause
+    Wait For Log Line    ${LEADER}    "msg":"accounting stop acknowledged"    120s    "acct_session_id":"${SOLO}[acct]"
+    ${cause} =    Radius Detail Last For    ${freeradius}    ${SOLO}[acct]    Stop    Acct-Terminate-Cause
     Should Be Equal    ${cause}    Admin-Reset
     Stop BNG Blaster    ${solo}
 
