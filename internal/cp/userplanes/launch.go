@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -53,6 +54,52 @@ type launchConfig struct {
 	// JumboFrames is the leaf as given, nil when it is not: the two
 	// are told apart (Reconcile).
 	JumboFrames *bool `json:"jumbo-frames"`
+	// The ring sizes of every port of the user plane (ADR 0148).
+	RxDescriptors *uint32 `json:"rx-descriptors"`
+	TxDescriptors *uint32 `json:"tx-descriptors"`
+}
+
+// verifyDescriptors (osvbng:validate "ring-descriptors", ADR 0148): a
+// ring is a power of two, which the schema's range cannot say, and a
+// port's own size is refused where the operator named a kernel
+// interface as the port's device: af_packet has no ring of the
+// dataplane's, and a size that did nothing would read as taken. The
+// user plane's size passes such a port by.
+func verifyDescriptors(t *config.Tree) error {
+	cfg, err := decode(t)
+	if err != nil { // covskip: decode only fails in the marked ways
+		return err
+	}
+	ring := func(what string, n *uint32) error {
+		if n != nil && *n&(*n-1) != 0 {
+			return fmt.Errorf("%s %d is not a power of two", what, *n)
+		}
+		return nil
+	}
+	for _, up := range cfg.UserPlane {
+		who := "user-plane " + up.Config.Name
+		if lc := up.Dataplane.Config; lc != nil {
+			if err := errors.Join(ring(who+": rx-descriptors", lc.RxDescriptors), ring(who+": tx-descriptors", lc.TxDescriptors)); err != nil {
+				return err
+			}
+		}
+		for _, p := range up.Ports.Port {
+			c := p.Config
+			if c.RxDescriptors == nil && c.TxDescriptors == nil {
+				continue
+			}
+			port := who + " port " + c.Name
+			if err := errors.Join(ring(port+": rx-descriptors", c.RxDescriptors), ring(port+": tx-descriptors", c.TxDescriptors)); err != nil {
+				return err
+			}
+			for _, d := range c.Device {
+				if !strings.Contains(d, ":") {
+					return fmt.Errorf("%s: its device %s is a kernel interface, whose ring is the kernel's and not the port's to size", port, d)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // singleSegmentMTU is the largest port MTU one receive buffer carries
@@ -70,6 +117,15 @@ func profileOf(profile string) upv1.DataplaneLaunch_Profile {
 }
 
 const launchType = "dataplane_launch"
+
+// value is a leaf as the contract carries it: zero where it is unset,
+// which the UP reads as its own default.
+func value(leaf *uint32) uint32 {
+	if leaf == nil {
+		return 0
+	}
+	return *leaf
+}
 
 // verifyProfile (osvbng:validate "dataplane-profile"): a CGNAT profile
 // loads no session plugin, so an access circuit whose handover port the
@@ -181,10 +237,10 @@ func classify(c config.Change) (config.Impact, string) {
 		p[4].Name == "aggregation" && aggregationRestarts(p[len(p)-1].Name) {
 		return config.DataplaneRestart, "user-plane " + p[1].Keys["name"] + " port " + p[3].Keys["name"]
 	}
-	// A port's devices (ADR 0127 point 5): VPP takes its devices when it
-	// starts.
+	// A port's devices (ADR 0127 point 5) and its ring sizes (ADR 0148):
+	// VPP takes both when it starts.
 	if len(p) >= 6 && p[0].Name == "user-planes" && p[1].Name == "user-plane" && p[2].Name == "ports" &&
-		p[4].Name == "config" && p[5].Name == "device" {
+		p[4].Name == "config" && (p[5].Name == "device" || p[5].Name == "rx-descriptors" || p[5].Name == "tx-descriptors") {
 		return config.DataplaneRestart, "user-plane " + p[1].Keys["name"] + " port " + p[3].Keys["name"]
 	}
 	return config.Hitless, ""
@@ -275,10 +331,20 @@ func (r *reconciler) Reconcile(_ context.Context, committed *config.Tree) (int, 
 		if lc == nil {
 			lc = &launchConfig{}
 		}
-		if !jumbo && lc.Workers == nil && lc.PacketBuffers == nil && lc.HeapSize == nil && lc.StatsSize == nil && lc.Profile == "" {
+		// The rings are the launch's (ADR 0148): the user plane's for
+		// every port, and each port's own beside them, by role.
+		var rings []*upv1.PortDescriptors
+		for _, p := range up.Ports.Port {
+			if c := p.Config; c.RxDescriptors != nil || c.TxDescriptors != nil {
+				rings = append(rings, &upv1.PortDescriptors{Port: c.Name, RxDescriptors: value(c.RxDescriptors), TxDescriptors: value(c.TxDescriptors)})
+			}
+		}
+		if !jumbo && lc.Workers == nil && lc.PacketBuffers == nil && lc.HeapSize == nil && lc.StatsSize == nil && lc.Profile == "" &&
+			lc.RxDescriptors == nil && lc.TxDescriptors == nil && rings == nil {
 			continue
 		}
-		e := &upv1.DataplaneLaunch{Id: name, Profile: profileOf(lc.Profile), JumboFrames: jumbo}
+		e := &upv1.DataplaneLaunch{Id: name, Profile: profileOf(lc.Profile), JumboFrames: jumbo,
+			RxDescriptors: value(lc.RxDescriptors), TxDescriptors: value(lc.TxDescriptors), PortDescriptors: rings}
 		if lc.Workers != nil {
 			e.Workers, e.WorkersAuto, e.WorkersGiven = lc.Workers.count, lc.Workers.auto, true
 		}

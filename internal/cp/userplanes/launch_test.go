@@ -294,3 +294,59 @@ func TestLaunchFollowsThePortsWhenJumboIsNotGiven(t *testing.T) {
 		t.Fatalf("up4 said true: %v", p.launch("up4"))
 	}
 }
+
+// ADR 0148: the user plane's ring sizes and each port's own ride its
+// DataplaneLaunch, the ports by role, and a port's alone is enough to
+// place one. They are the dataplane's start's, so a change of either
+// asks for the acknowledgement, naming what it restarts.
+func TestRingSizesRideTheLaunchAndRestartTheDataplane(t *testing.T) {
+	p := &fakePlacer{byUP: map[string]map[string]*upv1.Entity{}}
+	comp := startPlaced(t, p)
+	doc := `{"user-plane":[
+	 {"config":{"name":"up1"},"dataplane":{"config":{"rx-descriptors":2048,"tx-descriptors":4096}},
+	  "ports":{"port":[{"config":{"name":"access0","device":["0000:01:00.0"],"rx-descriptors":8192}},{"config":{"name":"core0"}}]}},
+	 {"config":{"name":"up2"},"ports":{"port":[{"config":{"name":"access0","tx-descriptors":512}}]}}]}`
+	var imp *config.ErrImpact
+	if _, err := commit(t, comp, doc); !errors.As(err, &imp) || !strings.Contains(err.Error(), "dataplane-restart") {
+		t.Fatalf("unacknowledged: %v", err)
+	}
+	if _, err := commit(t, comp, doc, config.DataplaneRestart); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "placed", func() bool { return p.launch("up1") != nil && p.launch("up2") != nil })
+	l := p.launch("up1")
+	if l.GetRxDescriptors() != 2048 || l.GetTxDescriptors() != 4096 || len(l.GetPortDescriptors()) != 1 ||
+		l.GetPortDescriptors()[0].GetPort() != "access0" || l.GetPortDescriptors()[0].GetRxDescriptors() != 8192 || l.GetPortDescriptors()[0].GetTxDescriptors() != 0 {
+		t.Fatalf("up1 %v", l)
+	}
+	if l := p.launch("up2"); l.GetRxDescriptors() != 0 || len(l.GetPortDescriptors()) != 1 || l.GetPortDescriptors()[0].GetTxDescriptors() != 512 {
+		t.Fatalf("up2 %v", l)
+	}
+	// One port's ring alone names the port.
+	one := `{"user-plane":[{"config":{"name":"up1"},"ports":{"port":[{"config":{"name":"core0","rx-descriptors":4096}}]}}]}`
+	if _, err := commit(t, comp, one); !errors.As(err, &imp) || imp.Unacknowledged[0].Entity != "user-plane up1 port core0" {
+		t.Fatalf("a port's ring unacknowledged: %v", err)
+	}
+}
+
+// ADR 0148 point 4: a ring that is not a power of two is refused at
+// commit with the leaf, and a port's own size where its device is a
+// kernel interface, which has no ring of the dataplane's.
+func TestRingSizesThatCannotBeTakenAreRefusedAtCommit(t *testing.T) {
+	for name, tc := range map[string]struct{ doc, want string }{
+		"the user plane's receive":  {`{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"rx-descriptors":3000}}}]}`, "user-plane up1: rx-descriptors 3000 is not a power of two"},
+		"the user plane's transmit": {`{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"tx-descriptors":1000}}}]}`, "user-plane up1: tx-descriptors 1000 is not a power of two"},
+		"a port's":                  {`{"user-plane":[{"config":{"name":"up1"},"ports":{"port":[{"config":{"name":"core0","tx-descriptors":100}}]}}]}`, "user-plane up1 port core0: tx-descriptors 100 is not a power of two"},
+		"a kernel interface":        {`{"user-plane":[{"config":{"name":"up1"},"ports":{"port":[{"config":{"name":"core0","device":["ens4"],"rx-descriptors":2048}}]}}]}`, "user-plane up1 port core0: its device ens4 is a kernel interface"},
+	} {
+		comp := startPlaced(t, &fakePlacer{byUP: map[string]map[string]*upv1.Entity{}})
+		if _, err := commit(t, comp, tc.doc, config.DataplaneRestart); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The user plane's size beside a kernel interface passes it by.
+	comp := startPlaced(t, &fakePlacer{byUP: map[string]map[string]*upv1.Entity{}})
+	if _, err := commit(t, comp, `{"user-plane":[{"config":{"name":"up1"},"dataplane":{"config":{"rx-descriptors":2048}},"ports":{"port":[{"config":{"name":"core0","device":["ens4"]}}]}}]}`, config.DataplaneRestart); err != nil {
+		t.Errorf("the user plane's size beside a kernel interface: %v", err)
+	}
+}

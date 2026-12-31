@@ -232,4 +232,8 @@ message Capabilities {
   // names, for every session plugin the UP loaded. A subscriber on such
   // a circuit is not admitted while a member of its group lacks it.
   bool any_inner_vlan = 36;
+  // Contract v0.37 (ADR 0148): the UP starts its ports with the ring
+  // sizes DataplaneLaunch names. A UP that does not advertise it
+  // ignores them and starts with its own.
+  bool port_descriptors = 37;
 }

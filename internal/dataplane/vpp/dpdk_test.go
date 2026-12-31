@@ -75,10 +75,10 @@ func TestMlx5PortGetsItsReceiveRing(t *testing.T) {
 
 	// The mlx5 port's ring of 8192 a queue and the vfio port's of
 	// VPP's 1024 (osvbng #719).
-	if got := rxRingBuffers(ports, 0); got != 8192+1024 {
+	if got := rxRingBuffers(ports, launchSettings{}); got != 8192+1024 {
 		t.Errorf("no workers: the rings hold %d buffers, want 9216", got)
 	}
-	if got := rxRingBuffers(ports, 4); got != 4*(8192+1024) {
+	if got := rxRingBuffers(ports, launchSettings{Workers: 4}); got != 4*(8192+1024) {
 		t.Errorf("four workers: the rings hold %d buffers, want 36864", got)
 	}
 	if err := lc.checkLaunch(launchSettings{PacketBuffers: 16384, HeapSizeMB: 512}); err != nil {
@@ -88,7 +88,7 @@ func TestMlx5PortGetsItsReceiveRing(t *testing.T) {
 	// refuse on a small host: a pool of exactly the ring leaves VPP
 	// no buffer.
 	err = lc.checkLaunch(launchSettings{PacketBuffers: 9216, HeapSizeMB: 512})
-	if err == nil || !strings.Contains(err.Error(), "the receive rings of the ports hold 9216 packet buffers (a queue a worker, 8192 descriptors a queue on a ConnectX port and 1024 on any other), packet-buffers is 9216") {
+	if err == nil || !strings.Contains(err.Error(), "the receive rings of the ports hold 9216 packet buffers (a queue a worker; unless rx-descriptors says otherwise, 8192 descriptors a queue on a ConnectX port and 1024 on any other), packet-buffers is 9216") {
 		t.Errorf("a pool the rings fill: %v", err)
 	}
 	// A vfio port alone: its receive ring and its transmit ring are
@@ -128,7 +128,7 @@ func TestTwoMlx5PortsOpenWithTheDefaultPool(t *testing.T) {
 		t.Fatalf("two mlx5 ports with the default pool: %v", err)
 	}
 	lc := d.cfg.Launch
-	if got := rxRingBuffers(lc.DPDK, 0); got != defaultPacketBuffers {
+	if got := rxRingBuffers(lc.DPDK, launchSettings{}); got != defaultPacketBuffers {
 		t.Fatalf("the rings hold %d buffers, the case needs them to fill the default pool of %d", got, defaultPacketBuffers)
 	}
 	// Unset, the pool is the default beside the rings, whatever the
@@ -668,4 +668,92 @@ func TestAPortOverOneBufferIsRefusedOnASingleSegmentDataplane(t *testing.T) {
 	d.launched = &launchSettings{Jumbo: true}
 	d.launchMu.Unlock()
 	mustApply(t, d, "dataplane_port", "access0", portEntity("access0", 9000))
+}
+
+// ADR 0148: a ring the operator sized is its port's dev line and its
+// share of the buffer pool. The user plane's size is every DPDK
+// port's, a port's own wins over it, a member of an aggregate takes
+// its role's, and a ring left alone is not written, so a user plane
+// that sizes none renders what it rendered before the setting.
+func TestRingSizesAreEachPortsDevLineAndItsBuffers(t *testing.T) {
+	fakeEnv(t, map[string]string{})
+	fakeKernelDrivers(t, map[string]string{"0000:01:00.0": "mlx5_core", "0000:3b:00.0": "vfio-pci", "0000:3b:00.1": "vfio-pci", "0000:3b:00.2": "vfio-pci"})
+	ports, _, err := parseDPDKPorts("core1:0000:01:00.0;access0:0000:3b:00.0+0000:3b:00.1;core0:0000:3b:00.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := defaultLaunchConfig()
+	lc.DPDK = ports
+	e := &upv1.DataplaneLaunch{Id: "up", RxDescriptors: 2048, TxDescriptors: 2048,
+		PortDescriptors: []*upv1.PortDescriptors{{Port: "access0", RxDescriptors: 4096}, {Port: "elsewhere", TxDescriptors: 512}}}
+	ls := settingsOf(e)
+	conf := renderStartupConf(lc, ls, "/dev/shm/x", "/run/vpp/x.evt")
+	for _, want := range []string{
+		"  dev 0000:01:00.0 { name core1 num-rx-queues 1 num-rx-desc 2048 num-tx-desc 2048 }\n",
+		"  dev 0000:3b:00.0 { name access0-m0 num-rx-queues 1 num-rx-desc 4096 num-tx-desc 2048 }\n",
+		"  dev 0000:3b:00.1 { name access0-m1 num-rx-queues 1 num-rx-desc 4096 num-tx-desc 2048 }\n",
+		"  dev 0000:3b:00.2 { name core0 num-rx-queues 1 num-rx-desc 2048 num-tx-desc 2048 }\n",
+	} {
+		if !strings.Contains(conf, want) {
+			t.Errorf("missing %q:\n%s", want, conf)
+		}
+	}
+	if got := rxRingBuffers(ports, ls); got != 2048+4096+4096+2048 {
+		t.Errorf("the receive rings hold %d buffers", got)
+	}
+	if got := txRingBuffers(ports, ls); got != 4*2048 {
+		t.Errorf("the transmit rings hold %d buffers", got)
+	}
+	// Unset packet-buffers follows the rings.
+	if got := lc.settings(e).PacketBuffers; got != defaultPacketBuffers+rxRingBuffers(ports, lc.settings(e))+txRingBuffers(ports, lc.settings(e)) {
+		t.Errorf("packet-buffers = %d", got)
+	}
+	// A transmit ring alone, and a ConnectX port sized back to VPP's
+	// 1024, which is written because the driver's own size differs.
+	one := settingsOf(&upv1.DataplaneLaunch{Id: "up", PortDescriptors: []*upv1.PortDescriptors{
+		{Port: "core0", TxDescriptors: 4096}, {Port: "core1", RxDescriptors: 1024}}})
+	conf = renderStartupConf(lc, one, "/dev/shm/x", "/run/vpp/x.evt")
+	for _, want := range []string{
+		"  dev 0000:01:00.0 { name core1 num-rx-queues 1 num-rx-desc 1024 }\n",
+		"  dev 0000:3b:00.0 { name access0-m0 num-rx-queues 1 }\n",
+		"  dev 0000:3b:00.2 { name core0 num-rx-queues 1 num-tx-desc 4096 }\n",
+	} {
+		if !strings.Contains(conf, want) {
+			t.Errorf("missing %q:\n%s", want, conf)
+		}
+	}
+}
+
+// ADR 0148: a ring that is not a power of two from 64 to 32768 is
+// refused with the leaf and the number. A role this node does not hold
+// is not judged.
+func TestRingSizesNoDriverTakesAreRefused(t *testing.T) {
+	fakeEnv(t, map[string]string{})
+	fakeKernelDrivers(t, map[string]string{"0000:3b:00.0": "vfio-pci"})
+	ports, _, err := parseDPDKPorts("access0:0000:3b:00.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := defaultLaunchConfig()
+	lc.DPDK = ports
+	for name, tc := range map[string]struct {
+		e    *upv1.DataplaneLaunch
+		want string
+	}{
+		"not a power of two": {&upv1.DataplaneLaunch{RxDescriptors: 3000}, "rx-descriptors is 3000, a ring is a power of two from 64 to 32768"},
+		"too small":          {&upv1.DataplaneLaunch{TxDescriptors: 32}, "tx-descriptors is 32"},
+		"too large":          {&upv1.DataplaneLaunch{RxDescriptors: 65536}, "rx-descriptors is 65536"},
+		"a port's receive":   {&upv1.DataplaneLaunch{PortDescriptors: []*upv1.PortDescriptors{{Port: "access0", RxDescriptors: 100}}}, "port access0 rx-descriptors is 100"},
+		"a port's transmit":  {&upv1.DataplaneLaunch{PortDescriptors: []*upv1.PortDescriptors{{Port: "access0", TxDescriptors: 100}}}, "port access0 tx-descriptors is 100"},
+	} {
+		err := lc.checkLaunch(lc.settings(tc.e))
+		if !errors.Is(err, errDescriptors) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	ok := &upv1.DataplaneLaunch{RxDescriptors: 2048, TxDescriptors: 512,
+		PortDescriptors: []*upv1.PortDescriptors{{Port: "elsewhere", RxDescriptors: 4096}}}
+	if err := lc.checkLaunch(lc.settings(ok)); err != nil {
+		t.Errorf("sizes every driver takes, and a role held elsewhere: %v", err)
+	}
 }

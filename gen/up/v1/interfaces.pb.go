@@ -538,9 +538,20 @@ type DataplaneLaunch struct {
 	// Contract v0.36 (ADR 0137): the operator gave workers, zero included.
 	// False with workers zero, it was left unset, and the UP does what its
 	// node says of that: no workers, or as many as with workers_auto.
-	WorkersGiven  bool `protobuf:"varint,9,opt,name=workers_given,json=workersGiven,proto3" json:"workers_given,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WorkersGiven bool `protobuf:"varint,9,opt,name=workers_given,json=workersGiven,proto3" json:"workers_given,omitempty"`
+	// Contract v0.37 (ADR 0148): the descriptors of one receive and one
+	// transmit queue of every port of the UP that has such a ring (a
+	// port run by a poll-mode driver; a kernel interface's ring is the
+	// kernel's). Zero is the UP's default for the port's card. A power
+	// of two; anything else refuses the entity.
+	RxDescriptors uint32 `protobuf:"varint,10,opt,name=rx_descriptors,json=rxDescriptors,proto3" json:"rx_descriptors,omitempty"`
+	TxDescriptors uint32 `protobuf:"varint,11,opt,name=tx_descriptors,json=txDescriptors,proto3" json:"tx_descriptors,omitempty"`
+	// The same for one port, by its role name, which wins over the two
+	// above. A role this UP does not hold, or runs on a kernel interface,
+	// has nothing sized by it.
+	PortDescriptors []*PortDescriptors `protobuf:"bytes,12,rep,name=port_descriptors,json=portDescriptors,proto3" json:"port_descriptors,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DataplaneLaunch) Reset() {
@@ -636,6 +647,89 @@ func (x *DataplaneLaunch) GetWorkersGiven() bool {
 	return false
 }
 
+func (x *DataplaneLaunch) GetRxDescriptors() uint32 {
+	if x != nil {
+		return x.RxDescriptors
+	}
+	return 0
+}
+
+func (x *DataplaneLaunch) GetTxDescriptors() uint32 {
+	if x != nil {
+		return x.TxDescriptors
+	}
+	return 0
+}
+
+func (x *DataplaneLaunch) GetPortDescriptors() []*PortDescriptors {
+	if x != nil {
+		return x.PortDescriptors
+	}
+	return nil
+}
+
+// PortDescriptors is one port's own ring sizes (ADR 0148). Zero leaves
+// that ring to DataplaneLaunch's value for every port.
+type PortDescriptors struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Port          string                 `protobuf:"bytes,1,opt,name=port,proto3" json:"port,omitempty"`
+	RxDescriptors uint32                 `protobuf:"varint,2,opt,name=rx_descriptors,json=rxDescriptors,proto3" json:"rx_descriptors,omitempty"`
+	TxDescriptors uint32                 `protobuf:"varint,3,opt,name=tx_descriptors,json=txDescriptors,proto3" json:"tx_descriptors,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PortDescriptors) Reset() {
+	*x = PortDescriptors{}
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PortDescriptors) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PortDescriptors) ProtoMessage() {}
+
+func (x *PortDescriptors) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PortDescriptors.ProtoReflect.Descriptor instead.
+func (*PortDescriptors) Descriptor() ([]byte, []int) {
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *PortDescriptors) GetPort() string {
+	if x != nil {
+		return x.Port
+	}
+	return ""
+}
+
+func (x *PortDescriptors) GetRxDescriptors() uint32 {
+	if x != nil {
+		return x.RxDescriptors
+	}
+	return 0
+}
+
+func (x *PortDescriptors) GetTxDescriptors() uint32 {
+	if x != nil {
+		return x.TxDescriptors
+	}
+	return 0
+}
+
 type Vrf struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -649,7 +743,7 @@ type Vrf struct {
 
 func (x *Vrf) Reset() {
 	*x = Vrf{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[3]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -661,7 +755,7 @@ func (x *Vrf) String() string {
 func (*Vrf) ProtoMessage() {}
 
 func (x *Vrf) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[3]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -674,7 +768,7 @@ func (x *Vrf) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Vrf.ProtoReflect.Descriptor instead.
 func (*Vrf) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{3}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Vrf) GetId() string {
@@ -731,7 +825,7 @@ type CoreInterface struct {
 
 func (x *CoreInterface) Reset() {
 	*x = CoreInterface{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[4]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -743,7 +837,7 @@ func (x *CoreInterface) String() string {
 func (*CoreInterface) ProtoMessage() {}
 
 func (x *CoreInterface) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[4]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -756,7 +850,7 @@ func (x *CoreInterface) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreInterface.ProtoReflect.Descriptor instead.
 func (*CoreInterface) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{4}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CoreInterface) GetId() string {
@@ -888,7 +982,7 @@ type CoreUplink struct {
 
 func (x *CoreUplink) Reset() {
 	*x = CoreUplink{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[5]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -900,7 +994,7 @@ func (x *CoreUplink) String() string {
 func (*CoreUplink) ProtoMessage() {}
 
 func (x *CoreUplink) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[5]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -913,7 +1007,7 @@ func (x *CoreUplink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreUplink.ProtoReflect.Descriptor instead.
 func (*CoreUplink) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{5}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CoreUplink) GetPort() string {
@@ -950,7 +1044,7 @@ type CoreLoopback struct {
 
 func (x *CoreLoopback) Reset() {
 	*x = CoreLoopback{}
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[6]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -962,7 +1056,7 @@ func (x *CoreLoopback) String() string {
 func (*CoreLoopback) ProtoMessage() {}
 
 func (x *CoreLoopback) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[6]
+	mi := &file_osvbng_up_v1_interfaces_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -975,7 +1069,7 @@ func (x *CoreLoopback) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoreLoopback.ProtoReflect.Descriptor instead.
 func (*CoreLoopback) Descriptor() ([]byte, []int) {
-	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{6}
+	return file_osvbng_up_v1_interfaces_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CoreLoopback) GetKernelMirror() bool {
@@ -1020,7 +1114,7 @@ const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\bLacpMode\x12\x19\n" +
 	"\x15LACP_MODE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10LACP_MODE_ACTIVE\x10\x01\x12\x15\n" +
-	"\x11LACP_MODE_PASSIVE\x10\x02\"\x9c\x03\n" +
+	"\x11LACP_MODE_PASSIVE\x10\x02\"\xb4\x04\n" +
 	"\x0fDataplaneLaunch\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aworkers\x18\x02 \x01(\rR\aworkers\x12%\n" +
@@ -1031,11 +1125,19 @@ const file_osvbng_up_v1_interfaces_proto_rawDesc = "" +
 	"\rstats_size_mb\x18\x06 \x01(\rR\vstatsSizeMb\x12!\n" +
 	"\fjumbo_frames\x18\a \x01(\bR\vjumboFrames\x12!\n" +
 	"\fworkers_auto\x18\b \x01(\bR\vworkersAuto\x12#\n" +
-	"\rworkers_given\x18\t \x01(\bR\fworkersGiven\"F\n" +
+	"\rworkers_given\x18\t \x01(\bR\fworkersGiven\x12%\n" +
+	"\x0erx_descriptors\x18\n" +
+	" \x01(\rR\rrxDescriptors\x12%\n" +
+	"\x0etx_descriptors\x18\v \x01(\rR\rtxDescriptors\x12H\n" +
+	"\x10port_descriptors\x18\f \x03(\v2\x1d.osvbng.up.v1.PortDescriptorsR\x0fportDescriptors\"F\n" +
 	"\aProfile\x12\x17\n" +
 	"\x13PROFILE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vPROFILE_BNG\x10\x01\x12\x11\n" +
-	"\rPROFILE_CGNAT\x10\x02\"K\n" +
+	"\rPROFILE_CGNAT\x10\x02\"s\n" +
+	"\x0fPortDescriptors\x12\x12\n" +
+	"\x04port\x18\x01 \x01(\tR\x04port\x12%\n" +
+	"\x0erx_descriptors\x18\x02 \x01(\rR\rrxDescriptors\x12%\n" +
+	"\x0etx_descriptors\x18\x03 \x01(\rR\rtxDescriptors\"K\n" +
 	"\x03Vrf\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -1076,7 +1178,7 @@ func file_osvbng_up_v1_interfaces_proto_rawDescGZIP() []byte {
 }
 
 var file_osvbng_up_v1_interfaces_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_osvbng_up_v1_interfaces_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_osvbng_up_v1_interfaces_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_osvbng_up_v1_interfaces_proto_goTypes = []any{
 	(PortAggregation_LagType)(0),      // 0: osvbng.up.v1.PortAggregation.LagType
 	(PortAggregation_Hash)(0),         // 1: osvbng.up.v1.PortAggregation.Hash
@@ -1086,11 +1188,12 @@ var file_osvbng_up_v1_interfaces_proto_goTypes = []any{
 	(*DataplanePort)(nil),             // 5: osvbng.up.v1.DataplanePort
 	(*PortAggregation)(nil),           // 6: osvbng.up.v1.PortAggregation
 	(*DataplaneLaunch)(nil),           // 7: osvbng.up.v1.DataplaneLaunch
-	(*Vrf)(nil),                       // 8: osvbng.up.v1.Vrf
-	(*CoreInterface)(nil),             // 9: osvbng.up.v1.CoreInterface
-	(*CoreUplink)(nil),                // 10: osvbng.up.v1.CoreUplink
-	(*CoreLoopback)(nil),              // 11: osvbng.up.v1.CoreLoopback
-	(PuntProtocol)(0),                 // 12: osvbng.up.v1.PuntProtocol
+	(*PortDescriptors)(nil),           // 8: osvbng.up.v1.PortDescriptors
+	(*Vrf)(nil),                       // 9: osvbng.up.v1.Vrf
+	(*CoreInterface)(nil),             // 10: osvbng.up.v1.CoreInterface
+	(*CoreUplink)(nil),                // 11: osvbng.up.v1.CoreUplink
+	(*CoreLoopback)(nil),              // 12: osvbng.up.v1.CoreLoopback
+	(PuntProtocol)(0),                 // 13: osvbng.up.v1.PuntProtocol
 }
 var file_osvbng_up_v1_interfaces_proto_depIdxs = []int32{
 	6,  // 0: osvbng.up.v1.DataplanePort.aggregation:type_name -> osvbng.up.v1.PortAggregation
@@ -1099,14 +1202,15 @@ var file_osvbng_up_v1_interfaces_proto_depIdxs = []int32{
 	2,  // 3: osvbng.up.v1.PortAggregation.lacp_interval:type_name -> osvbng.up.v1.PortAggregation.LacpInterval
 	3,  // 4: osvbng.up.v1.PortAggregation.lacp_mode:type_name -> osvbng.up.v1.PortAggregation.LacpMode
 	4,  // 5: osvbng.up.v1.DataplaneLaunch.profile:type_name -> osvbng.up.v1.DataplaneLaunch.Profile
-	10, // 6: osvbng.up.v1.CoreInterface.uplink:type_name -> osvbng.up.v1.CoreUplink
-	11, // 7: osvbng.up.v1.CoreInterface.loopback:type_name -> osvbng.up.v1.CoreLoopback
-	12, // 8: osvbng.up.v1.CoreInterface.punt_protocols:type_name -> osvbng.up.v1.PuntProtocol
-	9,  // [9:9] is the sub-list for method output_type
-	9,  // [9:9] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	8,  // 6: osvbng.up.v1.DataplaneLaunch.port_descriptors:type_name -> osvbng.up.v1.PortDescriptors
+	11, // 7: osvbng.up.v1.CoreInterface.uplink:type_name -> osvbng.up.v1.CoreUplink
+	12, // 8: osvbng.up.v1.CoreInterface.loopback:type_name -> osvbng.up.v1.CoreLoopback
+	13, // 9: osvbng.up.v1.CoreInterface.punt_protocols:type_name -> osvbng.up.v1.PuntProtocol
+	10, // [10:10] is the sub-list for method output_type
+	10, // [10:10] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_osvbng_up_v1_interfaces_proto_init() }
@@ -1115,7 +1219,7 @@ func file_osvbng_up_v1_interfaces_proto_init() {
 		return
 	}
 	file_osvbng_up_v1_attachment_proto_init()
-	file_osvbng_up_v1_interfaces_proto_msgTypes[4].OneofWrappers = []any{
+	file_osvbng_up_v1_interfaces_proto_msgTypes[5].OneofWrappers = []any{
 		(*CoreInterface_Uplink)(nil),
 		(*CoreInterface_Loopback)(nil),
 	}
@@ -1125,7 +1229,7 @@ func file_osvbng_up_v1_interfaces_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_up_v1_interfaces_proto_rawDesc), len(file_osvbng_up_v1_interfaces_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -14,7 +14,11 @@ module osvbng-user-planes {
      word for this; placement (ADR 0029) is expressed against these
      names. The same role name on two UPs is what lets a group span
      them.";
-  osvbng:version "0.15.0";
+  osvbng:version "0.16.0";
+  revision 2026-12-30 {
+    description "ADR 0148: rx-descriptors and tx-descriptors, the ring sizes of a user plane's ports and of one port; the capability port-descriptors.";
+    reference "ADR 0148; contract v0.37";
+  }
   revision 2026-12-25 {
     description "A user plane's load: who shares a port's traffic out over the workers, and how long the dataplane's control thread took to answer. The dataplane's heap-size, unset, is 4096 or half the machine's memory where it was 512, which eight workers filled at 14,000 PPPoE subscribers.";
     reference "ADR 0134; contract v0.33 and v0.34. ADR 0048";
@@ -129,6 +133,31 @@ module osvbng-user-planes {
          receive rings hold (8192 a port for each worker, or for the
          main thread with no workers). A value set here is used as it
          is, and refused when those rings alone fill it.";
+    }
+    leaf rx-descriptors {
+      type uint16 { range "64..32768"; }
+      osvbng:validate "ring-descriptors";
+      osvbng:help "Descriptors of one receive queue of every port of the user plane";
+      description
+        "The descriptors of one receive queue of every port of the user
+       plane that is run under DPDK, a power of two. A port's own
+       rx-descriptors wins over it. Unset, a port keeps the user
+       plane's size for its card: 1024, and 8192 on a Mellanox
+       ConnectX port. packet-buffers, unset, grows with the rings. A
+       size past the largest ring the port's card takes is cut to it.";
+      reference "ADR 0148";
+    }
+    leaf tx-descriptors {
+      type uint16 { range "64..32768"; }
+      osvbng:validate "ring-descriptors";
+      osvbng:help "Descriptors of one transmit queue of every port of the user plane";
+      description
+        "The descriptors of one transmit queue of every port of the user
+       plane that is run under DPDK, a power of two. A port's own
+       tx-descriptors wins over it. Unset, a port keeps the user
+       plane's size for its card: 1024. packet-buffers, unset, grows with the rings. A
+       size past the largest ring the port's card takes is cut to it.";
+      reference "ADR 0148";
     }
     leaf heap-size {
       type uint32 { range "64..1048576"; }
@@ -254,6 +283,30 @@ module osvbng-user-planes {
          could use under its state. A change takes effect at the next
          dataplane start (dataplane-restart).";
       reference "ADR 0127";
+    }
+    leaf rx-descriptors {
+      type uint16 { range "64..32768"; }
+      osvbng:validate "ring-descriptors";
+      osvbng:help "Descriptors of one receive queue of this port";
+      description
+        "The descriptors of one receive queue of this port, a power of
+       two, in place of the user plane's dataplane
+       rx-descriptors. Refused on a port whose device is a
+       kernel interface, whose ring is the kernel's. A change takes
+       effect at the next dataplane start (dataplane-restart).";
+      reference "ADR 0148";
+    }
+    leaf tx-descriptors {
+      type uint16 { range "64..32768"; }
+      osvbng:validate "ring-descriptors";
+      osvbng:help "Descriptors of one transmit queue of this port";
+      description
+        "The descriptors of one transmit queue of this port, a power of
+       two, in place of the user plane's dataplane
+       tx-descriptors. Refused on a port whose device is a
+       kernel interface, whose ring is the kernel's. A change takes
+       effect at the next dataplane start (dataplane-restart).";
+      reference "ADR 0148";
     }
   }
 
@@ -421,6 +474,10 @@ module osvbng-user-planes {
       leaf port-devices {
         type boolean;
         description "The UP binds a port to the devices its configuration names and reports the devices it could use (contract v0.30, ADR 0127). A UP without it ignores a port's device.";
+      }
+      leaf port-descriptors {
+        type boolean;
+        description "The UP starts its ports with the ring sizes its configuration names (contract v0.37, ADR 0148). A UP without it starts with its own.";
       }
       leaf vxlan-evpn {
         type boolean;

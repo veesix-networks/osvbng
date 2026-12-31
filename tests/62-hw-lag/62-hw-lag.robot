@@ -197,7 +197,66 @@ A Member That Joins Once MPLS Is On Has It Shared Out Too
     Execute VPP Command    ${up}    set interface mpls core0 disable
     MPLS Is Shared Out On
 
+A Port's Rings Are The Sizes Its Configuration Names
+    [Documentation]    ADR 0148, #1065: the user plane's tx-descriptors
+    ...    and core0's own rx-descriptors are a launch setting, so the
+    ...    running dataplane keeps its 1024 and 1024 and a restart is
+    ...    pending. Restarted, each member of the aggregate has the
+    ...    sizes on its dev line and the X520 was given them, and the
+    ...    aggregate agrees LACP and forwards again. Last but one in
+    ...    the suite: the dataplane it leaves is not the others'.
+    ${state} =    Set Variable    /user-planes/user-plane[name=${logical-up}]/state/pending-dataplane-restart
+    Rings Should Be    core0-m0    1024    1024
+    ${epochs} =    Count Log Lines    ${up}    dataplane epoch started
+    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/rings.json    dataplane-restart
+    Wait For State Leaf    ${cp}    ${state}    True
+    Rings Should Be    core0-m0    1024    1024
+    Invoke Action    ${cp}    /user-planes/user-plane[name=${logical-up}]/restart-dataplane    {"acknowledge-disruption": true, "message": "ring sizes"}
+    Wait For New Dataplane Epoch    ${up}    ${epochs}    90s
+    Wait For State Leaf    ${cp}    ${state}    False
+    ${conf} =    Docker Exec Should Succeed    ${up}    cat /run/vpp/startup.conf
+    Should Contain    ${conf}    name core0-m0 num-rx-queues 2 num-rx-desc 4096 num-tx-desc 2048
+    Should Contain    ${conf}    name core0-m1 num-rx-queues 2 num-rx-desc 4096 num-tx-desc 2048
+    Rings Should Be    core0-m0    4096    2048
+    Rings Should Be    core0-m1    4096    2048
+    The Aggregate Is Whole Again
+
+A Ring Past The Card's Largest Is Cut To It And The Port Stays Up
+    [Documentation]    ADR 0148 point 5: an X520 takes 8192 descriptors
+    ...    a queue at most. 16384 failed every receive queue's setup
+    ...    and left both members in error, the port gone until the
+    ...    number was corrected; with osvbng-vpp patch 0034 the ring
+    ...    is the card's largest and the aggregate forwards.
+    ${state} =    Set Variable    /user-planes/user-plane[name=${logical-up}]/state/pending-dataplane-restart
+    ${epochs} =    Count Log Lines    ${up}    dataplane epoch started
+    Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/rings-past-the-card.json    dataplane-restart
+    Wait For State Leaf    ${cp}    ${state}    True
+    Invoke Action    ${cp}    /user-planes/user-plane[name=${logical-up}]/restart-dataplane    {"acknowledge-disruption": true, "message": "a ring past the card"}
+    Wait For New Dataplane Epoch    ${up}    ${epochs}    90s
+    Wait For State Leaf    ${cp}    ${state}    False
+    Rings Should Be    core0-m0    8192    2048
+    Rings Should Be    core0-m1    8192    2048
+    The Aggregate Is Whole Again
+
 *** Keywords ***
+Rings Should Be
+    [Documentation]    The descriptors VPP gave the queues of one of the
+    ...    aggregate's devices, to receive and to transmit.
+    [Arguments]    ${member}    ${rx}    ${tx}
+    ${hw} =    Execute VPP Command    ${up}    show hardware-interfaces ${member}
+    Should Match Regexp    ${hw}    rx: queues \\d+ \\(max \\d+\\), desc ${rx} \\(
+    Should Match Regexp    ${hw}    tx: queues \\d+ \\(max \\d+\\), desc ${tx} \\(
+    Should Not Contain    ${hw}    Errors:    ${member} is in error: ${hw}
+
+The Aggregate Is Whole Again
+    [Documentation]    After a dataplane restart: both members back in
+    ...    the aggregate and the far end answering across it.
+    Wait Until Keyword Succeeds    60s    2s    UP Should Be Converged    ${cp}    ${logical-up}
+    FOR    ${index}    IN    0    1
+        Wait For State Leaf    ${cp}    ${core0}/aggregation/members/member[index=${index}]/state/in-aggregate    True
+    END
+    Far End Should Answer
+
 Compose Should Succeed
     [Documentation]    One docker compose command on the box's files
     ...    with the suite's settings; its output.
