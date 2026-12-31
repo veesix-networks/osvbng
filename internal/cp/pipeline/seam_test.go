@@ -347,9 +347,6 @@ func TestSessionEventsFromNonActiveMembersAreDropped(t *testing.T) {
 		t.Fatal("capabilities of an unassociated member")
 	}
 	r.store.away = ""
-	if m := r.frame("ac-1").Members(); !reflect.DeepEqual(m, []string{"up1"}) {
-		t.Fatalf("ungrouped members %v", m)
-	}
 	adm, _ := f.Admit("ac-g/aa", "aa", Evidence{}, Credentials{})
 	if err := f.Commit(adm, Binding{Address: net.IPv4(10, 1, 1, 10), Bound: true}, pppoeFill); err != nil {
 		t.Fatal(err)

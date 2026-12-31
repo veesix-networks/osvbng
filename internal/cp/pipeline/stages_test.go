@@ -266,7 +266,7 @@ const document = `{
     "service-profiles": {"service-profile": [{"config": {"name": "basic", "idle-timeout": 600}}, {"config": {"name": "limited", "session-timeout": 100}}]},
     "subscriber-profiles": {"subscriber-profile": [{"config": {"name": "homes", "service-profile": "basic"}}, {"config": {"name": "timed", "service-profile": "limited"}}]}
   },
-  "access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "active-member": "up1"},
+  "access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-0", "virtual-mac": "02:00:5e:00:01:00", "active-member": "up1"},
       "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}]},
     "circuits": {"circuit": [
     {"config": {"id": "ac-1", "punt-protocol": ["DHCPV4"], "subscriber-profile": "homes"}, "handover": {"config": {"parent-type": "PORT", "port": "access0"}}},

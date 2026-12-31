@@ -372,11 +372,6 @@ func TestACircuitInOneGroupBehavesAsBefore(t *testing.T) {
 	if got := v.placementOf("ac-g", "srg-1").group; got != "srg-2" {
 		t.Fatalf("a record naming a group the circuit left resolves to %q", got)
 	}
-	// A circuit in no group: the holders of its port, no group.
-	f = r.frame("ac-1")
-	if err := f.Place("ac-1/02:00:00:00:00:05", ""); err != nil || f.Group() != "" {
-		t.Fatalf("no group: %v in %q", err, f.Group())
-	}
 }
 
 // ADR 0065 point 5 (LB-15; rfc2869 5.18): of the pools a profile names
@@ -433,18 +428,6 @@ func TestPoolsFollowTheSessionsGroup(t *testing.T) {
 	}
 	if _, live := r.live(t, journalv1.Kind_KIND_ADMISSION)[key]; live {
 		t.Fatal("the refused attempt is on record")
-	}
-	// The same Accept on a circuit in no group: a pool bound to a group
-	// is another group's there too, and the refusal says so.
-	_, _, err = r.admitOn(t, fe, "ac-1", "ac-1/02:00:00:00:00:09", AuthResult{IPv4Pool: "homes2"})
-	if err == nil || !strings.Contains(err.Error(), "ipv4 pool homes2 is bound to resilience-group srg-2 and the session's circuit is in no group") {
-		t.Fatalf("a group's pool on a circuit in no group: %v", err)
-	}
-	if n := r.p.counted()["pool-of-another-group-refused"]; n != 2 {
-		t.Fatalf("counter %d, want 2", n)
-	}
-	if _, live := r.live(t, journalv1.Kind_KIND_ADMISSION)["ac-1/02:00:00:00:00:09"]; live {
-		t.Fatal("the attempt refused on a circuit in no group is on record")
 	}
 	// The same Accept for a pool bound to no group, and for the group's
 	// own, is admitted.
@@ -943,8 +926,8 @@ func TestCircuitGroupsNamesTheCandidates(t *testing.T) {
 	if g := got["ac-g"]; len(g) != 2 || g[0] != "srg-1" || g[1] != "srg-2" {
 		t.Fatalf("ac-g: %v", g)
 	}
-	if _, grouped := got["ac-1"]; grouped {
-		t.Fatalf("ac-1 is in no group: %v", got)
+	if g := got["ac-1"]; len(g) != 1 || g[0] != "srg-0" {
+		t.Fatalf("ac-1 names no group and its port is in srg-0 alone: %v", got)
 	}
 	commit(t, r.ds, `{"access": {"circuits": {"circuit": [{"config": {"id": "ac-g", "resilience-groups": ["srg-2"]}}]}}}`)
 	tree, _ = r.ds.Running()

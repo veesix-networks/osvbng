@@ -110,9 +110,6 @@ func (v *profilesView) refusePools(group string, res *AuthResult) error {
 			continue
 		}
 		if g := v.poolGroup[poolKey(named.kind, named.name)]; g != "" && g != group {
-			if group == "" {
-				return fmt.Errorf("%s %s is bound to resilience-group %s and the session's circuit is in no group", named.attr, named.name, g)
-			}
 			return fmt.Errorf("%s %s is bound to resilience-group %s and the session is placed in %s", named.attr, named.name, g, group)
 		}
 	}
