@@ -73,7 +73,9 @@ const relayDocument = `{
      "handover": {"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1, "vid": 800}}]}}},
     {"config": {"id": "ac-blue", "punt-protocol": ["DHCPV4"], "unnumbered-interface": "ci-lo-blue", "subscriber-profile": "relayed", "ipoe-profile": "relay-blue"},
      "handover": {"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1, "vid": 900}}]}}}
-  ]}}
+  ]},
+  "resilience-groups": {"resilience-group": [{"config": {"name": "srg-0", "virtual-mac": "02:00:5e:00:01:00", "active-member": "up1"},
+    "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}]}}
 }`
 
 var (

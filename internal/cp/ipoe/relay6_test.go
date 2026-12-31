@@ -14,6 +14,7 @@ import (
 	"time"
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/config"
 	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 	"github.com/veesix-networks/osvbng/internal/cp/pipeline"
 )
@@ -79,7 +80,9 @@ const relay6Document = `{
     ]},
     "resilience-groups": {"resilience-group": [
       {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "gateway-ipv6-address": ["2001:db8:1::1"], "active-member": "up1"},
-       "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}
+       "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}},
+      {"config": {"name": "srg-2", "virtual-mac": "02:00:5e:00:01:02", "active-member": "up1"},
+       "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access1"]}}]}}
     ]}
   }
 }`
@@ -506,33 +509,23 @@ func TestLdraIdsAreTheEvidence(t *testing.T) {
 }
 
 // The Relay-reply toward an LDRA leaves from the group's link-local
-// (DH6-254, DH6-257): a circuit on an ungrouped port has none the CP
-// can name, so its LDRA chain is refused by name while a bare Solicit
-// on it is served (rule 8a).
-func TestRelayReplyNeedsAGroupLinkLocal(t *testing.T) {
+// (DH6-254, DH6-257), which every circuit has since a circuit's port
+// is in a group (ADR 0149). A circuit and its group that left the
+// running tree after the forward leave the upstream's Relay-reply
+// with nowhere to go, and it is dropped.
+func TestARelayReplyForACircuitThatLeftIsDropped(t *testing.T) {
 	l := relay6Rig(t)
-	l.punt6On(t, "ac-ungrouped6", "access1", 800, v6Frame{typ: dhcpv6.TypeSolicit, mac: subMAC, rapid: true, na: true, ldra: true})
-	if n := len(l.inj.frames); n != 0 {
-		t.Fatalf("%d frames for an ungrouped ldra", n)
-	}
-	if l.fe.counted()["dhcpv6 relay dropped: no link-local source, the port is in no resilience group"] != 1 {
-		t.Fatalf("counters %v", l.fe.counted())
-	}
-	l.punt6On(t, "ac-ungrouped6", "access1", 800, v6Frame{typ: dhcpv6.TypeSolicit, mac: subMAC, rapid: true, na: true})
-	if rep := l.toClient6(t, 0); len(rep) != 1 || rep[0].m.Relayed() || !rep[0].src.Equal(gateway6) {
-		t.Fatalf("bare solicit on the ungrouped port %+v", rep)
-	}
-	// The group gone from the running tree after the forward: the
-	// upstream's Relay-reply has no source and is dropped by name.
 	bringRelayed6(t, l)
 	mark := len(l.inj.frames)
 	l.punt6On(t, "ac-relay6", "access0", 300, v6Frame{typ: dhcpv6.TypeRenew, mac: subMAC, serverID: keaDUID, na: true, naAddr: keaAddr, ldra: true, xid: 0x000003})
-	if err := commitDelete(t, l.ds, "/access/resilience-groups"); err != nil {
+	if _, err := l.ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test", Acknowledge: []config.Impact{config.EntityDisruptive}}, func(tree *config.Tree) error {
+		return tree.Delete(config.MustParsePath("/access"))
+	}); err != nil {
 		t.Fatal(err)
 	}
 	l.reply6(t, serverFrame6{typ: dhcpv6.TypeReply, na: true, xid: 0x000003, ldra: true})
-	if len(l.toClient6(t, mark)) != 0 || l.fe.counted()["dhcpv6 relay dropped: no link-local source for the relay-reply"] != 1 {
-		t.Fatalf("relay-reply without a group %v", l.fe.counted())
+	if len(l.toClient6(t, mark)) != 0 || l.fe.counted()["refused: circuit is not configured"] != 1 {
+		t.Fatalf("a relay-reply for a circuit that left: %v", l.fe.counted())
 	}
 }
 
@@ -1149,10 +1142,6 @@ func TestIpv6RelayLeavesAndVerifiers(t *testing.T) {
 	d, _ = l.fe.delivery("ac-proxy6")
 	if !d.V6.ClientLinkLayer || d.V6.ClientLease != 60 {
 		t.Fatalf("proxy delivery %+v", d.V6)
-	}
-	d, _ = l.fe.delivery("ac-ungrouped6")
-	if d.V6.GatewayLinkLocal != nil {
-		t.Fatalf("ungrouped delivery has a link-local %v", d.V6.GatewayLinkLocal)
 	}
 	if !l.fe.ownsGateway(gateway6) || l.fe.ownsGateway(net.ParseIP("2001:db8:9::1")) {
 		t.Fatal("ownsGateway for ipv6")

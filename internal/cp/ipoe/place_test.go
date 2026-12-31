@@ -10,6 +10,7 @@ import (
 
 	cpriv1 "github.com/veesix-networks/osvbng/gen/cpri/v1"
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/config"
 	"github.com/veesix-networks/osvbng/internal/cp/dhcpv4"
 	"github.com/veesix-networks/osvbng/internal/cp/dhcpv6"
 )
@@ -26,16 +27,40 @@ import (
 // broadcasts.
 func secondMember(t *testing.T, l *lab, first string) {
 	t.Helper()
-	if err := commit(t, l.ds, `{
+	regrouped(t, l, first)
+}
+
+// regrouped is secondMember with the groups named leaving the running
+// tree in the same commit: the port of an attempt already forwarded
+// passes from the group it was placed in to two others, which is the
+// one way a circuit's group goes while the circuit stays (ADR 0149).
+func regrouped(t *testing.T, l *lab, first string, gone ...string) {
+	t.Helper()
+	v, err := config.DecodeJSON([]byte(secondMemberDocument(first)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ds.Transaction(config.CommitRequest{Principal: "test", Frontend: "test"}, func(tree *config.Tree) error {
+		for _, g := range gone {
+			if err := tree.Delete(config.MustParsePath("/access/resilience-groups/resilience-group[name=" + g + "]")); err != nil {
+				return err
+			}
+		}
+		return tree.MergeJSON(config.Path{}, v, false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func secondMemberDocument(first string) string {
+	return `{
 	  "user-planes": {"user-plane": [{"config": {"name": "up2"}, "ports": {"port": [{"config": {"name": "access0"}}]}}]},
 	  "access": {"resilience-groups": {"resilience-group": [
 	    {"config": {"name": "`+first+`", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "active-member": "up1"},
 	     "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up2", "logical-port": ["access0"]}}]}},
 	    {"config": {"name": "srg-z", "virtual-mac": "02:00:5e:00:01:0a", "active-member": "up2"},
 	     "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up2", "logical-port": ["access0"]}}]}}
-	  ]}}}`); err != nil {
-		t.Fatal(err)
-	}
+	  ]}}}`
 }
 
 // accessDown has both members report access0 down: no group of the
@@ -142,7 +167,7 @@ func TestRelayedOfferIsRefusedWhenNoGroupOfTheCircuitCanServe(t *testing.T) {
 	if mark != 2 {
 		t.Fatalf("discover forwarded %d times", mark)
 	}
-	secondMember(t, l, "srg-a")
+	regrouped(t, l, "srg-a", "srg-0")
 	accessDown(l)
 	l.reply(t, serverFrame{typ: dhcpv4.TypeOffer, src: kea1, mac: subMAC, yiaddr: net.ParseIP("10.1.1.100"), lease: 180})
 	if n := len(l.inj.frames) - mark; n != 0 {
@@ -174,10 +199,7 @@ func TestRelayedAdvertiseIsRefusedWhenNoGroupOfTheCircuitCanServe(t *testing.T) 
 	if mark != 2 {
 		t.Fatalf("solicit forwarded %d times", mark)
 	}
-	if err := commitDelete(t, l.ds, "/access/resilience-groups"); err != nil {
-		t.Fatal(err)
-	}
-	secondMember(t, l, "srg-y")
+	regrouped(t, l, "srg-y", "srg-1")
 	accessDown(l)
 	l.reply6(t, serverFrame6{typ: dhcpv6.TypeAdvertise, na: true})
 	if n := len(l.inj.frames) - mark; n != 0 {

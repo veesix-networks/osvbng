@@ -84,7 +84,9 @@ const dualDocument = `{
      "handover": {"config": {"parent-type": "PORT", "port": "access9"}, "tags": {"tag": [{"config": {"position": 1, "vid": 109}}]}}}
   ]},
   "resilience-groups": {"resilience-group": [{"config": {"name": "srg-g", "virtual-mac": "02:00:5e:00:01:09", "gateway-ipv4-address": ["10.1.1.1"], "gateway-ipv6-address": ["2001:db8:1::1"], "active-member": "up1"},
-    "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access9"]}}, {"config": {"user-plane": "up2", "logical-port": ["access9"]}}]}}]}}
+    "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access9"]}}, {"config": {"user-plane": "up2", "logical-port": ["access9"]}}]}},
+    {"config": {"name": "srg-0", "virtual-mac": "02:00:5e:00:01:00", "active-member": "up1"},
+    "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}]}}
 }`
 
 var (
@@ -277,7 +279,9 @@ func TestDhcpv6SessionComesUpUnified(t *testing.T) {
 	if rep.Type != dhcpv6.TypeReply || !rep.RapidCommit || !bytes.Equal(rep.ServerID, serverDU) || !bytes.Equal(rep.ClientID, duid7) || iaStatus(rep.IANA) != dhcpv6.StatusSuccess || len(rep.IAPD) != 1 || rep.IAPD[0].Status != nil {
 		t.Fatalf("reply %+v", rep)
 	}
-	if !rep.SrcIP.Equal(net.ParseIP("2001:db8:1::1")) || !rep.DstIP.Equal(clientLL) || rep.SrcPort != 547 || rep.DstPort != 546 || fr.GetClientMac() != subMAC.String() || fr.GetProtocol() != cpriv1.Protocol_PROTOCOL_DHCPV6 {
+	// From the link-local of the circuit's group, which every circuit
+	// has (ADR 0149).
+	if !rep.SrcIP.Equal(net.ParseIP("fe80::5eff:fe00:100")) || !rep.DstIP.Equal(clientLL) || rep.SrcPort != 547 || rep.DstPort != 546 || fr.GetClientMac() != subMAC.String() || fr.GetProtocol() != cpriv1.Protocol_PROTOCOL_DHCPV6 {
 		t.Fatalf("addressing %v %v %d %d %s", rep.SrcIP, rep.DstIP, rep.SrcPort, rep.DstPort, fr.GetClientMac())
 	}
 	if len(rep.DNS) != 1 || !rep.DNS[0].Equal(net.ParseIP("2001:db8::53")) || len(rep.DomainList) != 1 || rep.DomainList[0] != "lab.example" || rep.IANA[0].Addresses[0].Valid != 240 || rep.IANA[0].T1 != 60 {

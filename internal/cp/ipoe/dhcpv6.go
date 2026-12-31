@@ -86,22 +86,15 @@ func (f *Frontend) handleDhcpv6(fctx *pipeline.FrameContext) {
 	// The LDRA (ADR 0040 point 9; rfc6221 6.1.2, 6.2): on an untrusted
 	// circuit any Relay-forward is dropped, the rule an LDRA applies on
 	// its client-facing ports applied here where the access node did
-	// not; a trusted circuit accepts the chain, whose Relay-reply must
-	// leave from the group's link-local (DH6-254), so a circuit on an
-	// ungrouped port refuses the chain by name (rule 8a).
-	if m.Relayed() {
-		switch {
-		case d.Untrusted:
-			f.drop("dhcpv6 relay dropped: relay-forward on an untrusted circuit")
-			if f.log.Enabled(context.Background(), slog.LevelDebug) {
-				f.log.Debug("dhcpv6 relay-forward dropped, untrusted circuit", "ac", acID, "mac", mac, "hops", m.Relays[0].HopCount)
-			}
-			return
-		case d.V6.GatewayLinkLocal == nil:
-			f.drop("dhcpv6 relay dropped: no link-local source, the port is in no resilience group")
-			f.sample.Warn("dhcpv6 relay-forward refused, the circuit's port is in no resilience group so the relay-reply has no link-local source", "ac", acID, "mac", mac, "port", d.Port)
-			return
+	// not; a trusted circuit accepts the chain, whose Relay-reply
+	// leaves from the group's link-local (DH6-254), which every circuit
+	// has (ADR 0149).
+	if m.Relayed() && d.Untrusted {
+		f.drop("dhcpv6 relay dropped: relay-forward on an untrusted circuit")
+		if f.log.Enabled(context.Background(), slog.LevelDebug) {
+			f.log.Debug("dhcpv6 relay-forward dropped, untrusted circuit", "ac", acID, "mac", mac, "hops", m.Relays[0].HopCount)
 		}
+		return
 	}
 	// The mode seam (ADR 0040 point 1; DH4-22's twin): a profile that
 	// relays or proxies hands the message to the relay half (relay6.go);
