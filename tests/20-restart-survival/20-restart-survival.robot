@@ -158,7 +158,7 @@ The Subscriber Of A Group Of One Comes Online On up2 Alone
     ...    Radius Event Count Should Be    ${freeradius}    Start    3
     ${table} =    Session Table    ${cp}
     ${row} =    Evaluate    next(s for s in $table if s['acct'].startswith('sess-ac-solo-'))
-    Set Suite Variable    ${SOLO}    ${row}
+    Set Suite Variable    ${SOLO_SESSION}    ${row}
     ${since} =    Get Time    epoch
     Wait Until Keyword Succeeds    60s    2s    Audit Clean Since    up-lab-1    ${since}
     Wait Until Keyword Succeeds    60s    2s    Audit Clean Since    up-lab-2    ${since}
@@ -168,7 +168,7 @@ The Single-Tagged Circuit's NAS-Port-Id Has No Trailing Separator
     ...    $circuit$:$svlan$.$cvlan$ on ac-solo, dot1q 300 and no inner
     ...    tag, renders "ac-solo:300", not "ac-solo:300.", in the Start
     ...    the server recorded.
-    ${id} =    Radius Detail Last For    ${freeradius}    ${SOLO}[acct]    Start    NAS-Port-Id
+    ${id} =    Radius Detail Last For    ${freeradius}    ${SOLO_SESSION}[acct]    Start    NAS-Port-Id
     Should Be Equal    ${id}    "ac-solo:300"
 
 One Session Is Changed By CoA Before The First Case
@@ -307,10 +307,10 @@ The Subscriber Of A Group Of One Re-Establishes On The Rebuilt Member
     Wait For Sessions In VPP    ${up2}    1    prefix=10.1.9
     ${table} =    Session Table    ${cp}
     ${row} =    Evaluate    next(s for s in $table if s['acct'].startswith('sess-ac-solo-'))
-    Should Not Be Equal    ${row}[acct]    ${SOLO}[acct]
+    Should Not Be Equal    ${row}[acct]    ${SOLO_SESSION}[acct]
     Wait Until Keyword Succeeds    30s    2s
     ...    Radius Detail Should Have    ${freeradius}    Acct-Session-Id = "${row}[acct]"
-    Set Suite Variable    ${SOLO}    ${row}
+    Set Suite Variable    ${SOLO_SESSION}    ${row}
 
 A Wiped Mirror On The Active Member Switches The Group To up2
     [Documentation]    RSV-5, RSV-12 (R-174, ADR 0046 point 2): the
@@ -580,10 +580,10 @@ Audit Clean Since
     Should Be True    ${at} > ${since}    no audit of ${logical_up} since the case began
 
 Solo Session Has Ended With Lost Service
-    ${cause} =    Radius Detail Last For    ${freeradius}    ${SOLO}[acct]    Stop    Acct-Terminate-Cause
+    ${cause} =    Radius Detail Last For    ${freeradius}    ${SOLO_SESSION}[acct]    Stop    Acct-Terminate-Cause
     Should Be Equal    ${cause}    Lost-Service
     ${ids} =    Subscriber IDs Over gNMI    ${cp}
-    Should Not Contain    ${ids}    ${SOLO}[id]
+    Should Not Contain    ${ids}    ${SOLO_SESSION}[id]
 
 Every Session Has A New Interim
     [Arguments]    ${counts}

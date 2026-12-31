@@ -206,7 +206,7 @@ The Subscriber Of A Group Of One Comes Online On up2 Alone
     ...    Radius Event Count Should Be    ${freeradius}    Start    3
     ${table} =    Session Table    ${LEADER}
     ${row} =    Evaluate    next(s for s in $table if s['acct'].startswith('sess-ac-solo-'))
-    Set Suite Variable    ${SOLO}    ${row}
+    Set Suite Variable    ${SOLO_SESSION}    ${row}
     ${since} =    Get Time    epoch
     Wait Until Keyword Succeeds    60s    2s    Audit Clean Since    up-lab-1    ${since}
     Wait Until Keyword Succeeds    60s    2s    Audit Clean Since    up-lab-2    ${since}
@@ -323,7 +323,7 @@ A Renewal During The Takeover Is Answered From The Shipped Lease
     Should Be Equal As Integers    ${committed}    0    the new leader admitted ${committed} sessions anew
     ${table} =    Session Table    ${LEADER}
     ${accts} =    Evaluate    sorted(s['acct'] for s in $table)
-    ${expected} =    Evaluate    sorted([$IPOE['acct'], $PPPOE['acct'], $SOLO['acct']])
+    ${expected} =    Evaluate    sorted([$IPOE['acct'], $PPPOE['acct'], $SOLO_SESSION['acct']])
     Should Be Equal    ${accts}    ${expected}    the sessions on the new leader
 
 The Old Leader Returns As A Follower By Snapshot
@@ -523,13 +523,13 @@ A Disconnect To The Replica That Leads Ends The Session Of The Group Of One
     ...    Admin-Reset from that address and port, the solo
     ...    session leaves up2 through the one routine and its Stop
     ...    carries Admin-Reset.
-    ${out} =    Radclient    disconnect    Acct-Session-Id = "${SOLO}[acct]"
+    ${out} =    Radclient    disconnect    Acct-Session-Id = "${SOLO_SESSION}[acct]"
     Should Contain    ${out}    Received Disconnect-ACK
     Should Contain    ${out}    Acct-Terminate-Cause = Admin-Reset
     Should Not Contain    ${out}    Error-Cause
     Wait For Sessions Gone From VPP    ${up2}    prefix=10.1.9
-    Wait For Log Line    ${LEADER}    "msg":"accounting stop acknowledged"    120s    "acct_session_id":"${SOLO}[acct]"
-    ${cause} =    Radius Detail Last For    ${freeradius}    ${SOLO}[acct]    Stop    Acct-Terminate-Cause
+    Wait For Log Line    ${LEADER}    "msg":"accounting stop acknowledged"    120s    "acct_session_id":"${SOLO_SESSION}[acct]"
+    ${cause} =    Radius Detail Last For    ${freeradius}    ${SOLO_SESSION}[acct]    Stop    Acct-Terminate-Cause
     Should Be Equal    ${cause}    Admin-Reset
     Stop BNG Blaster    ${solo}
 
