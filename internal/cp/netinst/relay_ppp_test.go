@@ -65,7 +65,9 @@ func TestAPppProfileThatRelaysPuntsDhcpv6OnItsInstancesUplinks(t *testing.T) {
     {"config": {"name": "serves", "ac-name": "x"}, "ipv6": {"config": {"enabled": true, "server-duid": "x"}}},
     {"config": {"name": "disabled", "ac-name": "x"}, "ipv6": {"config": {"enabled": false, "mode": "PROXY", "dhcpv6-server": ["2001:db8:fe::9"], "client-lease": 600}}}
   ]}}},
-  "access": {"circuits": {"circuit": [
+  "access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-0", "virtual-mac": "02:00:5e:00:01:00", "active-member": "up1"},
+      "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}]},
+    "circuits": {"circuit": [
     {"config": {"id": "ac-relays", "punt-protocol": ["PPPOE_DISCOVERY", "PPPOE_SESSION"], "unnumbered-interface": "lo-def", "pppoe-profile": "relays"},
      "handover": {"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1, "vid": 100}}]}}},
     {"config": {"id": "ac-serves", "punt-protocol": ["PPPOE_DISCOVERY", "PPPOE_SESSION"], "unnumbered-interface": "lo-srv", "pppoe-profile": "serves"},

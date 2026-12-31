@@ -106,7 +106,9 @@ func bound(pool, extra string) string {
       {"config": {"id": "ac-2"}, "handover": {"config": {"parent-type": "PORT", "port": "core0"}}}]},
     "resilience-groups": {"resilience-group": [
       {"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "active-member": "up1"},
-       "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up2", "logical-port": ["access0"]}}]}}]}}
+       "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}, {"config": {"user-plane": "up2", "logical-port": ["access0"]}}]}},
+      {"config": {"name": "srg-c", "virtual-mac": "02:00:5e:00:01:0c", "active-member": "up1"},
+       "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["core0"]}}, {"config": {"user-plane": "up2", "logical-port": ["core0"]}}]}}]}}
 }`
 }
 
@@ -123,7 +125,7 @@ func TestPoolBindingVerifier(t *testing.T) {
 		{"unknown backup policy", bound(`{"config": {"name": "a", "prefix": "10.0.0.0/24", "resilience-group": "srg-1", "backup-policy": "nope"}}`, "access0"), "unknown policy \"nope\""},
 		{"policy without a group", bound(`{"config": {"name": "a", "prefix": "10.0.0.0/24", "active-policy": "pref-high"}}`, "access0"), "a policy without a resilience-group"},
 		{"instance without bgp on a member", bound(`{"config": {"name": "a", "prefix": "10.0.0.0/24", "network-instance": "blue", "resilience-group": "srg-1"}}`, "access0"), "runs no bgp on member up2"},
-		{"circuit outside the group", bound(`{"config": {"name": "a", "prefix": "10.0.0.0/24", "resilience-group": "srg-1"}}`, "core0"), "circuit ac-1 on port \"core0\" is in no resilience group and every ipv4-pool the profile names is bound to one"},
+		{"circuit outside the group", bound(`{"config": {"name": "a", "prefix": "10.0.0.0/24", "resilience-group": "srg-1"}}`, "core0"), "a session of circuit ac-1 may be placed in resilience-group srg-c, for which the profile names no ipv4-pool"},
 	}
 	for _, c := range cases {
 		ds := start(t)
