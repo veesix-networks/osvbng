@@ -366,13 +366,16 @@ so on an access VLAN shared with other devices give the card a filter
 where you can: fewer MAC addresses on the virtual function's host, or
 a card of its own.
 
-Two cases still refuse the group, by name: a virtual function its
-host does not trust, which may not accept every frame; and a public
-cloud's interface. AWS, Azure and GCP deliver a frame only to an
-address they assigned, whatever the port accepts, so on those a group
-rides a tunnel: a [VXLAN terminator](../config/vxlan-evpn.md) or an
+One case still refuses the group, by name: a virtual function its
+host does not trust, which may not accept every frame.
+
+A public cloud's interface is different, and no setting on the port
+changes it. AWS, Azure and GCP deliver a frame only to an address they
+assigned, whatever the port accepts, so a group on a bare interface
+there receives nothing for its virtual MAC. On those a group rides a
+tunnel: a [VXLAN terminator](../config/vxlan-evpn.md) or an
 [LNS tunnel group](../config/l2tp.md), whose inner frames the cloud
-does not read. That has not been measured on a public cloud.
+does not read. Neither has been measured on a public cloud.
 
 ## Limitations
 
