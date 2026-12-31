@@ -174,10 +174,9 @@ func instanceName(vrf string) string {
 // Accept lies inside an advertised prefix of the session's group in the
 // session's instance for its family. The error names the route, the
 // group and the instance, for the log line and the frontend's refusal.
-func (v *profilesView) coverFramedRoutes(acID string, pl placement, profile string, res *AuthResult) error {
-	if pl.group == "" {
-		return fmt.Errorf("framed route %s: circuit %s is in no resilience group, so no prefix is advertised for it (ADR 0038 point 4)", res.FramedRoutes[0], acID)
-	}
+func (v *profilesView) coverFramedRoutes(pl placement, profile string, res *AuthResult) error {
+	// The placement always names a group: a circuit outside one does
+	// not commit (ADR 0149).
 	if v.subscriberRoutes[pl.group] {
 		// The group hands its sessions' routes to the members' routing
 		// stacks, which advertise each route by the operator's policy
@@ -236,7 +235,7 @@ func (p *Pipeline) refuseFramedRoutes(key, acID string, pl placement, profile st
 	if len(res.FramedRoutes) == 0 {
 		return nil
 	}
-	err := p.view().coverFramedRoutes(acID, pl, profile, res)
+	err := p.view().coverFramedRoutes(pl, profile, res)
 	if err == nil {
 		err = p.framedRouteHeld(key, res.FramedRoutes)
 	}

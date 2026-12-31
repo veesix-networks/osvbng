@@ -144,7 +144,6 @@ func TestFramedRouteUncoveredRefuses(t *testing.T) {
 		{"ac-g", "10.1.3.0/26", "vrf-pool", "in vrf-1"},
 		{"ac-g", "198.51.100.0/25", "", "covered by no advertised prefix"},
 		{"ac-g", "2001:db8:200::/48", "", "covered by no advertised prefix"},
-		{"ac-1", "10.1.3.0/26", "", "circuit ac-1 is in no resilience group"},
 		{"ac-g", "bad", "", `framed route "bad"`},
 	}
 	for i, c := range cases {

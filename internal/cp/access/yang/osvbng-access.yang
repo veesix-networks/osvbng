@@ -15,7 +15,11 @@ module osvbng-access {
      them active. A new transport is one new HANDOVER_PARENT identity
      and its own entity module; the circuit and the tag stack do not
      change.";
-  osvbng:version "0.14.0";
+  osvbng:version "0.15.0";
+  revision 2026-12-31 {
+    description "ADR 0149: a circuit's port is a logical port of a resilience group on every user plane that holds it; there is no standalone mode.";
+    reference "ADR 0149";
+  }
   revision 2026-12-18 {
     description "osvbng #585: a resilience group's subscriber-routes leaf, which hands every session's routes to the members' routing stacks and accepts a framed route outside the group's prefixes.";
     reference "ADR 0118, design/routing.md Subscriber routes";
@@ -131,6 +135,7 @@ module osvbng-access {
       type vt:name {
         length "1..37";
       }
+      osvbng:validate "circuit-in-a-group";
       osvbng:help "Circuit id, the CP-facing identity";
       description "The circuit id every session and placement refers to.";
     }
