@@ -14,7 +14,7 @@
 #                                 own script (deploy/deb/bind-dpdk-ports.sh)
 #   hw-lag.sh far <cidr>          the peer taken and its two ports bonded
 #                                 with the address; prints the bond's MAC
-#   hw-lag.sh reset               both functions back on ixgbe with the
+#   hw-lag.sh reset               both functions back on their kernel driver with the
 #                                 node's VFs, the peer's bond gone and the
 #                                 peer released
 #
@@ -52,8 +52,12 @@ case "${1:-}" in
       if [ -n "$(grep -v '(null)' "$dev/driver_override" 2>/dev/null)" ]; then
         printf '\n' >"$dev/driver_override"
       fi
+      # Back on the kernel driver the card itself names, ixgbe for the
+      # X520 and i40e for an X710: a run with the box on the X710 was
+      # left with no driver at all (osvbng #712).
       if [ ! -e "$dev/driver" ]; then
-        echo "$pf" >/sys/bus/pci/drivers/ixgbe/bind
+        driver=$(modprobe -R "$(cat "$dev/modalias")" 2>/dev/null | head -1)
+        echo "$pf" >"/sys/bus/pci/drivers/${driver:-ixgbe}/bind"
       fi
       for _ in $(seq 1 20); do
         [ -e "$dev/sriov_numvfs" ] && [ -n "$(ls "$dev/net" 2>/dev/null)" ] && break
