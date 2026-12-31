@@ -156,8 +156,8 @@ default.
 - `packet-buffers`, left unset, grows with the rings. One you set is
   yours, and is refused when the rings would fill it.
 - A size past the largest ring a card takes is cut to that. An Intel
-  X520 takes 8192, an Intel virtual function 4096 and an Intel E810
-  8160. What a port was given is in VPP: `show hardware-interfaces`
+  X520 takes 8192, an Intel X710 and E810 8160, and an Intel virtual
+  function 4096. What a port was given is in VPP: `show hardware-interfaces`
   prints `desc` for `rx` and `tx`.
 - On a ConnectX port carrying jumbo frames the driver uses several
   descriptors for each packet, which is why its default is 8192. A

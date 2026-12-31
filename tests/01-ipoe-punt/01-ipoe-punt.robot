@@ -299,7 +299,65 @@ A Circuit Retuned On Its Grouped Port Stays In Its Group
     Configure CP Acknowledging Should Succeed    ${cp}    ${CURDIR}/config/cp/circuit-ac-1-inner-7.json    entity-disruptive
     Wait For Audit Clean    ${cp}    up-lab-1
 
+A Resynchronization With The Kernel Drops A Path The Kernel Dropped
+    [Documentation]    osvbng #1034: a multipath kernel route loses a
+    ...    next hop while VPP's netlink listener overflows, so no
+    ...    notification says so and only linux-cp's reading of the
+    ...    kernel again can. The dump names the route without
+    ...    NLM_F_REPLACE; its paths were added to the entry VPP held,
+    ...    and the path the kernel had dropped stayed and went on
+    ...    forwarding (osvbng-vpp patch 0036). The entry now has the
+    ...    kernel's one next hop. Two kernel routes for the prefix
+    ...    with different metrics are one entry with two paths, and
+    ...    both are there after a second resynchronization.
+    ${prefix} =    Set Variable    198.51.100.0/24
+    Docker Exec Should Succeed    ${up1}    ip -n dataplane route add ${prefix} proto static nexthop via 10.100.1.2 dev ci-core0 nexthop via 10.100.1.3 dev ci-core0
+    Wait Until Keyword Succeeds    10s    0.5s    Route Next Hops Should Be    ${prefix}    10.100.1.2    10.100.1.3
+    ${syncs} =    Route Synchronizations
+    VPP Misses    route replace ${prefix} proto static via 10.100.1.2 dev ci-core0
+    Wait Until Keyword Succeeds    30s    0.5s    Route Synchronizations Should Exceed    ${syncs}
+    Route Next Hops Should Be    ${prefix}    10.100.1.2
+    Docker Exec Should Succeed    ${up1}    ip -n dataplane route add ${prefix} proto static metric 20 via 10.100.1.3 dev ci-core0
+    Wait Until Keyword Succeeds    10s    0.5s    Route Next Hops Should Be    ${prefix}    10.100.1.2    10.100.1.3
+    ${syncs} =    Route Synchronizations
+    VPP Misses    route add 198.51.101.0/24 proto static via 10.100.1.2 dev ci-core0
+    Wait Until Keyword Succeeds    30s    0.5s    Route Synchronizations Should Exceed    ${syncs}
+    Route Next Hops Should Be    ${prefix}    10.100.1.2    10.100.1.3
+    Route Next Hops Should Be    198.51.101.0/24    10.100.1.2
+    [Teardown]    Docker Exec    ${up1}    ip -n dataplane route flush proto static
+
 *** Keywords ***
+VPP Misses
+    [Documentation]    A change to a kernel route that VPP's listener
+    ...    never hears of: VPP held still while it is made and until
+    ...    the kernel has dropped a message at a netlink socket of the
+    ...    dataplane's namespace (tests/lib/lcp-miss.sh).
+    [Arguments]    ${change}
+    ${rc}    ${out} =    Run And Return Rc And Output    sudo ${CURDIR}/../lib/lcp-miss.sh ${up1} ${change} 2>&1
+    Should Be Equal As Integers    ${rc}    0    ${out}
+
+Route Synchronizations
+    [Documentation]    How many times linux-cp has finished reading the
+    ...    kernel's IPv4 routes again, from VPP's log.
+    ${log} =    Execute VPP Command    ${up1}    show log
+    ${ends} =    Get Regexp Matches    ${log}    End synchronization of ipv4 routes in table 0
+    RETURN    ${{ len($ends) }}
+
+Route Synchronizations Should Exceed
+    [Arguments]    ${before}
+    ${now} =    Route Synchronizations
+    Should Be True    ${now} > ${before}    linux-cp has not read the kernel's routes again
+
+Route Next Hops Should Be
+    [Documentation]    The next hops of the paths VPP's FIB entry for a
+    ...    prefix holds, exactly.
+    [Arguments]    ${prefix}    @{expected}
+    ${fib} =    Execute VPP Command    ${up1}    show ip fib ${prefix}
+    ${paths} =    Get Regexp Matches    ${fib}    path:\\[\\d+\\][^\\n]*\\n\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+) \\S+    1
+    ${have} =    Evaluate    sorted(set($paths))
+    ${want} =    Evaluate    sorted($expected)
+    Should Be Equal    ${have}    ${want}    the paths of ${prefix}: ${fib}
+
 Group Row Field
     [Documentation]    One column of srg-1's row in "show bng srg",
     ...    counted from the state at 1: 2 is the circuits the group

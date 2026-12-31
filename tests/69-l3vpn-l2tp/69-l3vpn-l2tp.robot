@@ -116,6 +116,21 @@ Both Members Reach The PE's VRF And The Group Is Home On up1
     Wait For SRG State    ${cp}    up-lab-1    ACTIVE    timeout=120s
     Wait For SRG State    ${cp}    up-lab-2    BACKUP    timeout=60s
 
+No Member Sent The PE An IPv6 VPN Route At Its First Commit
+    [Documentation]    osvbng #821: at a member's first commit the
+    ...    kernel's prefix route for the address of the VRF's loopback
+    ...    reaches bgpd through `redistribute kernel` before zebra has
+    ...    the address as connected, and is withdrawn within the
+    ...    second. It costs the VRF a label for its IPv6 family and
+    ...    must cost nothing else: the PE, which has logged every
+    ...    update since it started, was sent the VRF's IPv4 routes by
+    ...    each member and no IPv6 VPN route by either.
+    ${updates} =    Docker Exec Should Succeed    ${pe}    cat /tmp/bgp-updates.log
+    FOR    ${member}    IN    up1    up2
+        Should Match Regexp    ${updates}    \\(${member}\\) rcvd RD ${rd} \\S+ label \\d+ IPv4 vpn
+    END
+    Should Not Match Regexp    ${updates}    rcvd RD \\S+ \\S+ label \\d+ IPv6 vpn
+
 The LNS Address Is A VPN Route With The Active Member Preferred
     [Documentation]    ADR 0069 point 2 in a VRF: srg-1's local address
     ...    leaves VRF customer-a as a VPN-IPv4 route from both members,

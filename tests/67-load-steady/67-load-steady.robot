@@ -27,6 +27,12 @@ at the rate one thread of that path carries:
 
     make lab suite=67-load-steady ROBOT_ARGS="-v workers:4 -v box-env:$PWD/tests/67-load-steady/box-x520.env -v overlay:nic-vfio.yml -v bind:yes -v generator-io:kernel -v generator-pci:0000:37:00.0,0000:37:00.1 -v gbps:0.2 -v gbps-pppoe:0.2 -v gbps-pppoe6:0.2 -v gbps-l2tp:0.2 -v steering:software -v seconds:60"
 
+The same line on the node with the X710 puts the box on that card, the
+generator on the peer's X520: the two cards are at the same addresses
+on their nodes, and the lag helper gives each port back to its own
+kernel driver. "PPPoE's Whole Packet Passes Behind Two Tags" is the
+case an X710 failed until osvbng-vpp patch 0035 (osvbng #712).
+
 *** Settings ***
 Library             OperatingSystem
 Library             String
