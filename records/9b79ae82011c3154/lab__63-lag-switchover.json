@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "63-lag-switchover",
+  "digest": "5a2f28ef15446533",
+  "product": "9b79ae82011c3154",
+  "pass": true,
+  "run": "53036695459",
+  "commit": "5ee7da5e85739894c29bcea6363bfe94a8fc74b2",
+  "at": "2026-12-31T23:44:24Z"
+}
