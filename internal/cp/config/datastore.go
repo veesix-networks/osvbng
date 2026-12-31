@@ -320,13 +320,10 @@ func CheckDocument(s *Schema, verifiers map[string]Verifier, doc []byte) error {
 }
 
 func check(s *Schema, verifiers map[string]Verifier, r Record) error {
+	tree, err := storedTree(s, r)
 	// A control plane nothing was ever committed to has no
 	// configuration for a rule to refuse.
-	if len(r.Tree) == 0 {
-		return nil
-	}
-	tree, err := storedTree(s, r)
-	if err != nil {
+	if err != nil || len(r.Tree) == 0 {
 		return err
 	}
 	return validate(tree, verifiers)

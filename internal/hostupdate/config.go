@@ -11,8 +11,6 @@ import (
 	"strings"
 
 	gpb "github.com/openconfig/gnmi/proto/gnmi"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/veesix-networks/osvbng/internal/cli"
 	"github.com/veesix-networks/osvbng/internal/cp/builtin"
@@ -84,20 +82,17 @@ func RunningConfig(envFile string) func(context.Context) ([]byte, error) {
 		defer conn.Close()
 		resp, err := gpb.NewGNMIClient(conn).Get(ctx, &gpb.GetRequest{Path: []*gpb.Path{{}},
 			Type: gpb.GetRequest_CONFIG, Encoding: gpb.Encoding_JSON_IETF})
-		// A control plane nothing was committed to has no tree to
-		// return.
-		if status.Code(err) == codes.NotFound {
-			return nil, nil
-		}
 		if err != nil {
 			return nil, err
 		}
+		// One path was asked for, so one update holds the tree.
+		var doc []byte
 		for _, n := range resp.GetNotification() {
 			for _, up := range n.GetUpdate() {
-				return up.GetVal().GetJsonIetfVal(), nil
+				doc = up.GetVal().GetJsonIetfVal()
 			}
 		}
-		return nil, nil
+		return doc, nil
 	}
 }
 
