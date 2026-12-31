@@ -276,8 +276,6 @@ func (s *pppSession) ipv6Eligible() bool {
 	switch {
 	case !d.enabled:
 		s.ipv6Refused = "profile " + s.d.profile + " serves no ipv6"
-	case d.linkLocal == nil:
-		s.ipv6Refused = "port " + s.d.port + " is in no resilience group"
 	case s.link.PeerMRU() < ipv6MinMTU:
 		s.ipv6Refused = fmt.Sprintf("peer mru %d below %d", s.link.PeerMRU(), ipv6MinMTU)
 	default:
@@ -312,8 +310,6 @@ func (s *pppSession) ipv6Reason() string {
 	switch {
 	case !s.d.ipv6.enabled:
 		return "profile serves no ipv6"
-	case s.d.ipv6.linkLocal == nil:
-		return "port is in no resilience group"
 	case s.link.PeerMRU() < ipv6MinMTU:
 		return "peer mru below 1280"
 	}

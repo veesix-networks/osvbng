@@ -168,7 +168,6 @@ func TestIpv6cpUsesTheGroupsEui64AndRefusesAnUngroupedPort(t *testing.T) {
 		ac, reason string
 		noIPv6     bool
 	}{
-		{"ac-v6ug", "refused ipv6: port is in no resilience group", false},
 		{"ac-v6", "refused ipv6: ipv6 or nd offload not advertised by a member", true},
 		{"ac-none", "refused ipv6: profile serves no ipv6", false},
 	} {

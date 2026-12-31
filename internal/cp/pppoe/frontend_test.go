@@ -652,8 +652,9 @@ func TestFullExchangeChapInstallsThePppoeSession(t *testing.T) {
 	if hu, _ := pado.Tag(tagHostUniq); string(hu) != string(c.hostUniq) {
 		t.Fatalf("host-uniq %x", hu)
 	}
+	// Sixteen octets of the HMAC, the bucket's four and the group's name.
 	c.cookie, _ = pado.Tag(tagACCookie)
-	if len(c.cookie) != 20 {
+	if len(c.cookie) != 20+len("srg-0") {
 		t.Fatalf("cookie %x", c.cookie)
 	}
 	// The PADS leaves alone: our Configure-Request waits for the host's

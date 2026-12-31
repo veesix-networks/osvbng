@@ -437,7 +437,7 @@ func TestARestoredHandedOffSessionGetsNoLink(t *testing.T) {
 	if len(second.store.deletions) != 0 {
 		t.Fatal("restore withdrew the installed sessions")
 	}
-	rebuilt := second.fe.Entity(sc, pipeline.EntityCommon{ID: installed.GetId(), Circuit: "ac-pap", ClientMAC: c.mac.String(), Services: installed.GetServices()})
+	rebuilt := second.fe.Entity(sc, pipeline.EntityCommon{ID: installed.GetId(), Circuit: "ac-pap", ClientMAC: c.mac.String(), Services: installed.GetServices(), SrgID: installed.GetSrgId()})
 	if !proto.Equal(rebuilt.GetPppoeSession(), installed) {
 		t.Fatalf("rebuilt %+v, installed %+v", rebuilt, installed)
 	}
