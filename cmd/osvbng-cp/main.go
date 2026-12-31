@@ -101,7 +101,7 @@ func main() {
 	logLevel := slog.LevelInfo
 	flag.TextVar(&logLevel, "log-level", slog.LevelInfo, "log level: debug, info, warn or error; per-event detail is debug (design/cp-performance-and-logging.md)")
 	convertDataTo := flag.Int("convert-data-to", 0, "convert the data under -data to this earlier data format and exit, for a rollback of the packages to a release that reads it (ADR 0098 point 7); the control plane must not be running on the data")
-	checkConfig := flag.Bool("check-config", false, "check that the running configuration in the config store loads under this release's schema and exit, for `osvbng update` before it installs this release (#860); the control plane must not be running on the data")
+	checkConfig := flag.Bool("check-config", false, "check that the running configuration in the config store loads under this release's schema and passes its checks, and exit, for `osvbng update` before it installs this release (#860); the control plane must not be running on the data")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -173,10 +173,10 @@ func main() {
 		if err != nil { // covskip: the modules are compiled in, and a build whose modules do not load fails internal/cp/builtin's tests
 			fatal("schema", err)
 		}
-		if err := config.CheckStored(schema, store); err != nil {
+		if err := config.CheckStored(schema, builtin.Verifiers(), store); err != nil {
 			fatal("check config", err)
 		}
-		log.Info("the running configuration loads under this release")
+		log.Info("the running configuration loads under this release and passes its checks")
 		return
 	}
 	// Before anything reads the directory: a CP put back on data a

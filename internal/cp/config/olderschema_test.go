@@ -49,7 +49,7 @@ func TestAnOlderSchemaOpensOnAHistoryItCannotReadAndChecksTheRunningOne(t *testi
 	commit(nil, "/system/extra")
 
 	older := loadTest(t)
-	if err := CheckStored(older, p); err != nil {
+	if err := CheckStored(older, nil, p); err != nil {
 		t.Fatalf("the running generation has nothing the older schema lacks: %v", err)
 	}
 	d, err := Open(slog.Default(), older, DatastoreOptions{Persistence: p})
@@ -66,7 +66,7 @@ func TestAnOlderSchemaOpensOnAHistoryItCannotReadAndChecksTheRunningOne(t *testi
 	}
 
 	commit(map[string]string{"/system/extra": "again"})
-	if err := CheckStored(older, p); err == nil || !strings.Contains(err.Error(), "extra") {
+	if err := CheckStored(older, nil, p); err == nil || !strings.Contains(err.Error(), "extra") {
 		t.Fatalf("a running generation with a node the older schema lacks: %v", err)
 	}
 	if _, err := Open(slog.Default(), older, DatastoreOptions{Persistence: p}); err == nil {
@@ -80,18 +80,64 @@ func TestAnOlderSchemaOpensOnAHistoryItCannotReadAndChecksTheRunningOne(t *testi
 // is said as that.
 func TestCheckStoredOnAStoreWithNothingToCheck(t *testing.T) {
 	s := loadTest(t)
-	if err := CheckStored(s, NewMemory(10)); err != nil {
+	if err := CheckStored(s, nil, NewMemory(10)); err != nil {
 		t.Fatalf("an empty store: %v", err)
 	}
 	p := NewMemory(10)
 	if err := p.Save(Record{Number: 1, Principal: "op"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckStored(s, p); err != nil {
+	if err := CheckStored(s, nil, p); err != nil {
 		t.Fatalf("a generation with no tree: %v", err)
 	}
-	if err := CheckStored(s, unreadable{}); err == nil || !strings.Contains(err.Error(), "load generations: disk gone") {
+	if err := CheckStored(s, nil, unreadable{}); err == nil || !strings.Contains(err.Error(), "load generations: disk gone") {
 		t.Fatalf("a store that cannot be loaded: %v", err)
+	}
+}
+
+// #1072: the check holds the running configuration to the release's
+// rules as well, a verifier's and the schema's, for the store and for
+// a document read from a control plane that is up, and names what
+// fails.
+func TestTheCheckHoldsTheRunningConfigurationToTheVerifiers(t *testing.T) {
+	s := loadTest(t)
+	p := NewMemory(10)
+	d, err := Open(slog.Default(), s, DatastoreOptions{Persistence: p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := d.Enter("op")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Tree().SetLexical(mustPath(t, "/system/hostname"), "bng1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Commit(CommitRequest{Principal: "op"}); err != nil {
+		t.Fatal(err)
+	}
+	rule := map[string]Verifier{"named": func(tr *Tree) error {
+		if n, _ := tr.Get(mustPath(t, "/system/hostname")); n != nil && n.Lexical() == "bng1" {
+			return errors.New("hostname bng1 is refused")
+		}
+		return nil
+	}}
+	if err := CheckStored(s, rule, p); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "named: hostname bng1 is refused") {
+		t.Fatalf("a stored configuration a verifier refuses: %v", err)
+	}
+	tree, _ := d.Running()
+	doc, err := tree.JSONBytes(Path{}, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckDocument(s, rule, doc); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "named: hostname bng1 is refused") {
+		t.Fatalf("a document a verifier refuses: %v", err)
+	}
+	if err := CheckDocument(s, nil, doc); err != nil {
+		t.Fatalf("a document nothing refuses: %v", err)
+	}
+	if err := CheckDocument(s, nil, []byte(`{"osvbng-nowhere:thing":1}`)); err == nil {
+		t.Fatal("a document the schema cannot read was passed")
 	}
 }
 

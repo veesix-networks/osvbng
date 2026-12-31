@@ -400,6 +400,36 @@ A Rollback From The New VPP Option Owes The Restart Again
     Restart Should Be Pending    false
     The Sessions Held
 
+A Later Release That Refuses The Running Configuration Is Refused By Its Plan And Its Apply
+    [Documentation]    #1072, ADR 0149: 0.0.7 has a rule the first
+    ...    release has not, which a system description 0.0.1 took does
+    ...    not pass. 0.0.7's own command plans the update (ADR 0126
+    ...    point 8), reads the running configuration from the control
+    ...    plane that is up and refuses with the rule and what it names,
+    ...    with the plan printed and nothing stopped. The apply refuses
+    ...    the same from the store with nothing changed. The description
+    ...    set to another, the plan passes.
+    ${cp} =    Process Of    osvbng-cp
+    In The Guest Should Succeed    osvbng configure
+    In The Guest Should Succeed    osvbng set /system/config/description refused-by-later
+    In The Guest Should Succeed    osvbng commit -m "a description 0.0.7 refuses"
+    ${rc}    ${plan} =    In The Guest    osvbng update plan /root/later.bundle
+    Should Be Equal As Integers    ${rc}    1    ${plan}
+    Should Contain    ${plan}    restarts the control plane
+    Should Contain    ${plan}    refuses the running configuration:
+    Should Contain    ${plan}    e2e-later-description: system description refused-by-later is refused by this release
+    Should Contain    ${plan}    an update to it is refused
+    Process Should Be    osvbng-cp    ${cp}
+    ${rc}    ${out} =    In The Guest    osvbng update apply /root/later.bundle
+    Should Be Equal As Integers    ${rc}    1    ${out}
+    Should Contain    ${out}    refuses the running configuration, nothing was changed
+    Should Contain    ${out}    system description refused-by-later is refused by this release
+    The Release Running Should Be    0.0.1
+    The Sessions Held
+    In The Guest Should Succeed    osvbng configure
+    In The Guest Should Succeed    osvbng set /system/config/description a-box
+    In The Guest Should Succeed    osvbng commit -m "a description 0.0.7 takes"
+
 A Later Release Reads The Sessions, The Data And The Configuration The First Wrote
     [Documentation]    #860, ADR 0126's amendment point 2, ADR 0128:
     ...    0.0.7's control plane reads fields of every session's kept
@@ -435,7 +465,7 @@ A Rollback To A Release That Cannot Load The Configuration Is Refused Before Any
     ...    0.0.7's control plane again with nothing changed.
     ${rc}    ${out} =    In The Guest    osvbng update rollback
     Should Be Equal As Integers    ${rc}    1    ${out}
-    Should Contain    ${out}    cannot load the running configuration, nothing was changed
+    Should Contain    ${out}    refuses the running configuration, nothing was changed
     Should Contain    ${out}    e2e-later
     The Release Running Should Be    0.0.7
     ${format} =    In The Guest Should Succeed    cat /var/lib/osvbng-cp/FORMAT

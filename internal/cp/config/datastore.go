@@ -295,7 +295,12 @@ func storedTree(s *Schema, r Record) (*Tree, error) {
 // anything changes (#860). A configuration with a node this release
 // does not have (one a later release added, set and committed) would
 // leave its control plane unable to start; the error names the node.
-func CheckStored(s *Schema, p Persistence) error {
+//
+// It also holds that configuration to this release's rules, the
+// schema's and every verifier's (#1072): a control plane starts on a
+// stored configuration a new rule refuses and serves nothing the rule
+// covers, which an operator must hear before the packages change.
+func CheckStored(s *Schema, verifiers map[string]Verifier, p Persistence) error {
 	records, err := p.Load()
 	if err != nil {
 		return fmt.Errorf("load generations: %w", err)
@@ -303,8 +308,25 @@ func CheckStored(s *Schema, p Persistence) error {
 	if len(records) == 0 {
 		return nil
 	}
-	_, err = storedTree(s, records[len(records)-1])
-	return err
+	return check(s, verifiers, records[len(records)-1])
+}
+
+// CheckDocument is CheckStored for a running configuration read from
+// a control plane that is up, as RFC 7951 JSON of the whole tree:
+// what `osvbng update plan` holds to the release it plans, with
+// nothing stopped.
+func CheckDocument(s *Schema, verifiers map[string]Verifier, doc []byte) error {
+	return check(s, verifiers, Record{Tree: doc})
+}
+
+func check(s *Schema, verifiers map[string]Verifier, r Record) error {
+	tree, err := storedTree(s, r)
+	// A control plane nothing was ever committed to has no
+	// configuration for a rule to refuse.
+	if err != nil || len(r.Tree) == 0 {
+		return err
+	}
+	return validate(tree, verifiers)
 }
 
 // Open builds the datastore from persisted generations. With none,
@@ -609,11 +631,15 @@ func (d *Datastore) Validate(key string) error {
 // validates a document before it is anyone's candidate (NETCONF's
 // validate of inline config, rfc6241 8.6.4.1).
 func (d *Datastore) ValidateTree(t *Tree) error {
+	return validate(t, d.verifiers)
+}
+
+func validate(t *Tree, verifiers map[string]Verifier) error {
 	var errs []error
 	if err := t.Validate(); err != nil {
 		errs = append(errs, err)
 	}
-	for name, v := range d.verifiers {
+	for name, v := range verifiers {
 		if err := v(t); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}

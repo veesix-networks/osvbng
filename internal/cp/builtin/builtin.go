@@ -41,6 +41,24 @@ func Modules() []config.Module {
 	return append(mods, netconf.Modules()...)
 }
 
+// Verifiers is every component's verifiers, for a binary that holds a
+// configuration to this release's rules without running the CP:
+// `osvbng-cp -check-config` and `osvbng update plan` (#1072). A
+// verifier reads the tree alone (config.Verifier), so the
+// registrations are made with nothing behind them. The test holds the
+// list to the names the modules declare.
+func Verifiers() map[string]config.Verifier {
+	all := map[string]config.Verifier{}
+	for _, r := range []config.Registration{system.Registration(nil, nil), userplanes.Registration(nil), netinst.Registration(nil), access.Registration(nil),
+		routing.Registration(nil), pipeline.Registration(), ipam.Registration(), aaa.Registration(), radius.Registration(), httpaaa.Registration(),
+		ipoe.Registration(), ppp.Registration(), pppoe.Registration(), l2tp.Registration(), l2gw.Registration(), qos.Registration(nil), nat.Registration(nil, nil, nil, nil, nil), netconf.Registration()} {
+		for name, v := range r.Verifiers {
+			all[name] = v
+		}
+	}
+	return all
+}
+
 // Schema loads Modules with the conventions the CP applies.
 func Schema() (*config.Schema, error) {
 	return config.Load(Modules(), config.WithConventions())

@@ -1169,8 +1169,8 @@ type serviceProfile struct {
 // ports in it. active is contract.Serving's answer (ADR 0067 point 7):
 // the configured active member once the CP has requested it ACTIVE,
 // the member that still holds the role while a switchover onto a
-// member that is not ready is held. Empty active means the circuit is
-// on no group: every holder of its port is its active member.
+// member that is not ready is held. The zero placement is a session
+// placed nowhere (placementOf).
 type placement struct {
 	members []string
 	active  string

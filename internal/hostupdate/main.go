@@ -77,6 +77,9 @@ type Env struct {
 	Handed bool
 	// Exec replaces this process with another command, as execve does.
 	Exec func(path string, argv, env []string) error
+	// Running and Check are the Updater's (config.go).
+	Running func(context.Context) ([]byte, error)
+	Check   func([]byte) error
 }
 
 // HandoffEnv marks the command a handoff started (ADR 0126 point 8).
@@ -86,7 +89,8 @@ const HandoffEnv = "OSVBNG_UPDATE_HANDED_OFF"
 func Host() Env {
 	return Env{Sys: Exec{}, StateDir: DefaultStateDir, KeysDir: DefaultKeysDir,
 		DataFormatFile: DefaultDataFormatFile, OSRelease: osRelease, Now: time.Now, Sleep: time.Sleep,
-		Handed: os.Getenv(HandoffEnv) != "", Exec: syscall.Exec}
+		Handed: os.Getenv(HandoffEnv) != "", Exec: syscall.Exec,
+		Running: RunningConfig(cpEnv), Check: CheckConfig}
 }
 
 // Main is `osvbng update`.
@@ -117,7 +121,7 @@ func Main(ctx context.Context, env Env, args []string, stdout, stderr io.Writer)
 	u := &Updater{Sys: env.Sys, StateDir: env.StateDir, Keys: append(bundle.ReleaseKeys(), keys...),
 		Base: Base(string(rel)), Arch: runtime.GOARCH, DataFormatFile: env.DataFormatFile,
 		HealthTimeout: 60 * time.Second, HealthPoll: time.Second, Out: stdout,
-		Now: env.Now, Sleep: env.Sleep}
+		Now: env.Now, Sleep: env.Sleep, Running: env.Running, Check: env.Check}
 	if (args[0] == "plan" || args[0] == "apply") && !env.Handed {
 		cmd, err := u.Handoff(ctx, fs.Arg(0))
 		if err != nil {
@@ -136,6 +140,9 @@ func Main(ctx context.Context, env Env, args []string, stdout, stderr io.Writer)
 		var p *Plan
 		if p, err = u.Plan(ctx, fs.Arg(0)); err == nil {
 			printPlan(stdout, p)
+			if p.Refused != "" {
+				err = configError(p)
+			}
 		}
 	case "apply":
 		err = u.Apply(ctx, fs.Arg(0), *restart)
@@ -188,6 +195,16 @@ func printPlan(w io.Writer, p *Plan) {
 	}
 	for _, d := range p.Drift {
 		fmt.Fprintln(w, "changed on this host since it was installed:", d)
+	}
+	if p.Unchecked != "" {
+		fmt.Fprintf(w, "the running configuration was not held to osvbng %s, the control plane did not give it: %s\n", p.To, p.Unchecked)
+		fmt.Fprintln(w, "`osvbng update apply` checks it before it installs anything")
+	}
+	if p.Refused != "" {
+		fmt.Fprintf(w, "osvbng %s refuses the running configuration:\n", p.To)
+		for _, line := range strings.Split(p.Refused, "\n") {
+			fmt.Fprintln(w, " ", line)
+		}
 	}
 }
 

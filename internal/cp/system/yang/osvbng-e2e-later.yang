@@ -22,6 +22,7 @@ module osvbng-e2e-later {
     leaf e2e-later {
       type string;
       default "unset";
+      osvbng:validate "e2e-later-description";
       osvbng:help "A leaf only the later release of the update tests has";
       description "Read by nothing; that a commit can set it says the later release's schema is the one in force.";
     }

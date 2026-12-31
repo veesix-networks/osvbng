@@ -109,6 +109,11 @@ type Plan struct {
 	// Drift is what `dpkg --verify` reports of the installed packages:
 	// packaged files changed on disk since they were installed.
 	Drift []string
+	// Refused is what the release says of a running configuration it
+	// does not take, and Unchecked why that configuration could not be
+	// read to ask it (config.go); both empty when it passes or the
+	// update puts no new control plane over one.
+	Refused, Unchecked string
 	// debs are the files of this host's packages in the staged bundle,
 	// names their names: what is handed to apt and held after.
 	debs, names []string
@@ -140,6 +145,11 @@ type Updater struct {
 	// HealthPoll is the time between reads.
 	HealthTimeout time.Duration
 	HealthPoll    time.Duration
+	// Running reads this host's running configuration and Check holds
+	// it to the release this command was built from (config.go); a
+	// plan made without them checks nothing.
+	Running func(context.Context) ([]byte, error)
+	Check   func([]byte) error
 	// Out receives one line per stage.
 	Out io.Writer
 	// Now and Sleep are the clock, replaced in tests.
@@ -397,7 +407,11 @@ func (u *Updater) Handoff(ctx context.Context, path string) (string, error) {
 func (u *Updater) Plan(ctx context.Context, path string) (*Plan, error) {
 	_, plan, err := u.stage(ctx, path)
 	os.RemoveAll(filepath.Join(u.StateDir, "staging"))
-	return plan, err
+	if err != nil {
+		return nil, err
+	}
+	u.holdConfig(ctx, plan)
+	return plan, nil
 }
 
 // ErrDataplaneRestart is Apply's refusal of an update that restarts
@@ -832,7 +846,7 @@ func (u *Updater) configFits(ctx context.Context, c *bundle.Contents, plan *Plan
 		u.say("osvbng %s cannot check the configuration it will load; installing it without the check", plan.To)
 		return nil
 	}
-	cause := fmt.Errorf("osvbng %s cannot load the running configuration, nothing was changed: %s; delete what it names, commit, and run the update again",
+	cause := fmt.Errorf("osvbng %s refuses the running configuration, nothing was changed: %s; change what it names, commit, and run the update again",
 		plan.To, tail(out))
 	if out, err := u.Sys.Run(ctx, restartTimeout, "systemctl", "start", unitCP); err != nil {
 		return fmt.Errorf("%w; %s was not started again: %v: %s", cause, unitCP, err, strings.TrimSpace(string(out)))

@@ -34,6 +34,7 @@ import (
 // nothing in the CLI.
 func TestModulesAreTheRegistrations(t *testing.T) {
 	var want []string
+	rules := 0
 	for _, m := range config.BaseModules() {
 		want = append(want, m.Name)
 	}
@@ -43,6 +44,15 @@ func TestModulesAreTheRegistrations(t *testing.T) {
 		for _, m := range r.Modules {
 			want = append(want, m.Name)
 		}
+		for name := range r.Verifiers {
+			if Verifiers()[name] == nil {
+				t.Errorf("verifier %s of component %s is not in Verifiers", name, r.Component)
+			}
+			rules++
+		}
+	}
+	if rules != len(Verifiers()) || rules == 0 {
+		t.Fatalf("Verifiers holds %d, the registrations %d", len(Verifiers()), rules)
 	}
 	var got []string
 	for _, m := range Modules() {
