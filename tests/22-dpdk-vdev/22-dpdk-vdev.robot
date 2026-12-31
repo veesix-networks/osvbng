@@ -178,6 +178,27 @@ A Port With No Hardware Filter Holds The Group's Virtual MAC In Software
     ${hw} =    Execute VPP Command    ${up1}    show hardware-interfaces access0
     Should Contain    ${hw}    promisc
 
+A Port That Is Down Is Asked For Promiscuous Mode At Once
+    [Documentation]    ADR 0150, osvbng-vpp patch 0037: a port made
+    ...    promiscuous while it is down used to keep a flag and be
+    ...    switched at its start, where nobody read the device's
+    ...    answer, so a group activated on a port that was down could
+    ...    come up believed to hold its virtual MAC in software on a
+    ...    device that had refused. The device is asked when the mode
+    ...    is set: with core0 down in VPP, the kernel interface under
+    ...    it counts the request at once, and gives it back at once.
+    Kernel Promiscuity Should Be    eth2    0
+    Execute VPP Command    ${up1}    set interface state core0 down
+    Execute VPP Command    ${up1}    set interface promiscuous on core0
+    ${state} =    Execute VPP Command    ${up1}    show interface core0
+    Should Match Regexp    ${state}    core0\s+\d+\s+down
+    Kernel Promiscuity Should Be    eth2    1
+    Execute VPP Command    ${up1}    set interface promiscuous off core0
+    Kernel Promiscuity Should Be    eth2    0
+    Execute VPP Command    ${up1}    set interface state core0 up
+    Kernel Promiscuity Should Be    eth2    0
+    Wait For Port Link    ${cp}    up-lab-1    core0    up
+
 Two Workers Each Poll A Queue Of Every Port
     [Documentation]    DPP-4, DPP-15, ADR 0052 point 7: two workers are
     ...    a dataplane restart (ADR 0048); the new VPP renders two
@@ -279,3 +300,10 @@ Destroy DPDK Lab
     Run Keyword And Ignore Error    Stop BNG Blaster    ${subscribers}
     Destroy Topology    ${lab-file}    ${cp}    ${up1}
     Harvest Coverage    22-dpdk-vdev    ${cover-nodes}
+
+Kernel Promiscuity Should Be
+    [Documentation]    The count the kernel keeps of who asked the
+    ...    interface under a vdev port for promiscuous mode.
+    [Arguments]    ${ifname}    ${count}
+    ${link} =    Docker Exec Should Succeed    ${up1}    ip -d link show ${ifname}
+    Should Contain    ${link}    promiscuity ${count}${SPACE}
