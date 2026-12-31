@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "30-radius-failover",
+  "digest": "4d42d3945bc014ce",
+  "product": "9b79ae82011c3154",
+  "pass": true,
+  "run": "53036695459",
+  "commit": "5ee7da5e85739894c29bcea6363bfe94a8fc74b2",
+  "at": "2026-12-31T23:05:28Z"
+}

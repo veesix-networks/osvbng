@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "42-cgnat-standalone",
+  "digest": "0422b11a73e18d2f",
+  "product": "9b79ae82011c3154",
+  "pass": true,
+  "run": "53036695459",
+  "commit": "5ee7da5e85739894c29bcea6363bfe94a8fc74b2",
+  "at": "2026-12-31T23:05:37Z"
+}

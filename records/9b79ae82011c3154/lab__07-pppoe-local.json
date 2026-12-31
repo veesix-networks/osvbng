@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "07-pppoe-local",
+  "digest": "1bc8207d56d45ff5",
+  "product": "9b79ae82011c3154",
+  "pass": true,
+  "run": "53036695459",
+  "commit": "5ee7da5e85739894c29bcea6363bfe94a8fc74b2",
+  "at": "2026-12-31T23:05:10Z"
+}

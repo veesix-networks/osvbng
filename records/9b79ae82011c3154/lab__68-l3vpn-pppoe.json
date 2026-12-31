@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "68-l3vpn-pppoe",
+  "digest": "5f6dff0f22236b55",
+  "product": "9b79ae82011c3154",
+  "pass": true,
+  "run": "53036695459",
+  "commit": "5ee7da5e85739894c29bcea6363bfe94a8fc74b2",
+  "at": "2026-12-31T23:05:50Z"
+}
