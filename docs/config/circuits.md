@@ -76,6 +76,13 @@ The same refusal meets a user plane taken out of a group while its
 port still carries circuits: take the port or the circuits away in the
 same commit. A port with no circuit on it, a core port, is in no group.
 
+A release before 1.3.0 took a circuit outside a group. A control plane
+updated over such a configuration starts on it, logs the refusal above
+as an error and answers that circuit's subscribers nothing, each
+refusal counted `place-refused`, until the group is added.
+`osvbng update plan` says so before anything changes, see
+[Update](../deploy/packages.md#update): add the group first.
+
 ## Placement
 
 A circuit with a `PORT` parent is placed on every user plane that holds

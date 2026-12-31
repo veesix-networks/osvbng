@@ -396,7 +396,7 @@ func TestAReleaseThatCannotLoadTheConfigurationIsRefusedBeforeAnythingChanges(t 
 	var out strings.Builder
 	r.u.Out = &out
 	err := r.u.Apply(ctx, r.bundle(v11, 1, false), false)
-	if err == nil || !strings.Contains(err.Error(), "osvbng 1.0.1 cannot load the running configuration, nothing was changed") ||
+	if err == nil || !strings.Contains(err.Error(), "osvbng 1.0.1 refuses the running configuration, nothing was changed") ||
 		!strings.Contains(err.Error(), "e2e-later") {
 		t.Fatalf("err %v", err)
 	}

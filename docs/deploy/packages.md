@@ -290,6 +290,24 @@ each is healthy within a minute. If not, it rolls back by itself.
 If the host's Debian base is too old for the release, `plan` stops
 and says which package to update first (`apt update && apt upgrade`).
 
+On a host with the control plane, `plan` also reads the running
+configuration and holds it to the new release's checks. A release can
+refuse what the one before it took, and a control plane started on
+such a configuration does not serve what the new check covers. `plan`
+then prints the plan, names what is refused and exits 1:
+
+```
+osvbng 1.3.0 refuses the running configuration:
+  candidate is not a valid configuration: circuit-in-a-group: circuit olt1: port "access0" of user-plane up-1 is in no resilience-group: add the port to a member of one, a group of that one user plane included
+```
+
+Change what it names, commit, and plan again. `apply` makes the same
+check from the stored configuration before it installs anything, with
+the control plane stopped for the moment it takes, and refuses the
+same way with nothing changed. If the control plane's gNMI listener is
+not the loopback one the packages set, `plan` cannot read the
+configuration and says so, and `apply` still checks it.
+
 If `osvbng show user-planes` shows `pending-dataplane-restart` after
 an update, the new release changes how VPP starts. Restart the user
 plane when convenient (move its resilience groups away first).

@@ -39,6 +39,14 @@ import (
 // counted it; the frontend drops the frame and says nothing.
 var ErrNotGroupsActive = errors.New("place stage: punt from a member that is not the group's active")
 
+// ErrNoGroup is Place's answer for a circuit on a port that no
+// resilience group lists (ADR 0149). No commit makes one: it is a
+// configuration stored before the rule, which the control plane starts
+// on as stored and says so (config.Open). Its subscribers are answered
+// nothing, where a reply through the punting member would hand out an
+// address for a session no user plane is given. Counted place-refused.
+var ErrNoGroup = errors.New("its port is in no resilience-group, so its subscribers are not served: add the port to a member of one, a group of that one user plane included")
+
 // accessView is what the core reads of the access subtree: the
 // circuits with their parent, profile and candidate groups, and the
 // groups with their members' logical ports.
@@ -103,7 +111,8 @@ func (c circuitView) parent() string {
 // candidates is every circuit's candidate groups in name order (ADR
 // 0065 point 2): the groups the circuit names, else every group whose
 // members' logical ports carry the circuit's port. A circuit on a port
-// no group lists has none and is absent.
+// no group lists is present with none, and a circuit with no port is
+// absent.
 //
 // Each group's active member is the member that serves it by the CP's
 // orders (contract.Serving, ADR 0067 point 7, SWR-18): every reply,
@@ -142,6 +151,13 @@ func (a *accessView) candidates(orders contract.Orders) (map[string][]placement,
 		}
 		names = append([]string(nil), names...)
 		sort.Strings(names)
+		if c.parent() != "" {
+			// Present with no candidate: a circuit on a port no group
+			// lists, which Place refuses (ADR 0149). A circuit with no
+			// port (a tunnel group's) is placed by its tunnel and stays
+			// absent.
+			out[c.Config.ID] = nil
+		}
 		for _, name := range names {
 			if pl, ok := byName[name]; ok {
 				out[c.Config.ID] = append(out[c.Config.ID], pl)
@@ -332,7 +348,14 @@ func (f *FrameContext) Place(key, carried string) error {
 		recorded = pend.group
 	}
 	p.mu.Unlock()
-	cands := v.candidates[acID]
+	cands, onPort := v.candidates[acID]
+	if onPort && len(cands) == 0 {
+		p.count("place-refused")
+		p.mu.Lock()
+		p.dropPending(key)
+		p.mu.Unlock()
+		return fmt.Errorf("place stage: circuit %s: %w", acID, ErrNoGroup)
+	}
 	pl, ok := candidate(cands, recorded)
 	if !ok && len(cands) > 1 {
 		if bind, held := p.allocator.Lookup(key); held {

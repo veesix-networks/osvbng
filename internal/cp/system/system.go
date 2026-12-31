@@ -34,6 +34,11 @@ var Module = config.Module{Name: "osvbng-system", YANG: systemYANG}
 // updates to over a configuration the first release wrote (#860).
 var LaterModules []config.Module
 
+// LaterVerifiers is nil in every build but that one: the rule a later
+// release adds, which the first release's configuration does not pass
+// and `osvbng update plan` refuses the update for (#1072).
+var LaterVerifiers map[string]config.Verifier
+
 // Identity is the applied instance identity: what the reconciler has
 // realized from running, read by the gNMI target check. It is applied
 // state, not configuration, so a reader never sees a committed but
@@ -74,6 +79,7 @@ func Registration(id *Identity, rep Replica) config.Registration {
 	return config.Registration{
 		Component:   "system",
 		Modules:     append([]config.Module{Module}, LaterModules...),
+		Verifiers:   LaterVerifiers,
 		Classifiers: []config.Classifier{classify},
 		Reconcilers: []config.Reconciler{&reconciler{id: id}},
 		State:       []config.StateProvider{provider{rep: rep}},

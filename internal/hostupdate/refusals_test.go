@@ -322,7 +322,7 @@ func TestTheConfigurationCheckSaysWhatWentWrongAroundIt(t *testing.T) {
 	r.h.configRefused = "check config: generation 4: no such schema node"
 	r.h.fail["systemctl start"] = true
 	err = r.u.Apply(ctx, r.bundle(v11, 1, false), false)
-	if err == nil || !strings.Contains(err.Error(), "cannot load the running configuration") ||
+	if err == nil || !strings.Contains(err.Error(), "refuses the running configuration") ||
 		!strings.Contains(err.Error(), unitCP+" was not started again") {
 		t.Fatalf("err %v", err)
 	}
