@@ -2,6 +2,7 @@
 name: research
 description: Write the research note a protocol or stack feature needs before code (rule 11, ADR 0024) from primary sources, as a background agent, into context/research/. Use when Brandon asks for a topic researched, a spec or vendor behaviour pinned down, a v0 implementation audited, or reading legwork delegated.
 argument-hint: "<topic or question> [issue number]"
+disable-model-invocation: true
 ---
 
 Adapted from Matt Pocock's research skill (github.com/mattpocock/skills,
@@ -14,6 +15,10 @@ oracles and real equipment, the rule 9 and rule 10 answers, the exit).
 A research note is reviewed before code; `make ledger-check` keeps the
 ledger honest.
 
+This skill starts an agent, so it runs only when Brandon invokes it
+or says to (rule 13). A session that needs a note and was not asked
+for an agent writes it inline, to the same brief.
+
 Spin up a background agent to do the reading, so the session keeps
 working while it reads. Its brief:
 
@@ -24,8 +29,9 @@ working while it reads. Its brief:
    the spec text in `context/research/specs/` (fetch it there first;
    never from memory, rule 3), the study-only reference repos under
    `refs/` (`scripts/fetch-refs.sh`, index and license firewall in
-   `context/research/reference-repos.md`), v0 in `../osvbng` with
-   `git log --follow` for provenance on every file read, the oracles
+   `context/research/reference-repos.md`), v0 on this repository's `v0`
+   branch with `git log --follow v0 --` for provenance on every file
+   read, the oracles
    (bngblaster, the lab suites, real equipment captures), first-party
    vendor documentation. A secondary write-up is a pointer to a
    primary source, never a citation.

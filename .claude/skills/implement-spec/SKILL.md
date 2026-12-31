@@ -1,6 +1,6 @@
 ---
 name: implement-spec
-description: Implement one issue whose design doc breaks into several independent ledger rows, in parallel, with implementer subagents in their own worktrees merging onto one integration branch that becomes the issue's single PR. Use when Brandon says "implement the spec", "fan this out" or "parallelise <issue>"; for a small issue use implement instead.
+description: Implement one issue whose design doc breaks into several independent ledger rows, in parallel, with implementer subagents in their own worktrees merging onto one integration branch that becomes the issue's single PR. Use when Brandon says "implement the spec", "fan this out" or "parallelise" with an issue number; for a small issue use implement instead.
 argument-hint: "<issue number> [design doc path]"
 disable-model-invocation: true
 ---
@@ -63,8 +63,10 @@ by pointer is repeated in a brief.
    every later change (`make lab-sync`, `make lab-case`). Then call the Skill
    tool with `code-review` on the integration branch and fix every
    finding in one implementer subagent.
-8. Mark the PR ready, wait for hosted CI, squash merge with the PR
-   title, confirm the issue closed, remove every worktree.
+8. Mark the PR ready, wait for the PR gate (ci.yml), squash merge
+   with the PR title, confirm the issue closed. Closing does not move
+   the card: a maintainer's session moves it to Done in the same turn
+   and reads the board back. Remove every worktree.
 9. The design memory by PR to osvbng-context (the ledger rows to `done`
    with their tests, the design doc's mapping), the pin bump, then
    call the Skill tool with `handoff`.

@@ -1,6 +1,6 @@
 ---
 name: release-notes
-description: Write release-notes/<version>.md, the notes an operator reads on the docs site's Changelog page, from the Release PR's entries and the pull requests behind them. Use when Brandon says "write the release notes" or "release notes for <version>".
+description: Write a version's file under release-notes/, the notes an operator reads on the docs site's Changelog page, from the Release PR's entries and the pull requests behind them. Use when Brandon says "write the release notes" or "release notes for" a version.
 argument-hint: "<version>, or nothing for the open Release PR's"
 model: sonnet
 context: fork

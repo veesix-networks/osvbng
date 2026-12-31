@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Implement one issue end to end the way CLAUDE.md requires, from its research note and design doc through make ci, the lab suites, hosted CI and the squash merge. Use when Brandon says "implement <issue>", "build <issue>" or "do the next issue".
+description: Implement one issue end to end the way CLAUDE.md requires, from its research note and design doc through make ci, the lab suites, the PR gate and the squash merge. Use when Brandon says "implement" or "build" with an issue number, or "do the next issue".
 argument-hint: "<issue number or 'next'>"
 disable-model-invocation: true
 ---
@@ -30,7 +30,10 @@ suite and the coverage ratchet are the release cycle's.
    and the ledger rows the issue closes, the ADRs and design doc
    sections it cites, the packages it names, and v0's counterpart
    with its provenance. A protocol feature with no research note
-   stops here: call the Skill tool with `research` first (rule 11).
+   stops here: write the note inline first, from
+   `context/research/0000-research-note-template.md` (rule 11). The
+   `research` skill starts an agent, so it is Brandon's to invoke,
+   never this skill's (rule 13).
 3. Open `.worktrees/<slug>` from `origin/main` with the submodules
    initialised. Never edit the main checkout.
 4. Ask the rule 9 and rule 10 questions of the design before writing
@@ -63,8 +66,10 @@ suite and the coverage ratchet are the release cycle's.
    finds.
 9. Push, open the PR with the problem first, the spec sections per
    branch, the ledger ids closed, the rule 10 answer and the cases
-   run with their log; wait for hosted CI; squash merge with the PR
-   title; confirm the issue closed; `make lab-down suite=` and remove
+   run with their log; wait for the PR gate (ci.yml); squash merge
+   with the PR title; confirm the issue closed. Closing does not move
+   the card: a maintainer's session moves it to Done in the same turn
+   and reads the board back. Then `make lab-down suite=` and remove
    the worktree.
 10. Update the design memory (the design doc's ledger mapping, the
     research note's rows to `done` with their tests) by PR to
