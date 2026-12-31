@@ -159,7 +159,9 @@ const labDocument = `{
        "handover": {"config": {"parent-type": "PORT", "port": "access2"}, "tags": {"tag": [{"config": {"position": 1, "vid": 207}}]}}}
     ]},
     "resilience-groups": {"resilience-group": [{"config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["10.1.1.1"], "active-member": "up1"},
-      "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access2"]}}, {"config": {"user-plane": "up2", "logical-port": ["access2"]}}]}}]}
+      "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access2"]}}, {"config": {"user-plane": "up2", "logical-port": ["access2"]}}]}},
+      {"config": {"name": "srg-0", "virtual-mac": "02:00:5e:00:01:00", "active-member": "up1"},
+      "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}]}
   }
 }`
 
