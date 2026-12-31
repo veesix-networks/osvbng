@@ -4,7 +4,10 @@ A resilience group is TR-459's subscriber group (section 4.4): two or
 more user planes that hold the same access circuits, one of them
 active and the others backup, so that a user plane can fail or be
 taken out of service without its subscribers noticing. This page is
-how a group works and its settings; [A resilient pair](../guides/resilient-pair.md)
+how a group works and its settings. A box with one user plane has a
+group too, with that one member: every circuit's port is in a group
+([Circuits](../config/circuits.md#a-circuits-port-is-in-a-resilience-group)),
+and going from one user plane to two is adding a member. [A resilient pair](../guides/resilient-pair.md)
 builds one with IPoE and PPPoE, and [CP failover](cp-failover.md)
 covers the control plane's own redundancy.
 

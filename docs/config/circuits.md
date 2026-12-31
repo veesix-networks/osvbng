@@ -56,6 +56,26 @@ Beside the circuits, `/access` holds `vxlan-terminators`, on
 osvbng-l2tp and osvbng-l2gw add are on [L2TP](l2tp.md) and
 [L2 wholesale gateway](l2gw.md).
 
+## A circuit's port is in a resilience group
+
+Every circuit's port is a logical port of a
+[resilience group](../resilience/groups.md), on every user plane that
+holds the port. There is no standalone mode: one user plane is a group
+with one member, and a second user plane is a member added to it. The
+group gives the circuit its virtual MAC and what answers ARP and
+neighbour solicitations for its gateway.
+
+A commit that leaves a circuit on a port outside a group is refused,
+with what to add:
+
+```text
+circuit olt1: port "access0" of user-plane up-1 is in no resilience-group: add the port to a member of one, a group of that one user plane included
+```
+
+The same refusal meets a user plane taken out of a group while its
+port still carries circuits: take the port or the circuits away in the
+same commit. A port with no circuit on it, a core port, is in no group.
+
 ## Placement
 
 A circuit with a `PORT` parent is placed on every user plane that holds
@@ -130,10 +150,8 @@ accounting.
   another one is dropped and counted as `wrong_line`.
 - A home that needs different settings gets a circuit with its exact
   C-VLAN beside the one with `any`. The exact circuit wins.
-- The port must be in a [resilience group](../resilience/groups.md), a
-  group of one user plane included. The group answers ARP for the
-  gateway on this circuit. On a port in no group a home gets its
-  address and no answer to ARP, so it has no service.
+- The group of the circuit's port answers ARP for the gateway on this
+  circuit, from its virtual MAC.
 - Every user plane of the group must support it. One from before 1.1.0
   does not, and the subscriber is refused with that user plane named in
   the control plane's log.
@@ -172,6 +190,14 @@ circuit on 802.1Q in 802.1Q:
     "pppoe": {"profiles": {"profile": [{"config": {"name": "ppp", "ac-name": "bng-lon-1", "authentication": "NONE"}}]}}
   },
   "access": {
+    "resilience-groups": {
+      "resilience-group": [
+        {
+          "config": {"name": "srg-1", "virtual-mac": "02:00:5e:00:01:01", "gateway-ipv4-address": ["100.64.0.1"], "active-member": "up-1"},
+          "members": {"member": [{"config": {"user-plane": "up-1", "logical-port": ["access0"]}}]}
+        }
+      ]
+    },
     "circuits": {
       "circuit": [
         {
@@ -266,6 +292,7 @@ answers zeros. `-m` records why, for the audit line.
 | --- | --- |
 | `access-port` | A `PORT` parent whose port no user plane holds: `circuit olt1: port "access9" is not a port of any user-plane`. `any` on a tag that is not the innermost. A tag with neither a `vid` nor `any`. |
 | `unnumbered-interface` | An `unnumbered-interface` that is not a `LOOPBACK` under `/network-instances`. |
+| `circuit-in-a-group` | A circuit whose port, on a user plane that holds it, is no logical port of a resilience group. |
 | `circuit-resilience-groups` | A group in `resilience-groups` that does not span the circuit's port (TR-459 6.7.6). |
 | `vxlan-terminator` | A `VXLAN_TERMINATOR` parent without a `vxlan-terminator`, or with a `port`; a `vxlan-terminator` under a `PORT` parent. |
 | `ipoe-punt` | A circuit bound to an IPoE profile that serves a family it does not punt: `circuit olt1: ipoe profile dual-stack serves ipv6 but punt-protocol lists no DHCPV6`. |
