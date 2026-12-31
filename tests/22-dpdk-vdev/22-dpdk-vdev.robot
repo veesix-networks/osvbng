@@ -159,24 +159,24 @@ A Link Loss Is Acted On Within The Poll
     Should Be True    ${lag} < 0.15    access0's return took ${lag} s to act on
     Wait For Port Link    ${cp}    up-lab-1    access0    up
 
-A Group On A Port That Refuses Its Virtual MAC Is Refused By Name
-    [Documentation]    DPP-20, ADR 0052 point 10 (bng_srg 1.4): a DPDK
-    ...    port takes the group's virtual MAC as a hardware filter
-    ...    entry, and net_af_packet keeps one address, so the activation
-    ...    is refused, the group's status naming the port, never an
-    ...    active group whose frames the device drops. Deleting the
-    ...    group leaves the UP converged.
-    [Teardown]    Delete CP Config Should Succeed    ${cp}    /access/resilience-groups/resilience-group[name=srg-1]
-    ${audits} =    Count Log Lines    ${cp}    "msg":"audit clean"
-    Set Suite Variable    ${audits-before-group}    ${audits}
-    Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/srg.json
-    Wait For Log Line    ${cp}    "msg":"entity status"    30s    srg srg-1 on ports access0: bng_srg_set_state: a port refuses the group
-    Log Line Present    ${cp}    "msg":"entity status"    virtual mac (its hardware mac filter is full or it has none)
+A Port With No Hardware Filter Holds The Group's Virtual MAC In Software
+    [Documentation]    DPP-20, ADR 0052 point 10 as ADR 0150 amends it:
+    ...    a DPDK port takes a group's virtual MAC as a hardware filter
+    ...    entry, and net_af_packet keeps one address. Every circuit is
+    ...    in a group (ADR 0149), so the port must hold the MAC all the
+    ...    same: bng_srg makes it promiscuous and ethernet-input checks
+    ...    the destination in software. The group is active, the port
+    ...    is listed as filtering in software, VPP's log says so once,
+    ...    and the subscriber above came online through it.
     ${groups} =    Execute VPP Command    ${up1}    show bng srg
-    Should Not Contain    ${groups}    active    a refused group went active: ${groups}
-
-The UP Converges Once The Refused Group Is Gone
-    Wait For New Audit Clean    ${cp}    ${audits-before-group}
+    Should Match Regexp    ${groups}    srg-1\\s+\\S+\\s+active\\s+1\\s
+    ${ports} =    Execute VPP Command    ${up1}    show bng srg ports
+    Should Match Regexp    ${ports}    access0\\s+02:00:5e:00:01:01\\s+\\d+\\s+software
+    ${log} =    Execute VPP Command    ${up1}    show log
+    Should Contain    ${log}    access0 has no hardware filter for vmac 02:00:5e:00:01:01
+    Should Contain    ${log}    the port is promiscuous and filters in software
+    ${hw} =    Execute VPP Command    ${up1}    show hardware-interfaces access0
+    Should Contain    ${hw}    promisc
 
 Two Workers Each Poll A Queue Of Every Port
     [Documentation]    DPP-4, DPP-15, ADR 0052 point 7: two workers are
