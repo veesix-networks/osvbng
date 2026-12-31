@@ -284,12 +284,16 @@ A Switchover To up2 Keeps The Translated Source
     Should Be Equal As Integers    ${after}    ${before}    the switchover wrote ${${after} - ${before}} records
 
 A Switchover Back To up1 Keeps It
-    ${handle} =    Start UDP Listener    ${internet}    9004
     Configure CP Should Succeed    ${cp}    ${CURDIR}/config/cp/active-up1.json
     Wait For SRG State    ${cp}    up-lab-1    ACTIVE    srg=srg-nat
     Wait For SRG State    ${cp}    up-lab-2    BACKUP    srg=srg-nat
     Wait Until Keyword Succeeds    30s    1s    Core Best Path Should Be From    ${agg}    0.0.0.0/0    ${in-up1}
     Wait Until Keyword Succeeds    30s    1s    Core Best Path Should Be From    ${core}    ${outside}    ${lo-up1}
+    # The listener is started once the group and the paths are back,
+    # not before: it gives up ten seconds after it starts, and in the
+    # 1.2.3 cycle the switchover's own reads took 12.2 s on a busy node,
+    # so the datagram was sent to a listener that had already gone.
+    ${handle} =    Start UDP Listener    ${internet}    9004
     Send UDP    ${host}    ${internet-ip}    9004    40000    bind=${host-a}
     ${got} =    Listener Result    ${handle}
     Should Be Equal    ${got}[from]    ${pinned}    after the switchover back the datagram arrived from ${got}
