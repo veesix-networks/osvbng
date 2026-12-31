@@ -291,11 +291,7 @@ func verifyBindings(t *config.Tree) error {
 				if circuit.Config.SubscriberProfile != c.Name || any {
 					continue
 				}
-				groups := candidates[circuit.Config.ID]
-				if len(groups) == 0 {
-					return fmt.Errorf("subscriber profile %s: circuit %s on port %q is in no resilience group and every %s the profile names is bound to one", c.Name, circuit.Config.ID, circuit.Handover.Config.Port, named.leaf)
-				}
-				for _, g := range groups {
+				for _, g := range candidates[circuit.Config.ID] {
 					if _, ok := serves[g]; !ok {
 						return fmt.Errorf("subscriber profile %s: a session of circuit %s may be placed in resilience-group %s, for which the profile names no %s", c.Name, circuit.Config.ID, g, named.leaf)
 					}

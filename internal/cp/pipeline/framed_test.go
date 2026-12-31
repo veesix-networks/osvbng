@@ -144,7 +144,6 @@ func TestFramedRouteUncoveredRefuses(t *testing.T) {
 		{"ac-g", "10.1.3.0/26", "vrf-pool", "in vrf-1"},
 		{"ac-g", "198.51.100.0/25", "", "covered by no advertised prefix"},
 		{"ac-g", "2001:db8:200::/48", "", "covered by no advertised prefix"},
-		{"ac-1", "10.1.3.0/26", "", "circuit ac-1 is in no resilience group"},
 		{"ac-g", "bad", "", `framed route "bad"`},
 	}
 	for i, c := range cases {
@@ -201,9 +200,6 @@ func TestFramedRouteUncoveredAcceptedWithSubscriberRoutes(t *testing.T) {
 	}
 	if _, _, err := r.admitOn(t, fe, "ac-g", b, AuthResult{FramedRoutes: []string{"192.0.2.64/29"}}); err == nil || !strings.Contains(err.Error(), "is held by session") {
 		t.Fatalf("a held route admitted for another subscriber: %v", err)
-	}
-	if _, _, err := r.admitOn(t, fe, "ac-1", "ac-1/02:00:00:00:00:54", AuthResult{FramedRoutes: []string{"192.0.2.128/29"}}); err == nil || !strings.Contains(err.Error(), "in no resilience group") {
-		t.Fatalf("a circuit in no group: %v", err)
 	}
 }
 

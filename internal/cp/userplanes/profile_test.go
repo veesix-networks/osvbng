@@ -39,7 +39,9 @@ const tree = `{
     {"config": {"name": "up2"}, "ports": {"port": [{"config": {"name": "access1"}}, {"config": {"name": "core0"}}]}}]},
   "network-instances": {"network-instance": [{"config": {"name": "default", "type": "DEFAULT_INSTANCE"},
     "interfaces": {"interface": [{"config": {"id": "ci-lo0", "type": "LOOPBACK", "ipv4-address": ["10.1.1.1/24"]}}]}}]},
-  "access": {"circuits": {"circuit": [{"config": {"id": "ac-1", "unnumbered-interface": "ci-lo0"}, "handover": {"config": {"parent-type": "PORT", "port": "access0"}}}]}}
+  "access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-0", "virtual-mac": "02:00:5e:00:01:00", "active-member": "up1"},
+      "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}]},
+    "circuits": {"circuit": [{"config": {"id": "ac-1", "unnumbered-interface": "ci-lo0"}, "handover": {"config": {"parent-type": "PORT", "port": "access0"}}}]}}
 }`
 
 func commitDoc(t *testing.T, ds *config.Datastore, doc string, ack ...config.Impact) error {

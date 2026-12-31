@@ -1,0 +1,43 @@
+{
+  "user-planes": {
+    "user-plane": [
+      {
+        "config": {
+          "name": "up-lab-2"
+        },
+        "ports": {
+          "port": [
+            {
+              "config": {
+                "name": "access0"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "access": {
+    "resilience-groups": {
+      "resilience-group": [
+        {
+          "config": {
+            "name": "srg-1"
+          },
+          "members": {
+            "member": [
+              {
+                "config": {
+                  "user-plane": "up-lab-2",
+                  "logical-port": [
+                    "access0"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -17,7 +17,7 @@ changed by a CoA (the gold service profile and a new Class) before the
 first case. bngblaster's LCP keepalive is a real CPE's patience, an
 echo every 10 s and the session given up after 3 unanswered, so a gap
 in the offloaded echo is a flap here. A third subscriber, on up2's
-access1 in no group, is the non-resilient half of R-174.
+access1 in a group of one member, is the non-resilient half of R-174.
 
 The group is `placement BALANCED` with the operator's active-member
 (ADR 0065 point 6, vbng #486): a balanced group under a fault behaves
@@ -144,8 +144,8 @@ The Grouped Subscribers Come Online On Both Members With One Start Each
     Members Hold The Grouped Sessions    ${up1}
     Members Hold The Grouped Sessions    ${up2}
 
-The Ungrouped Subscriber Comes Online On up2 Alone
-    [Documentation]    access1 is a port of up2 only and in no group:
+The Subscriber Of A Group Of One Comes Online On up2 Alone
+    [Documentation]    access1 is a port of up2 only, in a group of that one member:
     ...    its circuit and its session are on up2 and nowhere else, and
     ...    up1, which never holds the circuit, is not sent the session
     ...    (its audit stays clean).
@@ -153,12 +153,12 @@ The Ungrouped Subscriber Comes Online On up2 Alone
     Wait For Sessions Established    ${solo}    1
     Wait For Sessions In VPP    ${up2}    1    prefix=10.1.9
     ${n} =    Sessions In VPP    ${up1}    10.1.9
-    Should Be Equal As Integers    ${n}    0    up1 holds the ungrouped session
+    Should Be Equal As Integers    ${n}    0    up1 holds the solo session
     Wait Until Keyword Succeeds    60s    2s
     ...    Radius Event Count Should Be    ${freeradius}    Start    3
     ${table} =    Session Table    ${cp}
     ${row} =    Evaluate    next(s for s in $table if s['acct'].startswith('sess-ac-solo-'))
-    Set Suite Variable    ${UNGROUPED}    ${row}
+    Set Suite Variable    ${SOLO_SESSION}    ${row}
     ${since} =    Get Time    epoch
     Wait Until Keyword Succeeds    60s    2s    Audit Clean Since    up-lab-1    ${since}
     Wait Until Keyword Succeeds    60s    2s    Audit Clean Since    up-lab-2    ${since}
@@ -168,7 +168,7 @@ The Single-Tagged Circuit's NAS-Port-Id Has No Trailing Separator
     ...    $circuit$:$svlan$.$cvlan$ on ac-solo, dot1q 300 and no inner
     ...    tag, renders "ac-solo:300", not "ac-solo:300.", in the Start
     ...    the server recorded.
-    ${id} =    Radius Detail Last For    ${freeradius}    ${UNGROUPED}[acct]    Start    NAS-Port-Id
+    ${id} =    Radius Detail Last For    ${freeradius}    ${SOLO_SESSION}[acct]    Start    NAS-Port-Id
     Should Be Equal    ${id}    "ac-solo:300"
 
 One Session Is Changed By CoA Before The First Case
@@ -258,7 +258,7 @@ A VPP Kill On The Backup Comes Back Backup With The Echo Gate Held
     [Documentation]    RSV-13 (TR-459 4.4.1, R-108): the backup's new
     ...    VPP life holds both sessions and the group backup from its
     ...    mirror, its PPPoE port gated: it generates no Echo-Request
-    ...    and announces nothing. The ungrouped session is back on it
+    ...    and announces nothing. The solo session is back on it
     ...    from the mirror too (no new UP state epoch).
     ${since} =    Get Time    epoch
     ${epochs} =    Count Log Lines    ${up2}    dataplane epoch started
@@ -274,7 +274,7 @@ A VPP Kill On The Backup Comes Back Backup With The Echo Gate Held
     SRG State In VPP Should Be    ${up2}    backup
     The Group Held    1    2    ${since}
 
-A Wiped Mirror On The Backup Rebuilds It And Ends Only The Ungrouped Session
+A Wiped Mirror On The Backup Rebuilds It And Ends Only The Session Of The Group Of One
     [Documentation]    RSV-10, RSV-12 (R-124, R-174, R-166; ADR 0046
     ...    point 1): up2 returns with a new UP state epoch and an empty
     ...    dataplane. The CP deletes the one session on a circuit in no
@@ -288,14 +288,14 @@ A Wiped Mirror On The Backup Rebuilds It And Ends Only The Ungrouped Session
     ${line} =    Last Log Line    ${cp}    "msg":"up sessions dropped"
     Should Contain    ${line}    "logical_up":"up-lab-2"
     Should Contain    ${line}    "deleted":1
-    Wait Until Keyword Succeeds    30s    1s    Ungrouped Session Has Ended With Lost Service
+    Wait Until Keyword Succeeds    30s    1s    Solo Session Has Ended With Lost Service
     Wait For Sessions In VPP    ${up2}    1    timeout=90s
     Wait For PPPoE Sessions In VPP    ${up2}    1    90s
     ${n} =    Sessions In VPP    ${up2}    10.1.9
-    Should Be Equal As Integers    ${n}    0    the rebuilt up2 holds the dropped ungrouped session
+    Should Be Equal As Integers    ${n}    0    the rebuilt up2 holds the dropped solo session
     The Group Held    1    2    ${since}
 
-The Ungrouped Subscriber Re-Establishes On The Rebuilt Member
+The Subscriber Of A Group Of One Re-Establishes On The Rebuilt Member
     [Documentation]    RSV-10: a non-resilient subscriber comes back by
     ...    establishing again, under a new Acct-Session-Id with its own
     ...    Start.
@@ -307,17 +307,17 @@ The Ungrouped Subscriber Re-Establishes On The Rebuilt Member
     Wait For Sessions In VPP    ${up2}    1    prefix=10.1.9
     ${table} =    Session Table    ${cp}
     ${row} =    Evaluate    next(s for s in $table if s['acct'].startswith('sess-ac-solo-'))
-    Should Not Be Equal    ${row}[acct]    ${UNGROUPED}[acct]
+    Should Not Be Equal    ${row}[acct]    ${SOLO_SESSION}[acct]
     Wait Until Keyword Succeeds    30s    2s
     ...    Radius Detail Should Have    ${freeradius}    Acct-Session-Id = "${row}[acct]"
-    Set Suite Variable    ${UNGROUPED}    ${row}
+    Set Suite Variable    ${SOLO_SESSION}    ${row}
 
 A Wiped Mirror On The Active Member Switches The Group To up2
     [Documentation]    RSV-5, RSV-12 (R-174, ADR 0046 point 2): the
     ...    active member's new UP state epoch promotes up2 whatever the
     ...    leaf says, the core's best path moves with it, and up1 rejoins
     ...    backup with both sessions from the full sync; nothing is
-    ...    dropped, up1 holding no ungrouped session.
+    ...    dropped, up1 holding no solo session.
     ${since} =    Get Time    epoch
     ${promotions} =    Count Log Lines    ${cp}    "msg":"promoted on member loss"
     Wipe UP State    ${up1}
@@ -579,11 +579,11 @@ Audit Clean Since
     ${at} =    Log Line Time    ${line}
     Should Be True    ${at} > ${since}    no audit of ${logical_up} since the case began
 
-Ungrouped Session Has Ended With Lost Service
-    ${cause} =    Radius Detail Last For    ${freeradius}    ${UNGROUPED}[acct]    Stop    Acct-Terminate-Cause
+Solo Session Has Ended With Lost Service
+    ${cause} =    Radius Detail Last For    ${freeradius}    ${SOLO_SESSION}[acct]    Stop    Acct-Terminate-Cause
     Should Be Equal    ${cause}    Lost-Service
     ${ids} =    Subscriber IDs Over gNMI    ${cp}
-    Should Not Contain    ${ids}    ${UNGROUPED}[id]
+    Should Not Contain    ${ids}    ${SOLO_SESSION}[id]
 
 Every Session Has A New Interim
     [Arguments]    ${counts}

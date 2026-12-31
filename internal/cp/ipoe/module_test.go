@@ -90,7 +90,7 @@ const (
 	ups = `"user-planes": {"user-plane": [{"config": {"name": "up1"}, "ports": {"port": [{"config": {"name": "access0"}}]}}]}`
 	// The circuit binds a subscriber profile (who admits, what they get,
 	// shared by every protocol) and a DHCPv4 delivery profile.
-	circuit = `"access": {"circuits": {"circuit": [{"config": {"id": "ac-1", "punt-protocol": ["DHCPV4"], "subscriber-profile": "homes", "ipoe-profile": "dhcp-std"}, "handover": {"config": {"parent-type": "PORT", "port": "access0"}}}]}}`
+	circuit = `"access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-0", "virtual-mac": "02:00:5e:00:01:00", "active-member": "up1"}, "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}]}, "circuits": {"circuit": [{"config": {"id": "ac-1", "punt-protocol": ["DHCPV4"], "subscriber-profile": "homes", "ipoe-profile": "dhcp-std"}, "handover": {"config": {"parent-type": "PORT", "port": "access0"}}}]}}`
 	backing = `"service-profiles": {"service-profile": [{"config": {"name": "basic"}}]},
 	  "ipv4-pools": {"ipv4-pool": [{"config": {"name": "homes", "prefix": "10.0.0.0/24", "dns-server": ["10.0.0.53"]}}]},
 	  "aaa": {"policies": {"policy": [{"config": {"name": "mac", "authentication-provider": "ACCEPT_ALL", "username-format": "$mac-address$"}}]}}`

@@ -111,7 +111,9 @@ const relayDoc = `{
     {"config": {"name": "relay", "mode": "RELAY"}, "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET"}, "servers": {"server": [{"config": {"address": "10.9.9.9"}}]}}},
     {"config": {"name": "serve", "mode": "SERVER"}, "ipv4": {"config": {"enabled": true, "address-model": "CONNECTED_SUBNET"}}}
   ]}}},
-  "access": {"circuits": {"circuit": [
+  "access": {"resilience-groups": {"resilience-group": [{"config": {"name": "srg-0", "virtual-mac": "02:00:5e:00:01:00", "active-member": "up1"},
+      "members": {"member": [{"config": {"user-plane": "up1", "logical-port": ["access0"]}}]}}]},
+    "circuits": {"circuit": [
     {"config": {"id": "ac-relayed", "punt-protocol": ["DHCPV4"], "unnumbered-interface": "lo-def", "ipoe-profile": "relay"},
      "handover": {"config": {"parent-type": "PORT", "port": "access0"}, "tags": {"tag": [{"config": {"position": 1, "vid": 100}}]}}},
     {"config": {"id": "ac-served", "punt-protocol": ["DHCPV4"], "unnumbered-interface": "lo-srv", "ipoe-profile": "serve"},

@@ -172,7 +172,7 @@ func TestSubscribersStateFromTheRecords(t *testing.T) {
 	}
 	entry1 := "/subscriber-management/subscribers/subscriber[id=" + id1 + "]/state/"
 	for p, want := range map[string]string{
-		"access-protocol": "osvbng-test-protocols:IPOE", "status": "ESTABLISHED", "circuit": "ac-1", "resilience-group": "<absent>", "forwarding-member": "up1",
+		"access-protocol": "osvbng-test-protocols:IPOE", "status": "ESTABLISHED", "circuit": "ac-1", "resilience-group": "srg-0", "forwarding-member": "up1",
 		"username": "alice", "aaa-policy": "local", "ipv4-address": "10.1.1.10",
 	} {
 		if got := leaf(entry1 + p); got != want {

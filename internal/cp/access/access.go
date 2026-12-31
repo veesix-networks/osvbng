@@ -87,6 +87,7 @@ func Registration(p Placer) config.Registration {
 			"advertised-prefix":              verifyAdvertisedPrefixes,
 			"resilience-group-local-address": verifyLocalAddresses,
 			"circuit-resilience-groups":      verifyCircuitGroups,
+			"circuit-in-a-group":             verifyCircuitsGrouped,
 			"vxlan-terminator":               verifyTerminators,
 		},
 		Classifiers: []config.Classifier{classify},
@@ -487,6 +488,50 @@ func verifyCircuitGroups(t *config.Tree) error {
 		for _, name := range c.Config.ResilienceGroups {
 			if !spans[name][port] {
 				return fmt.Errorf("circuit %s: resilience-group %s does not span port %q (TR-459 6.7.6)", c.Config.ID, name, port)
+			}
+		}
+	}
+	return nil
+}
+
+// verifyCircuitsGrouped (osvbng:validate "circuit-in-a-group", ADR
+// 0149): a circuit's port is a logical port of a resilience group on
+// every user plane that holds it. There is no standalone mode: one
+// user plane is a group of one member, so the group gives every
+// circuit its virtual MAC and its responder, and a second user plane
+// is a member added. It refuses, with what to add, the circuit on a
+// port no group lists, and the user plane that holds a group's port
+// with circuits on it and is no member: committed out of the group it
+// would go on serving them alone, beside the members still in it
+// (osvbng #1057). A circuit inside a VXLAN terminator is in the
+// terminator's group, which the terminator's own verifier requires.
+func verifyCircuitsGrouped(t *config.Tree) error {
+	cfg, err := decode(t)
+	if err != nil { // covskip: decode only fails in the two marked ways above
+		return err
+	}
+	ports, err := userplanes.DecodePorts(t)
+	if err != nil { // covskip: decode only fails in the two marked ways above
+		return err
+	}
+	grouped := map[[2]string]bool{} // user plane, port
+	for _, g := range cfg.ResilienceGroups.ResilienceGroup {
+		for _, m := range g.Members.Member {
+			for _, p := range m.Config.LogicalPort {
+				grouped[[2]string{m.Config.UserPlane, p}] = true
+			}
+		}
+	}
+	for _, c := range cfg.Circuits.Circuit {
+		port := c.Handover.Config.Port
+		if c.Handover.Config.ParentType != "PORT" || port == "" {
+			continue
+		}
+		ups := slices.Clone(ports[port])
+		sort.Strings(ups)
+		for _, up := range ups {
+			if !grouped[[2]string{up, port}] {
+				return fmt.Errorf("circuit %s: port %q of user-plane %s is in no resilience-group: add the port to a member of one, a group of that one user plane included (ADR 0149)", c.Config.ID, port, up)
 			}
 		}
 	}

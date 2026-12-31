@@ -674,11 +674,6 @@ func (f *Frontend) retire6(fctx *pipeline.FrameContext, alloc pipeline.Allocator
 func (f *Frontend) deliver6(fctx *pipeline.FrameContext, tx *transaction, d6 dhcpv6.Delivery, inner []byte, name string) {
 	src, dport := d6.ReplySource(net.ParseIP(tx.Peer)), uint16(dhcpv6.ClientPort)
 	if tx.Relayed {
-		if d6.GatewayLinkLocal == nil {
-			f.drop("dhcpv6 relay dropped: no link-local source for the relay-reply")
-			f.sample.Warn("dhcpv6 relay-reply dropped, the circuit's port is in no resilience group", "ac", tx.AC, "key", tx.Key)
-			return
-		}
 		src, dport = d6.GatewayLinkLocal, dhcpv6.ServerPort
 	}
 	if err := fctx.Send(tx.circuitRef(), tx.MAC, dhcpv6.Datagram(src, net.ParseIP(tx.Peer), dhcpv6.ServerPort, dport, inner)); err != nil {

@@ -4,7 +4,10 @@ A resilience group is TR-459's subscriber group (section 4.4): two or
 more user planes that hold the same access circuits, one of them
 active and the others backup, so that a user plane can fail or be
 taken out of service without its subscribers noticing. This page is
-how a group works and its settings; [A resilient pair](../guides/resilient-pair.md)
+how a group works and its settings. A box with one user plane has a
+group too, with that one member: every circuit's port is in a group
+([Circuits](../config/circuits.md#a-circuits-port-is-in-a-resilience-group)),
+and going from one user plane to two is adding a member. [A resilient pair](../guides/resilient-pair.md)
 builds one with IPoE and PPPoE, and [CP failover](cp-failover.md)
 covers the control plane's own redundancy.
 
@@ -339,6 +342,40 @@ active, unless the disruption is acknowledged.
 | [tests/30-radius-failover](https://github.com/veesix-networks/osvbng/tree/main/tests/30-radius-failover) | The active member stopped dead is promoted away on its missed heartbeats with no RADIUS Start, Stop or Access-Request for a live session |
 | [tests/43-load-balancing](https://github.com/veesix-networks/osvbng/tree/main/tests/43-load-balancing) | Two BALANCED groups active on opposite members, subscribers split between them, a switchover of one group hitless and unseen by the other, rebalance, a member's core cut moving only its group, a held switchover onto a member not ready, each member advertising the /32 of every IPoE and PPPoE session it is active for |
 | [tests/48-l2tp-switchover](https://github.com/veesix-networks/osvbng/tree/main/tests/48-l2tp-switchover) | L2TP LAC and LNS groups switched over with the tunnels and calls up; every LNS call authenticated through RADIUS, one with a static address and a tagged Framed-Route advertised from the member holding the call, across a switchover and back |
+
+## The virtual MAC on a port
+
+A group's virtual MAC has to be accepted by every port of the group.
+The user plane asks the port's card to filter for it, which costs the
+dataplane nothing, and every card osvbng names as supported does.
+
+Where a card has no filter to give, the port holds the MAC in
+software: it accepts every frame on its wire and the dataplane drops
+what is addressed to neither the port nor the group. That is a kernel
+interface run under DPDK, a virtio port whose host gives it no MAC
+table, and a virtual function whose host has run out of filter
+entries. It is used only where the card cannot filter, and the user
+plane's log says so once for the port:
+
+```text
+access0 has no hardware filter for vmac 02:00:5e:00:01:01: the port is promiscuous and filters in software
+```
+
+A port in that mode receives traffic the card would have discarded,
+so on an access VLAN shared with other devices give the card a filter
+where you can: fewer MAC addresses on the virtual function's host, or
+a card of its own.
+
+One case still refuses the group, by name: a virtual function its
+host does not trust, which may not accept every frame.
+
+A public cloud's interface is different, and no setting on the port
+changes it. AWS, Azure and GCP deliver a frame only to an address they
+assigned, whatever the port accepts, so a group on a bare interface
+there receives nothing for its virtual MAC. On those a group rides a
+tunnel: a [VXLAN terminator](../config/vxlan-evpn.md) or an
+[LNS tunnel group](../config/l2tp.md), whose inner frames the cloud
+does not read. Neither has been measured on a public cloud.
 
 ## Limitations
 

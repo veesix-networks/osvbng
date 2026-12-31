@@ -666,6 +666,10 @@ func verifyPools(t *config.Tree) error {
 				return err
 			}
 		}
+		// A pool's group is what advertises its outside prefixes, and a
+		// pool that names none is advertised by nothing of ours. That
+		// is not a standalone mode (ADR 0149): the sessions that draw
+		// from the pool are on circuits, whose ports are in a group.
 		if c.ResilienceGroup == "" {
 			if c.ActivePolicy != "" || c.BackupPolicy != "" {
 				return fmt.Errorf("pool %s: a policy without a resilience-group advertises nothing", c.Name)
