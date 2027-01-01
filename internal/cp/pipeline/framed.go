@@ -76,7 +76,7 @@ func (v *profilesView) profilePool(kind string, names []string, group string) st
 // routed in, resolved as the Address stage resolves it: the pool the
 // Accept named for the family, else the profile's for the session's
 // group (the pool-instances verifier keeps a profile's pools in one
-// instance); no pool at all is the default instance.
+// instance); with no pool at all, the instance the provider named.
 func (v *profilesView) sessionInstance(profile, group string, res *AuthResult, v6 bool) string {
 	pools := v.profilePools[profile]
 	var names []string
@@ -90,7 +90,9 @@ func (v *profilesView) sessionInstance(profile, group string, res *AuthResult, v
 			return v.poolInstance[name]
 		}
 	}
-	return ""
+	// No pool: the instance the provider named, which a static address
+	// is routed in (ADR 0151), and the default one when it named none.
+	return v.instances[res.NetworkInstance]
 }
 
 // refusePools holds an Accept's or a local user's pools to the
@@ -122,9 +124,9 @@ func (v *profilesView) refusePools(group string, res *AuthResult) error {
 // one instance (the pool-instances verifier), so the instance named
 // is a check, never a selection. It must be configured, and every
 // family that has a pool, the Accept's or the profile's for the
-// session's group, must draw from one in it; a session with no pool
-// at all has no address in any named instance and is refused, as a
-// static address with no pool is routed in the default instance.
+// session's group, must draw from one in it. A session with no pool
+// at all is routed in the instance named when its address is a static
+// one with its mask, and is refused otherwise.
 func (v *profilesView) refuseInstance(subscriberProfile, group string, res *AuthResult) error {
 	if res.NetworkInstance == "" {
 		return nil
@@ -153,8 +155,15 @@ func (v *profilesView) refuseInstance(subscriberProfile, group string, res *Auth
 			break
 		}
 	}
-	if !any {
-		return fmt.Errorf("network instance %s: the session draws from no pool, so it has no address in that instance", res.NetworkInstance)
+	// No pool to hold to the name: a static IPv4 address with its own
+	// mask is routed in the instance the provider named (ADR 0124 point
+	// 2 as amended by ADR 0151, osvbng #1076). The check exists so a
+	// pool is never chosen by instance, and here there is none to
+	// choose; refusing it made an operator whose addresses live in
+	// RADIUS keep an unused pool a VRF. A session with neither a pool
+	// nor such an address has nothing to route there.
+	if !any && (res.IPv4Address == nil || res.IPv4Netmask == nil) {
+		return fmt.Errorf("network instance %s: the session draws from no pool and has no static ipv4 address with its netmask, so it has no address in that instance", res.NetworkInstance)
 	}
 	return nil
 }

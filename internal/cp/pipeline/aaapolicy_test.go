@@ -49,6 +49,41 @@ func TestNetworkInstanceIsACheckOnThePool(t *testing.T) {
 	if err := v.refuseInstance("no-pools", "", &AuthResult{NetworkInstance: "vrf-1"}); err == nil || !strings.Contains(err.Error(), "draws from no pool") {
 		t.Fatalf("no pool: %v", err)
 	}
+	// ADR 0151, osvbng #1076: with no pool to hold to the name, a
+	// static address with its own mask is routed in the instance the
+	// provider named; without the mask nothing says its subnet, and it
+	// is refused as before.
+	static := &AuthResult{NetworkInstance: "vrf-1", IPv4Address: net.IPv4(10, 9, 0, 7), IPv4Netmask: net.CIDRMask(32, 32)}
+	if err := v.refuseInstance("no-pools", "", static); err != nil {
+		t.Fatalf("a static address with its mask and no pool: %v", err)
+	}
+	if got := v.sessionInstance("no-pools", "", static, false); got != "vrf-1" {
+		t.Fatalf("a framed route of that session is covered in %q", got)
+	}
+	static.IPv4Netmask = nil
+	if err := v.refuseInstance("no-pools", "", static); err == nil || !strings.Contains(err.Error(), "no static ipv4 address with its netmask") {
+		t.Fatalf("a static address with no mask: %v", err)
+	}
+	// The frame's allocator carries the name to the provider as the
+	// entity's vrf_id: the attempt's Accept while it is in flight, the
+	// session's record after, and nothing for a key it knows nothing of.
+	r.p.mu.Lock()
+	r.p.admissions["k-attempt"] = admission{result: &AuthResult{NetworkInstance: "vrf-1"}}
+	r.p.admissions["k-default"] = admission{result: &AuthResult{NetworkInstance: "default"}}
+	r.p.mu.Unlock()
+	f, adm, err := r.admitOn(t, fe, "ac-g", "ac-g/02:00:00:00:00:44", AuthResult{IPv4Pool: "vrf-pool", PDPool: ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Commit(adm, Binding{Address: net.IPv4(10, 2, 0, 44), Pool: "vrf-pool", NetworkInstance: "vrf-1", Bound: true}, pppoeFill); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"k-attempt": "vrf-1", "k-default": "", "ac-g/02:00:00:00:00:44": "vrf-1", "k-unknown": ""} {
+		r.alloc.offered = nil
+		if _, err := f.Allocator().Offer(AddressRequest{Key: key}, nil, t0); err != nil || len(r.alloc.offered) != 1 || r.alloc.offered[0].NetworkInstance != want {
+			t.Fatalf("%s: offered %+v %v, want instance %q", key, r.alloc.offered, err, want)
+		}
+	}
 }
 
 // RAM-16 (ADR 0124 point 3): the session's instance is on its context,

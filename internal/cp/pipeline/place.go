@@ -813,14 +813,37 @@ func poolKey(kind, name string) string { return kind + "/" + name }
 // so the provider allocates from the profile's pool bound to that
 // group (ADR 0065 point 5). The frontend builds its requests as it
 // always did and learns nothing of the group's part in them.
+//
+// An IPv4 offer also carries the instance the provider named for the
+// key (ADR 0151): the provider routes a static address no pool applies
+// to in it.
 type groupAllocator struct {
 	Allocator
 	group string
+	p     *Pipeline
 }
 
 func (a groupAllocator) Offer(req AddressRequest, hint net.IP, until time.Time) (Binding, error) {
 	req.ResilienceGroup = a.group
+	req.NetworkInstance = a.p.instanceNamed(req.Key)
 	return a.Allocator.Offer(req, hint, until)
+}
+
+// instanceNamed is the instance the provider named for a key, as the
+// entity's vrf_id: the attempt's Accept while it is in flight, the
+// session's record once it is installed, whose instance is the one
+// its addresses were routed in. "" when neither names one.
+func (p *Pipeline) instanceNamed(key string) string {
+	v := p.view()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if a, ok := p.admissions[key]; ok && a.result != nil && a.result.NetworkInstance != "" {
+		return v.instances[a.result.NetworkInstance]
+	}
+	if s, ok := p.sessions[SessionID(key)]; ok {
+		return s.sc.GetNetworkInstance()
+	}
+	return ""
 }
 
 func (a groupAllocator) Grant(req AddressRequest, g Grant, until time.Time) (Binding, error) {

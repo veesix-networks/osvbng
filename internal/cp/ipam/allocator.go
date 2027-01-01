@@ -680,6 +680,12 @@ func (a *Allocator) offer(v *poolsView, req pipeline.AddressRequest, cur *lease,
 		netmask:  req.Netmask,
 		dns:      req.DNS,
 	}
+	// A static address no pool applies to is routed where the provider
+	// said (ADR 0151, osvbng #1076); a pool's lease takes the pool's
+	// instance, which the Accept's was already held to.
+	if v.pools[pool] == nil {
+		l.instance = req.NetworkInstance
+	}
 	// A key that already holds IPv6 arms (the other family came first)
 	// keeps them: the IPv4 arm joins the same lease.
 	if cur != nil {

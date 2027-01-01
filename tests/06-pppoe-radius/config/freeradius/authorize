@@ -26,3 +26,11 @@ user2	Cleartext-Password := "test"
 user3	Cleartext-Password := "test"
 	Framed-Pool := "radius-pool",
 	Filter-Id := "idle"
+
+# user-vrf: addresses managed in RADIUS (osvbng #1076, ADR 0151). A
+# static address with its own /32 and the VRF, and no pool: its
+# circuit's subscriber profile has none either.
+user-vrf	Cleartext-Password := "test"
+	Framed-IP-Address := 10.9.1.6,
+	Framed-IP-Netmask := 255.255.255.255,
+	Veesix-Network-Instance := "biz"
