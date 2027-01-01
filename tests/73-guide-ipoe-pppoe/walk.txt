@@ -95,6 +95,13 @@ set subscriber-management pppoe profiles profile ppp-std ipv6 rebinding-time 45
 set subscriber-management pppoe profiles profile ppp-std ipv6 ra-interval 6
 set subscriber-management pppoe profiles profile ppp-std ipv6 dns-server 2001:db8::53
 
+# the resilience-group access0
+set access resilience-groups resilience-group access0 virtual-mac 02:00:5e:00:01:01
+set access resilience-groups resilience-group access0 gateway-ipv4-address 10.1.1.1
+set access resilience-groups resilience-group access0 gateway-ipv6-address 2001:db8:1::1
+set access resilience-groups resilience-group access0 active-member up-1
+set access resilience-groups resilience-group access0 members member up-1 logical-port access0
+
 # the circuit ipoe
 set access circuits circuit ipoe punt-protocol DHCPV4
 set access circuits circuit ipoe punt-protocol DHCPV6
@@ -116,10 +123,3 @@ set access circuits circuit pppoe handover port access0
 set access circuits circuit pppoe handover tags tag 1 vid 100
 set access circuits circuit pppoe handover tags tag 1 tpid DOT1Q
 set access circuits circuit pppoe handover tags tag 2 vid 7
-
-# the resilience-group access0
-set access resilience-groups resilience-group access0 virtual-mac 02:00:5e:00:01:01
-set access resilience-groups resilience-group access0 gateway-ipv4-address 10.1.1.1
-set access resilience-groups resilience-group access0 gateway-ipv6-address 2001:db8:1::1
-set access resilience-groups resilience-group access0 active-member up-1
-set access resilience-groups resilience-group access0 members member up-1 logical-port access0
