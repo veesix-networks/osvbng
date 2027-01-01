@@ -63,6 +63,13 @@ set subscriber-management l2tp tunnel-sets tunnel-set lns-dead tunnels tunnel si
 set subscriber-management l2tp tunnel-sets tunnel-set lns-dead tunnels tunnel lns-3 server-endpoint 10.100.0.12
 set subscriber-management l2tp tunnel-sets tunnel-set lns-dead tunnels tunnel lns-3 preference 2
 
+# the resilience-group srg-1
+set access resilience-groups resilience-group srg-1 virtual-mac 02:00:5e:00:01:01
+set access resilience-groups resilience-group srg-1 gateway-ipv4-address 10.1.1.1
+set access resilience-groups resilience-group srg-1 active-member up-1
+set access resilience-groups resilience-group srg-1 local-addresses local-address default 192.0.2.1
+set access resilience-groups resilience-group srg-1 members member up-1 logical-port access0
+
 # the circuit ac-lac
 set access circuits circuit ac-lac punt-protocol PPPOE_DISCOVERY
 set access circuits circuit ac-lac punt-protocol PPPOE_SESSION
@@ -107,10 +114,3 @@ set access circuits circuit ac-dead handover port access0
 set access circuits circuit ac-dead handover tags tag 1 vid 100
 set access circuits circuit ac-dead handover tags tag 1 tpid DOT1Q
 set access circuits circuit ac-dead handover tags tag 2 vid 9
-
-# the resilience-group srg-1
-set access resilience-groups resilience-group srg-1 virtual-mac 02:00:5e:00:01:01
-set access resilience-groups resilience-group srg-1 gateway-ipv4-address 10.1.1.1
-set access resilience-groups resilience-group srg-1 active-member up-1
-set access resilience-groups resilience-group srg-1 local-addresses local-address default 192.0.2.1
-set access resilience-groups resilience-group srg-1 members member up-1 logical-port access0
