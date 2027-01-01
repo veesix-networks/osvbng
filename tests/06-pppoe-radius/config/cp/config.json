@@ -61,6 +61,13 @@
       }
      ]
     }
+   },
+   {
+    "config": {
+     "name": "biz",
+     "type": "L3VRF",
+     "description": "where RADIUS places user-vrf, with no pool in it (osvbng #1076)"
+    }
    }
   ]
  },
@@ -168,9 +175,23 @@
       "name": "homes",
       "aaa-policy": "radius",
       "service-profile": "basic",
-      "ipv4-pool": ["homes"],
-      "slaac-pool": ["homes-slaac"],
-      "pd-pool": ["homes-pd"]
+      "ipv4-pool": [
+       "homes"
+      ],
+      "slaac-pool": [
+       "homes-slaac"
+      ],
+      "pd-pool": [
+       "homes-pd"
+      ]
+     }
+    },
+    {
+     "config": {
+      "name": "radius-addressed",
+      "description": "addresses come from RADIUS alone: no pool of any kind",
+      "aaa-policy": "radius",
+      "service-profile": "basic"
      }
     }
    ]
@@ -271,6 +292,41 @@
          "config": {
           "position": 2,
           "vid": 7
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "config": {
+      "id": "ac-2",
+      "punt-protocol": [
+       "PPPOE_DISCOVERY",
+       "PPPOE_SESSION"
+      ],
+      "unnumbered-interface": "ci-lo0",
+      "subscriber-profile": "radius-addressed",
+      "pppoe-profile": "ppp-std"
+     },
+     "handover": {
+      "config": {
+       "parent-type": "PORT",
+       "port": "access0"
+      },
+      "tags": {
+       "tag": [
+        {
+         "config": {
+          "position": 1,
+          "vid": 100,
+          "tpid": "DOT1Q"
+         }
+        },
+        {
+         "config": {
+          "position": 2,
+          "vid": 8
          }
         }
        ]

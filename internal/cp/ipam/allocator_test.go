@@ -178,6 +178,19 @@ func TestAddressPrecedence(t *testing.T) {
 	if err != nil || s.Pool != "" || s.Network.String() != "172.16.0.8/30" || s.DNS != nil || s.NetworkInstance != "" {
 		t.Fatalf("static without a pool %+v %v", s, err)
 	}
+	// ADR 0151, osvbng #1076: the same in the instance the provider
+	// named, which a pool's lease never takes: the pool's is its own.
+	s, err = a.Offer(pipeline.AddressRequest{Key: "u7", SubscriberProfile: "poolless", Address: ip("172.16.1.9"), Netmask: net.CIDRMask(32, 32), NetworkInstance: "blue"}, nil, hold)
+	if err != nil || s.Pool != "" || s.NetworkInstance != "blue" {
+		t.Fatalf("static without a pool in a named instance %+v %v", s, err)
+	}
+	if got, ok := a.Lookup("u7"); !ok || got.NetworkInstance != "blue" {
+		t.Fatalf("the lease's instance %+v %v", got, ok)
+	}
+	s, err = a.Offer(pipeline.AddressRequest{Key: "u8", SubscriberProfile: "homes", Address: ip("10.0.0.4"), NetworkInstance: "blue"}, nil, hold)
+	if err != nil || s.Pool != "small" || s.NetworkInstance != "" {
+		t.Fatalf("a pool's static address took the named instance %+v %v", s, err)
+	}
 	refused := []struct {
 		req  pipeline.AddressRequest
 		want string

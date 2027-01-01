@@ -410,6 +410,12 @@ type AddressRequest struct {
 	// this group, else from the one bound to none. Set by the frame's
 	// Allocator, never by a frontend; "" for a circuit in no group.
 	ResilienceGroup string
+	// NetworkInstance is the instance the provider named for the
+	// session, as the entity's vrf_id ("" for none named and for the
+	// default instance): where a static address no pool applies to is
+	// routed (ADR 0151). Set by the frame's Allocator from the
+	// admission or the session's record, never by a frontend.
+	NetworkInstance string
 }
 
 // Addressing6 copies the IPv6 decisions of an AuthResult onto the
@@ -1788,10 +1794,11 @@ func (f *FrameContext) Installed(key string) bool {
 // On a placed frame its requests carry the session's group (place.go
 // groupAllocator).
 func (f *FrameContext) Allocator() Allocator {
-	if f.placed && f.placement.group != "" {
-		return groupAllocator{Allocator: f.p.allocator, group: f.placement.group}
+	group := ""
+	if f.placed {
+		group = f.placement.group
 	}
-	return f.p.allocator
+	return groupAllocator{Allocator: f.p.allocator, group: group, p: f.p}
 }
 
 // SubscriberProfileOf is the subscriber profile a circuit is bound to

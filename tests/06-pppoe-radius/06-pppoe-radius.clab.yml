@@ -71,6 +71,7 @@ topology:
         - config/subscribers/config-pap.json:/config/config-pap.json:ro
         - config/subscribers/config-user2.json:/config/config-user2.json:ro
         - config/subscribers/config-user3.json:/config/config-user3.json:ro
+        - config/subscribers/config-static-vrf.json:/config/config-static-vrf.json:ro
         - config/subscribers/config-wrong-password.json:/config/config-wrong-password.json:ro
 
   links:

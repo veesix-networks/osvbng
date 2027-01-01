@@ -151,13 +151,15 @@ type stubAllocator struct {
 	bound    map[string]Binding
 	released []string
 	expired  []Expired
+	offered  []AddressRequest
 }
 
 func (s *stubAllocator) Lookup(key string) (Binding, bool) {
 	b, ok := s.bound[key]
 	return b, ok
 }
-func (s *stubAllocator) Offer(AddressRequest, net.IP, time.Time) (Binding, error) {
+func (s *stubAllocator) Offer(req AddressRequest, _ net.IP, _ time.Time) (Binding, error) {
+	s.offered = append(s.offered, req)
 	return Binding{}, nil
 }
 func (s *stubAllocator) Bind(string, time.Time, time.Time, time.Time, time.Time) (Binding, error) {

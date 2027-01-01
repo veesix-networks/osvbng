@@ -311,6 +311,30 @@ Filter-Id Selects The Service Profile When The VSA Is Absent
     Stop BNG Blaster    ${subscribers}
     Wait For PPPoE Sessions Gone From VPP    ${up1}
 
+A Static Address With No Pool Is Routed In The VRF RADIUS Names
+    [Documentation]    osvbng #1076, ADR 0151 (amending ADR 0124 point
+    ...    2): user-vrf's Accept carries Framed-IP-Address with a /32
+    ...    Framed-IP-Netmask and Veesix-Network-Instance, and neither it
+    ...    nor the circuit's subscriber profile names a pool. The
+    ...    session was refused as drawing from no pool; it is admitted,
+    ...    holds the address RADIUS gave, and VPP has it in the VRF's
+    ...    table and not in the default one.
+    Start BNG Blaster In Background    ${subscribers}    /config/config-static-vrf.json
+    Wait For Sessions Established    ${subscribers}    1
+    Wait For PPPoE Sessions In VPP    ${up1}    1
+    ${sessions} =    Session Table    ${cp}
+    ${row} =    Evaluate    next(s for s in $sessions if s['user'] == 'user-vrf')
+    Should Be Equal    ${row}[ip]    10.9.1.6
+    ${tables} =    Execute VPP Command    ${up1}    show ip table
+    ${id} =    Get Regexp Matches    ${tables}    table_id:(\\d+) osvbng:vrf:biz    1
+    Length Should Be    ${id}    1    VPP has no table for biz: ${tables}
+    ${in-vrf} =    Execute VPP Command    ${up1}    show ip fib table ${id}[0] 10.9.1.6/32
+    Should Match Regexp    ${in-vrf}    (?m)^10\\.9\\.1\\.6/32    the session's address is not in biz's table: ${in-vrf}
+    ${in-default} =    Execute VPP Command    ${up1}    show ip fib table 0 10.9.1.6/32
+    Should Not Match Regexp    ${in-default}    (?m)^10\\.9\\.1\\.6/32    the session's address is in the default table: ${in-default}
+    Stop BNG Blaster    ${subscribers}
+    Wait For PPPoE Sessions Gone From VPP    ${up1}
+
 A Wrong Password Draws An Access-Reject And Nothing Is Installed
     [Documentation]    RAD-4 (rfc2865 4.3): the Reject refuses the
     ...    admission at the Authenticate stage, the link closes, no
