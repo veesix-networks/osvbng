@@ -477,6 +477,25 @@ func TestShippedAttributeMapFilesLoad(t *testing.T) {
 			if m == nil || n != rules {
 				t.Fatalf("%s compiled %d of %d rules", name, n, rules)
 			}
+			if name != "cisco" {
+				return
+			}
+			// osvbng #1077: IOS XE sends the instance and the policies
+			// with the `ip:` protocol prefix an ASR9K leaves out, as it
+			// does the pool. A rule matches from the start of the
+			// value, so each form has its own.
+			for _, form := range []string{"", "ip:"} {
+				out, ev := m.translate(reply(avpair(form+"vrf-id=CUSTOMER-A"), avpair(form+"sub-qos-policy-in=police_in"), avpair(form+"sub-qos-policy-out=police_out")))
+				matched := 0
+				for _, c := range ev.counts {
+					if strings.HasSuffix(c, "/matched") {
+						matched++
+					}
+				}
+				if matched != 3 || len(vsaTriples(out, veesixVendorID)) != 3 || len(vsaTriples(out, 9)) != 0 {
+					t.Fatalf("%q: %v, veesix %q, cisco %q", form, ev.counts, vsaTriples(out, veesixVendorID), vsaTriples(out, 9))
+				}
+			}
 		})
 	}
 }
