@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.3.0](https://github.com/veesix-networks/osvbng/compare/v1.2.3...v1.3.0) (2027-01-01)
+
+
+### Added
+
+* **access:** a circuit's port is in a resilience group, a group of one user plane included ([#1084](https://github.com/veesix-networks/osvbng/issues/1084)) ([d458633](https://github.com/veesix-networks/osvbng/commit/d458633403dc56a6aaec9ac94fa6e932409526d4))
+* **up:** a port's receive and transmit ring sizes can be set ([#1066](https://github.com/veesix-networks/osvbng/issues/1066)) ([130c188](https://github.com/veesix-networks/osvbng/commit/130c188d5cc554845fb583071eb2e408fa208b56))
+* **update:** the plan refuses a running configuration the release does not take, and a circuit in no group is answered nothing ([#1085](https://github.com/veesix-networks/osvbng/issues/1085)) ([b28997d](https://github.com/veesix-networks/osvbng/commit/b28997dd1bafb7ce7cea7ad4f1ed7c695e978afb))
+
+
+### Fixed
+
+* **up:** a port that is down when its group activates is asked for promiscuous mode at once ([#1087](https://github.com/veesix-networks/osvbng/issues/1087)) ([d881c00](https://github.com/veesix-networks/osvbng/commit/d881c005d6e9414085b6d3290388fd26ece496bf))
+
 ## [1.2.3](https://github.com/veesix-networks/osvbng/compare/v1.2.2...v1.2.3) (2026-12-31)
 
 
