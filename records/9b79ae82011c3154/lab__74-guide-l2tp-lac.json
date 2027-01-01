@@ -1,10 +1,10 @@
 {
   "leg": "lab",
   "suite": "74-guide-l2tp-lac",
-  "digest": "dd4ce01622c1bcbd",
+  "digest": "9f61167dd7624791",
   "product": "9b79ae82011c3154",
-  "pass": false,
-  "run": "53036695459",
-  "commit": "5ee7da5e85739894c29bcea6363bfe94a8fc74b2",
-  "at": "2026-12-31T23:05:54Z"
+  "pass": true,
+  "run": "53089422143",
+  "commit": "4b693861726c73f31cfa0b71af422059d2cfaeb7",
+  "at": "2027-01-01T05:04:35Z"
 }
