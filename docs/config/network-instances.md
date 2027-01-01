@@ -152,7 +152,7 @@ the user planes have applied them is `osvbng show user-planes`
 
 | Check | Refusal |
 | --- | --- |
-| `network-instance-type` | More than one `DEFAULT_INSTANCE`. |
+| `network-instance-type` | More than one `DEFAULT_INSTANCE`. An `L3VRF` whose name is longer than 15 bytes: the name is the VRF device's in each user plane's kernel, which Linux holds to 15, for example `network instance CUSTOMER-MPLS-MGMT-A: an L3VRF's name is its kernel device's on every user plane, which Linux holds to 15 bytes, and this one has 20`. |
 | `interface-user-plane` | The same interface id in two instances. An `UPLINK` without a `user-plane` and a `port`, or whose port that user plane does not hold. A `LOOPBACK` with a `port` or a `vlan`. An untagged `UPLINK` whose `mtu` is not its port's, and a tagged one whose `mtu` is above its port's, for example: `interface core0: an untagged UPLINK is its port's own interface, so its mtu 1500 must be the port's 9000 or unset`. |
 | user plane | An interface with `mpls-enabled` on a user plane that does not advertise MPLS is not placed there; the user plane's refusal names it. |
 
