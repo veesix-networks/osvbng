@@ -5,6 +5,7 @@
 package vpp
 
 import (
+	"strings"
 	"testing"
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
@@ -61,6 +62,28 @@ func TestAnUntaggedUplinkLeavingAnInstanceReturnsItsPortToTheDefaultTable(t *tes
 		t.Fatal(err)
 	}
 	assertCalls(t, api.calls, []string{"addr 1 10.106.0.1/30 add=true"})
+
+	// A port VPP will not move back is said, and the uplink is still
+	// the driver's to tear down again.
+	if err := d.ApplyEntity("vrf", "op-b", &upv1.Entity{Kind: &upv1.Entity_Vrf{Vrf: &upv1.Vrf{Id: "op-b", Name: "op-b"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeleteEntity("core_interface", "up-default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ApplyEntity("core_interface", "up-b", uplink("up-b", "op-b")); err != nil {
+		t.Fatal(err)
+	}
+	api.failNext = "set_table 1 ip6=false table=0"
+	if err := d.DeleteEntity("core_interface", "up-b"); err == nil || !strings.Contains(err.Error(), "core_interface up-b") {
+		t.Fatalf("a refused move back to the default table: %v", err)
+	}
+	if err := d.DeleteEntity("core_interface", "up-b"); err != nil {
+		t.Fatalf("the teardown again: %v", err)
+	}
+	if err := d.ApplyEntity("core_interface", "up-default", uplink("up-default", "")); err != nil {
+		t.Fatal(err)
+	}
 
 	// An uplink of the default instance leaving binds nothing either.
 	api.calls = nil
