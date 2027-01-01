@@ -1179,11 +1179,22 @@ func (d *Driver) teardownCoreIf(ctx context.Context, api apiClient, c *coreIf) e
 	}
 	// An untagged uplink leaves the port's interface to the port, its
 	// admin state to the port's other writers (ports.go); its MTU was
-	// the port's already. What it took from the port's observed record
-	// is gone now but the table binding, which teardown keeps.
-	table := d.circuits.tableOf(c.VrfID)
+	// the port's already. The port goes back to the default table with
+	// it: left bound to the instance's, it stayed there once the
+	// instance was deleted, since a table no instance has reads as the
+	// default instance's and the next uplink on the port saw no move
+	// to make. The port then answered pings and carried nothing, with
+	// the audit clean (osvbng #1080).
+	if c.VrfID != "" {
+		for _, ip6 := range []bool{false, true} {
+			if err := api.SetInterfaceTable(ctx, c.SwIfIndex, ip6, 0); err != nil {
+				return fail(err)
+			}
+		}
+		c.VrfID = ""
+	}
 	d.circuits.leaveObserved(c.SwIfIndex, func(o *observedIf) {
-		o.Mirror, o.Mpls, o.Table = "", false, table
+		o.Mirror, o.Mpls, o.Table = "", false, 0
 		o.Addrs, o.Punts = map[string]bool{}, map[uint8]bool{}
 	})
 	d.circuits.deleteCoreIf(c.ID)

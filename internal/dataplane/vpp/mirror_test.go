@@ -1128,12 +1128,17 @@ func TestAdoptedUntaggedUplinkReaddedInTheSameLife(t *testing.T) {
 		"mpls_enable 1 false",
 		"lcp_pair_del 1",
 		"addr 1 del_all",
+		// The port is handed back in the default table (osvbng #1080).
+		"set_table 1 ip6=false table=0",
+		"set_table 1 ip6=true table=0",
 	})
 
 	api.calls, k.calls = nil, nil
 	delete(k.held, "core0") // the pair took its tap with it
 	mustApply(t, d, "core_interface", "core0", uplink)
 	assertCalls(t, api.calls, []string{
+		"set_table 1 ip6=false table=7",
+		"set_table 1 ip6=true table=7",
 		"lcp_pair_add 1 core0",
 		"mpls_enable 1 true",
 		"addr 1 10.100.1.1/24 add=true",

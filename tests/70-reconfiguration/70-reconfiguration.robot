@@ -48,6 +48,8 @@ ${bridge}           osvbng-acc
 ${cover-nodes}      cp up1 up2
 ${default}          /network-instances/network-instance[name=default]
 ${blue}             /network-instances/network-instance[name=blue]
+${green}            /network-instances/network-instance[name=green]
+${ospf-if-2}        ${default}/protocols/protocol[identifier=OSPF][name=ospf]/ospf/areas/area[id=0.0.0.0]/interfaces/interface[id=ci-core-2]
 ${lo-x}             {"id":"ci-lo-x","user-plane":"up-lab-1","type":"LOOPBACK","ipv4-address":["10.77.0.1/32"],"ipv6-address":["2001:db8:77::1/128"]}
 
 *** Test Cases ***
@@ -201,6 +203,37 @@ A VLAN Uplink Added To A Live Port And Removed Leaves The Port's Own
     Wait For OSPF Full Neighbors On Core    ${core}    2
     Nothing Was Refused Or Repaired
 
+An Untagged Uplink Moved Into A VRF That Is Then Deleted Is Back In The Default Table
+    [Documentation]    osvbng #1080: an untagged uplink is its port's
+    ...    own interface in VPP. Moved into an instance, then back to
+    ...    the default one in the commit that deletes the instance, the
+    ...    kernel and the configuration were right and VPP kept the
+    ...    port in the deleted instance's table: it answered pings and
+    ...    carried nothing, with the audit clean. The port's addresses
+    ...    in VPP name a table while it is in the instance and none
+    ...    once it is back, and the member's OSPF neighbour returns.
+    Commit    up2's uplink into green
+    ...    delete    ${ospf-if-2}
+    ...    delete    ${default}/interfaces/interface[id=ci-core-2]
+    ...    set    ${green}/config    {"name":"green","type":"L3VRF"}
+    ...    set    ${green}/interfaces/interface[id=ci-core-2g]/config    {"id":"ci-core-2g","user-plane":"up-lab-2","type":"UPLINK","port":"core0","ipv4-address":["10.100.2.1/24"]}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up2}    ci-core-2g    green    10.100.2.1/24
+    ${table} =    VPP Table Of    ${up2}    ci-core-2g
+    Should Not Be Equal    ${table}    default    the uplink in green is in VPP's default table
+    ${phy} =    Paired VPP Interface    ${up2}    ci-core-2g
+    Commit    green gone and the uplink back
+    ...    delete    ${green}
+    ...    set    ${default}/interfaces/interface[id=ci-core-2]/config    {"id":"ci-core-2","user-plane":"up-lab-2","type":"UPLINK","port":"core0","ipv4-address":["10.100.2.1/24"],"ipv6-address":["2001:db8:ffff:2::1/64"]}
+    ...    set    ${ospf-if-2}/config    {"id":"ci-core-2","network-type":"POINT_TO_POINT","hello-interval":1,"dead-interval":4,"authentication-key":"ospf-md5","authentication-key-id":1}
+    Wait Until Keyword Succeeds    15s    1s
+    ...    Interface Should Hold    ${up2}    ci-core-2    ${EMPTY}    10.100.2.1/24    2001:db8:ffff:2::1/64
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up2}    green    absent
+    ${table} =    VPP Table Of    ${up2}    ci-core-2
+    Should Be Equal    ${table}    default    ${phy} stayed in the deleted instance's table
+    Wait For OSPF Full Neighbors On Core    ${core}    2
+    Nothing Was Refused Or Repaired
+
 # --- What a commit refuses ---
 
 A Commit That Breaks A Dependency Is Refused Whole
@@ -335,6 +368,16 @@ Interface Should Hold
     ${out} =    Execute VPP Command    ${up}    show int addr
     ${vpp} =    Evaluate    sorted((lambda block: re.findall(r'L3 (\\S+)', block.group(1)) if block else [])(re.search(r'(?ms)^' + re.escape($phy) + r' \\(\\w+\\):\\n(.*?)(?=^\\S|\\Z)', $out)))    modules=re
     Should Be Equal    ${vpp}    ${want}    ${phy}'s addresses in ${up}'s VPP (the pair of ${device})
+
+VPP Table Of
+    [Documentation]    The table VPP holds the device's paired
+    ...    interface's IPv4 addresses in: `default`, or the table id
+    ...    `show int addr` prints beside an address outside it.
+    [Arguments]    ${up}    ${device}
+    ${phy} =    Paired VPP Interface    ${up}    ${device}
+    ${out} =    Execute VPP Command    ${up}    show int addr
+    ${table} =    Evaluate    (lambda block: (lambda m: m.group(1) if m else 'default')(re.search(r'ip4 table-id (\\d+)', block.group(1))) if block else 'no interface')(re.search(r'(?ms)^' + re.escape($phy) + r' \\(\\w+\\):\\n(.*?)(?=^\\S|\\Z)', $out))    modules=re
+    RETURN    ${table}
 
 Interface Admin Should Be
     [Arguments]    ${up}    ${device}    ${state}
