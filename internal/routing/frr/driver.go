@@ -87,6 +87,11 @@ type Driver struct {
 	// clears that process after the reload.
 	appliedRouterIDs map[string]igpRouterID
 	errs             map[string]string
+	// renderedVrfs is the VRFs the file FRR last took names, and
+	// leaving those a later file dropped whose `vrf` node FRR may
+	// still hold (dropLeftVrfs, osvbng #1075).
+	renderedVrfs map[string]bool
+	leaving      map[string]bool
 
 	tracker *kernelnet.Tracker
 	// kn lists the namespace's VRF devices and keeps its EVPN mirrors
@@ -361,6 +366,12 @@ func (d *Driver) Commit() error {
 	} else if subWaiting {
 		waiting = true
 	}
+	// A VRF an earlier reload dropped leaves FRR once its device has
+	// gone, whether or not the file changed (dropLeftVrfs).
+	named := d.namedVrfs(placed)
+	if d.dropLeftVrfs(named) {
+		waiting = true
+	}
 	want := render(d.st, placed)
 	for _, s := range want.skipped {
 		d.log.Warn("routing entity not rendered yet", "detail", s)
@@ -429,6 +440,27 @@ func (d *Driver) Commit() error {
 	if err := d.clearChangedRouterIDs(ctx); err != nil {
 		return err
 	}
+	// What this file no longer names may still have its node in FRR,
+	// whose device is usually there yet: the Vrf entity is deleted
+	// after the instance that ran in it. Only where the namespace can
+	// be asked of the device.
+	for v := range d.st.missingVrfs {
+		delete(named, v)
+	}
+	if d.kn != nil {
+		for v := range d.renderedVrfs {
+			if !named[v] {
+				if d.leaving == nil {
+					d.leaving = map[string]bool{}
+				}
+				d.leaving[v] = true
+			}
+		}
+		if d.dropLeftVrfs(named) {
+			waiting = true
+		}
+	}
+	d.renderedVrfs = named
 	d.applied, d.appliedPlaced, d.dirty = want.conf, newPlaced, waiting
 	d.log.Info("routing configuration reloaded", "bytes", len(want.conf))
 	return nil
@@ -502,6 +534,69 @@ func (d *Driver) missingVrfs(placed []placedPrefix) map[string]bool {
 		d.log.Warn("vrf devices not listed, rendering every instance", "err", err)
 		return nil
 	}
+	var missing map[string]bool
+	for v := range d.namedVrfs(placed) {
+		if _, ok := present[v]; !ok {
+			if missing == nil {
+				missing = map[string]bool{}
+			}
+			missing[v] = true
+		}
+	}
+	return missing
+}
+
+// dropLeftVrfs removes from FRR the `vrf` node of each VRF a reload
+// dropped, once its kernel device is gone; true while one still waits
+// for that. FRR makes the node when a process or a static route is
+// configured in a VRF and keeps it when they leave: it refuses `no vrf`
+// while the device exists, and frr-reload's own attempt in the reload
+// that dropped the VRF comes before the Vrf entity's deletion removes
+// the device. The node then stayed, `show vrf` reading "inactive
+// (configured)", until a user plane restart (osvbng #1075). A waiting
+// VRF keeps the driver dirty, so the batch that deletes the device
+// commits again and the node goes then. Called under d.mu.
+func (d *Driver) dropLeftVrfs(named map[string]bool) bool {
+	if len(d.leaving) == 0 {
+		return false
+	}
+	present, err := d.kn.Vrfs()
+	if err != nil {
+		d.log.Warn("vrf devices not listed, the vrfs that left stay in FRR for now", "err", err)
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	waiting := false
+	for v := range d.leaving {
+		if named[v] {
+			// Configured again before its device went: FRR's node is
+			// the new instance's.
+			delete(d.leaving, v)
+			continue
+		}
+		if _, ok := present[v]; ok {
+			waiting = true
+			continue
+		}
+		out, err := d.run(ctx, d.cfg.Vtysh, "-c", "configure terminal", "-c", "no vrf "+v)
+		if err == nil && strings.Contains(out, "%") {
+			err = errors.New("vtysh refused the command")
+		}
+		if err != nil {
+			d.log.Warn("a vrf that left was not removed from FRR", "vrf", v, "err", err, "detail", lastLines(out))
+			waiting = true
+			continue
+		}
+		delete(d.leaving, v)
+		d.log.Info("a vrf that left is removed from FRR", "vrf", v)
+	}
+	return waiting
+}
+
+// namedVrfs is the VRFs the stored entities and the placed prefixes
+// name, the default instance left out. Called under d.mu.
+func (d *Driver) namedVrfs(placed []placedPrefix) map[string]bool {
 	named := map[string]bool{}
 	for _, i := range d.st.instances {
 		named[i.GetVrfId()] = true
@@ -518,16 +613,8 @@ func (d *Driver) missingVrfs(placed []placedPrefix) map[string]bool {
 	for _, p := range placed {
 		named[p.vrfID] = true
 	}
-	var missing map[string]bool
-	for v := range named {
-		if _, ok := present[v]; v != "" && !ok {
-			if missing == nil {
-				missing = map[string]bool{}
-			}
-			missing[v] = true
-		}
-	}
-	return missing
+	delete(named, "")
+	return named
 }
 
 // flip enters the new network lines in one vtysh session, grouped by

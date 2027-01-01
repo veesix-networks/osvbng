@@ -48,6 +48,7 @@ ${bridge}           osvbng-acc
 ${cover-nodes}      cp up1 up2
 ${default}          /network-instances/network-instance[name=default]
 ${blue}             /network-instances/network-instance[name=blue]
+${red}              /network-instances/network-instance[name=red]
 ${green}            /network-instances/network-instance[name=green]
 ${ospf-if-2}        ${default}/protocols/protocol[identifier=OSPF][name=ospf]/ospf/areas/area[id=0.0.0.0]/interfaces/interface[id=ci-core-2]
 ${lo-x}             {"id":"ci-lo-x","user-plane":"up-lab-1","type":"LOOPBACK","ipv4-address":["10.77.0.1/32"],"ipv6-address":["2001:db8:77::1/128"]}
@@ -234,6 +235,30 @@ An Untagged Uplink Moved Into A VRF That Is Then Deleted Is Back In The Default 
     Wait For OSPF Full Neighbors On Core    ${core}    2
     Nothing Was Refused Or Repaired
 
+A VRF Deleted Leaves No Table In VPP And No Vrf In FRR
+    [Documentation]    osvbng #1075: an instance with a loopback that
+    ...    holds a subnet and a BGP process, deleted in one commit. The
+    ...    commit succeeded and the device went, and VPP kept the
+    ...    instance's IPv4 table, locked by linux-cp for the loopback's
+    ...    connected and broadcast routes, whose removal the kernel
+    ...    does not announce; FRR kept a `vrf` node it refuses to drop
+    ...    while the device exists. Neither is left now, on either
+    ...    member.
+    Commit    red with a subnet and bgp
+    ...    set    ${red}    {"config":{"name":"red","type":"L3VRF"},"interfaces":{"interface":[{"config":{"id":"ci-lo-red","type":"LOOPBACK","ipv4-address":["192.168.123.1/24"],"ipv6-address":["2001:db8:123::1/64"]}}]},"protocols":{"protocol":[{"config":{"identifier":"BGP","name":"bgp"},"bgp":{"global":{"config":{"as":65000}},"user-planes":{"user-plane":[{"config":{"user-plane":"up-lab-1","router-id":"10.254.0.1"}},{"config":{"user-plane":"up-lab-2","router-id":"10.254.0.2"}}]},"address-families":{"address-family":[{"config":{"afi-safi":"IPV4_UNICAST","route-distinguisher":"65000:123","import-route-target":["65000:123"],"export-route-target":["65000:123"]}}]}}}]}}
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up}    red    present
+        Wait Until Keyword Succeeds    15s    1s    VPP Should Hold A Table For    ${up}    red    yes
+        Wait Until Keyword Succeeds    15s    1s    FRR Should Hold The Vrf    ${up}    red    yes
+    END
+    Commit    red gone    delete    ${red}
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up}    red    absent
+        Wait Until Keyword Succeeds    15s    1s    VPP Should Hold A Table For    ${up}    red    no
+        Wait Until Keyword Succeeds    15s    1s    FRR Should Hold The Vrf    ${up}    red    no
+    END
+    Nothing Was Refused Or Repaired
+
 # --- What a commit refuses ---
 
 A Commit That Breaks A Dependency Is Refused Whole
@@ -378,6 +403,34 @@ VPP Table Of
     ${out} =    Execute VPP Command    ${up}    show int addr
     ${table} =    Evaluate    (lambda block: (lambda m: m.group(1) if m else 'default')(re.search(r'ip4 table-id (\\d+)', block.group(1))) if block else 'no interface')(re.search(r'(?ms)^' + re.escape($phy) + r' \\(\\w+\\):\\n(.*?)(?=^\\S|\\Z)', $out))    modules=re
     RETURN    ${table}
+
+VPP Should Hold A Table For
+    [Documentation]    VPP's IPv4 and IPv6 tables of an instance, both
+    ...    there or both gone.
+    [Arguments]    ${up}    ${instance}    ${held}
+    ${v4} =    Execute VPP Command    ${up}    show ip table
+    ${v6} =    Execute VPP Command    ${up}    show ip6 table
+    IF    $held == 'yes'
+        Should Contain    ${v4}    osvbng:vrf:${instance}
+        Should Contain    ${v6}    osvbng:vrf:${instance}
+    ELSE
+        Should Not Contain    ${v4}    osvbng:vrf:${instance}    ${up} still holds the IPv4 table of ${instance}: ${v4}
+        Should Not Contain    ${v6}    osvbng:vrf:${instance}    ${up} still holds the IPv6 table of ${instance}: ${v6}
+    END
+
+FRR Should Hold The Vrf
+    [Documentation]    FRR's own list of VRFs and its running
+    ...    configuration, which keeps a `vrf` node apart from the
+    ...    kernel's device.
+    [Arguments]    ${up}    ${instance}    ${held}
+    ${vrfs} =    Docker Exec Should Succeed    ${up}    vtysh -c "show vrf"
+    ${conf} =    Docker Exec Should Succeed    ${up}    vtysh -c "show running-config"
+    IF    $held == 'yes'
+        Should Contain    ${vrfs}    vrf ${instance}${SPACE}
+    ELSE
+        Should Not Contain    ${vrfs}    vrf ${instance}${SPACE}    FRR on ${up} still lists ${instance}: ${vrfs}
+        Should Not Match Regexp    ${conf}    (?m)^vrf ${instance}$    FRR on ${up} still configures ${instance}
+    END
 
 Interface Admin Should Be
     [Arguments]    ${up}    ${device}    ${state}
