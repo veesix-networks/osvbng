@@ -66,12 +66,18 @@ func TestAVrfThatLeftIsRemovedFromFRROnceItsDeviceIsGone(t *testing.T) {
 	if err := d.Commit(); err != nil || !d.Dirty() || drops() != 1 {
 		t.Fatalf("a refused removal: %v, dirty %t, drops %d", err, d.Dirty(), drops())
 	}
+	// vtysh may say a refusal on its output and still exit zero.
 	f.fail["vtysh configure terminal"] = false
-	if err := d.Commit(); err != nil || d.Dirty() || drops() != 2 {
+	f.answers["vtysh configure terminal"] = "% Only inactive VRFs can be deleted"
+	if err := d.Commit(); err != nil || !d.Dirty() || drops() != 2 {
+		t.Fatalf("a removal refused on the output: %v, dirty %t, drops %d", err, d.Dirty(), drops())
+	}
+	f.answers["vtysh configure terminal"] = ""
+	if err := d.Commit(); err != nil || d.Dirty() || drops() != 3 {
 		t.Fatalf("the removal: %v, dirty %t, drops %d", err, d.Dirty(), drops())
 	}
 	// And once only.
-	if err := d.Commit(); err != nil || d.Dirty() || drops() != 2 {
+	if err := d.Commit(); err != nil || d.Dirty() || drops() != 3 {
 		t.Fatalf("after the removal: %v, dirty %t, drops %d", err, d.Dirty(), drops())
 	}
 
@@ -89,7 +95,7 @@ func TestAVrfThatLeftIsRemovedFromFRROnceItsDeviceIsGone(t *testing.T) {
 		t.Fatalf("left again: %v, dirty %t", err, d.Dirty())
 	}
 	mustApply(t, d.st, "routing_instance", "biz", instance)
-	if err := d.Commit(); err != nil || d.Dirty() || drops() != 2 {
+	if err := d.Commit(); err != nil || d.Dirty() || drops() != 3 {
 		t.Fatalf("configured again: %v, dirty %t, drops %d", err, d.Dirty(), drops())
 	}
 	if !slices.Contains(f.commands(), "vtysh -c configure terminal -c no vrf biz") {
