@@ -72,7 +72,9 @@ Attachment Circuits Converge
     Wait For Audit Clean    ${cp}    up-lab-1
 
 The First Wave Establishes Every Session
-    ${rate} =    Run Wave
+    [Documentation]    With every session up, the show of them is the
+    ...    bounded one (A Show Of The Subscribers Is Bounded).
+    ${rate} =    Run Wave    check=A Show Of The Subscribers Is Bounded
     Log    first wave: ${sessions} sessions at ${rate} CPS    console=yes
 
 The Reconnect Wave Establishes Every Session With Profiles Captured
@@ -108,6 +110,44 @@ The Same Wave On One Circuit With A C-VLAN A Home
     Log    a c-vlan a home: ${sessions} sessions at ${rate} CPS    console=yes
 
 *** Keywords ***
+A Show Of The Subscribers Is Bounded
+    [Documentation]    osvbng #785 (YCLI-9): `show subscribers` prints
+    ...    the first thousand rows of the list and says how many it
+    ...    holds and how to see the rest; `-all` prints every one, a
+    ...    page at a time, each session once; `-where` is the control
+    ...    plane's filter, by a leaf's value and by how it begins; and a
+    ...    gNMI Get of the list still answers it whole. What each costs
+    ...    the control plane here is logged, the first screen beside
+    ...    the whole list.
+    ${out} =    Run CLI    ${cp}    show    subscribers
+    ${lines} =    Split To Lines    ${out}
+    Length Should Be    ${lines}    1002    the header, a thousand rows and the line under them
+    Should Be Equal    ${lines}[-1]    1000 of ${sessions} rows; -where <leaf> <value> narrows the list, -all prints every row
+    ${all} =    Run CLI    ${cp}    show    subscribers    -all
+    ${ids} =    Evaluate    [l.split()[0] for l in $all.splitlines()[1:]]
+    Length Should Be    ${ids}    ${sessions}    -all printed ${{len($ids)}} rows
+    ${unique} =    Evaluate    len(set($ids))
+    Should Be Equal As Integers    ${unique}    ${sessions}    -all printed a session twice
+    Should Be Equal    ${ids}    ${{sorted($ids)}}    the rows are not in the order of their ids
+    Should Be Equal    ${lines}[1:1001]    ${{$all.splitlines()[1:1001]}}    the first screen is not the list's first thousand rows
+    ${one} =    Run CLI    ${cp}    show    subscribers    -where    id    ${ids}[2500]
+    ${rows} =    Split To Lines    ${one}
+    Length Should Be    ${rows}    2    -where id: ${one}
+    Should Start With    ${rows}[1]    ${ids}[2500]${SPACE}
+    ${some} =    Run CLI    ${cp}    show    subscribers    -where    id    ${{$ids[2500][:-1]}}*    -all
+    ${count} =    Evaluate    len([i for i in $ids if i.startswith($ids[2500][:-1])])
+    Length Should Be    ${{$some.splitlines()[1:]}}    ${count}    -where id that begins: ${some}
+    ${many} =    Run CLI    ${cp}    show    subscribers    -where    access-protocol    IPOE
+    Should End With    ${many.strip()}    the first 1000 rows that match, of ${sessions} in the list; -all prints every one that matches
+    ${none} =    Run CLI    ${cp}    show    subscribers    -where    access-protocol    PPPOE
+    Length Should Be    ${{$none.splitlines()}}    1    -where a value no session has: ${none}
+    ${whole} =    Get State    ${cp}    /subscriber-management/subscribers/subscriber
+    Should Be Equal As Integers    ${{$whole.count('"access-protocol"')}}    ${sessions}    a Get of the list is not the whole list
+    FOR    ${name}    ${flags}    IN    the first screen    ${EMPTY}    every row    -all
+        ${rc}    ${cost} =    Run And Return Rc And Output    sudo python3 ${CURDIR}/../lib/show-cost.py ${cp} 3 ${flags} 2>&1
+        Log    a show of the subscribers, ${name}: ${cost}    console=yes
+    END
+
 Every Home Has Its Line
     ${out} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
     ${lines} =    Evaluate    len(set(re.findall(r' c-vlan (\\d+)', $out)))    modules=re
