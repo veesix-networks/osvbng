@@ -149,6 +149,9 @@ type fake struct {
 	rowsReqs []*miv1.RowsRequest
 	rowsPage int
 	noRows   bool
+	// rowsRaw is sent as a page's entries as it is, for a page that is
+	// not what the CP sends.
+	rowsRaw []byte
 	// The transaction verbs (configure_test.go): what each call
 	// carried, the diff to answer, one error for every verb.
 	users   []string

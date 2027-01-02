@@ -5,6 +5,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -31,6 +32,9 @@ func (f *fake) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[miv
 	f.mu.Unlock()
 	if old {
 		return status.Error(codes.Unimplemented, "method Rows not implemented")
+	}
+	if f.rowsRaw != nil {
+		return stream.Send(&miv1.RowsResponse{Entries: f.rowsRaw})
 	}
 	if size == 0 {
 		size = 500
@@ -280,5 +284,22 @@ func TestAShowOfAListThatFails(t *testing.T) {
 	}
 	if _, errw, code := run(t, context.Background(), "-addr", addr, "show", "subscribers", "-over", "1ms"); code == 0 || !strings.Contains(errw, "the CP is going away") {
 		t.Fatalf("a refused first read of two: exit %d, %q", code, errw)
+	}
+	// The second read of two failing, after a first that answered.
+	f = &fake{later: map[string]string{subscriberList: "{"}}
+	addr = serve(t, f, nil)
+	if out, errw, code := run(t, context.Background(), "-addr", addr, "show", "subscribers", "-over", "1ms"); code == 0 || out != "" || errw == "" {
+		t.Fatalf("a second read that fails: exit %d, %q %q", code, out, errw)
+	}
+	// A page that is not JSON.
+	f = &fake{rowsRaw: []byte("{")}
+	addr = serve(t, f, nil)
+	if _, errw, code := run(t, context.Background(), "-addr", addr, "show", "subscribers"); code == 0 || errw == "" {
+		t.Fatalf("a page that is not JSON: exit %d, %q", code, errw)
+	}
+	// The rise of a view into a pipe that closed is the command's error.
+	var errb bytes.Buffer
+	if code := Run(context.Background(), builtinSchema(t), []string{"-addr", serve(t, &fake{}, nil), "show", "subscribers", "-over", "1ms"}, closedPipe{}, &errb); code != 1 || !strings.Contains(errb.String(), "the pipe is closed") {
+		t.Fatalf("exit %d: %q", code, errb.String())
 	}
 }
