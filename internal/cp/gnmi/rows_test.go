@@ -215,9 +215,12 @@ func TestRowsRefusals(t *testing.T) {
 	if msg, err := stream.Recv(); err != nil || string(msg.GetEntries()) != "[]" || msg.GetTotal() != 0 {
 		t.Fatalf("no state served: %v %v", msg, err)
 	}
-	// A reader that goes away ends the read.
-	for i := 0; i < 3*rowsPage; i++ {
-		r.mem.set(fmt.Sprintf("i-%04d", i), item{})
+	// A reader that goes away ends the read. The list is more than the
+	// stream's window holds unread, so the read cannot have ended
+	// before the reader went: three pages were all sent by then, once
+	// a page took a millisecond.
+	for i := 0; i < 80*rowsPage; i++ {
+		r.mem.set(fmt.Sprintf("i-%05d", i), item{})
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	stream, err = r.mi.Rows(ctx, &miv1.RowsRequest{Path: itemList})
