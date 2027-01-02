@@ -66,14 +66,10 @@ func Registration(p Placer) config.Registration {
 // The instance types and interface kinds, as the tree encodes
 // identities without the module prefix (EncodeJSON, plain JSON).
 const (
-	typeDefault = "DEFAULT_INSTANCE"
-	typeL3VRF   = "L3VRF"
-	// vrfDeviceName is IFNAMSIZ less its terminator, the longest name
-	// a Linux device takes (internal/kernelnet DeviceName, which this
-	// package cannot import: it is the user plane's).
-	vrfDeviceName = 15
-	kindLoopback  = "LOOPBACK"
-	kindUplink    = "UPLINK"
+	typeDefault  = "DEFAULT_INSTANCE"
+	typeL3VRF    = "L3VRF"
+	kindLoopback = "LOOPBACK"
+	kindUplink   = "UPLINK"
 )
 
 // The running tree's network-instances subtree, as RFC 7951 JSON
@@ -184,15 +180,9 @@ func verifyTypes(t *config.Tree) error {
 		if ni.Config.Type == typeDefault {
 			defaults++
 		}
-		// An L3VRF is a VRF device of its own name in each user plane's
-		// kernel, which the routing stack reads by that name, and Linux
-		// holds a device's name to 15 bytes (IFNAMSIZ). The schema takes
-		// 63, so a longer one committed and was then refused by every
-		// user plane, with the instance in no table (osvbng #1079).
-		// Never shortened here: two names could shorten to one.
-		if name := ni.Config.Name; ni.Config.Type == typeL3VRF && len(name) > vrfDeviceName {
-			return fmt.Errorf("network instance %s: an L3VRF's name is its kernel device's on every user plane, which Linux holds to %d bytes, and this one has %d", name, vrfDeviceName, len(name))
-		}
+		// An L3VRF's name is as long as the schema takes: a user plane
+		// whose kernel cannot hold it names the VRF's device itself
+		// (internal/kernelnet VrfDevice, osvbng #1097).
 	}
 	if defaults > 1 {
 		return fmt.Errorf("network-instances: %d instances of type DEFAULT_INSTANCE, at most one", defaults)

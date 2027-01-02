@@ -733,10 +733,13 @@ func (d *Driver) applyVrf(id string, vrf *upv1.Vrf) error {
 		return fmt.Errorf("vrf %s: empty entity", id)
 	}
 	if d.cfg.Netns != "" {
-		// With the mirror every VRF has a kernel device named for it;
-		// an id that cannot name one is refused before VPP holds
-		// anything for it.
-		if _, err := kernelnet.DeviceName(id); err != nil {
+		// With the mirror every VRF has a kernel device, named for it
+		// where Linux can hold the name and for its table where not
+		// (kernelnet.VrfDevice, osvbng #1097); an id of a length Linux
+		// holds that still cannot name one is refused before VPP holds
+		// anything for it. The table does not matter to the check: a
+		// name made from one is always a device's.
+		if _, err := kernelnet.DeviceName(kernelnet.VrfDevice(id, 0)); err != nil {
 			return fmt.Errorf("vrf %s: %w", id, err)
 		}
 	}
@@ -789,7 +792,7 @@ func (d *Driver) deleteVrf(id string) error {
 		}
 	}
 	d.circuits.deleteVrf(id)
-	return d.deleteKernelVrf(id)
+	return d.deleteKernelVrf(id, table)
 }
 
 func (d *Driver) applyCoreInterface(id string, ci *upv1.CoreInterface) error {

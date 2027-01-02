@@ -177,8 +177,16 @@ func renderRouteMap(b *strings.Builder, s *state, rp *upv1.RoutePolicy) {
 		// The instance a leaked route came from, bgpd's own name for it
 		// (the CP maps the default instance to "default"; ADR 0058
 		// amendment of 2026-11-16).
+		// By the name FRR knows the instance's VRF by (state.dev). An
+		// instance with no device has leaked nothing, and the match is
+		// kept all the same, on a name no VRF has (table 0 is no
+		// VRF's): a statement without it would match every route.
 		if v := st.GetMatchSourceNetworkInstance(); v != "" {
-			fmt.Fprintf(b, " match source-vrf %s\n", v)
+			name := s.dev(v)
+			if name == "" {
+				name = kernelnet.VrfDevice(v, 0)
+			}
+			fmt.Fprintf(b, " match source-vrf %s\n", name)
 		}
 		if v := st.GetSetAsPathPrepend(); v != "" {
 			fmt.Fprintf(b, " set as-path prepend %s\n", v)
@@ -486,7 +494,7 @@ func renderBgp(b *strings.Builder, s *state, placed []placedPrefix, skipped *[]s
 		}
 		fmt.Fprintf(b, "router bgp %d", bgp.GetAsn())
 		if inst.GetVrfId() != "" {
-			fmt.Fprintf(b, " vrf %s", inst.GetVrfId())
+			fmt.Fprintf(b, " vrf %s", s.dev(inst.GetVrfId()))
 		}
 		b.WriteString("\n")
 		if inst.GetRouterId() != "" {
@@ -854,7 +862,7 @@ func renderOspf(b *strings.Builder, s *state, skipped *[]string) {
 		}
 		b.WriteString("router ospf")
 		if o.GetVrfId() != "" {
-			fmt.Fprintf(b, " vrf %s", o.GetVrfId())
+			fmt.Fprintf(b, " vrf %s", s.dev(o.GetVrfId()))
 		}
 		b.WriteString("\n")
 		if o.GetRouterId() != "" {
@@ -917,7 +925,7 @@ func renderOspf6(b *strings.Builder, s *state, skipped *[]string) {
 		}
 		b.WriteString("router ospf6")
 		if o.GetVrfId() != "" {
-			fmt.Fprintf(b, " vrf %s", o.GetVrfId())
+			fmt.Fprintf(b, " vrf %s", s.dev(o.GetVrfId()))
 		}
 		b.WriteString("\n")
 		if o.GetRouterId() != "" {
@@ -1145,7 +1153,7 @@ func renderStatics(b *strings.Builder, s *state, placed []placedPrefix, skipped 
 		sort.Strings(lines)
 		indent := ""
 		if v != "" {
-			fmt.Fprintf(b, "vrf %s\n", v)
+			fmt.Fprintf(b, "vrf %s\n", s.dev(v))
 			indent = " "
 		}
 		for _, l := range lines {

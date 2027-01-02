@@ -110,7 +110,30 @@ func dump[T any](list func() ([]T, error)) ([]T, error) {
 	return out, err
 }
 
-// Vrfs lists the VRF devices in the namespace by name with their
+// numberedVrf starts the name of a VRF device that is named for its
+// table (VrfDevice). An operator's name starts with a letter or a
+// digit (osvbng-types.yang, name), so no VRF id and no interface id is
+// ever one of these.
+const numberedVrf = "_vrf"
+
+// VrfDevice is the name of a VRF's kernel device on this node: the VRF
+// id where Linux can hold it (15 bytes, IFNAMSIZ), so an operator
+// reading `ip vrf` or `show bgp vrf` sees the name they configured,
+// and otherwise a name made from the VRF's table, which no other VRF
+// of the node has (osvbng #1097). It is a handle of this node and
+// never leaves it: another user plane numbers the same VRF's table,
+// and so names its device, as it likes. The device of a numbered name
+// carries the VRF id as its alias, which is how Vrfs finds whose it
+// is after every program that knew has restarted.
+func VrfDevice(id string, table uint32) string {
+	if len(id) <= unix.IFNAMSIZ-1 {
+		return id
+	}
+	return numberedVrf + strconv.FormatUint(uint64(table), 10)
+}
+
+// Vrfs lists the VRF devices in the namespace by VRF id (the device's
+// name, or the alias of one named for its table, VrfDevice) with their
 // kernel table id, what the VPP driver adopts its table numbering from
 // at attach (a VRF device outlives a VPP life, so the table it was
 // made with is the one to keep).
@@ -122,24 +145,34 @@ func (k *Handle) Vrfs() (map[string]uint32, error) {
 	out := map[string]uint32{}
 	for _, l := range links {
 		if v, ok := l.(*netlink.Vrf); ok {
-			out[v.Name] = v.Table
+			id := v.Name
+			if v.Alias != "" && id == VrfDevice(v.Alias, v.Table) {
+				id = v.Alias
+			}
+			out[id] = v.Table
 		}
 	}
 	return out, nil
 }
 
-// EnsureVrf makes the named VRF device exist with the table id and
-// be up. An existing device with the same table is left alone; one
+// EnsureVrf makes a VRF's device (VrfDevice) exist with the table id
+// and be up. An existing device with the same table is left alone; one
 // with another table is refused, because the id is what binds the
 // kernel's routes to VPP's table of the same number (linux-cp
 // lcp_router_table_k2f) and silently renumbering would mirror the
 // routes into the wrong FIB.
-func (k *Handle) EnsureVrf(name string, table uint32) error {
+func (k *Handle) EnsureVrf(id string, table uint32) error {
+	name := VrfDevice(id, table)
 	link, err := k.h.LinkByName(name)
 	var notFound netlink.LinkNotFoundError
 	switch {
 	case errors.As(err, &notFound):
 		vrf := &netlink.Vrf{LinkAttrs: netlink.LinkAttrs{Name: name}, Table: table}
+		if name != id {
+			// In the one request that makes the device: a device with
+			// no alias would be nobody's.
+			vrf.Alias = id
+		}
 		if err := k.h.LinkAdd(vrf); err != nil {
 			return fmt.Errorf("vrf %s: add: %w", name, err)
 		}
@@ -161,8 +194,9 @@ func (k *Handle) EnsureVrf(name string, table uint32) error {
 	return nil
 }
 
-// DeleteVrf removes the VRF device; an absent one is success.
-func (k *Handle) DeleteVrf(name string) error {
+// DeleteVrf removes a VRF's device; an absent one is success.
+func (k *Handle) DeleteVrf(id string, table uint32) error {
+	name := VrfDevice(id, table)
 	link, err := k.h.LinkByName(name)
 	var notFound netlink.LinkNotFoundError
 	if errors.As(err, &notFound) {

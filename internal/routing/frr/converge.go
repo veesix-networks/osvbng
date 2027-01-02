@@ -262,9 +262,19 @@ func (d *Driver) readConvergence() {
 // vrfConvergence is why one VRF's protocols have not converged, empty
 // when they have; false when a show could not be run.
 func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
+	// FRR's name for the VRF, which its shows take and key their
+	// answers by.
+	d.mu.Lock()
+	name := d.st.dev(vrf)
+	d.mu.Unlock()
 	in := ""
 	if vrf != "" {
-		in = " vrf " + vrf
+		if name == "" {
+			// No device, so no name to ask FRR by and nothing running
+			// in it (state.dev).
+			return "its vrf device is not present", true
+		}
+		in = " vrf " + name
 	}
 	var reasons []string
 	check := func(waited bool, daemon, cmd string, converged func(string) bool, reason string) bool {
@@ -309,7 +319,7 @@ func (d *Driver) vrfConvergence(vrf string, w waits) (string, bool) {
 		}
 		return d.bgpRestartHeld(vrf)
 	}
-	ok := check(w.ospf, "ospfd", "show ip ospf"+in+" neighbor json", func(out string) bool { return ospfFull(out, vrf) },
+	ok := check(w.ospf, "ospfd", "show ip ospf"+in+" neighbor json", func(out string) bool { return ospfFull(out, name) },
 		"ospf has no neighbor in Full") &&
 		check(w.ospf6, "ospf6d", "show ipv6 ospf6"+in+" neighbor json", ospf6Full,
 			"ospfv3 has no neighbor in Full") &&

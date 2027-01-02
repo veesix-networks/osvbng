@@ -31,8 +31,8 @@ import (
 // kernel is the slice of the kernel the mirror touches; the real one
 // is kernelnet in the dataplane namespace, tests fake it.
 type kernel interface {
-	EnsureVrf(name string, table uint32) error
-	DeleteVrf(name string) error
+	EnsureVrf(id string, table uint32) error
+	DeleteVrf(id string, table uint32) error
 	SetMaster(ifname, vrf string) error
 	Addresses(ifname string) (map[string]bool, error)
 	AddAddress(ifname, cidr string) error
@@ -159,16 +159,15 @@ func (d *Driver) ensureKernelVrf(id string, table uint32) error {
 	if err != nil {
 		return fmt.Errorf("vrf %s: %w", id, err)
 	}
-	// applyVrf refused an id that cannot name a device before VPP held
-	// anything, so the name is valid here.
-	name, _ := kernelnet.DeviceName(id)
-	if err := k.EnsureVrf(name, table); err != nil {
+	// applyVrf refused an id whose device cannot be named before VPP
+	// held anything, so the name is valid here.
+	if err := k.EnsureVrf(id, table); err != nil {
 		return fmt.Errorf("vrf %s: %w", id, err)
 	}
 	return nil
 }
 
-func (d *Driver) deleteKernelVrf(id string) error {
+func (d *Driver) deleteKernelVrf(id string, table uint32) error {
 	if d.cfg.Netns == "" {
 		return nil
 	}
@@ -176,8 +175,7 @@ func (d *Driver) deleteKernelVrf(id string) error {
 	if err != nil {
 		return fmt.Errorf("vrf %s: %w", id, err)
 	}
-	name, _ := kernelnet.DeviceName(id) // valid: applyVrf refused any other
-	if err := k.DeleteVrf(name); err != nil {
+	if err := k.DeleteVrf(id, table); err != nil {
 		return fmt.Errorf("vrf %s: %w", id, err)
 	}
 	return nil
@@ -399,9 +397,13 @@ func (d *Driver) reconcileMirror(ctx context.Context, api apiClient, c *coreIf, 
 		}
 	}
 	if !c.MirrorEnslaved || c.MirrorVrf != c.VrfID {
-		// The VRF device carries the VRF's id, which applyVrf checked
-		// names a device; "" frees the tap into the default instance.
-		master, _ := kernelnet.DeviceName(c.VrfID)
+		// The VRF's device (kernelnet.VrfDevice), which applyVrf made
+		// before a core interface could name the VRF; "" frees the tap
+		// into the default instance.
+		master := ""
+		if table, ok := d.circuits.vrfTable(c.VrfID); ok {
+			master = kernelnet.VrfDevice(c.VrfID, table)
+		}
 		if err := k.SetMaster(c.Mirror, master); err != nil {
 			return fmt.Errorf("core_interface %s: %w", c.ID, err)
 		}

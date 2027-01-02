@@ -89,7 +89,8 @@ type Driver struct {
 	errs             map[string]string
 	// renderedVrfs is the VRFs the file FRR last took names, and
 	// leaving those a later file dropped whose `vrf` node FRR may
-	// still hold (dropLeftVrfs, osvbng #1075).
+	// still hold (dropLeftVrfs, osvbng #1075). Both by the name FRR
+	// holds each under (state.dev), which is what leaves FRR.
 	renderedVrfs map[string]bool
 	leaving      map[string]bool
 
@@ -369,7 +370,7 @@ func (d *Driver) Commit() error {
 	// A VRF an earlier reload dropped leaves FRR once its device has
 	// gone, whether or not the file changed (dropLeftVrfs).
 	named := d.namedVrfs(placed)
-	if d.dropLeftVrfs(named) {
+	if d.dropLeftVrfs(d.frrNames(named)) {
 		waiting = true
 	}
 	want := render(d.st, placed)
@@ -444,23 +445,21 @@ func (d *Driver) Commit() error {
 	// whose device is usually there yet: the Vrf entity is deleted
 	// after the instance that ran in it. Only where the namespace can
 	// be asked of the device.
-	for v := range d.st.missingVrfs {
-		delete(named, v)
-	}
+	rendered := d.frrNames(named)
 	if d.kn != nil {
-		for v := range d.renderedVrfs {
-			if !named[v] {
+		for name := range d.renderedVrfs {
+			if !rendered[name] {
 				if d.leaving == nil {
 					d.leaving = map[string]bool{}
 				}
-				d.leaving[v] = true
+				d.leaving[name] = true
 			}
 		}
-		if d.dropLeftVrfs(named) {
+		if d.dropLeftVrfs(rendered) {
 			waiting = true
 		}
 	}
-	d.renderedVrfs = named
+	d.renderedVrfs = rendered
 	d.applied, d.appliedPlaced, d.dirty = want.conf, newPlaced, waiting
 	d.log.Info("routing configuration reloaded", "bytes", len(want.conf))
 	return nil
@@ -503,7 +502,7 @@ func (d *Driver) clearChangedRouterIDs(ctx context.Context) error {
 			cmd = "clear ipv6 ospf6"
 		}
 		if cur.vrf != "" {
-			cmd += " vrf " + cur.vrf
+			cmd += " vrf " + d.st.dev(cur.vrf)
 		}
 		cmd += " process"
 		if out, err := d.run(ctx, d.cfg.Vtysh, "-c", cmd); err != nil {
@@ -526,6 +525,7 @@ func (d *Driver) clearChangedRouterIDs(ctx context.Context) error {
 // agent whose stack is not watching yet), when nothing is held back.
 // Called under d.mu.
 func (d *Driver) missingVrfs(placed []placedPrefix) map[string]bool {
+	d.st.tables = nil
 	if d.kn == nil {
 		return nil
 	}
@@ -534,6 +534,7 @@ func (d *Driver) missingVrfs(placed []placedPrefix) map[string]bool {
 		d.log.Warn("vrf devices not listed, rendering every instance", "err", err)
 		return nil
 	}
+	d.st.tables = present
 	var missing map[string]bool
 	for v := range d.namedVrfs(placed) {
 		if _, ok := present[v]; !ok {
@@ -560,10 +561,14 @@ func (d *Driver) dropLeftVrfs(named map[string]bool) bool {
 	if len(d.leaving) == 0 {
 		return false
 	}
-	present, err := d.kn.Vrfs()
+	vrfs, err := d.kn.Vrfs()
 	if err != nil {
 		d.log.Warn("vrf devices not listed, the vrfs that left stay in FRR for now", "err", err)
 		return true
+	}
+	present := make(map[string]bool, len(vrfs))
+	for id, t := range vrfs {
+		present[kernelnet.VrfDevice(id, t)] = true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
@@ -575,7 +580,7 @@ func (d *Driver) dropLeftVrfs(named map[string]bool) bool {
 			delete(d.leaving, v)
 			continue
 		}
-		if _, ok := present[v]; ok {
+		if present[v] {
 			waiting = true
 			continue
 		}
@@ -592,6 +597,19 @@ func (d *Driver) dropLeftVrfs(named map[string]bool) bool {
 		d.log.Info("a vrf that left is removed from FRR", "vrf", v)
 	}
 	return waiting
+}
+
+// frrNames is the names FRR holds the given VRFs under (state.dev),
+// those whose device is absent left out: the render skipped them.
+// Called under d.mu.
+func (d *Driver) frrNames(vrfs map[string]bool) map[string]bool {
+	names := make(map[string]bool, len(vrfs))
+	for v := range vrfs {
+		if !d.st.vrfMissing(v) {
+			names[d.st.dev(v)] = true
+		}
+	}
+	return names
 }
 
 // namedVrfs is the VRFs the stored entities and the placed prefixes
@@ -638,7 +656,7 @@ func (d *Driver) flip(ctx context.Context, flips []placedPrefix) error {
 	for _, k := range order {
 		router := fmt.Sprintf("router bgp %d", k.asn)
 		if k.vrf != "" {
-			router += " vrf " + k.vrf
+			router += " vrf " + d.st.dev(k.vrf)
 		}
 		args = append(args, "-c", router, "-c", "address-family "+families[k.family])
 		for _, p := range byCtx[k] {
@@ -741,24 +759,28 @@ func (d *Driver) Show(ctx context.Context, q *upv1.RoutingShowQuery) (string, er
 	return out, nil
 }
 
-// vrfOf resolves a network instance name to the VRF its processes run
-// in; empty names the default instance.
+// vrfOf resolves a network instance name to FRR's name of the VRF its
+// processes run in (state.dev); empty names the default instance.
 func (d *Driver) vrfOf(instance string) (string, error) {
 	if instance == "" {
 		return "", nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	var vrf string
 	if x, ok := d.st.instances[instance]; ok {
-		return x.GetVrfId(), nil
+		vrf = x.GetVrfId()
+	} else if x, ok := d.st.ospf[instance]; ok {
+		vrf = x.GetVrfId()
+	} else if x, ok := d.st.ospf6[instance]; ok {
+		vrf = x.GetVrfId()
+	} else {
+		return "", fmt.Errorf("routing show: no routing process for network instance %q on this UP", instance)
 	}
-	if x, ok := d.st.ospf[instance]; ok {
-		return x.GetVrfId(), nil
+	if d.st.vrfMissing(vrf) {
+		return "", fmt.Errorf("routing show: the vrf device of network instance %q is not present on this UP", instance)
 	}
-	if x, ok := d.st.ospf6[instance]; ok {
-		return x.GetVrfId(), nil
-	}
-	return "", fmt.Errorf("routing show: no routing process for network instance %q on this UP", instance)
+	return d.st.dev(vrf), nil
 }
 
 // instanceVrfs is every VRF this UP routes for: the instances with a
