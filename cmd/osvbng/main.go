@@ -37,8 +37,8 @@ func main() {
 	} else {
 		// The schema is built by the command that needs it: the host's
 		// commands above and a show of a list the CP sends as cells
-		// need none, and it is most of the CLI's start (cli.RunLazy).
-		code = cli.RunLazy(ctx, builtin.Schema, os.Args[1:], os.Stdout, os.Stderr)
+		// need none, and it is most of the CLI's start (cli.Run).
+		code = cli.Run(ctx, builtin.Schema, os.Args[1:], os.Stdout, os.Stderr)
 	}
 	stop()
 	os.Exit(code)

@@ -259,8 +259,13 @@ func serve(t *testing.T, f *fake, creds credentials.TransportCredentials) string
 func run(t *testing.T, ctx context.Context, args ...string) (string, string, int) {
 	t.Helper()
 	var out, errw bytes.Buffer
-	code := Run(ctx, builtinSchema(t), args, &out, &errw)
+	code := Run(ctx, loaded(builtinSchema(t)), args, &out, &errw)
 	return out.String(), errw.String(), code
+}
+
+// loaded is a schema already built, as Run asks for one.
+func loaded(s *config.Schema) func() (*config.Schema, error) {
+	return func() (*config.Schema, error) { return s, nil }
 }
 
 // golden compares got with testdata/<name>.golden; -update rewrites it.

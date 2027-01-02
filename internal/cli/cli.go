@@ -95,15 +95,12 @@ client certificate (-cert and -key) it verified.
 
 // Run is the command: flags, then the verb and its arguments. The exit
 // code is 0, 1 for a refusal or an error, 2 for a usage error.
-func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io.Writer) int {
-	return RunLazy(ctx, func() (*config.Schema, error) { return s, nil }, args, stdout, stderr)
-}
-
-// RunLazy is Run with the schema loaded only by a command that needs
-// it. Building it from the modules is most of what the CLI does before
-// it acts (29 ms on a fast machine, 95 on the lab's hardware), and a
-// show of a list the CP sends as cells needs none of it (cells.go).
-func RunLazy(ctx context.Context, load func() (*config.Schema, error), args []string, stdout, stderr io.Writer) int {
+//
+// The schema is loaded only by a command that needs it. Building it
+// from the modules is most of what the CLI does before it acts (29 ms
+// on a fast machine, 95 on the lab's hardware), and a show of a list
+// the CP sends as cells needs none of it (cells.go).
+func Run(ctx context.Context, load func() (*config.Schema, error), args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("osvbng", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var c Conn

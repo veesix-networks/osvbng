@@ -158,7 +158,7 @@ func TestAShowAsCellsLoadsNoSchema(t *testing.T) {
 	load := func() (*config.Schema, error) { loads++; return s, nil }
 	run := func(args ...string) int {
 		var out, errw strings.Builder
-		return RunLazy(context.Background(), load, append([]string{"-addr", addr}, args...), &out, &errw)
+		return Run(context.Background(), load, append([]string{"-addr", addr}, args...), &out, &errw)
 	}
 	for _, args := range [][]string{{"show", "subscribers"}, {"show", subscriberList, "-all"}, {"show"}, {"help"}} {
 		if code := run(args...); code != 0 || loads != 0 {
@@ -197,7 +197,7 @@ func TestAShowAsCellsThatFails(t *testing.T) {
 	}
 	var errb strings.Builder
 	f = &fake{cells: true}
-	if code := Run(context.Background(), builtinSchema(t), []string{"-addr", serve(t, f, nil), "show", "subscribers"}, closedPipe{}, &errb); code != 1 || !strings.Contains(errb.String(), "the pipe is closed") {
+	if code := Run(context.Background(), loaded(builtinSchema(t)), []string{"-addr", serve(t, f, nil), "show", "subscribers"}, closedPipe{}, &errb); code != 1 || !strings.Contains(errb.String(), "the pipe is closed") {
 		t.Fatalf("a table that cannot be written: exit %d, %q", code, errb.String())
 	}
 	if _, errw, code := run(t, context.Background(), "-addr", "127.0.0.1:1", "show", "subscribers"); code != 1 || errw == "" {
