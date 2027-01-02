@@ -5,7 +5,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"strings"
@@ -101,34 +100,66 @@ func (p *cellPrinter) page(header []string, table []byte) error {
 		for i, name := range header {
 			p.widths[i] = utf8.RuneCountInString(name)
 		}
-		for rest := table; len(rest) > 0; {
-			var line []byte
-			line, rest, _ = bytes.Cut(rest, []byte{'\n'})
-			for i := 0; i < len(p.widths); i++ {
-				var cell []byte
-				cell, line, _ = bytes.Cut(line, []byte{'\t'})
-				p.widths[i] = max(p.widths[i], utf8.RuneCount(config.ReadCell(cell)))
+		eachCell(table, func(i int, text []byte, _ bool) {
+			if i < len(p.widths) {
+				p.widths[i] = max(p.widths[i], width(text))
 			}
-		}
+		})
 		for i, name := range header {
 			p.cell(i, []byte(name))
 		}
 		p.out = append(p.out, '\n')
 	}
-	for rest := table; len(rest) > 0; {
-		var line []byte
-		line, rest, _ = bytes.Cut(rest, []byte{'\n'})
-		for i := 0; i < len(p.widths); i++ {
-			var cell []byte
-			cell, line, _ = bytes.Cut(line, []byte{'\t'})
-			p.cell(i, config.ReadCell(cell))
-		}
-		p.out = append(p.out, '\n')
-		p.rows++
+	if need := len(p.out) + 2*len(table); cap(p.out) < need {
+		p.out = append(make([]byte, 0, need), p.out...)
 	}
+	eachCell(table, func(i int, text []byte, last bool) {
+		if i < len(p.widths) {
+			p.cell(i, text)
+		}
+		if last {
+			p.out = append(p.out, '\n')
+			p.rows++
+		}
+	})
 	_, err := p.w.Write(p.out)
 	p.out = p.out[:0]
 	return err
+}
+
+// eachCell hands each cell of a page to fn as the text it was before
+// AppendCell, with its place in its row and whether it ends the row.
+// One pass over the page: a cell is what stands between two tabs, and
+// only one with a backslash in it is rewritten.
+func eachCell(table []byte, fn func(i int, text []byte, last bool)) {
+	start, col, escaped := 0, 0, false
+	for at, c := range table {
+		switch c {
+		case '\\':
+			escaped = true
+		case '\t', '\n':
+			text := table[start:at]
+			if escaped {
+				text = config.ReadCell(text)
+			}
+			fn(col, text, c == '\n')
+			start, col, escaped = at+1, col+1, false
+			if c == '\n' {
+				col = 0
+			}
+		}
+	}
+}
+
+// width is how many characters a cell prints as: its bytes, unless
+// one of them is part of a longer character.
+func width(text []byte) int {
+	for _, c := range text {
+		if c >= utf8.RuneSelf {
+			return utf8.RuneCount(text)
+		}
+	}
+	return len(text)
 }
 
 // spaces is what pads a cell: longer than any column's gap is wide.
@@ -139,7 +170,7 @@ func (p *cellPrinter) cell(i int, text []byte) {
 	if i+1 == len(p.widths) {
 		return
 	}
-	for pad := max(p.widths[i]-utf8.RuneCount(text), 0) + 2; pad > 0; pad -= len(spaces) {
+	for pad := max(p.widths[i]-width(text), 0) + 2; pad > 0; pad -= len(spaces) {
 		p.out = append(p.out, spaces[:min(pad, len(spaces))]...)
 	}
 }

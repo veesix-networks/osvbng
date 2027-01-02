@@ -218,13 +218,42 @@ func (sp stateProvider) ListEntries(list config.Path) ([]string, bool) {
 	if len(list) != 3 || list[2].Name != "subscriber" || len(list[2].Keys) != 0 {
 		return nil, false
 	}
-	refs := sp.p.refs()
-	ids := make([]string, len(refs))
-	for i, r := range refs {
-		ids[i] = r.id
-	}
+	ids := sp.p.ids()
 	sort.Strings(ids)
 	return ids, true
+}
+
+// ids is every entry's id, as refs orders what holds it (a session
+// before an ending before an admission of the same id), with no
+// reference made for each: a session's id is its key in the index,
+// and at tens of thousands of them the references and the set that
+// kept them apart were a third of what listing cost. Caller does not
+// hold p.mu.
+func (p *Pipeline) ids() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]string, 0, len(p.sessions)+len(p.stopping)+len(p.admissions))
+	for id := range p.sessions {
+		out = append(out, id)
+	}
+	var others map[string]bool
+	add := func(id string) {
+		if p.sessions[id] != nil || others[id] {
+			return
+		}
+		if others == nil {
+			others = map[string]bool{}
+		}
+		others[id] = true
+		out = append(out, id)
+	}
+	for _, st := range p.stopping {
+		add(SessionID(st.sc.GetSubscriberKey()))
+	}
+	for key := range p.admissions {
+		add(SessionID(key))
+	}
+	return out
 }
 
 func (sp stateProvider) Provide(_ context.Context, prefix config.Path, v *config.View) error {
@@ -377,12 +406,18 @@ func (sp stateProvider) Cells(_ config.Path, keys []string, leaves []string, row
 	pv := p.view()
 	placed := slices.Contains(leaves, "resilience-group") || slices.Contains(leaves, "forwarding-member")
 	for _, id := range keys {
-		r, ok := p.ref(id)
-		if !ok {
-			continue
-		}
 		row.Reset(len(leaves))
 		p.mu.Lock()
+		// A session is found by its id with no reference made first:
+		// nearly every row is one, and ref takes the mutex again.
+		r, ok := recordRef{id: id}, p.sessions[id] != nil
+		if !ok {
+			p.mu.Unlock()
+			if r, ok = p.ref(id); !ok {
+				continue
+			}
+			p.mu.Lock()
+		}
 		ok = p.cells(r, pv, placed, leaves, row)
 		p.mu.Unlock()
 		if ok && !emit(id) {

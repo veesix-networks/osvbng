@@ -62,6 +62,15 @@ def main():
     idle = (cpu_seconds(pid) - c0) / (time.monotonic() - t0)
     rss_before = rss_mib(pid)
     c0 = cpu_seconds(pid)
+    # What running any command of the CLI in the container takes: docker
+    # exec and the CLI's own start, which are in every show's wall time
+    # and are not the show's.
+    floors = []
+    for _ in range(3):
+        t = time.monotonic()
+        subprocess.run(["docker", "exec", container, "/usr/bin/osvbng", "help"], capture_output=True)
+        floors.append(time.monotonic() - t)
+    c0 = cpu_seconds(pid)
     walls, rows, size, failed = [], 0, 0, 0
     for _ in range(shows):
         t = time.monotonic()
@@ -80,6 +89,7 @@ def main():
         "bytes": size,
         "seconds_mean": round(span / shows, 3),
         "seconds_max": round(max(walls), 3),
+        "seconds_of_any_command": round(sum(floors) / len(floors), 3),
         "cp_cpu_seconds_a_show": round((cpu_seconds(pid) - c0 - idle * span) / shows, 3),
         "cp_idle_cores": round(idle, 2),
         "cp_rss_mib_before": round(rss_before),

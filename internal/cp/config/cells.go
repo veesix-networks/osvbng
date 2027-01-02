@@ -384,7 +384,14 @@ func CellText(v any, stamp bool) string {
 // cell and a newline a row, so the three characters a cell cannot
 // hold as they are go in as \t, \n and \\ (ReadCell).
 func AppendCell(dst []byte, s string) []byte {
-	if strings.IndexByte(s, '\t') < 0 && strings.IndexByte(s, '\n') < 0 && strings.IndexByte(s, '\\') < 0 {
+	plain := true
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c == '\t' || c == '\n' || c == '\\' {
+			plain = false
+			break
+		}
+	}
+	if plain {
 		return append(dst, s...)
 	}
 	for i := 0; i < len(s); i++ {
