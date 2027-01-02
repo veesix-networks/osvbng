@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	miv1 "github.com/veesix-networks/osvbng/gen/mi/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
@@ -232,6 +233,7 @@ type stateRig struct {
 	bus    *bus.Local
 	mem    *memory
 	client gpb.GNMIClient
+	mi     miv1.ManagementServiceClient
 	srv    *Server
 }
 
@@ -266,7 +268,7 @@ func newStateRig(t *testing.T) *stateRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return &stateRig{comp: comp, bus: b, mem: mem, client: gpb.NewGNMIClient(conn), srv: srv}
+	return &stateRig{comp: comp, bus: b, mem: mem, client: gpb.NewGNMIClient(conn), mi: miv1.NewManagementServiceClient(conn), srv: srv}
 }
 
 // setSystem commits the system config and waits for the component to

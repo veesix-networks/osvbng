@@ -73,20 +73,30 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 		return got == req.GetWhereValue()
 	}
 	// read renders the entries under the prefixes: the whole list, or
-	// one page's entries.
+	// one page's entries. A page is encoded an entry at a time, each
+	// by its own path: a provider may fill more than it was asked
+	// (config.StateProvider), and what it adds is not this page's. An
+	// entry that went between the listing and its page is left out.
 	read := func(prefixes []config.Path) ([]any, error) {
 		tree, err := s.assemble(ctx, false, prefixes)
 		if err != nil { // covskip: the path resolved above and every entry path is under it
 			return nil, status.Errorf(codes.Internal, "%v", err)
 		}
-		val, err := tree.EncodeStateJSON(p, false, false)
-		if errors.Is(err, config.ErrNoNode) {
-			return nil, nil
+		var rows []any
+		for _, at := range prefixes {
+			val, err := tree.EncodeStateJSON(at, false, false)
+			if errors.Is(err, config.ErrNoNode) {
+				continue
+			}
+			if err != nil { // covskip: the path resolved, so the encoder can only report an absent node
+				return nil, status.Errorf(codes.Internal, "%v", err)
+			}
+			if list, whole := val.([]any); whole {
+				rows = append(rows, list...)
+				continue
+			}
+			rows = append(rows, val)
 		}
-		if err != nil { // covskip: the path resolved, so the encoder can only report an absent node
-			return nil, status.Errorf(codes.Internal, "%v", err)
-		}
-		rows, _ := val.([]any)
 		return rows, nil
 	}
 
