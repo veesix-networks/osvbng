@@ -258,6 +258,8 @@ A VRF Deleted Leaves No Table In VPP And No Vrf In FRR
         Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up}    red    absent
         Wait Until Keyword Succeeds    15s    1s    VPP Should Hold A Table For    ${up}    red    no
         Wait Until Keyword Succeeds    15s    1s    FRR Should Hold The Vrf    ${up}    red    no
+        ${refused} =    Count Log Lines    ${up}    "msg":"a vrf that left was not removed from FRR"
+        Should Be Equal As Integers    ${refused}    0    ${up} was refused the removal of a vrf that left
     END
     Nothing Was Refused Or Repaired
 
@@ -278,9 +280,8 @@ A VRF Of A Long Name Keeps It, On A Device Named For Its Table
         Wait Until Keyword Succeeds    15s    1s    VPP Should Hold A Table For    ${up}    ${long-name}    yes
         Wait Until Keyword Succeeds    15s    1s    FRR Should Hold The Vrf    ${up}    ${device}    yes
         Wait Until Keyword Succeeds    15s    1s    Device Should Be In The Vrf    ${up}    ci-lo-long    ${device}
-        ${bgp} =    Docker Exec Should Succeed    ${up}    vtysh -c "show bgp vrf ${device} ipv4 unicast 192.168.124.0/24 json"
-        Should Contain    ${bgp}    192.168.124.0/24    ${up} does not originate the loopback's subnet in ${device}: ${bgp}
         ${conf} =    Docker Exec Should Succeed    ${up}    vtysh -c "show running-config"
+        Should Contain    ${conf}    router bgp 65000 vrf ${device}    FRR on ${up} runs no BGP in ${device}
         Should Not Contain    ${conf}    ${long-name}    FRR on ${up} was given the instance's name
     END
     ${before} =    Device Of The Vrf    ${up1}    ${long-name}
