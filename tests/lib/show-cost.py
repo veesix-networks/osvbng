@@ -82,6 +82,21 @@ def main():
         cut = 1 if b" rows; -where " in r.stdout[-200:] else 0
         rows, size = max(r.stdout.count(b"\n") - 1 - cut, 0), len(r.stdout)
     span = sum(walls)
+    cp_cpu = round((cpu_seconds(pid) - c0 - idle * span) / shows, 3)
+    # The same show with no docker between the CLI and where its output
+    # goes: a CLI built on the host (OSVBNG_CLI), run in the CP's network
+    # namespace with its output discarded. docker exec copies what a
+    # command prints through the daemon, which is in the figures above
+    # and is not the product's.
+    direct = []
+    cli = os.environ.get("OSVBNG_CLI")
+    if cli:
+        for _ in range(shows):
+            t = time.monotonic()
+            r = subprocess.run(["nsenter", "-t", pid, "-n", cli, "show", "subscribers"] + flags,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            if r.returncode == 0:
+                direct.append(time.monotonic() - t)
     print(json.dumps({
         "shows": shows,
         "failed": failed,
@@ -90,7 +105,9 @@ def main():
         "seconds_mean": round(span / shows, 3),
         "seconds_max": round(max(walls), 3),
         "seconds_of_any_command": round(sum(floors) / len(floors), 3),
-        "cp_cpu_seconds_a_show": round((cpu_seconds(pid) - c0 - idle * span) / shows, 3),
+        "seconds_without_docker": round(sum(direct) / len(direct), 3) if direct else None,
+        "seconds_without_docker_max": round(max(direct), 3) if direct else None,
+        "cp_cpu_seconds_a_show": cp_cpu,
         "cp_idle_cores": round(idle, 2),
         "cp_rss_mib_before": round(rss_before),
         "cp_rss_mib_after": round(rss_mib(pid)),

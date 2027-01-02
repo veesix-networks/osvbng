@@ -837,8 +837,16 @@ Show Cost
     ...    with the wave: it fails nothing, and a show that could not be
     ...    made is recorded as that.
     ${cost} =    Create Dictionary
+    # The CLI built on this host, for the show's time with no docker
+    # between it and its output (show-cost.py, OSVBNG_CLI).
+    ${dir} =    Evaluate    os.path.dirname($LOG_FILE)    modules=os
+    ${built} =    Run Keyword And Return Status    File Should Exist    ${dir}/osvbng-cli
+    IF    not ${built}
+        ${rc}    ${out} =    Run And Return Rc And Output    cd ${CURDIR}/../.. && CGO_ENABLED=0 go build -o ${dir}/osvbng-cli ./cmd/osvbng 2>&1
+        Should Be Equal As Integers    ${rc}    0    the CLI did not build on the host: ${out}
+    END
     FOR    ${name}    ${flags}    IN    first-screen    ${EMPTY}    all    -all
-        ${rc}    ${out} =    Run And Return Rc And Output    sudo python3 ${show-cost} ${cp} 3 ${flags} 2>&1
+        ${rc}    ${out} =    Run And Return Rc And Output    sudo OSVBNG_CLI=${dir}/osvbng-cli python3 ${show-cost} ${cp} 3 ${flags} 2>&1
         ${one} =    Run Keyword If    ${rc} == 0    Evaluate    json.loads($out.strip().splitlines()[-1])    modules=json
         ...    ELSE    Create Dictionary    error=${out}
         Set To Dictionary    ${cost}    ${name}=${one}
@@ -847,7 +855,6 @@ Show Cost
     # over twenty seconds of them (profile.yml; the CP is on the
     # management network at the address the first case gave it), kept
     # beside the log. Read, not judged.
-    ${dir} =    Evaluate    os.path.dirname($LOG_FILE)    modules=os
     ${sessions} =    Evaluate    $cost['all'].get('rows', 0)
     ${file} =    Set Variable    ${dir}/show-all-${sessions}.pb.gz
     ${prof} =    Start Process    curl    -sf    -o    ${file}    http://172.31.100.10:6060/debug/pprof/profile?seconds\=20
