@@ -93,7 +93,11 @@ func TestScrubReplacesWhoASubscriberIs(t *testing.T) {
 	in := `{"time":"2026-12-24T21:08:01.521Z","msg":"dhcp reply","mac":"02:00:00:00:00:28","ip":"10.1.1.31","ipv6":"2001:db8:2::16","prefix":"2001:db8:200:1500::/56","ac":"olt-ipoe","username":"alice \"a\" smith","id":"sess-olt-ipoe@28-020000000028"}
 21:33:34 session 02-00-00-00-00-28 up at fe80::ff:fe00:28, was 10.1.1.31:67, osvbng 1.2.0 version 26.06`
 	out := string(scrub([]byte(in)))
-	for _, gone := range []string{"02:00:00:00:00:28", "02-00-00-00-00-28", "10.1.1.31", "2001:db8", "fe80", "alice", "smith", "020000000028"} {
+	// The link-local address by its own text, not by "fe80": a word put
+	// in place of an address is eight hex digits of a key made for the
+	// run, and one run in some thousands spells fe80 in one of them
+	// (mac-684efe80, in the gate of osvbng #1108).
+	for _, gone := range []string{"02:00:00:00:00:28", "02-00-00-00-00-28", "10.1.1.31", "2001:db8", "fe80::", "ff:fe00:28", "alice", "smith", "020000000028"} {
 		if strings.Contains(out, gone) {
 			t.Errorf("%s is still there: %s", gone, out)
 		}
