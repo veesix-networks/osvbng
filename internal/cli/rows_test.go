@@ -26,6 +26,9 @@ import (
 // pages of rowsPage entries. A fake with noRows is a CP from before
 // the RPC.
 func (f *fake) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[miv1.RowsResponse]) error {
+	if req.GetCells() {
+		return f.cellsReply(req, stream)
+	}
 	f.mu.Lock()
 	old, size := f.noRows, f.rowsPage
 	f.rowsReqs = append(f.rowsReqs, req)

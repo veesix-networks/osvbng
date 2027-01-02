@@ -96,6 +96,14 @@ client certificate (-cert and -key) it verified.
 // Run is the command: flags, then the verb and its arguments. The exit
 // code is 0, 1 for a refusal or an error, 2 for a usage error.
 func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io.Writer) int {
+	return RunLazy(ctx, func() (*config.Schema, error) { return s, nil }, args, stdout, stderr)
+}
+
+// RunLazy is Run with the schema loaded only by a command that needs
+// it. Building it from the modules is most of what the CLI does before
+// it acts (29 ms on a fast machine, 95 on the lab's hardware), and a
+// show of a list the CP sends as cells needs none of it (cells.go).
+func RunLazy(ctx context.Context, load func() (*config.Schema, error), args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("osvbng", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var c Conn
@@ -123,6 +131,32 @@ func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io
 	case cmd.name == "help":
 		fmt.Fprintf(stdout, usage, usageViews())
 		return 0
+	}
+	// A show of one list is asked of the CP as cells first: answered,
+	// it is printed and the schema never loaded. Anything else about
+	// it (a list the CP does not page, no list at all, a refusal, a CP
+	// that cannot be reached) is the show below's to answer or report.
+	if path, columns, ok := cellsAsk(cmd); ok {
+		if conn, err := c.Dial(); err == nil {
+			cellsCtx, cancel := context.WithTimeout(ctx, callTimeout)
+			done, err := showCells(cellsCtx, miv1.NewManagementServiceClient(conn), path, columns, cmd.rows, stdout)
+			cancel()
+			conn.Close()
+			if done && err != nil {
+				fmt.Fprintln(stderr, "osvbng:", errorText(err))
+				return 1
+			}
+			if done {
+				return 0
+			}
+		}
+	}
+	s, err := load()
+	if err != nil { // covskip: the modules are compiled in and the builtin package tests their load
+		fmt.Fprintln(stderr, "osvbng:", err)
+		return 1
+	}
+	switch {
 	case cmd.name == "pack":
 		if err := runPack(s, cmd.args, stdout); err != nil {
 			fmt.Fprintln(stderr, "osvbng:", err)
