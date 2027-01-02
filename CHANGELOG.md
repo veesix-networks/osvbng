@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.3.1](https://github.com/veesix-networks/osvbng/compare/v1.3.0...v1.3.1) (2027-01-01)
+
+
+### Fixed
+
+* **aaa:** a static address with no pool is routed in the instance radius names ([#1098](https://github.com/veesix-networks/osvbng/issues/1098)) ([3cf7451](https://github.com/veesix-networks/osvbng/commit/3cf7451d2d8edda9beb21a18d6d50abe0ed6abd3))
+* **aaa:** the shipped cisco map reads the instance and the policies with the ip: prefix ios xe sends ([#1092](https://github.com/veesix-networks/osvbng/issues/1092)) ([18b13fc](https://github.com/veesix-networks/osvbng/commit/18b13fcd33051b926c6c2f5c722b0d6c448ac81f))
+* **netinst:** an l3vrf whose name cannot be a kernel device's is refused at commit ([#1093](https://github.com/veesix-networks/osvbng/issues/1093)) ([63ae653](https://github.com/veesix-networks/osvbng/commit/63ae65381af3be2a9247feeecbbae19d6b9348b9))
+* **up:** a deleted l3vrf leaves no table in vpp and no vrf in frr ([#1099](https://github.com/veesix-networks/osvbng/issues/1099)) ([5b7dd43](https://github.com/veesix-networks/osvbng/commit/5b7dd43ccc6d2acf9df879b916005b1ed80b1912))
+* **up:** an untagged uplink leaving an instance returns its port to the default table ([#1094](https://github.com/veesix-networks/osvbng/issues/1094)) ([49192af](https://github.com/veesix-networks/osvbng/commit/49192afcfcfadad3df2d6ddca6293950f9492ae5))
+
 ## [1.3.0](https://github.com/veesix-networks/osvbng/compare/v1.2.3...v1.3.0) (2027-01-01)
 
 
