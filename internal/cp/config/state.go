@@ -51,9 +51,23 @@ type EntryLister interface {
 	ListEntries(list Path) ([]string, bool)
 }
 
+// rowList is the schema's entry of a list a page of rows can carry: a
+// list of state alone, with one key.
+func (c *Component) rowList(list Path) (*yang.Entry, bool) {
+	e, err := c.schema.Resolve(list)
+	if err != nil || !e.IsList() || c.schema.IsConfig(e) || len(strings.Fields(e.Key)) != 1 {
+		return nil, false
+	}
+	return e, true
+}
+
 // Entries is the keys of the entries of the state list at list as the
-// provider that pages it names them, false when none does.
+// provider that pages it names them; false when none does, or the list
+// is not one Rows renders.
 func (c *Component) Entries(list Path) ([]string, bool) {
+	if _, ok := c.rowList(list); !ok {
+		return nil, false
+	}
 	for _, sp := range c.providers {
 		if l, ok := sp.(EntryLister); ok && list.HasPrefix(sp.Prefix()) {
 			if entries, ok := l.ListEntries(list); ok {
@@ -82,8 +96,8 @@ func (c *Component) Entries(list Path) ([]string, bool) {
 // gNMI, NETCONF and a show of one entry); the providers' tests hold
 // the two renderings equal.
 func (c *Component) Rows(ctx context.Context, list Path, keys []string) ([]any, bool) {
-	e, err := c.schema.Resolve(list)
-	if err != nil || !e.IsList() || c.schema.IsConfig(e) || len(strings.Fields(e.Key)) != 1 {
+	e, ok := c.rowList(list)
+	if !ok {
 		return nil, false
 	}
 	rows := &rowSet{list: list, key: e.Key, byKey: make(map[string]map[string]any, len(keys))}
