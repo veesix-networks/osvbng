@@ -1,0 +1,10 @@
+{
+  "leg": "lab",
+  "suite": "17-ipoe-families",
+  "digest": "1ba28a789a829bb9",
+  "product": "55f8072b3b36126d",
+  "pass": true,
+  "run": "53204515403",
+  "commit": "d3c85156e1ef7c42a2fb5759f23171d767f9e9e6",
+  "at": "2027-01-02T00:45:26Z"
+}
