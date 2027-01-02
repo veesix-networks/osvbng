@@ -111,10 +111,9 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 			n := min(rowsPage, len(keys))
 			page := keys[:n]
 			keys = keys[n:]
-			// Entries answers only for a list Rows renders.
-			if rows, _ = src.Rows(ctx, p, page); rows == nil {
-				rows = []any{}
-			}
+			// Entries answers only for a list Rows renders, and Rows
+			// answers a page, empty when every entry of it went.
+			rows, _ = src.Rows(ctx, p, page)
 			return rows, len(keys) > 0
 		}
 		if len(whole) == 0 {

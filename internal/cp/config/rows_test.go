@@ -7,6 +7,7 @@ package config
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -202,7 +203,12 @@ func TestRowsRefusalsAndDrops(t *testing.T) {
 				return err
 			}
 		}
-		return v.Merge(item("a", state), map[string]any{"id": "a", "up": true})
+		if err := v.Merge(item("a", state), map[string]any{"id": "a", "up": true}); err != nil {
+			return err
+		}
+		// A provider's failure is logged and what it wrote is kept, as
+		// in an assembly.
+		return errors.New("the provider's own failure")
 	}
 	p := &itemsProvider{fakeProvider: fakeProvider{prefix: mustPath(t, "/inventory"), fill: fill}, ids: []string{"a"}}
 	if err := c.AddProviders(p); err != nil {
