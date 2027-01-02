@@ -6,7 +6,6 @@ package config
 
 import (
 	"encoding/json"
-	"sort"
 	"strconv"
 	"unicode/utf8"
 )
@@ -14,8 +13,7 @@ import (
 // AppendJSON appends v as JSON to dst: the shapes a page of rows holds
 // (Component.Rows: objects, arrays, strings, numbers as json.Number,
 // booleans and null), written with no reflection, and anything else
-// through encoding/json. An object's names are in order, as
-// encoding/json writes them.
+// through encoding/json.
 //
 // A page of 500 subscribers spent two thirds of its time in
 // encoding/json, which finds each value's type by reflection and
@@ -57,20 +55,20 @@ func AppendJSON(dst []byte, v any) ([]byte, error) {
 		}
 		return append(dst, ']'), nil
 	case map[string]any:
-		names := make([]string, 0, len(x))
-		for name := range x {
-			names = append(names, name)
-		}
-		sort.Strings(names)
+		// In the map's own order: an object's members have none
+		// (rfc8259 section 4), and putting them in one cost a slice and
+		// a sort for every object of every row.
 		dst = append(dst, '{')
-		for i, name := range names {
-			if i > 0 {
+		first := true
+		for name, val := range x {
+			if !first {
 				dst = append(dst, ',')
 			}
+			first = false
 			dst = appendJSONString(dst, name)
 			dst = append(dst, ':')
 			var err error
-			if dst, err = AppendJSON(dst, x[name]); err != nil {
+			if dst, err = AppendJSON(dst, val); err != nil {
 				return nil, err
 			}
 		}

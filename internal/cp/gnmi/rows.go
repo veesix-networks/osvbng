@@ -144,13 +144,20 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 	}
 	limit := int(req.GetLimit())
 	sent := 0
+	// A page's buffer is made at the size the last page's rows came
+	// to: one sized by guess grew by doubling, and the copies were a
+	// quarter of what a page allocated.
+	rowBytes := 2048
 	send := func(rows []any, more bool) error {
 		if rows == nil {
 			rows = []any{}
 		}
-		raw, err := config.AppendJSON(make([]byte, 0, 512*len(rows)+2), rows)
+		raw, err := config.AppendJSON(make([]byte, 0, rowBytes*len(rows)+2), rows)
 		if err != nil { // covskip: a value the tree or a provider's merge made always encodes
 			return status.Errorf(codes.Internal, "%v", err)
+		}
+		if len(rows) > 0 {
+			rowBytes = len(raw)/len(rows) + 128
 		}
 		sent += len(rows)
 		return stream.Send(&miv1.RowsResponse{Entries: raw, Total: uint64(total), More: more})

@@ -52,23 +52,22 @@ func TestAppendJSONIsWhatEncodingJSONReadsBack(t *testing.T) {
 	if a, b := decode(got), decode(want); !reflect.DeepEqual(a, b) {
 		t.Fatalf("decoded\n %v\nwant\n %v", a, b)
 	}
-	// Names in order, and the bytes encoding/json writes where nothing
-	// is escaped for HTML.
-	plain := map[string]any{"b": json.Number("2"), "a": "x", "c": []any{true, nil}}
-	if got, _ := AppendJSON([]byte("page:"), plain); string(got) != `page:{"a":"x","b":2,"c":[true,null]}` {
+	// Appended to what is there, with the bytes encoding/json writes
+	// where nothing is escaped for HTML.
+	if got, _ := AppendJSON([]byte("page:"), map[string]any{"a": []any{true, nil, "<x>"}}); string(got) != `page:{"a":[true,null,"<x>"]}` {
 		t.Fatalf("%s", got)
 	}
 	// A shape a row does not hold goes through encoding/json, and its
 	// refusal is the error.
-	if got, err := AppendJSON(nil, map[string]any{"n": int8(7), "s": struct {
+	if got, err := AppendJSON(nil, []any{int8(7), struct {
 		A int `json:"a"`
-	}{1}}); err != nil || string(got) != `{"n":7,"s":{"a":1}}` {
+	}{1}}); err != nil || string(got) != `[7,{"a":1}]` {
 		t.Fatalf("%s %v", got, err)
 	}
 	// What a provider hands a page as it rendered it: the integer
 	// kinds and a string list.
-	raw := map[string]any{"a": uint64(18446744073709551615), "b": uint32(7), "c": int64(-9), "d": -1, "e": []string{"x", "y\"z"}, "f": []string{}}
-	if got, _ := AppendJSON(nil, raw); string(got) != `{"a":18446744073709551615,"b":7,"c":-9,"d":-1,"e":["x","y\"z"],"f":[]}` {
+	raw := []any{uint64(18446744073709551615), uint32(7), int64(-9), -1, []string{"x", "y\"z"}, []string{}}
+	if got, _ := AppendJSON(nil, raw); string(got) != `[18446744073709551615,7,-9,-1,["x","y\"z"],[]]` {
 		t.Fatalf("%s", got)
 	}
 	for _, bad := range []any{make(chan int), map[string]any{"c": make(chan int)}, []any{make(chan int)}} {
