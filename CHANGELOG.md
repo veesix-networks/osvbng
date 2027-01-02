@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.4.0](https://github.com/veesix-networks/osvbng/compare/v1.3.1...v1.4.0) (2027-01-02)
+
+
+### Added
+
+* **cli:** show of a list prints its first 1000 rows in a quarter of a second at any size, with -where and -all ([#1108](https://github.com/veesix-networks/osvbng/issues/1108)) ([792f7a7](https://github.com/veesix-networks/osvbng/commit/792f7a714317ae8bb238385185d56bd4fdbb7801))
+* **routing:** an L3VRF keeps a name longer than 15 characters, with nothing more to configure ([#1103](https://github.com/veesix-networks/osvbng/issues/1103)) ([355539d](https://github.com/veesix-networks/osvbng/commit/355539d1b682551e797585bd9b6396e92e317fa7))
+
+
+### Fixed
+
+* **routing:** a deleted VRF no longer leaves the user plane asking FRR to remove it every two seconds ([#1102](https://github.com/veesix-networks/osvbng/issues/1102)) ([859c6c5](https://github.com/veesix-networks/osvbng/commit/859c6c58c2c49e2c97f0a1d08e789054e5a3a802))
+
+
+### Performance
+
+* **cli:** a show of every subscriber is sent as its table and read by four readers: 50,000 rows in 80 ms ([#1112](https://github.com/veesix-networks/osvbng/issues/1112)) ([1959321](https://github.com/veesix-networks/osvbng/commit/19593214fc2191206d7831d9e941c41d70df8d97))
+* **cli:** every command starts a quarter of a second sooner, and so does the control plane ([#1107](https://github.com/veesix-networks/osvbng/issues/1107)) ([d15c0f2](https://github.com/veesix-networks/osvbng/commit/d15c0f2af79215e45a93a27c7ef0003af80927b4))
+* **cp:** reading the subscriber list allocates a quarter less, and every punt 9 KB less ([#1105](https://github.com/veesix-networks/osvbng/issues/1105)) ([446b94d](https://github.com/veesix-networks/osvbng/commit/446b94df0d2a584f8e1ee1aac08a15b32aa4f163))
+
 ## [1.3.1](https://github.com/veesix-networks/osvbng/compare/v1.3.0...v1.3.1) (2027-01-01)
 
 
