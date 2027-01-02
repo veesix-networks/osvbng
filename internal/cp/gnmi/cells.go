@@ -72,12 +72,20 @@ func (s *Server) cells(req *miv1.RowsRequest, p config.Path, stream grpc.ServerS
 		}
 	}
 	total := uint64(len(keys))
-	limit, sent, rowBytes := int(req.GetLimit()), 0, 256
-	if limit == 0 {
-		return cellsOfEvery(ctx, src, p, keys, rd, func(table []byte) error {
-			return stream.Send(&miv1.RowsResponse{Header: header, Table: table, Total: total})
-		})
+	send := func(table []byte, more bool) error {
+		return stream.Send(&miv1.RowsResponse{Header: header, Table: table, Total: total, More: more})
 	}
+	if limit := int(req.GetLimit()); limit > 0 {
+		return cellsUpTo(ctx, src, p, keys, rd, limit, send)
+	}
+	return cellsOfEvery(ctx, src, p, keys, rd, func(table []byte) error { return send(table, false) })
+}
+
+// cellsUpTo sends the table of the first limit rows of the entries of
+// keys, a page a message, and says on the last whether the list holds
+// more. One reader: a first screen is a page or two.
+func cellsUpTo(ctx context.Context, src cellSource, p config.Path, keys []string, rd config.CellsRead, limit int, send func(table []byte, more bool) error) error {
+	sent, rowBytes := 0, 256
 	for {
 		page := keys[:min(cellsPage, len(keys))]
 		rd.Limit = limit - sent
@@ -91,7 +99,7 @@ func (s *Server) cells(req *miv1.RowsRequest, p config.Path, stream grpc.ServerS
 		}
 		done := len(keys) == 0 || sent >= limit
 		if rows > 0 || done {
-			if err := stream.Send(&miv1.RowsResponse{Header: header, Table: table, Total: total, More: done && len(keys) > 0}); err != nil {
+			if err := send(table, done && len(keys) > 0); err != nil {
 				return err
 			}
 		}

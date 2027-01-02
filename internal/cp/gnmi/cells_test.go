@@ -178,6 +178,12 @@ func TestCellsOfEveryRowAreSentInOrder(t *testing.T) {
 	if n := src.calls.Load(); n > 1+2*cellsWorkers+cellsWorkers {
 		t.Fatalf("%d pages were read for a reader that took none", n)
 	}
+	// The same of a read of a count of rows, which stops at the page
+	// it could not send.
+	src = &pagedCells{}
+	if err := cellsUpTo(context.Background(), src, nil, keys, config.CellsRead{}, 3, func([]byte, bool) error { return gone }); err != gone || src.calls.Load() != 1 {
+		t.Fatalf("a send that failed: %v after %d pages", err, src.calls.Load())
+	}
 }
 
 // What a Rows for cells refuses: a list no provider pages, which is

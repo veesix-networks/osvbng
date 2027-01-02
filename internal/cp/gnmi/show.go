@@ -210,8 +210,13 @@ func (s *Server) serveShows(stream grpc.BidiStreamingServer[gpb.SubscribeRequest
 	if err := send(syncResp); err != nil {
 		return err
 	}
+	// One channel for whichever ends the RPC first, the collector or a
+	// sample's send. A collector that goes ends both at once, and a
+	// select between two channels then took either: which was random,
+	// and so was whether a run of the tests had been through each.
 	recvErr := watchRequests(stream, send)
-	runErr := make(chan error, len(subs))
+	runErr := make(chan error, len(subs)+1)
+	go func() { runErr <- <-recvErr }()
 	var wg sync.WaitGroup
 	for _, w := range subs {
 		wg.Add(1)
@@ -220,11 +225,7 @@ func (s *Server) serveShows(stream grpc.BidiStreamingServer[gpb.SubscribeRequest
 			runErr <- s.sampleLoop(ctx, list.Prefix, w, ietf, send)
 		}()
 	}
-	var err error
-	select {
-	case err = <-recvErr:
-	case err = <-runErr:
-	}
+	err := <-runErr
 	cancel()
 	wg.Wait() // nothing may Send once the handler has returned
 	return err
