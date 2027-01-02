@@ -6,14 +6,18 @@ package gnmi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/grpc/codes"
 
 	miv1 "github.com/veesix-networks/osvbng/gen/mi/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
 // cellsOf runs one Rows for cells and returns the header, each
@@ -104,6 +108,78 @@ func TestRowsAsCells(t *testing.T) {
 	}
 }
 
+// pagedCells is a cell source whose every page is its first key and
+// how many it was asked for, rendered slower for the earlier pages so
+// later ones finish first.
+type pagedCells struct {
+	cellSource
+	calls atomic.Int64
+}
+
+func (p *pagedCells) Cells(_ context.Context, _ config.Path, keys []string, _ config.CellsRead, dst []byte) ([]byte, int, int) {
+	p.calls.Add(1)
+	if len(keys) == 0 {
+		return dst, 0, 0
+	}
+	var n int
+	fmt.Sscanf(keys[0], "k-%d", &n)
+	for spin := 0; spin < (200-n/cellsPage)*50; spin++ {
+		runtime.Gosched()
+	}
+	if n == 3*cellsPage {
+		// A page with no row kept is no message.
+		return dst, 0, len(keys)
+	}
+	return fmt.Appendf(dst, "%s %d\n", keys[0], len(keys)), 1, len(keys)
+}
+
+// osvbng #1110: the pages of a read of every row are rendered at once
+// and sent in the list's order, each page whole; the last is sent
+// even with no row; a send that fails ends the read and its readers,
+// with no more than the bound rendered past what was sent.
+func TestCellsOfEveryRowAreSentInOrder(t *testing.T) {
+	const pages = 200
+	keys := make([]string, pages*cellsPage-17)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("k-%d", i)
+	}
+	src := &pagedCells{}
+	var got []string
+	err := cellsOfEvery(context.Background(), src, nil, keys, config.CellsRead{}, func(table []byte) error {
+		got = append(got, string(table))
+		return nil
+	})
+	if err != nil || len(got) != pages-1 || src.calls.Load() != pages {
+		t.Fatalf("%v: %d messages of %d pages read", err, len(got), src.calls.Load())
+	}
+	for i, at := 0, 0; i < len(got); i, at = i+1, at+1 {
+		if at == 3 {
+			at++
+		}
+		want := fmt.Sprintf("k-%d %d\n", at*cellsPage, min(cellsPage, len(keys)-at*cellsPage))
+		if got[i] != want {
+			t.Fatalf("message %d is %q, want %q", i, got[i], want)
+		}
+	}
+	// No entry: one message, which ends the table.
+	got = nil
+	if err := cellsOfEvery(context.Background(), &pagedCells{}, nil, nil, config.CellsRead{}, func(table []byte) error {
+		got = append(got, string(table))
+		return nil
+	}); err != nil || len(got) != 1 || got[0] != "" {
+		t.Fatalf("an empty list: %v %q", err, got)
+	}
+	// A reader that refuses the first message.
+	src = &pagedCells{}
+	gone := errors.New("gone")
+	if err := cellsOfEvery(context.Background(), src, nil, keys, config.CellsRead{}, func([]byte) error { return gone }); err != gone {
+		t.Fatalf("a send that failed: %v", err)
+	}
+	if n := src.calls.Load(); n > 1+2*cellsWorkers+cellsWorkers {
+		t.Fatalf("%d pages were read for a reader that took none", n)
+	}
+}
+
 // What a Rows for cells refuses: a list no provider pages, which is
 // read as entries (FAILED_PRECONDITION, so a reader falls back), and
 // a column or a filter's column the list has no leaf for.
@@ -134,23 +210,27 @@ func TestRowsAsCellsRefusals(t *testing.T) {
 		t.Fatalf("a container: %v", err)
 	}
 	// A reader that goes away ends the read.
-	for i := 0; i < 40*cellsPage; i++ {
+	for i := 0; i < 12*cellsPage; i++ {
 		r.mem.set(fmt.Sprintf("i-%06d", i), item{})
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	stream, err := r.mi.Rows(ctx, &miv1.RowsRequest{Path: itemList, Cells: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := stream.Recv(); err != nil {
-		t.Fatal(err)
-	}
-	cancel()
-	for err == nil {
-		_, err = stream.Recv()
-	}
-	if code(err) != codes.Canceled {
-		t.Fatalf("a reader that went: %v", err)
+	// Of every row, whose pages are rendered at once, and of a count
+	// of them, which are rendered in turn.
+	for _, limit := range []uint32{0, 12 * cellsPage} {
+		ctx, cancel := context.WithCancel(context.Background())
+		stream, err := r.mi.Rows(ctx, &miv1.RowsRequest{Path: itemList, Cells: true, Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stream.Recv(); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		for err == nil {
+			_, err = stream.Recv()
+		}
+		if code(err) != codes.Canceled {
+			t.Fatalf("a reader that went, limit %d: %v", limit, err)
+		}
 	}
 	// An instance that serves no state reads no list as cells.
 	a := newRig(t, nil)

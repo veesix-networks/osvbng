@@ -974,7 +974,11 @@ type Pipeline struct {
 	// Per-subscriber-key serialization (doc, Identify stage): the
 	// process mutex keeps one goroutine per key here so the Redis
 	// lock behind it is taken once per key, not polled by a crowd.
-	mu   sync.Mutex
+	//
+	// A reader's lock as well, for the one read that takes it so
+	// (state.go Cells): a table of every session is several pages read
+	// at once, and each only reads the records.
+	mu   sync.RWMutex
 	keys map[string]*sync.Mutex
 	// jmu orders the journal writes of live state against the memory
 	// they snapshot (design/cp-performance-and-logging.md rule 2, the

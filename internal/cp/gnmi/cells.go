@@ -6,7 +6,10 @@ package gnmi
 
 import (
 	"context"
+	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -70,11 +73,14 @@ func (s *Server) cells(req *miv1.RowsRequest, p config.Path, stream grpc.ServerS
 	}
 	total := uint64(len(keys))
 	limit, sent, rowBytes := int(req.GetLimit()), 0, 256
+	if limit == 0 {
+		return cellsOfEvery(ctx, src, p, keys, rd, func(table []byte) error {
+			return stream.Send(&miv1.RowsResponse{Header: header, Table: table, Total: total})
+		})
+	}
 	for {
 		page := keys[:min(cellsPage, len(keys))]
-		if limit > 0 {
-			rd.Limit = limit - sent
-		}
+		rd.Limit = limit - sent
 		// A buffer a message, at the size the last one's rows came to:
 		// the stream may still hold a message after Send returns.
 		table, rows, read := src.Cells(ctx, p, page, rd, make([]byte, 0, rowBytes*len(page)))
@@ -83,7 +89,7 @@ func (s *Server) cells(req *miv1.RowsRequest, p config.Path, stream grpc.ServerS
 		if rows > 0 {
 			rowBytes = len(table)/rows + 32
 		}
-		done := len(keys) == 0 || (limit > 0 && sent >= limit)
+		done := len(keys) == 0 || sent >= limit
 		if rows > 0 || done {
 			if err := stream.Send(&miv1.RowsResponse{Header: header, Table: table, Total: total, More: done && len(keys) > 0}); err != nil {
 				return err
@@ -93,4 +99,68 @@ func (s *Server) cells(req *miv1.RowsRequest, p config.Path, stream grpc.ServerS
 			return nil
 		}
 	}
+}
+
+// cellsWorkers is how many pages of a read of every row are rendered
+// at once. A row is mostly the wait for its session's record to come
+// out of memory, a dozen places a session that nothing else has read
+// since it was established: on the lab's hardware one reader spent
+// 110 ms on fifty thousand rows, nearly all of it waiting so, and
+// those waits are what several readers overlap (osvbng #1110). They
+// take the pipeline's lock as readers, so none holds another up.
+const cellsWorkers = 4
+
+// cellsOfEvery sends the table of every entry of keys, a page of
+// cellsPage a message in the list's order, the last one even when it
+// has no row, since it is what ends the table for the reader. No more
+// than twice cellsWorkers pages are rendered and not yet sent, so a
+// reader that is slow to take them holds the CP to that much and not
+// to the list.
+func cellsOfEvery(ctx context.Context, src cellSource, p config.Path, keys []string, rd config.CellsRead, send func(table []byte) error) error {
+	pages := max(1, (len(keys)+cellsPage-1)/cellsPage)
+	out := make([]chan []byte, pages)
+	for i := range out {
+		out[i] = make(chan []byte, 1)
+	}
+	ahead := make(chan struct{}, 2*cellsWorkers)
+	stop := make(chan struct{})
+	var workers sync.WaitGroup
+	defer func() {
+		close(stop)
+		workers.Wait()
+	}()
+	var next atomic.Int64
+	for range min(cellsWorkers, pages, runtime.GOMAXPROCS(0)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for {
+				select {
+				case ahead <- struct{}{}:
+				case <-stop:
+					return
+				}
+				i := int(next.Add(1)) - 1
+				if i >= pages {
+					return
+				}
+				page := keys[min(i*cellsPage, len(keys)):min((i+1)*cellsPage, len(keys))]
+				table, _, _ := src.Cells(ctx, p, page, rd, make([]byte, 0, 256*len(page)))
+				out[i] <- table
+			}
+		}()
+	}
+	for i := range out {
+		// Pages are claimed in order and one is claimed whenever fewer
+		// than the bound are in hand, so the next to send is always
+		// being rendered or already here.
+		table := <-out[i]
+		<-ahead
+		if len(table) > 0 || i == pages-1 {
+			if err := send(table); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -221,7 +221,7 @@ func TestCellsAreLaidOutAsTheyWereWritten(t *testing.T) {
 	var out strings.Builder
 	p := cellPrinter{w: &out}
 	var table []byte
-	for _, row := range [][]string{{"a", "tab\there", "x"}, {"long id", "back\\slash and\nnewline", "-"}} {
+	for _, row := range [][]string{{"a", "tab\there", "x"}, {"long id", "back\\slash and\nnewline", "-"}, {"caf\u00e9", "\u00fcber", "z"}} {
 		for i, cell := range row {
 			if i > 0 {
 				table = append(table, '\t')
@@ -242,8 +242,10 @@ func TestCellsAreLaidOutAsTheyWereWritten(t *testing.T) {
 	want := "id       text                    last\n" +
 		"a        tab\there                x\n" +
 		"long id  back\\slash and\nnewline  -\n" +
+		// A character of several bytes is one column wide.
+		"caf\u00e9     \u00fcber                    z\n" +
 		"b        a cell wider than the first page's column was  y\n"
-	if out.String() != want || p.rows != 3 {
+	if out.String() != want || p.rows != 4 {
 		t.Fatalf("%d rows:\n%q\nwant\n%q", p.rows, out.String(), want)
 	}
 	if err := (&cellPrinter{w: closedPipe{}}).page([]string{"id"}, nil); err == nil {

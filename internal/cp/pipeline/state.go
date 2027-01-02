@@ -458,22 +458,24 @@ func (sp stateProvider) Cells(_ config.Path, keys []string, leaves []string, row
 	places := cellLeafPlaces(leaves)
 	for _, id := range keys {
 		row.Reset(len(leaves))
-		p.mu.Lock()
+		// As a reader: nothing here writes a record, and the pages of
+		// one table are read at once (gnmi cells).
+		p.mu.RLock()
 		// A session is found by its id with no reference made first:
 		// nearly every row is one, and ref takes the mutex again.
 		r, s := recordRef{id: id}, p.sessions[id]
 		if s == nil {
-			p.mu.Unlock()
+			p.mu.RUnlock()
 			var ok bool
 			if r, ok = p.ref(id); !ok {
 				continue
 			}
-			p.mu.Lock()
+			p.mu.RLock()
 			// It may have been established between the two.
 			s = p.sessions[id]
 		}
 		ok := p.cells(r, s, pv, placed, places, row)
-		p.mu.Unlock()
+		p.mu.RUnlock()
 		if ok && !emit(id) {
 			return
 		}

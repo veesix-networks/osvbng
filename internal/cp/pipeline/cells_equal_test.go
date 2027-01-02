@@ -99,4 +99,14 @@ func TestTheCoresCellsAreItsEntries(t *testing.T) {
 		t.Error("an admission that is gone has cells")
 	}
 	sr.p.mu.Unlock()
+	// A subscriber back before its last session's Stop is answered is
+	// one entry, the session's.
+	sr.online(t, "ac-timed", keyT, AuthResult{Username: "bob"})
+	if again, _ := sr.comp.Entries(list); len(again) != 3 {
+		t.Fatalf("entries with a session and its ending: %v", again)
+	}
+	cells, rows, _ = sr.comp.Cells(ctx, list, []string{SessionID(keyT)}, config.CellsRead{Columns: cols, Where: -1}, nil)
+	if rows != 1 || !strings.Contains(string(cells), "\tESTABLISHED\t") {
+		t.Fatalf("the session of a subscriber that came back: %s", cells)
+	}
 }

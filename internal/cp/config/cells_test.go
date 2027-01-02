@@ -20,6 +20,8 @@ type cellItems struct {
 	itemsProvider
 	up    map[string]bool
 	cells bool
+	// digits answers up as a number, as a provider of a counter would.
+	digits bool
 }
 
 func (p *cellItems) CellLeaves(list Path) []string {
@@ -37,7 +39,10 @@ func (p *cellItems) Cells(_ Path, keys []string, leaves []string, row *CellRow, 
 		}
 		row.Reset(len(leaves))
 		for i, name := range leaves {
-			if name == "up" {
+			switch {
+			case name == "up" && p.digits:
+				row.Uint(i, uint64(len(id)))
+			case name == "up":
 				row.String(i, fmt.Sprint(up))
 			}
 		}
@@ -141,6 +146,15 @@ func TestCellsAreTheEntriesText(t *testing.T) {
 	out, n, _ := fast.Cells(ctx, list, []string{"a", "gone", "b"}, CellsRead{Columns: mixed, Where: -1}, nil)
 	if string(out) != "a\tt-a,x\t1\ttrue\nb\tt-b,x\t1\tfalse\n" || n != 2 {
 		t.Fatalf("through the entries: %d rows, %q", n, out)
+	}
+	// A number a provider hands over that is no instant is its digits.
+	for _, sp := range fast.providers {
+		if p, ok := sp.(*cellItems); ok {
+			p.digits = true
+		}
+	}
+	if out, _, _ := fast.Cells(ctx, list, []string{"a", "d"}, CellsRead{Columns: idUp, Where: -1}, nil); string(out) != "a\t1\nd\t1\n" {
+		t.Fatalf("a number as a cell: %q", out)
 	}
 	// Not a list of state with one key: nothing is appended.
 	if out, n, read := fast.Cells(ctx, mustPath(t, "/inventory/state"), ids, CellsRead{Columns: idUp, Where: -1}, []byte("x")); string(out) != "x" || n != 0 || read != len(ids) {
