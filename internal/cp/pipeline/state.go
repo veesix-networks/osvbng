@@ -209,11 +209,11 @@ type stateProvider struct{ p *Pipeline }
 func (stateProvider) Prefix() config.Path { return SubscribersPath }
 
 // ListEntries implements config.EntryLister for the subscriber list:
-// every entry's path by session id, in the id's order, from the one
-// snapshot of references a read of the whole list takes. Ids only, so
-// a reader pages through tens of thousands of sessions holding a page
-// of them rendered (osvbng #785).
-func (sp stateProvider) ListEntries(list config.Path) ([]config.Path, bool) {
+// every session's id, in the id's order, from the one snapshot of
+// references a read of the whole list takes. Ids only, so a reader
+// pages through tens of thousands of sessions holding a page of them
+// rendered (osvbng #785).
+func (sp stateProvider) ListEntries(list config.Path) ([]string, bool) {
 	if len(list) != 3 || list[2].Name != "subscriber" || len(list[2].Keys) != 0 {
 		return nil, false
 	}
@@ -223,11 +223,7 @@ func (sp stateProvider) ListEntries(list config.Path) ([]config.Path, bool) {
 		ids[i] = r.id
 	}
 	sort.Strings(ids)
-	out := make([]config.Path, len(ids))
-	for i, id := range ids {
-		out[i] = SubscriberEntry(id)
-	}
-	return out, true
+	return ids, true
 }
 
 func (sp stateProvider) Provide(_ context.Context, prefix config.Path, v *config.View) error {

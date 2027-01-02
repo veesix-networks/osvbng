@@ -25,9 +25,9 @@ import (
 const rowsPage = 500
 
 // entryLister is the part of the config component a paged read asks:
-// the entries of a list whose provider pages it (config.EntryLister).
+// the keys of a list whose provider pages it (config.EntryLister).
 type entryLister interface {
-	Entries(list config.Path) ([]config.Path, bool)
+	Entries(list config.Path) ([]string, bool)
 }
 
 // Rows implements the mi service's read of one list a page at a time
@@ -92,18 +92,29 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 
 	// The reads to make: a page of entries each for a list its
 	// provider pages, and one of the whole list for any other.
-	reads := [][]config.Path{{p}}
-	total := -1
+	var keys []string
+	total, paged := -1, false
 	if l, ok := s.state.(entryLister); ok {
-		if entries, paged := l.Entries(p); paged {
-			total = len(entries)
-			reads = reads[:0]
-			for len(entries) > 0 {
-				n := min(rowsPage, len(entries))
-				reads = append(reads, entries[:n])
-				entries = entries[n:]
-			}
+		if keys, paged = l.Entries(p); paged {
+			total = len(keys)
 		}
+	}
+	// next is the prefixes of the read after the ones made: the whole
+	// list once, or the entries of the next page of keys.
+	next := func() []config.Path {
+		if !paged {
+			paged, keys = true, nil
+			return []config.Path{p}
+		}
+		n := min(rowsPage, len(keys))
+		page := make([]config.Path, n)
+		for i, k := range keys[:n] {
+			entry := append(config.Path(nil), p...)
+			entry[len(entry)-1].Keys = map[string]string{e.Key: k}
+			page[i] = entry
+		}
+		keys = keys[n:]
+		return page
 	}
 	limit := int(req.GetLimit())
 	sent := 0
@@ -118,7 +129,7 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 		sent += len(rows)
 		return stream.Send(&miv1.RowsResponse{Entries: raw, Total: uint64(total), More: more})
 	}
-	for i, prefixes := range reads {
+	for prefixes := next(); len(prefixes) > 0; prefixes = next() {
 		rows, err := read(prefixes)
 		if err != nil { // covskip: read's own errors are the two marked above
 			return err
@@ -139,7 +150,7 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 			kept = kept[len(page):]
 			if limit > 0 && sent+len(page) >= limit {
 				cut := limit - sent
-				unread := len(page) > cut || len(kept) > 0 || i+1 < len(reads)
+				unread := len(page) > cut || len(kept) > 0 || len(keys) > 0
 				return send(page[:cut], unread)
 			}
 			if len(page) == 0 {

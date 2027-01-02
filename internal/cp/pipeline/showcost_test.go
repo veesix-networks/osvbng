@@ -84,5 +84,44 @@ func TestShowCostByStage(t *testing.T) {
 		t.Logf("%6d rows  the answer is %.2f MB", rows, float64(len(raw))/1e6)
 		runtime.KeepAlive(tree)
 		runtime.KeepAlive(val)
+		tree, val, raw = nil, nil, nil
+		// The same list as the mi service's Rows reads it: the entries
+		// listed, then a page of them filled, encoded and marshalled
+		// at a time, nothing of a page kept for the next.
+		list := append(append(config.Path(nil), SubscribersPath...), config.Elem{Name: "subscriber"})
+		paged := func(limit int) func() {
+			return func() {
+				entries, ok := comp.Entries(list)
+				if !ok || len(entries) != rows {
+					t.Fatalf("%d entries listed, %v", len(entries), ok)
+				}
+				for sent := 0; len(entries) > 0 && (limit == 0 || sent < limit); {
+					n := min(500, len(entries))
+					prefixes := make([]config.Path, n)
+					for i, id := range entries[:n] {
+						prefixes[i] = SubscriberEntry(id)
+					}
+					page, err := comp.State(context.Background(), nil, prefixes)
+					if err != nil {
+						t.Fatal(err)
+					}
+					v, err := page.EncodeStateJSON(list, false, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := json.Marshal(v); err != nil {
+						t.Fatal(err)
+					}
+					entries, sent = entries[n:], sent+n
+				}
+			}
+		}
+		stage("list the entries", func() {
+			if entries, ok := comp.Entries(list); !ok || len(entries) != rows {
+				t.Fatalf("%d entries listed, %v", len(entries), ok)
+			}
+		})
+		stage("paged, the first 1000", paged(1000))
+		stage("paged, every row", paged(0))
 	}
 }

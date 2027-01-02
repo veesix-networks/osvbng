@@ -41,16 +41,18 @@ type StateProvider interface {
 // of a list that is small by nature (the pools, the user planes) does
 // not implement it and is read whole.
 type EntryLister interface {
-	// ListEntries is the path of every entry of the list at list, a
+	// ListEntries is the key of every entry of the list at list, a
 	// path with no keys on its last element, in the order the entries
-	// are read in; false for a list the provider does not page. Under
-	// the same rule as Provide: no lock a packet path waits on.
-	ListEntries(list Path) ([]Path, bool)
+	// are read in; false for a list the provider does not page. The
+	// key's value alone, so a list of one key: 50,000 of them are a
+	// few megabytes where as many paths were sixty. Under the same
+	// rule as Provide: no lock a packet path waits on.
+	ListEntries(list Path) ([]string, bool)
 }
 
-// Entries is the entries of the state list at list as the provider
-// that pages it names them, false when none does.
-func (c *Component) Entries(list Path) ([]Path, bool) {
+// Entries is the keys of the entries of the state list at list as the
+// provider that pages it names them, false when none does.
+func (c *Component) Entries(list Path) ([]string, bool) {
 	for _, sp := range c.providers {
 		if l, ok := sp.(EntryLister); ok && list.HasPrefix(sp.Prefix()) {
 			if entries, ok := l.ListEntries(list); ok {
@@ -177,11 +179,12 @@ func (c *Component) State(ctx context.Context, base *Tree, prefixes []Path) (*Tr
 		base = NewTree(c.schema)
 	}
 	v := &View{t: base, c: c}
+	done := map[reexported]bool{}
 	for _, p := range prefixes {
 		if _, err := c.schema.Resolve(p); err != nil {
 			return nil, err
 		}
-		c.reexport(p, base)
+		c.reexport(p, base, done)
 		for _, sp := range c.providers {
 			var at Path
 			switch {
@@ -205,7 +208,15 @@ func (c *Component) State(ctx context.Context, base *Tree, prefixes []Path) (*Tr
 // A component that has applied nothing, or whose applied generation
 // the history no longer retains, contributes nothing: nothing of its
 // is in use that the datastore can still name.
-func (c *Component) reexport(p Path, into *Tree) {
+//
+// done is what one assembly has rendered already, by component and
+// anchor. The prefixes of a page of a large list's entries (gnmi
+// Rows) are below state the configuration tree does not hold, so all
+// of them anchor at the same node above the list; rendering that
+// node's subtree once a prefix made a read of one subscriber entry
+// cost five times its own state, two thirds of a page's work (osvbng
+// #785).
+func (c *Component) reexport(p Path, into *Tree, done map[reexported]bool) {
 	for name, d := range c.drivers {
 		gen := d.Status().Generation
 		if gen == 0 {
@@ -216,8 +227,19 @@ func (c *Component) reexport(p Path, into *Tree) {
 			continue
 		}
 		n, at := anchor(tree, p)
+		if done[reexported{name, n}] {
+			continue
+		}
+		done[reexported{name, n}] = true
 		c.renderReexports(n, at, into, name)
 	}
+}
+
+// reexported names one render of the re-export pass: a component's
+// leaves under one node of the generation it has applied.
+type reexported struct {
+	owner string
+	at    *Node
 }
 
 // anchor is the deepest node along p that exists in tree, with its
