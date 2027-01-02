@@ -49,6 +49,7 @@ usage error.
 | Command | What it does |
 | --- | --- |
 | `show <words>` | The state the words name: a table for a list, a tree for anything else |
+| `show <list> [-where <leaf> <value>] [-all]` | A list prints its first 1000 rows and says how many it holds. `-where` keeps the rows whose leaf is the value, `-all` prints every row: see [A large list](#a-large-list) |
 | `show <view> [-over <time>]` | A named view: `components`, `pools`, `radius`, `replica`, `srg`, `subscribers`, `user-planes`, `workers`. With `-over 10s` it is read twice, ten seconds apart, and each counter is what it rose by |
 | `show osvbng-show:/<show>[user-plane=<name>]` | A user plane's own show, as its dataplane or routing stack answers it |
 | `watch <path>` | Streams the changes under the path |
@@ -218,6 +219,71 @@ $ osvbng show /nosuch
 osvbng: /nosuch names nothing in the schema
 ```
 
+### A large list
+
+A show of a list prints its first 1000 rows, in the order of the
+list's key. When the list holds more, a line under the table says how
+many, and how to see the rest:
+
+```
+$ osvbng show subscribers
+id                      access-protocol  status       circuit  ...
+sess-ac-1-020000000001  IPOE             ESTABLISHED  ac-1     ...
+...
+1000 of 50000 rows; -where <leaf> <value> narrows the list, -all prints every row
+```
+
+`-where` names one column and a value. The control plane keeps the
+rows whose leaf is that value, or begins with it when the value ends
+in `*`, and the first 1000 of those are printed:
+
+```
+$ osvbng show subscribers -where circuit olt1-pon3
+$ osvbng show subscribers -where username 'alice*'
+$ osvbng show subscribers -where id sess-ac-1-020000000001
+```
+
+The leaf is any column `show` prints for the list, or a path below the
+entry's state as a view's columns are written (`counters/in-octets`).
+One leaf and one value. A row is matched on the leaf's value as the
+model holds it, so a time is its number, not the date a table prints.
+
+`-all` prints every row, or with `-where` every row that matches:
+
+```
+$ osvbng show subscribers -all
+$ osvbng show subscribers -where forwarding-member up-2 -all
+```
+
+The flags apply to a list by its view, its words or its path, and may
+stand before or after it.
+
+The control plane reads the subscriber list a page of 500 sessions at
+a time and the CLI prints each page as it arrives, so the first rows
+appear at once and neither holds the list. Column widths are the first
+page's; a longer value on a later page moves its own line. At 50,000
+sessions the first screen costs the control plane about 30 ms of work
+where the whole list in one read took over a second and 370 MiB, on a
+development machine.
+
+`-where` filters inside the control plane, which still reads every
+session to test it, a page at a time: narrowing a list of 50,000 costs
+its CPU but not its memory. To read one subscriber you know, name its
+entry, which reads that session alone:
+
+```
+$ osvbng show '/subscriber-management/subscribers/subscriber[id=sess-ac-1-020000000001]'
+```
+
+A list inside another list's entries (the members of every resilience
+group, the devices of every user plane) is small and is always printed
+whole; `-where` is refused there. A show of a container above a large
+list (`show /subscriber-management/subscribers`) prints a tree of
+everything under it and is not bounded: show the list.
+
+gNMI and NETCONF are unchanged. A Get of the list answers all of it in
+one reply, as the protocols require.
+
 ### A user plane's shows
 
 `osvbng-show:` reads a show from one user plane, passed through as its
@@ -346,3 +412,7 @@ generation.
 [tests/28-gnmi-subscribers](https://github.com/veesix-networks/osvbng/tree/main/tests/28-gnmi-subscribers)
 lists fifty sessions with `show subscribers`, and tests/03 and tests/10
 run `show srg` and `announce` across switchovers.
+[tests/19-reconnect-storm](https://github.com/veesix-networks/osvbng/tree/main/tests/19-reconnect-storm)
+holds 4000 sessions and shows them: the first 1000 with the line under
+them, every one with `-all` and each once, `-where` by a value and by
+how it begins, and a gNMI Get of the list still whole.
