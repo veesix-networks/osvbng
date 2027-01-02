@@ -156,6 +156,14 @@ A Show Of The Subscribers Is Bounded
     ${r} =    Wait For Process    ${prof}    timeout=60s
     ${top} =    Get File    ${dir}/show-profile.txt
     Log    the control plane over shows of every row:\n${top}    console=yes
+    # And what it allocates for them, which is what its collector then
+    # has to clear: the allocations over ten more.
+    ${ip} =    Run    docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ${cp}
+    ${allocs} =    Start Process    curl    -sf    -o    ${dir}/show-allocs.pb.gz    http://${ip}:6060/debug/pprof/allocs?seconds\=10
+    ${rc}    ${cost} =    Run And Return Rc And Output    sudo python3 ${CURDIR}/../lib/show-cost.py ${cp} 6 -all 2>&1
+    ${r} =    Wait For Process    ${allocs}    timeout=60s
+    ${rc}    ${top} =    Run And Return Rc And Output    go tool pprof -sample_index=alloc_space -top -cum -nodecount=60 ${dir}/show-allocs.pb.gz 2>&1
+    Log    what the control plane allocated over shows of every row:\n${top}    console=yes
 
 Every Home Has Its Line
     ${out} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
