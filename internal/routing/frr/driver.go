@@ -580,7 +580,12 @@ func (d *Driver) dropLeftVrfs(named map[string]bool) bool {
 			continue
 		}
 		out, err := d.run(ctx, d.cfg.Vtysh, "-c", "configure terminal", "-c", "no vrf "+v)
-		if err == nil && strings.Contains(out, "%") {
+		// FRR holding no such node is the removal done: frr-reload's
+		// own `no vrf` succeeds when the Vrf entity's deletion reached
+		// the device before the reload, which is the order one batch
+		// deletes in. Read as a refusal, it kept the driver dirty and
+		// asking every tick for good (1.3.1, seen on tests/70).
+		if err == nil && strings.Contains(out, "%") && !strings.Contains(out, noChanges) {
 			err = errors.New("vtysh refused the command")
 		}
 		if err != nil {
@@ -593,6 +598,11 @@ func (d *Driver) dropLeftVrfs(named map[string]bool) bool {
 	}
 	return waiting
 }
+
+// noChanges is what FRR answers a configuration command that changes
+// nothing (FRR 10.7.1 mgmtd: "% Configuration applied with notes: No
+// changes found to be committed!").
+const noChanges = "No changes found to be committed"
 
 // namedVrfs is the VRFs the stored entities and the placed prefixes
 // name, the default instance left out. Called under d.mu.
