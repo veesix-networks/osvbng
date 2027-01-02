@@ -380,21 +380,18 @@ func CellText(v any, stamp bool) string {
 	return string(b)
 }
 
+var cellEscaped = [256]bool{'\t': true, '\n': true, '\\': true}
+
 // AppendCell appends a cell's text to a page of cells. A tab ends a
 // cell and a newline a row, so the three characters a cell cannot
 // hold as they are go in as \t, \n and \\ (ReadCell).
 func AppendCell(dst []byte, s string) []byte {
-	plain := true
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c == '\t' || c == '\n' || c == '\\' {
-			plain = false
-			break
-		}
+	at := 0
+	for at < len(s) && !cellEscaped[s[at]] {
+		at++
 	}
-	if plain {
-		return append(dst, s...)
-	}
-	for i := 0; i < len(s); i++ {
+	dst = append(dst, s[:at]...)
+	for i := at; i < len(s); i++ {
 		switch s[i] {
 		case '\t':
 			dst = append(dst, '\\', 't')

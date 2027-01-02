@@ -369,9 +369,9 @@ func (p *Pipeline) entry(r recordRef, pv *profilesView, caps map[string][]*upv1.
 func (p *Pipeline) contextLeaves(sc *journalv1.SessionContext, pv *profilesView, status, forwarding string) map[string]any {
 	obj := map[string]any{"id": SessionID(sc.GetSubscriberKey()), "status": status}
 	group := pv.placementFor(sc).group
-	for _, name := range contextTextLeaves {
-		if val := contextLeaf(name, sc, group, forwarding); val != "" {
-			obj[name] = val
+	for _, leaf := range contextTextLeaves {
+		if val := leaf.of(sc, group, forwarding); val != "" {
+			obj[leaf.name] = val
 		}
 	}
 	if t := sc.GetEstablishedAt(); t != nil {
@@ -382,44 +382,61 @@ func (p *Pipeline) contextLeaves(sc *journalv1.SessionContext, pv *profilesView,
 
 // contextTextLeaves are the leaves of an entry's state that are text
 // out of the record and the placement: what contextLeaves renders for
-// the tree and Cells for a table, each through contextLeaf, so the
-// two cannot say different things.
-var contextTextLeaves = []string{
-	"access-protocol", "circuit", "resilience-group", "forwarding-member", "mac-address",
-	"username", "subscriber-profile", "aaa-policy", "service-profile", "ipv4-address",
+// the tree and Cells for a table, each through the leaf's own of, so
+// the two cannot say different things. of is the leaf for a record,
+// empty when it is not in use.
+var contextTextLeaves = []contextTextLeaf{
+	{"access-protocol", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetAccessProtocol() }},
+	{"circuit", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetCircuit() }},
+	{"resilience-group", func(_ *journalv1.SessionContext, group, _ string) string { return group }},
+	{"forwarding-member", func(_ *journalv1.SessionContext, _, forwarding string) string { return forwarding }},
+	{"mac-address", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetMacAddress() }},
+	{"username", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetUsername() }},
+	{"subscriber-profile", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetSubscriberProfile() }},
+	{"aaa-policy", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetAaaPolicy() }},
+	{"service-profile", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetServiceProfile() }},
+	{"ipv4-address", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetIpv4Address() }},
 }
 
-// contextLeaf is one of contextTextLeaves for a record, empty when it
-// is not in use.
-func contextLeaf(name string, sc *journalv1.SessionContext, group, forwarding string) string {
-	switch name {
-	case "access-protocol":
-		return sc.GetAccessProtocol()
-	case "circuit":
-		return sc.GetCircuit()
-	case "resilience-group":
-		return group
-	case "forwarding-member":
-		return forwarding
-	case "mac-address":
-		return sc.GetMacAddress()
-	case "username":
-		return sc.GetUsername()
-	case "subscriber-profile":
-		return sc.GetSubscriberProfile()
-	case "aaa-policy":
-		return sc.GetAaaPolicy()
-	case "service-profile":
-		return sc.GetServiceProfile()
-	case "ipv4-address":
-		return sc.GetIpv4Address()
-	}
-	return ""
+type contextTextLeaf struct {
+	name string
+	of   func(sc *journalv1.SessionContext, group, forwarding string) string
 }
 
 // cellLeaves is what Cells answers: every leaf directly under an
 // entry's state container but the key, which the list itself is.
-var cellLeaves = append([]string{"status", "established-at"}, contextTextLeaves...)
+var cellLeaves = func() []string {
+	names := []string{"status", "established-at"}
+	for _, leaf := range contextTextLeaves {
+		names = append(names, leaf.name)
+	}
+	return names
+}()
+
+// cellStatus and cellEstablished are the two leaves of cellLeaves
+// that are no contextTextLeaf, as a read of cells names its leaves
+// to itself: a place in contextTextLeaves otherwise. Resolved once a
+// read, since a name compared for each cell of fifty thousand rows
+// was a sixth of the read (osvbng #1110).
+const (
+	cellStatus      = -1
+	cellEstablished = -2
+)
+
+func cellLeafPlaces(leaves []string) []int {
+	places := make([]int, len(leaves))
+	for i, name := range leaves {
+		switch name {
+		case "status":
+			places[i] = cellStatus
+		case "established-at":
+			places[i] = cellEstablished
+		default:
+			places[i] = slices.IndexFunc(contextTextLeaves, func(leaf contextTextLeaf) bool { return leaf.name == name })
+		}
+	}
+	return places
+}
 
 // CellLeaves implements config.CellProvider for the subscriber list.
 func (sp stateProvider) CellLeaves(list config.Path) []string {
@@ -438,20 +455,24 @@ func (sp stateProvider) Cells(_ config.Path, keys []string, leaves []string, row
 	p := sp.p
 	pv := p.view()
 	placed := slices.Contains(leaves, "resilience-group") || slices.Contains(leaves, "forwarding-member")
+	places := cellLeafPlaces(leaves)
 	for _, id := range keys {
 		row.Reset(len(leaves))
 		p.mu.Lock()
 		// A session is found by its id with no reference made first:
 		// nearly every row is one, and ref takes the mutex again.
-		r, ok := recordRef{id: id}, p.sessions[id] != nil
-		if !ok {
+		r, s := recordRef{id: id}, p.sessions[id]
+		if s == nil {
 			p.mu.Unlock()
+			var ok bool
 			if r, ok = p.ref(id); !ok {
 				continue
 			}
 			p.mu.Lock()
+			// It may have been established between the two.
+			s = p.sessions[id]
 		}
-		ok = p.cells(r, pv, placed, leaves, row)
+		ok := p.cells(r, s, pv, placed, places, row)
 		p.mu.Unlock()
 		if ok && !emit(id) {
 			return
@@ -459,12 +480,13 @@ func (sp stateProvider) Cells(_ config.Path, keys []string, leaves []string, row
 	}
 }
 
-// cells sets one record's leaves as entry renders them. Caller holds
-// p.mu.
-func (p *Pipeline) cells(r recordRef, pv *profilesView, placed bool, leaves []string, row *config.CellRow) bool {
+// cells sets one record's leaves as entry renders them: s is the
+// session of r's id, nil when it is an ending or an admission, and
+// places is cellLeafPlaces of the leaves. Caller holds p.mu.
+func (p *Pipeline) cells(r recordRef, s *session, pv *profilesView, placed bool, places []int, row *config.CellRow) bool {
 	var sc *journalv1.SessionContext
 	var status, group, forwarding string
-	switch s := p.sessions[r.id]; {
+	switch {
 	case s != nil:
 		sc, status = s.sc, "ESTABLISHED"
 		if placed {
@@ -485,26 +507,28 @@ func (p *Pipeline) cells(r recordRef, pv *profilesView, placed bool, leaves []st
 		if !ok {
 			return false
 		}
-		for i, name := range leaves {
-			switch name {
-			case "status":
+		for i, at := range places {
+			switch {
+			case at == cellStatus:
 				row.String(i, "ADMITTING")
-			case "circuit":
+			case at >= 0 && contextTextLeaves[at].name == "circuit":
 				row.String(i, a.circuit)
 			}
 		}
 		return true
 	}
-	for i, name := range leaves {
-		switch name {
-		case "status":
+	for i, at := range places {
+		switch at {
+		case cellStatus:
 			row.String(i, status)
-		case "established-at":
+		case cellEstablished:
 			if t := sc.GetEstablishedAt(); t != nil {
-				row.Uint(i, uint64(t.AsTime().UnixNano()))
+				// The instant AsTime().UnixNano() is, with no time.Time
+				// made of it for each row.
+				row.Uint(i, uint64(t.GetSeconds()*1e9+int64(t.GetNanos())))
 			}
 		default:
-			row.String(i, contextLeaf(name, sc, group, forwarding))
+			row.String(i, contextTextLeaves[at].of(sc, group, forwarding))
 		}
 	}
 	return true

@@ -91,10 +91,11 @@ func TestTheCoresCellsAreItsEntries(t *testing.T) {
 	gone := recordRef{id: "sess-x", acctID: "no-such-acct"}
 	var row config.CellRow
 	row.Reset(len(answered))
-	if sr.p.cells(gone, sr.p.view(), true, answered, &row) {
+	places := cellLeafPlaces(answered)
+	if sr.p.cells(gone, nil, sr.p.view(), true, places, &row) {
 		t.Error("an ending that is gone has cells")
 	}
-	if sr.p.cells(recordRef{id: "sess-y", key: "no-such-key"}, sr.p.view(), true, answered, &row) {
+	if sr.p.cells(recordRef{id: "sess-y", key: "no-such-key"}, nil, sr.p.view(), true, places, &row) {
 		t.Error("an admission that is gone has cells")
 	}
 	sr.p.mu.Unlock()
