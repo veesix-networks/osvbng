@@ -50,6 +50,8 @@ ${default}          /network-instances/network-instance[name=default]
 ${blue}             /network-instances/network-instance[name=blue]
 ${red}              /network-instances/network-instance[name=red]
 ${green}            /network-instances/network-instance[name=green]
+${long-name}        CUSTOMER-MPLS-MGMT-A
+${long}             /network-instances/network-instance[name=${long-name}]
 ${ospf-if-2}        ${default}/protocols/protocol[identifier=OSPF][name=ospf]/ospf/areas/area[id=0.0.0.0]/interfaces/interface[id=ci-core-2]
 ${lo-x}             {"id":"ci-lo-x","user-plane":"up-lab-1","type":"LOOPBACK","ipv4-address":["10.77.0.1/32"],"ipv6-address":["2001:db8:77::1/128"]}
 
@@ -259,6 +261,49 @@ A VRF Deleted Leaves No Table In VPP And No Vrf In FRR
     END
     Nothing Was Refused Or Repaired
 
+A VRF Of A Long Name Keeps It, On A Device Named For Its Table
+    [Documentation]    osvbng #1097: Linux holds a device's name to 15
+    ...    bytes, and 1.3.1 refused an L3VRF whose name was longer. The
+    ...    instance keeps its name: VPP's tables carry it, and each
+    ...    member makes the kernel's VRF device under a name of its own
+    ...    table with the instance's name as its alias, which is the
+    ...    name FRR runs the instance's BGP under. A VPP killed on one
+    ...    member comes back to the same device and table. Deleted, it
+    ...    leaves nothing on either member.
+    Commit    a vrf of a long name with a subnet and bgp
+    ...    set    ${long}    {"config":{"name":"${long-name}","type":"L3VRF"},"interfaces":{"interface":[{"config":{"id":"ci-lo-long","type":"LOOPBACK","ipv4-address":["192.168.124.1/24"]}}]},"protocols":{"protocol":[{"config":{"identifier":"BGP","name":"bgp"},"bgp":{"global":{"config":{"as":65000}},"user-planes":{"user-plane":[{"config":{"user-plane":"up-lab-1","router-id":"10.254.0.1"}},{"config":{"user-plane":"up-lab-2","router-id":"10.254.0.2"}}]},"address-families":{"address-family":[{"config":{"afi-safi":"IPV4_UNICAST","route-distinguisher":"65000:124","import-route-target":["65000:124"],"export-route-target":["65000:124"]}}]}}}]}}
+    FOR    ${up}    IN    ${up1}    ${up2}
+        ${device} =    Wait Until Keyword Succeeds    15s    1s    Device Of The Vrf    ${up}    ${long-name}
+        Device Should Be    ${up}    ${long-name}    absent
+        Wait Until Keyword Succeeds    15s    1s    VPP Should Hold A Table For    ${up}    ${long-name}    yes
+        Wait Until Keyword Succeeds    15s    1s    FRR Should Hold The Vrf    ${up}    ${device}    yes
+        Wait Until Keyword Succeeds    15s    1s    Device Should Be In The Vrf    ${up}    ci-lo-long    ${device}
+        ${bgp} =    Docker Exec Should Succeed    ${up}    vtysh -c "show bgp vrf ${device} ipv4 unicast 192.168.124.0/24 json"
+        Should Contain    ${bgp}    192.168.124.0/24    ${up} does not originate the loopback's subnet in ${device}: ${bgp}
+        ${conf} =    Docker Exec Should Succeed    ${up}    vtysh -c "show running-config"
+        Should Not Contain    ${conf}    ${long-name}    FRR on ${up} was given the instance's name
+    END
+    ${before} =    Device Of The Vrf    ${up1}    ${long-name}
+    ${epochs} =    Count Log Lines    ${up1}    dataplane epoch started
+    Kill VPP    ${up1}
+    Wait For New Dataplane Epoch    ${up1}    ${epochs}    60s
+    Wait Until Keyword Succeeds    15s    1s    VPP Should Hold A Table For    ${up1}    ${long-name}    yes
+    ${after} =    Device Of The Vrf    ${up1}    ${long-name}
+    Should Be Equal    ${after}    ${before}    the instance's device changed with the VPP life
+    Wait Until Keyword Succeeds    15s    1s    Device Should Be In The Vrf    ${up1}    ci-lo-long    ${before}
+    ${devices} =    Create Dictionary
+    FOR    ${up}    IN    ${up1}    ${up2}
+        ${device} =    Device Of The Vrf    ${up}    ${long-name}
+        Set To Dictionary    ${devices}    ${up}=${device}
+    END
+    Commit    the vrf of a long name gone    delete    ${long}
+    FOR    ${up}    IN    ${up1}    ${up2}
+        Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up}    ${devices}[${up}]    absent
+        Wait Until Keyword Succeeds    15s    1s    VPP Should Hold A Table For    ${up}    ${long-name}    no
+        Wait Until Keyword Succeeds    15s    1s    FRR Should Hold The Vrf    ${up}    ${devices}[${up}]    no
+    END
+    Nothing Was Refused Or Repaired
+
 # --- What a commit refuses ---
 
 A Commit That Breaks A Dependency Is Refused Whole
@@ -417,6 +462,24 @@ VPP Should Hold A Table For
         Should Not Contain    ${v4}    osvbng:vrf:${instance}    ${up} still holds the IPv4 table of ${instance}: ${v4}
         Should Not Contain    ${v6}    osvbng:vrf:${instance}    ${up} still holds the IPv6 table of ${instance}: ${v6}
     END
+
+Device Of The Vrf
+    [Documentation]    The member's kernel VRF device of an instance
+    ...    whose name Linux cannot hold: the one whose alias is the
+    ...    instance's name. Its name is `_vrf` and the number of the
+    ...    table it was made with.
+    [Arguments]    ${up}    ${instance}
+    ${out} =    Docker Exec Should Succeed    ${up}    ip -n dataplane -j -d link show type vrf
+    ${found} =    Evaluate    [(l['ifname'], l['linkinfo']['info_data']['table']) for l in json.loads($out) if l.get('ifalias') == $instance]    modules=json
+    Length Should Be    ${found}    1    ${up} has no one vrf device with the alias ${instance}: ${out}
+    Should Be Equal    ${found}[0][0]    _vrf${found}[0][1]    the device of ${instance} on ${up} is not named for its table
+    RETURN    ${found}[0][0]
+
+Device Should Be In The Vrf
+    [Arguments]    ${up}    ${device}    ${vrf}
+    ${links} =    Device JSON    ${up}    ${device}
+    Length Should Be    ${links}    1    ${device} on ${up}
+    Should Be Equal    ${links}[0][master]    ${vrf}    ${device} on ${up} is not in ${vrf}
 
 FRR Should Hold The Vrf
     [Documentation]    FRR's own list of VRFs and its running
