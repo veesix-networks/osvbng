@@ -9,7 +9,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -23,11 +22,6 @@ import (
 )
 
 func main() {
-	s, err := builtin.Schema()
-	if err != nil { // covskip: the modules are compiled in and the builtin package tests their load
-		fmt.Fprintln(os.Stderr, "osvbng:", err)
-		os.Exit(1)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// update, install, host and vm are not clients of the CP: they act
 	// on this host (ADR 0098 point 5, ADR 0113, ADR 0126).
@@ -41,7 +35,10 @@ func main() {
 	} else if len(os.Args) > 1 && os.Args[1] == "vm" {
 		code = hostvm.Main(ctx, hostvm.Env{Sys: hostupdate.Exec{}}, os.Args[2:], os.Stdout, os.Stderr)
 	} else {
-		code = cli.Run(ctx, s, os.Args[1:], os.Stdout, os.Stderr)
+		// The schema is built by the command that needs it: the host's
+		// commands above and a show of a list the CP sends as cells
+		// need none, and it is most of the CLI's start (cli.Run).
+		code = cli.Run(ctx, builtin.Schema, os.Args[1:], os.Stdout, os.Stderr)
 	}
 	stop()
 	os.Exit(code)

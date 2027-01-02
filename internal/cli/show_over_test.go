@@ -94,7 +94,7 @@ func (closedPipe) Write([]byte) (int, error) { return 0, errors.New("the pipe is
 func TestAViewThatCannotBeWrittenFails(t *testing.T) {
 	addr := serve(t, &fake{}, nil)
 	var errw bytes.Buffer
-	if code := Run(context.Background(), builtinSchema(t), []string{"-addr", addr, "show", "radius"}, closedPipe{}, &errw); code != 1 || !strings.Contains(errw.String(), "the pipe is closed") {
+	if code := Run(context.Background(), loaded(builtinSchema(t)), []string{"-addr", addr, "show", "radius"}, closedPipe{}, &errw); code != 1 || !strings.Contains(errw.String(), "the pipe is closed") {
 		t.Fatalf("exit %d: %q", code, errw.String())
 	}
 }

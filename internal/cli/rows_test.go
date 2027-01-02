@@ -26,6 +26,9 @@ import (
 // pages of rowsPage entries. A fake with noRows is a CP from before
 // the RPC.
 func (f *fake) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[miv1.RowsResponse]) error {
+	if req.GetCells() {
+		return f.cellsReply(req, stream)
+	}
 	f.mu.Lock()
 	old, size := f.noRows, f.rowsPage
 	f.rowsReqs = append(f.rowsReqs, req)
@@ -299,7 +302,7 @@ func TestAShowOfAListThatFails(t *testing.T) {
 	}
 	// The rise of a view into a pipe that closed is the command's error.
 	var errb bytes.Buffer
-	if code := Run(context.Background(), builtinSchema(t), []string{"-addr", serve(t, &fake{}, nil), "show", "subscribers", "-over", "1ms"}, closedPipe{}, &errb); code != 1 || !strings.Contains(errb.String(), "the pipe is closed") {
+	if code := Run(context.Background(), loaded(builtinSchema(t)), []string{"-addr", serve(t, &fake{}, nil), "show", "subscribers", "-over", "1ms"}, closedPipe{}, &errb); code != 1 || !strings.Contains(errb.String(), "the pipe is closed") {
 		t.Fatalf("exit %d: %q", code, errb.String())
 	}
 }

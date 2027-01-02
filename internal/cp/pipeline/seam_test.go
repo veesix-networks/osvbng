@@ -9,6 +9,7 @@ import (
 	"net"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +25,8 @@ import (
 // as the real one is (it needs the core as its Core).
 type pppoeFrontend struct {
 	captureFrontend
-	entities int
+	// Counted from every goroutine that places a frame.
+	entities atomic.Int64
 }
 
 func (p *pppoeFrontend) Protocols() []cpriv1.Protocol {
@@ -32,7 +34,7 @@ func (p *pppoeFrontend) Protocols() []cpriv1.Protocol {
 }
 func (p *pppoeFrontend) AccessProtocol() string { return "PPPOE" }
 func (p *pppoeFrontend) Entity(sc *journalv1.SessionContext, common EntityCommon) *upv1.Entity {
-	p.entities++
+	p.entities.Add(1)
 	return &upv1.Entity{Kind: &upv1.Entity_PppoeSession{PppoeSession: &upv1.PppoeSession{
 		Id: common.ID, AcId: common.Circuit, ClientMac: common.ClientMAC, Addressing: common.Addressing,
 		PppoeSessionId: sc.GetPppoe().GetSessionId(),
@@ -105,8 +107,8 @@ func TestInstallUsesTheFrontendsEntity(t *testing.T) {
 	}
 	// Two installs, the session's kind for its deletion, and once for
 	// the frontend, the kind Place counts a member's limit by.
-	if fe.entities != 4 || len(r.store.entities) != 2 {
-		t.Fatalf("entity built %d times, applied %d", fe.entities, len(r.store.entities))
+	if fe.entities.Load() != 4 || len(r.store.entities) != 2 {
+		t.Fatalf("entity built %d times, applied %d", fe.entities.Load(), len(r.store.entities))
 	}
 	sess := r.store.entities[1].GetPppoeSession()
 	if sess.GetId() != SessionID(key1) || sess.GetAcId() != "ac-1" || sess.GetPppoeSessionId() != 77 || sess.GetAddressing().GetVrfId() != "blue" || sess.GetLcpEchoOffload().GetTxMagic() != 7 {

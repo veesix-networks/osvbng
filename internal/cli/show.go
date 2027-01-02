@@ -185,6 +185,18 @@ func (e rowsEnd) write(w io.Writer, shown int, ask rowsAsk) {
 
 // table prints a list's rows a page at a time as the CP sends them.
 func table(ctx context.Context, c gpb.GNMIClient, mi miv1.ManagementServiceClient, s *config.Schema, plan listPlan, cols []column, ask rowsAsk, w io.Writer) error {
+	// A list read by itself is asked for as cells first, whichever way
+	// the show named it (cells.go): by words it is the same list as by
+	// its view, and is not read the slow way for that.
+	if len(plan.rest) == 0 {
+		names := make([]string, len(cols))
+		for i, col := range cols {
+			names[i] = col.name
+		}
+		if done, err := showCells(ctx, mi, plan.get.String(), names, ask, w); done {
+			return err
+		}
+	}
 	p := &tablePrinter{w: w, cols: cols}
 	shown := 0
 	end, err := pages(ctx, c, mi, s, plan, ask, func(rs []row) error {

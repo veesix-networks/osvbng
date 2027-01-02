@@ -7,7 +7,9 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
@@ -217,13 +219,74 @@ func (sp stateProvider) ListEntries(list config.Path) ([]string, bool) {
 	if len(list) != 3 || list[2].Name != "subscriber" || len(list[2].Keys) != 0 {
 		return nil, false
 	}
-	refs := sp.p.refs()
-	ids := make([]string, len(refs))
-	for i, r := range refs {
-		ids[i] = r.id
+	return sortIDs(sp.p.ids()), true
+}
+
+// sortIDs puts the ids in order. A list of tens of thousands is
+// sorted as four parts at once and merged: one sort of 50,000 ids was
+// a third of what a table of them cost the CP (osvbng #1110), and a
+// read of state runs on the reader's goroutine with cores to spare.
+func sortIDs(ids []string) []string {
+	const parts = 4
+	if len(ids) < 8192 {
+		sort.Strings(ids)
+		return ids
 	}
-	sort.Strings(ids)
-	return ids, true
+	var wg sync.WaitGroup
+	cut := func(i int) int { return i * len(ids) / parts }
+	for i := 0; i < parts; i++ {
+		wg.Add(1)
+		go func(part []string) {
+			defer wg.Done()
+			sort.Strings(part)
+		}(ids[cut(i):cut(i+1)])
+	}
+	wg.Wait()
+	merge := func(a, b []string) []string {
+		out := make([]string, 0, len(a)+len(b))
+		for len(a) > 0 && len(b) > 0 {
+			if b[0] < a[0] {
+				out, b = append(out, b[0]), b[1:]
+			} else {
+				out, a = append(out, a[0]), a[1:]
+			}
+		}
+		return append(append(out, a...), b...)
+	}
+	return merge(merge(ids[cut(0):cut(1)], ids[cut(1):cut(2)]), merge(ids[cut(2):cut(3)], ids[cut(3):cut(4)]))
+}
+
+// ids is every entry's id, as refs orders what holds it (a session
+// before an ending before an admission of the same id), with no
+// reference made for each: a session's id is its key in the index,
+// and at tens of thousands of them the references and the set that
+// kept them apart were a third of what listing cost. Caller does not
+// hold p.mu.
+func (p *Pipeline) ids() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]string, 0, len(p.sessions)+len(p.stopping)+len(p.admissions))
+	for id := range p.sessions {
+		out = append(out, id)
+	}
+	var others map[string]bool
+	add := func(id string) {
+		if p.sessions[id] != nil || others[id] {
+			return
+		}
+		if others == nil {
+			others = map[string]bool{}
+		}
+		others[id] = true
+		out = append(out, id)
+	}
+	for _, st := range p.stopping {
+		add(SessionID(st.sc.GetSubscriberKey()))
+	}
+	for key := range p.admissions {
+		add(SessionID(key))
+	}
+	return out
 }
 
 func (sp stateProvider) Provide(_ context.Context, prefix config.Path, v *config.View) error {
@@ -305,25 +368,172 @@ func (p *Pipeline) entry(r recordRef, pv *profilesView, caps map[string][]*upv1.
 // an IPv6-only one no IPv4 address).
 func (p *Pipeline) contextLeaves(sc *journalv1.SessionContext, pv *profilesView, status, forwarding string) map[string]any {
 	obj := map[string]any{"id": SessionID(sc.GetSubscriberKey()), "status": status}
-	set := func(name, val string) {
-		if val != "" {
-			obj[name] = val
+	group := pv.placementFor(sc).group
+	for _, leaf := range contextTextLeaves {
+		if val := leaf.of(sc, group, forwarding); val != "" {
+			obj[leaf.name] = val
 		}
 	}
-	set("access-protocol", sc.GetAccessProtocol())
-	set("circuit", sc.GetCircuit())
-	set("resilience-group", pv.placementFor(sc).group)
-	set("forwarding-member", forwarding)
-	set("mac-address", sc.GetMacAddress())
-	set("username", sc.GetUsername())
-	set("subscriber-profile", sc.GetSubscriberProfile())
-	set("aaa-policy", sc.GetAaaPolicy())
-	set("service-profile", sc.GetServiceProfile())
-	set("ipv4-address", sc.GetIpv4Address())
 	if t := sc.GetEstablishedAt(); t != nil {
 		obj["established-at"] = uint64(t.AsTime().UnixNano())
 	}
 	return obj
+}
+
+// contextTextLeaves are the leaves of an entry's state that are text
+// out of the record and the placement: what contextLeaves renders for
+// the tree and Cells for a table, each through the leaf's own of, so
+// the two cannot say different things. of is the leaf for a record,
+// empty when it is not in use.
+var contextTextLeaves = []contextTextLeaf{
+	{"access-protocol", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetAccessProtocol() }},
+	{"circuit", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetCircuit() }},
+	{"resilience-group", func(_ *journalv1.SessionContext, group, _ string) string { return group }},
+	{"forwarding-member", func(_ *journalv1.SessionContext, _, forwarding string) string { return forwarding }},
+	{"mac-address", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetMacAddress() }},
+	{"username", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetUsername() }},
+	{"subscriber-profile", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetSubscriberProfile() }},
+	{"aaa-policy", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetAaaPolicy() }},
+	{"service-profile", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetServiceProfile() }},
+	{"ipv4-address", func(sc *journalv1.SessionContext, _, _ string) string { return sc.GetIpv4Address() }},
+}
+
+type contextTextLeaf struct {
+	name string
+	of   func(sc *journalv1.SessionContext, group, forwarding string) string
+}
+
+// cellLeaves is what Cells answers: every leaf directly under an
+// entry's state container but the key, which the list itself is.
+var cellLeaves = func() []string {
+	names := []string{"status", "established-at"}
+	for _, leaf := range contextTextLeaves {
+		names = append(names, leaf.name)
+	}
+	return names
+}()
+
+// cellStatus and cellEstablished are the two leaves of cellLeaves
+// that are no contextTextLeaf, as a read of cells names its leaves
+// to itself: a place in contextTextLeaves otherwise. Resolved once a
+// read, since a name compared for each cell of fifty thousand rows
+// was a sixth of the read (osvbng #1110).
+const (
+	cellStatus      = -1
+	cellEstablished = -2
+)
+
+func cellLeafPlaces(leaves []string) []int {
+	places := make([]int, len(leaves))
+	for i, name := range leaves {
+		switch name {
+		case "status":
+			places[i] = cellStatus
+		case "established-at":
+			places[i] = cellEstablished
+		default:
+			places[i] = slices.IndexFunc(contextTextLeaves, func(leaf contextTextLeaf) bool { return leaf.name == name })
+		}
+	}
+	return places
+}
+
+// CellLeaves implements config.CellProvider for the subscriber list.
+func (sp stateProvider) CellLeaves(list config.Path) []string {
+	if len(list) != 3 || list[2].Name != "subscriber" || len(list[2].Keys) != 0 {
+		return nil
+	}
+	return cellLeaves
+}
+
+// Cells implements config.CellProvider: the leaves of each session as
+// entry renders them, written from the record with no object between
+// (osvbng #1110). A session's record is read under the mutex, a
+// session at a time as Provide reads it, and the row is handed on
+// outside it.
+func (sp stateProvider) Cells(_ config.Path, keys []string, leaves []string, row *config.CellRow, emit func(key string) bool) {
+	p := sp.p
+	pv := p.view()
+	placed := slices.Contains(leaves, "resilience-group") || slices.Contains(leaves, "forwarding-member")
+	places := cellLeafPlaces(leaves)
+	for _, id := range keys {
+		row.Reset(len(leaves))
+		// As a reader: nothing here writes a record, and the pages of
+		// one table are read at once (gnmi cells).
+		p.mu.RLock()
+		// A session is found by its id with no reference made first:
+		// nearly every row is one, and ref takes the mutex again.
+		r, s := recordRef{id: id}, p.sessions[id]
+		if s == nil {
+			p.mu.RUnlock()
+			var ok bool
+			if r, ok = p.ref(id); !ok {
+				continue
+			}
+			p.mu.RLock()
+			// It may have been established between the two.
+			s = p.sessions[id]
+		}
+		ok := p.cells(r, s, pv, placed, places, row)
+		p.mu.RUnlock()
+		if ok && !emit(id) {
+			return
+		}
+	}
+}
+
+// cells sets one record's leaves as entry renders them: s is the
+// session of r's id, nil when it is an ending or an admission, and
+// places is cellLeafPlaces of the leaves. Caller holds p.mu.
+func (p *Pipeline) cells(r recordRef, s *session, pv *profilesView, placed bool, places []int, row *config.CellRow) bool {
+	var sc *journalv1.SessionContext
+	var status, group, forwarding string
+	switch {
+	case s != nil:
+		sc, status = s.sc, "ESTABLISHED"
+		if placed {
+			pl := pv.placementFor(sc)
+			group, forwarding = pl.group, pl.forwarding()
+		}
+	case r.acctID != "":
+		st := p.stopping[r.acctID]
+		if st == nil {
+			return false
+		}
+		sc, status, forwarding = st.sc, "TERMINATING", st.member
+		if placed {
+			group = pv.placementFor(sc).group
+		}
+	default:
+		a, ok := p.admissions[r.key]
+		if !ok {
+			return false
+		}
+		for i, at := range places {
+			switch {
+			case at == cellStatus:
+				row.String(i, "ADMITTING")
+			case at >= 0 && contextTextLeaves[at].name == "circuit":
+				row.String(i, a.circuit)
+			}
+		}
+		return true
+	}
+	for i, at := range places {
+		switch at {
+		case cellStatus:
+			row.String(i, status)
+		case cellEstablished:
+			if t := sc.GetEstablishedAt(); t != nil {
+				// The instant AsTime().UnixNano() is, with no time.Time
+				// made of it for each row.
+				row.Uint(i, uint64(t.GetSeconds()*1e9+int64(t.GetNanos())))
+			}
+		default:
+			row.String(i, contextTextLeaves[at].of(sc, group, forwarding))
+		}
+	}
+	return true
 }
 
 // countersBlock adds the block (ADR 0044 point 4; OS-7, OS-9, OS-10): the

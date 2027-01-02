@@ -152,6 +152,13 @@ type fake struct {
 	// rowsRaw is sent as a page's entries as it is, for a page that is
 	// not what the CP sends.
 	rowsRaw []byte
+	// The read of cells (cells_test.go): a fake with cells answers the
+	// subscriber list so and keeps what each such Rows carried; without,
+	// it is a CP that reads no list as cells. cellsFail ends the stream
+	// with an error after its first page.
+	cells     bool
+	cellReqs  []*miv1.RowsRequest
+	cellsFail bool
 	// The transaction verbs (configure_test.go): what each call
 	// carried, the diff to answer, one error for every verb.
 	users   []string
@@ -252,8 +259,13 @@ func serve(t *testing.T, f *fake, creds credentials.TransportCredentials) string
 func run(t *testing.T, ctx context.Context, args ...string) (string, string, int) {
 	t.Helper()
 	var out, errw bytes.Buffer
-	code := Run(ctx, builtinSchema(t), args, &out, &errw)
+	code := Run(ctx, loaded(builtinSchema(t)), args, &out, &errw)
 	return out.String(), errw.String(), code
+}
+
+// loaded is a schema already built, as Run asks for one.
+func loaded(s *config.Schema) func() (*config.Schema, error) {
+	return func() (*config.Schema, error) { return s, nil }
 }
 
 // golden compares got with testdata/<name>.golden; -update rewrites it.
