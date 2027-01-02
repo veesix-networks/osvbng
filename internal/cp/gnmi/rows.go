@@ -5,7 +5,7 @@
 package gnmi
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,6 +28,10 @@ const rowsPage = 500
 // the keys of a list whose provider pages it (config.EntryLister).
 type entryLister interface {
 	Entries(list config.Path) ([]string, bool)
+	// Rows renders the entries of those keys with no tree between
+	// (config.Component.Rows); false for a list it cannot, which is
+	// read through the assembly.
+	Rows(ctx context.Context, list config.Path, keys []string) ([]any, bool)
 }
 
 // Rows implements the mi service's read of one list a page at a time
@@ -78,6 +82,18 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 	// (config.StateProvider), and what it adds is not this page's. An
 	// entry that went between the listing and its page is left out.
 	read := func(prefixes []config.Path) ([]any, error) {
+		// A page of a list that is state alone is rendered with no
+		// tree (config.Component.Rows): the tree and its encoding were
+		// most of what a row cost.
+		if l, ok := s.state.(entryLister); ok && len(prefixes[0][len(p)-1].Keys) > 0 {
+			keys := make([]string, len(prefixes))
+			for i, at := range prefixes {
+				keys[i] = at[len(p)-1].Keys[e.Key]
+			}
+			if rows, ok := l.Rows(ctx, p, keys); ok {
+				return rows, nil
+			}
+		}
 		tree, err := s.assemble(ctx, false, prefixes)
 		if err != nil { // covskip: the path resolved above and every entry path is under it
 			return nil, status.Errorf(codes.Internal, "%v", err)
@@ -132,8 +148,8 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 		if rows == nil {
 			rows = []any{}
 		}
-		raw, err := json.Marshal(rows)
-		if err != nil { // covskip: a value the tree encoded always marshals
+		raw, err := config.AppendJSON(make([]byte, 0, 512*len(rows)+2), rows)
+		if err != nil { // covskip: a value the tree or a provider's merge made always encodes
 			return status.Errorf(codes.Internal, "%v", err)
 		}
 		sent += len(rows)

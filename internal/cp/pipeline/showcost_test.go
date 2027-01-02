@@ -49,7 +49,9 @@ func BenchmarkSubscribersPage(b *testing.B) {
 		for i, id := range ids[:500] {
 			prefixes[i] = SubscriberEntry(id)
 		}
-		b.Run(fmt.Sprintf("of %d", rows), func(b *testing.B) {
+		// Through a tree, as a Get of each entry is read, and with none
+		// (config.Component.Rows), as the page is.
+		b.Run(fmt.Sprintf("of %d through a tree", rows), func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				page, err := comp.State(context.Background(), nil, prefixes)
@@ -64,6 +66,18 @@ func BenchmarkSubscribersPage(b *testing.B) {
 					if _, err := json.Marshal(v); err != nil {
 						b.Fatal(err)
 					}
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("of %d", rows), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				page, ok := comp.Rows(context.Background(), list, ids[:500])
+				if !ok || len(page) != 500 {
+					b.Fatalf("%d rows, %v", len(page), ok)
+				}
+				if _, err := config.AppendJSON(make([]byte, 0, 512*len(page)), page); err != nil {
+					b.Fatal(err)
 				}
 			}
 		})
@@ -150,15 +164,11 @@ func TestShowCostByStage(t *testing.T) {
 					for i, id := range entries[:n] {
 						prefixes[i] = SubscriberEntry(id)
 					}
-					page, err := comp.State(context.Background(), nil, prefixes)
-					if err != nil {
-						t.Fatal(err)
+					page, ok := comp.Rows(context.Background(), list, entries[:n])
+					if !ok || len(page) != n || len(prefixes) != n {
+						t.Fatalf("a page of %d rows, %v", len(page), ok)
 					}
-					v, err := page.EncodeStateJSON(list, false, false)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if _, err := json.Marshal(v); err != nil {
+					if _, err := json.Marshal(page); err != nil {
 						t.Fatal(err)
 					}
 					entries, sent = entries[n:], sent+n

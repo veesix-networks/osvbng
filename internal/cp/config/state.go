@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/openconfig/goyang/pkg/yang"
 
@@ -63,6 +64,56 @@ func (c *Component) Entries(list Path) ([]string, bool) {
 	return nil, false
 }
 
+// Rows renders the entries of the state list at list whose keys are
+// given, in that order, each as the value a Get of type STATE of that
+// entry encodes to (gNMI's JSON, plain names), and false for a list
+// that is not state alone or has more than one key, which is read
+// through State. An entry no provider wrote is left out.
+//
+// This is the read a show of a large list pages through (gnmi Rows,
+// YCLI-9, osvbng #785), and it builds no tree. A tree made a node for
+// every leaf of every entry, parsed each value through its type and
+// was then encoded back to the objects the providers had handed it:
+// about 70 KB of garbage a subscriber for 190 bytes printed, and at
+// 50,000 sessions the collector marking the control plane's whole heap
+// again and again was half the CPU a show cost. Here what a provider
+// merges is the value. The price is that a value is not put through
+// its leaf's type on this path (OS-20 holds for State and so for
+// gNMI, NETCONF and a show of one entry); the providers' tests hold
+// the two renderings equal.
+func (c *Component) Rows(ctx context.Context, list Path, keys []string) ([]any, bool) {
+	e, err := c.schema.Resolve(list)
+	if err != nil || !e.IsList() || c.schema.IsConfig(e) || len(strings.Fields(e.Key)) != 1 {
+		return nil, false
+	}
+	rows := &rowSet{list: list, key: e.Key, byKey: make(map[string]map[string]any, len(keys))}
+	v := &View{c: c, rows: rows}
+	at := append(Path(nil), list...)
+	for _, k := range keys {
+		at[len(at)-1].Keys = map[string]string{e.Key: k}
+		for _, sp := range c.providers {
+			// The providers at or above the entry; one below it is of
+			// a list inside the entry, which a page does not carry.
+			if !at.HasPrefix(sp.Prefix()) {
+				continue
+			}
+			if err := sp.Provide(ctx, at, v); err != nil {
+				c.log.Warn("state provider failed", "prefix", sp.Prefix(), "at", at, "err", err)
+			}
+		}
+	}
+	out := make([]any, 0, len(keys))
+	for _, k := range keys {
+		obj := rows.byKey[k]
+		if len(obj) == 0 {
+			continue
+		}
+		obj[e.Key] = k
+		out = append(out, obj)
+	}
+	return out, true
+}
+
 // View is the only writer of operational state: it wraps the tree an
 // assembly builds and what the config component knows that state may
 // need. The configuration verbs keep refusing writes into state; a
@@ -72,12 +123,90 @@ func (c *Component) Entries(list Path) ([]string, bool) {
 type View struct {
 	t *Tree
 	c *Component
+	// rows, when set, is where the writes go in place of a tree: the
+	// entries of one state list, as the values they will be sent as
+	// (Component.Rows).
+	rows *rowSet
+}
+
+// rowSet is one page of a state list's entries, each the JSON shaped
+// value a reader is sent, by the entry's key. What a provider writes
+// under an entry of the list is merged into its value; what it writes
+// anywhere else is not this read's and is dropped.
+type rowSet struct {
+	list  Path // no keys on its last element
+	key   string
+	byKey map[string]map[string]any
+}
+
+// at is the object a write at p lands in, made on the way; nil for a
+// path outside the list's entries or through a list inside one, which
+// a page of rows does not carry.
+func (r *rowSet) at(p Path) map[string]any {
+	n := len(r.list)
+	if len(p) < n || !p[:n].HasPrefix(r.list) {
+		return nil
+	}
+	id, keyed := p[n-1].Keys[r.key]
+	if !keyed {
+		return nil
+	}
+	obj := r.byKey[id]
+	if obj == nil {
+		obj = map[string]any{}
+		r.byKey[id] = obj
+	}
+	for _, el := range p[n:] {
+		if len(el.Keys) > 0 {
+			return nil
+		}
+		child, _ := obj[el.Name].(map[string]any)
+		if child == nil {
+			child = map[string]any{}
+			obj[el.Name] = child
+		}
+		obj = child
+	}
+	return obj
+}
+
+// mergeInto writes src over dst with update semantics: an object into
+// the object already there, any other value in its place.
+func mergeInto(dst, src map[string]any) {
+	for k, v := range src {
+		if sub, ok := v.(map[string]any); ok {
+			if have, ok := dst[k].(map[string]any); ok {
+				mergeInto(have, sub)
+				continue
+			}
+		}
+		dst[k] = v
+	}
 }
 
 // Set sets one config false leaf from its lexical value, creating the
 // path. A value the leaf's type refuses is an error and the leaf stays
 // absent (OS-20): the same parser a Set goes through.
-func (v *View) Set(p Path, lex string) error { return v.t.setState(p, lex) }
+func (v *View) Set(p Path, lex string) error {
+	if v.rows != nil {
+		e, err := v.c.schema.Resolve(p)
+		if err != nil {
+			return err
+		}
+		if !e.IsLeaf() {
+			return fmt.Errorf("%s is not a leaf", p)
+		}
+		val, err := v.c.schema.LexicalJSON(e, lex)
+		if err != nil {
+			return err
+		}
+		if obj := v.rows.at(p[:len(p)-1]); obj != nil {
+			obj[e.Name] = val
+		}
+		return nil
+	}
+	return v.t.setState(p, lex)
+}
 
 // Merge writes a JSON-shaped Go value (a map, a slice, a struct with
 // json tags, plain names) at p with update semantics; the config true
@@ -95,6 +224,32 @@ func (v *View) Merge(p Path, obj any) error {
 		if dec, err = DecodeJSON(raw); err != nil { // covskip: what json.Marshal produced always decodes
 			return err
 		}
+	}
+	if v.rows != nil {
+		// The provider's value as it will be sent, with no tree
+		// between: a tree made a node for every leaf and put each
+		// through its type, then was encoded back to this.
+		src, isObj := dec.(map[string]any)
+		n := len(v.rows.list)
+		if !isObj || len(p) <= n || len(p[len(p)-1].Keys) > 0 {
+			// The entry itself, or a shape that is no object.
+			if dst := v.rows.at(p); dst != nil && isObj {
+				mergeInto(dst, src)
+			}
+			return nil
+		}
+		// The first write of a container is the provider's object
+		// itself (normalize made it for this): the core's write of an
+		// entry's state, which is most of a row, is not copied again.
+		if parent := v.rows.at(p[:len(p)-1]); parent != nil {
+			name := p[len(p)-1].Name
+			if have, ok := parent[name].(map[string]any); ok {
+				mergeInto(have, src)
+			} else {
+				parent[name] = src
+			}
+		}
+		return nil
 	}
 	return v.t.mergeState(p, dec)
 }
@@ -140,12 +295,32 @@ func normalize(v any) (any, bool) {
 
 // Delete removes the subtree at p: a resource that is absent has no
 // state (OS-19, rfc8342 5.3.2).
-func (v *View) Delete(p Path) error { return v.t.Delete(p) }
+func (v *View) Delete(p Path) error {
+	if v.rows != nil {
+		n := len(v.rows.list)
+		switch {
+		case len(p) < n || !p[:n].HasPrefix(v.rows.list):
+		case len(p) == n:
+			delete(v.rows.byKey, p[n-1].Keys[v.rows.key])
+		default:
+			if obj := v.rows.at(p[:len(p)-1]); obj != nil {
+				delete(obj, p[len(p)-1].Name)
+			}
+		}
+		return nil
+	}
+	return v.t.Delete(p)
+}
 
 // Entries lists the entries of the list at p present in the view, the
 // ones the re-export pass created from the applied generation, so a
 // provider iterates what is applied rather than what is running.
 func (v *View) Entries(list Path) []Path {
+	if v.rows != nil {
+		// A page of rows is of a list that is state alone: nothing
+		// was re-exported into it.
+		return nil
+	}
 	n, _, err := v.t.walk(list, false)
 	if err != nil || n == nil || n.entries == nil {
 		return nil
