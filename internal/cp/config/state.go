@@ -33,6 +33,34 @@ type StateProvider interface {
 	Provide(ctx context.Context, prefix Path, v *View) error
 }
 
+// EntryLister is a StateProvider that can say which entries a list of
+// its holds without rendering one: what lets a reader take a large
+// list a page at a time, each page a read narrowed to its entries, so
+// the list is never assembled whole (YCLI-9, osvbng #785;
+// context/design/cli-grammar.md "A show that is bounded"). A provider
+// of a list that is small by nature (the pools, the user planes) does
+// not implement it and is read whole.
+type EntryLister interface {
+	// ListEntries is the path of every entry of the list at list, a
+	// path with no keys on its last element, in the order the entries
+	// are read in; false for a list the provider does not page. Under
+	// the same rule as Provide: no lock a packet path waits on.
+	ListEntries(list Path) ([]Path, bool)
+}
+
+// Entries is the entries of the state list at list as the provider
+// that pages it names them, false when none does.
+func (c *Component) Entries(list Path) ([]Path, bool) {
+	for _, sp := range c.providers {
+		if l, ok := sp.(EntryLister); ok && list.HasPrefix(sp.Prefix()) {
+			if entries, ok := l.ListEntries(list); ok {
+				return entries, true
+			}
+		}
+	}
+	return nil, false
+}
+
 // View is the only writer of operational state: it wraps the tree an
 // assembly builds and what the config component knows that state may
 // need. The configuration verbs keep refusing writes into state; a

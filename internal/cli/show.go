@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	miv1 "github.com/veesix-networks/osvbng/gen/mi/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
@@ -31,7 +32,7 @@ const showOrigin = "osvbng-show"
 // a list read whole, else a tree (context/design/operational-state.md
 // "The CLI", show). With over, a view is read twice that far apart and its
 // counters are what they rose by between.
-func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, over time.Duration, w io.Writer) error {
+func show(ctx context.Context, c gpb.GNMIClient, mi miv1.ManagementServiceClient, s *config.Schema, arg string, over time.Duration, ask rowsAsk, w io.Writer) error {
 	if tables, ok := views[arg]; ok {
 		before := make([][]row, len(tables))
 		if over > 0 {
@@ -41,7 +42,7 @@ func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, o
 				if err != nil { // covskip: TestViewsAgainstTheSchema resolves every view
 					return err
 				}
-				if before[i], err = read(ctx, c, plan); err != nil {
+				if before[i], _, err = read(ctx, c, mi, s, plan, ask); err != nil {
 					return err
 				}
 			}
@@ -70,16 +71,23 @@ func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, o
 				}
 				fmt.Fprintln(w, plan.lists[len(plan.lists)-1].Name)
 			}
-			now, err := read(ctx, c, plan)
+			if over == 0 {
+				if err := table(ctx, c, mi, s, plan, cols, ask, w); err != nil {
+					return err
+				}
+				continue
+			}
+			// The rise is between two reads of the same rows, so both
+			// are held: the rows the show is bounded to, not the list.
+			now, end, err := read(ctx, c, mi, s, plan, ask)
 			if err != nil {
 				return err
 			}
-			if over > 0 {
-				rise(plan, cols, before[i], now)
-			}
+			rise(plan, cols, before[i], now)
 			if err := writeTable(w, cols, now); err != nil {
 				return err
 			}
+			end.write(w, len(now), ask)
 		}
 		return nil
 	}
@@ -98,7 +106,10 @@ func show(ctx context.Context, c gpb.GNMIClient, s *config.Schema, arg string, o
 		return err
 	}
 	if isTable {
-		return table(ctx, c, plan, columns(s, plan.lists), w)
+		return table(ctx, c, mi, s, plan, columns(s, plan.lists), ask, w)
+	}
+	if ask != (rowsAsk{}) {
+		return fmt.Errorf("-where and -all are for a list, and %s is not one", p)
 	}
 	return tree(ctx, c, s, p, w)
 }
@@ -137,26 +148,122 @@ func keyed(p config.Path) bool {
 	return false
 }
 
-// table reads plan.get once and prints its rows.
-func table(ctx context.Context, c gpb.GNMIClient, plan listPlan, cols []column, w io.Writer) error {
-	rs, err := read(ctx, c, plan)
+// showRows is how many rows a show of a list prints unless -all asks
+// for every one (YCLI-9, osvbng #785). A show of the whole subscriber
+// list read and laid out every row before it printed the first, which
+// at 50,000 sessions took the CP 20 CPU-seconds and about 480 MiB; an
+// operator who wants one subscriber or one circuit's narrows the list,
+// and one who wants them all says so.
+const showRows = 1000
+
+// rowsAsk is what a show's flags ask of a list: every row (-all), and
+// the rows whose leaf is a value or begins with it (-where).
+type rowsAsk struct {
+	all         bool
+	leaf, value string
+}
+
+// rowsEnd is how a bounded read ended: what the list held, and whether
+// the bound stopped it short.
+type rowsEnd struct {
+	total uint64
+	more  bool
+}
+
+// write says, under a table the bound cut short, what was left out and
+// how to see it.
+func (e rowsEnd) write(w io.Writer, shown int, ask rowsAsk) {
+	if !e.more {
+		return
+	}
+	if ask.leaf != "" {
+		fmt.Fprintf(w, "the first %d rows that match, of %d in the list; -all prints every one that matches\n", shown, e.total)
+		return
+	}
+	fmt.Fprintf(w, "%d of %d rows; -where <leaf> <value> narrows the list, -all prints every row\n", shown, e.total)
+}
+
+// table prints a list's rows a page at a time as the CP sends them.
+func table(ctx context.Context, c gpb.GNMIClient, mi miv1.ManagementServiceClient, s *config.Schema, plan listPlan, cols []column, ask rowsAsk, w io.Writer) error {
+	p := &tablePrinter{w: w, cols: cols}
+	shown := 0
+	end, err := pages(ctx, c, mi, s, plan, ask, func(rs []row) error {
+		shown += len(rs)
+		return p.page(rs)
+	})
 	if err != nil {
 		return err
 	}
-	return writeTable(w, cols, rs)
+	end.write(w, shown, ask)
+	return nil
 }
 
-// read is a table's rows; NotFound is a list with no entries (an empty list
-// is an absent node, OS-19).
-func read(ctx context.Context, c gpb.GNMIClient, plan listPlan) ([]row, error) {
-	v, err := get(ctx, c, plan.get, "")
-	if status.Code(err) == codes.NotFound {
-		v, err = nil, nil
+// read is a table's rows, held: the rows a show is bounded to.
+func read(ctx context.Context, c gpb.GNMIClient, mi miv1.ManagementServiceClient, s *config.Schema, plan listPlan, ask rowsAsk) ([]row, rowsEnd, error) {
+	var out []row
+	end, err := pages(ctx, c, mi, s, plan, ask, func(rs []row) error {
+		out = append(out, rs...)
+		return nil
+	})
+	return out, end, err
+}
+
+// pages reads the list at plan.get through the mi service's Rows, a
+// page at a time, and hands each page's rows to each. The bound and
+// the filter are the CP's to apply (YCLI-9: "filtering done in the
+// CP"), and only to the list that is read: a list inside another's
+// entries is small and is read with its parent, so -where is refused
+// there and every row is printed. A CP from before Rows is read with
+// one Get, as it always was.
+func pages(ctx context.Context, c gpb.GNMIClient, mi miv1.ManagementServiceClient, s *config.Schema, plan listPlan, ask rowsAsk, each func([]row) error) (rowsEnd, error) {
+	req := &miv1.RowsRequest{Path: plan.get.String()}
+	if ask.leaf != "" {
+		if len(plan.rest) != 0 {
+			return rowsEnd{}, fmt.Errorf("-where is for a list read by itself, and %s is read inside %s", plan.lists[len(plan.lists)-1].Name, plan.get)
+		}
+		cols, err := selectColumns(s, plan.lists, []string{ask.leaf})
+		if err != nil {
+			return rowsEnd{}, err
+		}
+		req.WhereLeaf = cols[0].path
+		req.WhereValue, req.WherePrefix = strings.CutSuffix(ask.value, "*")
 	}
-	if err != nil {
-		return nil, err
+	if !ask.all && len(plan.rest) == 0 {
+		req.Limit = showRows
 	}
-	return rows(plan, v), nil
+	stream, err := mi.Rows(ctx, req)
+	if err != nil { // covskip: a server stream's refusals arrive on its first Recv
+		return rowsEnd{}, err
+	}
+	var end rowsEnd
+	for {
+		msg, err := stream.Recv()
+		if err == io.EOF {
+			return end, nil
+		}
+		if status.Code(err) == codes.Unimplemented {
+			v, err := get(ctx, c, plan.get, "")
+			if status.Code(err) == codes.NotFound {
+				// A list with no entries is an absent node (OS-19).
+				v, err = nil, nil
+			}
+			if err != nil {
+				return rowsEnd{}, err
+			}
+			return rowsEnd{}, each(rows(plan, v))
+		}
+		if err != nil {
+			return rowsEnd{}, err
+		}
+		v, err := decodeJSON(msg.GetEntries())
+		if err != nil {
+			return rowsEnd{}, err
+		}
+		if err := each(rows(plan, v)); err != nil {
+			return rowsEnd{}, err
+		}
+		end = rowsEnd{total: msg.GetTotal(), more: msg.GetMore()}
+	}
 }
 
 // rise puts in place of each counter in now what it rose by since before. An

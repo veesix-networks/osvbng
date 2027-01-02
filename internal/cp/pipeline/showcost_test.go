@@ -1,0 +1,88 @@
+// Copyright 2026 The osvbng Authors
+// Licensed under the GNU Affero General Public License v3.0 or later.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package pipeline
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"runtime"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
+	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
+	"github.com/veesix-networks/osvbng/internal/cp/config"
+)
+
+// TestShowCostByStage is a measurement, run by hand with SHOWCOST=1:
+// what each step of a Get of the whole subscriber list costs the CP,
+// at the sizes tests/55 reads (context/design/cli-grammar.md "What a
+// show costs today").
+func TestShowCostByStage(t *testing.T) {
+	if os.Getenv("SHOWCOST") == "" {
+		t.Skip("a measurement: SHOWCOST=1")
+	}
+	for _, rows := range []int{5000, 20000, 50000} {
+		comp := startComponent(t)
+		commit(t, comp.Datastore(), groupDocument)
+		p := New(slog.Default(), &stubStore{}, stubInjector{}, comp.Datastore(), nil, nil, nil, nil, &captureFrontend{})
+		now := t0
+		for i := 0; i < rows; i++ {
+			key := fmt.Sprintf("ac-g/02:00:00:%02x:%02x:%02x", i>>16, (i>>8)&0xff, i&0xff)
+			sc := &journalv1.SessionContext{AccessProtocol: "IPOE", Circuit: "ac-g", MacAddress: key[5:], Username: fmt.Sprintf("user%d", i),
+				SubscriberProfile: "homes", AaaPolicy: "local", ServiceProfile: "basic", Ipv4Address: fmt.Sprintf("10.%d.%d.%d", i>>16, (i>>8)&0xff, i&0xff),
+				EstablishedAt: timestamppb.New(now), SubscriberKey: key, AccountingMember: "up1", AccountingSessionId: SessionID(key) + "-0001020304050607"}
+			s := &session{sc: sc, key: key, circuit: "ac-g", entityType: "ipoe_session", acct: p.newClocks(sc, now)}
+			s.acct.keep("up1", &upv1.SessionStatsReport{Counters: counters(uint64(i)), UpLocalTimeNs: uint64(now.UnixNano())}, now)
+			p.sessions[SessionID(key)] = s
+		}
+		if err := comp.AddProviders(p.StateProvider()); err != nil {
+			t.Fatal(err)
+		}
+		var tree *config.Tree
+		var val any
+		var raw []byte
+		stage := func(name string, fn func()) {
+			runtime.GC()
+			var a, b, c runtime.MemStats
+			runtime.ReadMemStats(&a)
+			start := time.Now()
+			fn()
+			took := time.Since(start)
+			runtime.ReadMemStats(&b)
+			runtime.GC()
+			runtime.ReadMemStats(&c)
+			t.Logf("%6d rows  %-22s %8.0f ms  allocated %7.1f MiB  held after %7.1f MiB  gc cycles %d",
+				rows, name, float64(took.Microseconds())/1000, float64(b.TotalAlloc-a.TotalAlloc)/(1<<20),
+				(float64(c.HeapAlloc)-float64(a.HeapAlloc))/(1<<20), b.NumGC-a.NumGC)
+		}
+		stage("fill the tree", func() {
+			var err error
+			if tree, err = comp.State(context.Background(), nil, []config.Path{SubscribersPath}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		stage("encode to a value", func() {
+			var err error
+			if val, err = tree.EncodeStateJSON(SubscribersPath, false, false); err != nil {
+				t.Fatal(err)
+			}
+		})
+		stage("marshal the value", func() {
+			var err error
+			if raw, err = json.Marshal(val); err != nil {
+				t.Fatal(err)
+			}
+		})
+		t.Logf("%6d rows  the answer is %.2f MB", rows, float64(len(raw))/1e6)
+		runtime.KeepAlive(tree)
+		runtime.KeepAlive(val)
+	}
+}

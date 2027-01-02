@@ -71,6 +71,43 @@ service ManagementService {
   // Discard drops the candidate (rfc6241 8.3.4.2); FAILED_PRECONDITION
   // without one.
   rpc Discard(DiscardRequest) returns (DiscardResponse);
+
+  // Rows reads the operational state of one list a page at a time
+  // (YCLI-9; design/cli-grammar.md "A show that is bounded"): what an
+  // operator's show of a list reads in place of a gNMI Get, which has
+  // no limit and so builds the list whole. The CP holds one page of a
+  // list whose provider pages it (the subscribers), never the list;
+  // any other list is small and is read whole, then sent in pages.
+  // INVALID_ARGUMENT for a path that does not end at a list without
+  // keys. A list with no entries is a stream of one empty page.
+  rpc Rows(RowsRequest) returns (stream RowsResponse);
+}
+
+message RowsRequest {
+  // The list in the datastore's string form, no keys on its last
+  // element: /subscriber-management/subscribers/subscriber.
+  string path = 1;
+  // where_leaf names one leaf of an entry by its path inside the
+  // entry (state, circuit); empty for every entry. An entry is kept
+  // when the leaf's value equals where_value, or begins with it when
+  // where_prefix is set. The test is made in the CP, a page at a time.
+  repeated string where_leaf = 2;
+  string where_value = 3;
+  bool where_prefix = 4;
+  // The most entries to send; 0 for all of them.
+  uint32 limit = 5;
+}
+
+message RowsResponse {
+  // The page's entries as a JSON array (gNMI's JSON encoding, plain
+  // names), each as a Get of type STATE of that entry renders it.
+  bytes entries = 1;
+  // How many entries the list held when the read began, whatever the
+  // filter keeps. On every page.
+  uint64 total = 2;
+  // Set on the last page when the limit ended the read with entries
+  // of the list still unread.
+  bool more = 3;
 }
 
 message EnterRequest {}
