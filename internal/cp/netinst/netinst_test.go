@@ -257,8 +257,6 @@ func TestVerifiersRefuse(t *testing.T) {
 		{"uplink on a port the up lacks", `{` + ups + `, "network-instances": {"network-instance": [{"config": {"name": "x", "type": "L3VRF"}, "interfaces": {"interface": [{"config": {"id": "u", "type": "UPLINK", "user-plane": "up1", "port": "core9"}}]}}]}}`, "not a port of"},
 		{"loopback with a port", `{` + ups + `, "network-instances": {"network-instance": [{"config": {"name": "x", "type": "L3VRF"}, "interfaces": {"interface": [{"config": {"id": "l", "type": "LOOPBACK", "port": "core0"}}]}}]}}`, "no port or vlan"},
 		{"duplicate id", `{` + ups + `, "network-instances": {"network-instance": [{"config": {"name": "x", "type": "L3VRF"}, "interfaces": {"interface": [{"config": {"id": "d", "type": "LOOPBACK"}}]}}, {"config": {"name": "y", "type": "L3VRF"}, "interfaces": {"interface": [{"config": {"id": "d", "type": "LOOPBACK"}}]}}]}}`, "more than one"},
-		{"an L3VRF name past a kernel device's", `{"network-instances": {"network-instance": [{"config": {"name": "CUSTOMER-MPLS-MGMT-A", "type": "L3VRF"}}]}}`,
-			"network instance CUSTOMER-MPLS-MGMT-A: an L3VRF's name is its kernel device's on every user plane, which Linux holds to 15 bytes, and this one has 20"},
 		{"unknown type", `{"network-instances": {"network-instance": [{"config": {"name": "a", "type": "L2VSI"}}]}}`, "identity"},
 		{"tagged uplink above its port", `{` + ups + `, "network-instances": {"network-instance": [{"config": {"name": "x", "type": "L3VRF"}, "interfaces": {"interface": [{"config": {"id": "u", "type": "UPLINK", "user-plane": "up1", "port": "core0", "vlan": 10, "mtu": 9000}}]}}]}}`, "mtu 9000 is above its port's 1500"},
 		{"untagged uplink differing from its port", `{` + ups + `, "network-instances": {"network-instance": [{"config": {"name": "x", "type": "L3VRF"}, "interfaces": {"interface": [{"config": {"id": "u", "type": "UPLINK", "user-plane": "up1", "port": "core0", "mtu": 1400}}]}}]}}`, "must be the port's 1500 or unset"},
@@ -270,6 +268,21 @@ func TestVerifiersRefuse(t *testing.T) {
 				t.Fatalf("want error containing %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// An L3VRF's name is as long as the schema takes and is its id on
+// every user plane: what a kernel device is called there is the user
+// plane's own (osvbng #1097; 1.3.1 refused a name past 15 bytes).
+func TestAnL3VRFKeepsALongName(t *testing.T) {
+	const long = "CUSTOMER-MPLS-MGMT-A"
+	comp, p := start(t)
+	if err := commit(t, comp.Datastore(), `{"network-instances": {"network-instance": [{"config": {"name": "`+long+`", "type": "L3VRF"}}]}}`); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "vrf placed", func() bool { return p.get("", "vrf/"+long) != nil })
+	if v := p.get("", "vrf/"+long).GetVrf(); v.GetId() != long || v.GetName() != long {
+		t.Fatalf("the vrf is not placed under its name: %v", v)
 	}
 }
 

@@ -97,7 +97,7 @@ func TestHandleOnOwnNamespace(t *testing.T) {
 	if _, err := k.Vrfs(); err != nil {
 		t.Fatal(err)
 	}
-	if err := k.DeleteVrf("osvbng-test-absent"); err != nil {
+	if err := k.DeleteVrf("osvbng-test-absent", 0); err != nil {
 		t.Fatalf("deleting an absent vrf: %v", err)
 	}
 	if err := k.SetMaster("osvbng-test-absent", ""); err == nil {
@@ -175,8 +175,56 @@ func TestHandleOnOwnNamespace(t *testing.T) {
 	if err := k.SetMaster("lo", ""); err != nil {
 		t.Fatalf("freeing an unenslaved interface: %v", err)
 	}
-	if err := k.DeleteVrf("osvbng-test-vrf"); err != nil {
+	if err := k.DeleteVrf("osvbng-test-vrf", 250); err != nil {
 		t.Fatal(err)
+	}
+	// A VRF whose id Linux cannot hold: its device is named for its
+	// table, and listed under the id its alias carries.
+	const long = "osvbng-test-vrf-of-a-long-name"
+	if err := k.EnsureVrf(long, 251); err != nil {
+		t.Fatal(err)
+	}
+	defer k.DeleteVrf(long, 251)
+	vrfs, err = k.Vrfs()
+	if err != nil || vrfs[long] != 251 {
+		t.Fatalf("a vrf of a long id is not listed by it: %v %v", vrfs, err)
+	}
+	if _, byDevice := vrfs["_vrf251"]; byDevice {
+		t.Fatalf("a vrf of a long id is listed by its device: %v", vrfs)
+	}
+	if err := k.EnsureVrf(long, 251); err != nil {
+		t.Fatalf("re-ensuring the same vrf: %v", err)
+	}
+	if err := k.DeleteVrf(long, 251); err != nil {
+		t.Fatal(err)
+	}
+	if vrfs, _ = k.Vrfs(); len(vrfs) != 0 && vrfs[long] != 0 {
+		t.Fatalf("a deleted vrf is still listed: %v", vrfs)
+	}
+}
+
+// A VRF's device carries its id where Linux can hold it, and otherwise
+// a name of its table, which no operator's name can be: those start
+// with a letter or a digit (osvbng #1097).
+func TestVrfDevice(t *testing.T) {
+	for _, tc := range []struct {
+		id    string
+		table uint32
+		want  string
+	}{
+		{"internet", 7, "internet"},
+		{"fifteen-bytes-x", 7, "fifteen-bytes-x"},
+		{"sixteen-bytes-xy", 7, "_vrf7"},
+		{"CUSTOMER-MPLS-MGMT-A", 1001, "_vrf1001"},
+		{"CUSTOMER-MPLS-MGMT-B", 4294967295, "_vrf4294967295"},
+	} {
+		got := VrfDevice(tc.id, tc.table)
+		if got != tc.want {
+			t.Errorf("VrfDevice(%q, %d) = %q, want %q", tc.id, tc.table, got, tc.want)
+		}
+		if _, err := DeviceName(got); err != nil {
+			t.Errorf("VrfDevice(%q, %d): %v", tc.id, tc.table, err)
+		}
 	}
 }
 

@@ -131,6 +131,37 @@ The untagged `core0` uplink takes the port's 9000; the tagged
 instance they are routed in, see [Address pools](address-pools.md); a
 worked VRF is in the [VRF-lite guide](../guides/vrf-lite.md).
 
+### A VRF name longer than 15 characters
+
+An `L3VRF` keeps its name whatever its length. The name is what pools,
+circuits, routing, RADIUS and every `osvbng show` use.
+
+Each user plane also makes a Linux VRF device for the instance, and
+Linux holds a device's name to 15 characters. A name that fits is the
+device's name. A longer one gets a device named for its routing table
+on that user plane, for example `_vrf1001`: no other VRF there has
+that table, and no name you can configure starts with `_`. Nothing is
+configured for it.
+
+The device's name matters only when you read the user plane's own
+tools: `ip vrf`, and FRR's `show bgp vrf _vrf1001 summary`. The device
+carries the instance's name as its alias:
+
+```bash
+ip -n dataplane -d link show type vrf
+```
+
+```text
+7: _vrf1001: <NOARP,MASTER,UP,LOWER_UP> mtu 65575 ...
+    vrf table 1001 ...
+    alias CUSTOMER-MPLS-MGMT-A
+```
+
+The number is the user plane's own, so two user planes can name the
+same instance's device differently. A user plane running 1.3 or
+earlier refuses a VRF whose name is longer than 15 characters, so
+update the user planes before committing one.
+
 ### Impact of a change
 
 Changing an interface's `type`, `port`, `vlan` or `user-plane`, or
@@ -152,7 +183,7 @@ the user planes have applied them is `osvbng show user-planes`
 
 | Check | Refusal |
 | --- | --- |
-| `network-instance-type` | More than one `DEFAULT_INSTANCE`. An `L3VRF` whose name is longer than 15 bytes: the name is the VRF device's in each user plane's kernel, which Linux holds to 15, for example `network instance CUSTOMER-MPLS-MGMT-A: an L3VRF's name is its kernel device's on every user plane, which Linux holds to 15 bytes, and this one has 20`. |
+| `network-instance-type` | More than one `DEFAULT_INSTANCE`. |
 | `interface-user-plane` | The same interface id in two instances. An `UPLINK` without a `user-plane` and a `port`, or whose port that user plane does not hold. A `LOOPBACK` with a `port` or a `vlan`. An untagged `UPLINK` whose `mtu` is not its port's, and a tagged one whose `mtu` is above its port's, for example: `interface core0: an untagged UPLINK is its port's own interface, so its mtu 1500 must be the port's 9000 or unset`. |
 | user plane | An interface with `mpls-enabled` on a user plane that does not advertise MPLS is not placed there; the user plane's refusal names it. |
 

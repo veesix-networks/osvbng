@@ -369,7 +369,7 @@ func TestApplyRefusals(t *testing.T) {
 	}
 	refuse("routing_instance", &upv1.RoutingInstance{}, "empty entity")
 	refuse("routing_instance", &upv1.RoutingInstance{Id: "a", RouterId: "2001:db8::1"}, "dotted quad")
-	refuse("routing_instance", &upv1.RoutingInstance{Id: "a", VrfId: "a-very-long-vrf-name"}, "kernel device")
+	refuse("routing_instance", &upv1.RoutingInstance{Id: "a", VrfId: "a:b"}, "kernel device")
 	refuse("routing_instance", &upv1.RoutingInstance{Id: "a", Bgp: &upv1.Bgp{Asn: 1, AddressFamilies: []*upv1.BgpAddressFamily{
 		{Family: upv1.AddressFamily_ADDRESS_FAMILY_UNSPECIFIED}}}}, "is not supported on this UP")
 	refuse("routing_instance", &upv1.RoutingInstance{Id: "a", Bgp: &upv1.Bgp{Asn: 1, AddressFamilies: []*upv1.BgpAddressFamily{

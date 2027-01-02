@@ -63,11 +63,30 @@ type state struct {
 	// run of four of tests/25). Nil, as in the tests and before the
 	// namespace is open, means every device is present.
 	missingVrfs map[string]bool
+	// tables is the kernel table of each VRF device the namespace held
+	// at the last Commit, by VRF id: what names the device of a VRF
+	// whose id Linux cannot hold (dev).
+	tables map[string]uint32
 }
 
-// vrfMissing reports whether a VRF's kernel device is absent.
+// vrfMissing reports whether a VRF's kernel device is absent, or not
+// known by name.
 func (s *state) vrfMissing(vrf string) bool {
-	return vrf != "" && s.missingVrfs[vrf]
+	return vrf != "" && (s.missingVrfs[vrf] || s.dev(vrf) == "")
+}
+
+// dev is the name FRR and the kernel know a VRF by, its device's
+// (kernelnet.VrfDevice): the VRF's id, or for an id Linux cannot hold
+// a name made from the device's table, which is this node's own and
+// is put in only where FRR is addressed. Every entity, and everything
+// the driver reports, names the VRF by its id. Empty for a VRF of such
+// an id whose device was not listed: its name is never guessed.
+func (s *state) dev(vrf string) string {
+	t, ok := s.tables[vrf]
+	if !ok && kernelnet.VrfDevice(vrf, 0) != vrf {
+		return ""
+	}
+	return kernelnet.VrfDevice(vrf, t)
 }
 
 // group is one resilience group's prefixes and the state the dataplane
@@ -117,7 +136,7 @@ func (s *state) apply(typeName, id string, e *upv1.Entity) (bool, error) {
 				return false, fmt.Errorf("routing_instance %s: router id %q is not a dotted quad", id, x.GetRouterId())
 			}
 		}
-		if err := checkInterfaces("routing_instance "+id, x.GetVrfId()); err != nil {
+		if err := checkInterfaces("routing_instance "+id, vrfDeviceOf(x.GetVrfId())); err != nil {
 			return false, err
 		}
 		for _, f := range x.GetBgp().GetAddressFamilies() {
@@ -206,7 +225,7 @@ func (s *state) apply(typeName, id string, e *upv1.Entity) (bool, error) {
 		if targets != 1 {
 			return false, fmt.Errorf("static_route %s: exactly one of next_hop, interface_id or blackhole", id)
 		}
-		if err := checkInterfaces("static_route "+id, x.GetInterfaceId(), x.GetVrfId()); err != nil {
+		if err := checkInterfaces("static_route "+id, x.GetInterfaceId(), vrfDeviceOf(x.GetVrfId())); err != nil {
 			return false, err
 		}
 		return put(s.statics, id, x), nil
@@ -215,7 +234,7 @@ func (s *state) apply(typeName, id string, e *upv1.Entity) (bool, error) {
 		if x == nil || x.GetId() == "" {
 			return false, fmt.Errorf("ospf_instance %s: empty entity", id)
 		}
-		ids := []string{x.GetVrfId()}
+		ids := []string{vrfDeviceOf(x.GetVrfId())}
 		for _, a := range x.GetAreas() {
 			for _, i := range a.GetInterfaces() {
 				ids = append(ids, i.GetInterfaceId())
@@ -233,7 +252,7 @@ func (s *state) apply(typeName, id string, e *upv1.Entity) (bool, error) {
 		if x == nil || x.GetId() == "" {
 			return false, fmt.Errorf("ospf6_instance %s: empty entity", id)
 		}
-		ids := []string{x.GetVrfId()}
+		ids := []string{vrfDeviceOf(x.GetVrfId())}
 		for _, a := range x.GetAreas() {
 			for _, i := range a.GetInterfaces() {
 				ids = append(ids, i.GetInterfaceId())
@@ -283,6 +302,14 @@ func (s *state) apply(typeName, id string, e *upv1.Entity) (bool, error) {
 		return put(s.ldp, id, x), nil
 	}
 	return false, fmt.Errorf("%s %s: not a routing entity", typeName, id)
+}
+
+// vrfDeviceOf is what checkInterfaces is asked of a VRF id: the id
+// where it is the device's name, and for an id Linux cannot hold a
+// name of the kind the device gets (kernelnet.VrfDevice), which is
+// always a device's whatever its table.
+func vrfDeviceOf(vrf string) string {
+	return kernelnet.VrfDevice(vrf, 0)
 }
 
 // checkInterfaces refuses an interface id that cannot name the mirror

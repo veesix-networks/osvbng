@@ -18,6 +18,7 @@ import (
 
 	upv1 "github.com/veesix-networks/osvbng/gen/up/v1"
 	"github.com/veesix-networks/osvbng/internal/dataplane/vpp/binapi/lcp"
+	"github.com/veesix-networks/osvbng/internal/kernelnet"
 )
 
 // LcpPairAdd refuses a sub-interface whose parent holds no pair, made
@@ -102,17 +103,19 @@ func (k *fakeKernel) record(format string, args ...any) error {
 	return nil
 }
 
-func (k *fakeKernel) EnsureVrf(name string, table uint32) error {
-	if err := k.record("vrf %s table %d", name, table); err != nil {
+// The VRF devices are kept by VRF id, as the kernel lists them
+// (kernelnet Vrfs); a call is recorded with the device it names.
+func (k *fakeKernel) EnsureVrf(id string, table uint32) error {
+	if err := k.record("vrf %s table %d", kernelnet.VrfDevice(id, table), table); err != nil {
 		return err
 	}
-	k.vrfs[name] = table
+	k.vrfs[id] = table
 	return nil
 }
 
-func (k *fakeKernel) DeleteVrf(name string) error {
-	delete(k.vrfs, name)
-	return k.record("vrf del %s", name)
+func (k *fakeKernel) DeleteVrf(id string, table uint32) error {
+	delete(k.vrfs, id)
+	return k.record("vrf del %s", kernelnet.VrfDevice(id, table))
 }
 
 func (k *fakeKernel) SetMaster(ifname, vrf string) error {
@@ -379,7 +382,7 @@ func TestKernelMirrorFailures(t *testing.T) {
 	}
 
 	// A VRF that cannot name a device, and a kernel that refuses it.
-	if err := d.ApplyEntity("vrf", "a-very-long-vrf-name", &upv1.Entity{Kind: &upv1.Entity_Vrf{Vrf: &upv1.Vrf{Id: "a-very-long-vrf-name"}}}); err == nil {
+	if err := d.ApplyEntity("vrf", "a:b", &upv1.Entity{Kind: &upv1.Entity_Vrf{Vrf: &upv1.Vrf{Id: "a:b"}}}); err == nil {
 		t.Fatal("an unnameable vrf device was accepted")
 	}
 	k.failNext = "vrf internet"
@@ -476,6 +479,42 @@ func TestKernelOpenedOnce(t *testing.T) {
 
 // Without the namespace the VRF is VPP's alone, and a namespace that
 // does not exist is reported, not hidden.
+// A VRF whose id Linux cannot hold as a device name keeps the id in
+// VPP and everywhere else, and its kernel device is named for its
+// table: what the tap is enslaved to and what is removed with the VRF
+// (kernelnet.VrfDevice, osvbng #1097). A device that outlived VPP is
+// found again by the id, so the VRF keeps its table and its device.
+func TestAVrfOfALongNameHasADeviceNamedForItsTable(t *testing.T) {
+	const long = "CUSTOMER-MPLS-MGMT-A"
+	d, _, k := mirrorDriver(t)
+	if err := d.ApplyEntity("vrf", long, &upv1.Entity{Kind: &upv1.Entity_Vrf{Vrf: &upv1.Vrf{Id: long}}}); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, k.calls, []string{"vrf _vrf1 table 1"})
+	if tbl, ok := d.circuits.vrfTable(long); !ok || tbl != 1 {
+		t.Fatalf("the vrf is not known by its id: %d %v", tbl, ok)
+	}
+	k.calls = nil
+	if err := d.ApplyEntity("core_interface", "core0", mirroredUplink("core0", long)); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, k.calls, []string{`master core0 "_vrf1"`})
+	if err := d.ApplyEntity("core_interface", "core0", mirroredUplink("core0", "")); err != nil {
+		t.Fatal(err)
+	}
+	k.calls = nil
+	if err := d.DeleteEntity("vrf", long); err != nil {
+		t.Fatal(err)
+	}
+	assertCalls(t, k.calls, []string{"vrf del _vrf1"})
+
+	r := newCircuitRegistry()
+	r.preferTables(map[string]uint32{long: 9})
+	if n, _ := r.allocVrf(long); n != 9 {
+		t.Fatalf("the vrf got table %d, its device has 9", n)
+	}
+}
+
 func TestKernelVrfOnlyWithTheNamespace(t *testing.T) {
 	d, _ := newEntityDriver(t)
 	if err := d.ApplyEntity("vrf", "internet", &upv1.Entity{Kind: &upv1.Entity_Vrf{Vrf: &upv1.Vrf{Id: "internet"}}}); err != nil {
