@@ -81,6 +81,23 @@ func BenchmarkSubscribersPage(b *testing.B) {
 				}
 			}
 		})
+		// The whole list as the cells a table prints (osvbng #1110):
+		// listed, and every row's ten columns written, with one buffer.
+		b.Run(fmt.Sprintf("every row of %d as cells", rows), func(b *testing.B) {
+			cols, err := comp.CellColumns(list, []string{"id", "access-protocol", "status", "circuit", "username", "mac-address", "ipv4-address", "resilience-group", "forwarding-member", "established-at"})
+			if err != nil {
+				b.Fatal(err)
+			}
+			buf := make([]byte, 0, 256*rows)
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				keys, _ := comp.Entries(list)
+				out, n, _ := comp.Cells(context.Background(), list, keys, config.CellsRead{Columns: cols, Where: -1}, buf[:0])
+				if n != rows || len(out) == 0 {
+					b.Fatalf("%d rows", n)
+				}
+			}
+		})
 	}
 }
 

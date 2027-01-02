@@ -102,7 +102,22 @@ type RowsRequest struct {
 	WhereValue  string   `protobuf:"bytes,3,opt,name=where_value,json=whereValue,proto3" json:"where_value,omitempty"`
 	WherePrefix bool     `protobuf:"varint,4,opt,name=where_prefix,json=wherePrefix,proto3" json:"where_prefix,omitempty"`
 	// The most entries to send; 0 for all of them.
-	Limit         uint32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	Limit uint32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	// cells asks for the list as a table's cells in place of entries
+	// (osvbng #1110): the text of each column of each row, rendered in
+	// the CP from the records that hold it. FAILED_PRECONDITION for a
+	// list no provider pages, which is small and read as entries.
+	Cells bool `protobuf:"varint,6,opt,name=cells,proto3" json:"cells,omitempty"`
+	// The table's columns, each a key of the list, a leaf directly
+	// under the entry's state container, or a path below that container
+	// (counters/in-octets); none for the keys and then every leaf
+	// directly under state, in the module's order. INVALID_ARGUMENT
+	// names a column the list has no leaf for.
+	Columns []string `protobuf:"bytes,7,rep,name=columns,proto3" json:"columns,omitempty"`
+	// where_column is the column a row is kept by when cells is set, by
+	// the same rule as a column; where_value and where_prefix apply to
+	// its text as printed.
+	WhereColumn   string `protobuf:"bytes,8,opt,name=where_column,json=whereColumn,proto3" json:"where_column,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -172,6 +187,27 @@ func (x *RowsRequest) GetLimit() uint32 {
 	return 0
 }
 
+func (x *RowsRequest) GetCells() bool {
+	if x != nil {
+		return x.Cells
+	}
+	return false
+}
+
+func (x *RowsRequest) GetColumns() []string {
+	if x != nil {
+		return x.Columns
+	}
+	return nil
+}
+
+func (x *RowsRequest) GetWhereColumn() string {
+	if x != nil {
+		return x.WhereColumn
+	}
+	return ""
+}
+
 type RowsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The page's entries as a JSON array (gNMI's JSON encoding, plain
@@ -182,7 +218,13 @@ type RowsResponse struct {
 	Total uint64 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	// Set on the last page when the limit ended the read with entries
 	// of the list still unread.
-	More          bool `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	More bool `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	// With cells: the columns' headers, on every page.
+	Header []string `protobuf:"bytes,4,rep,name=header,proto3" json:"header,omitempty"`
+	// With cells: the page's rows, a line a row, a tab between its
+	// cells. A tab, a newline and a backslash inside a cell are written
+	// \t, \n and \\; a cell with no value is "-".
+	Table         []byte `protobuf:"bytes,5,opt,name=table,proto3" json:"table,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -236,6 +278,20 @@ func (x *RowsResponse) GetMore() bool {
 		return x.More
 	}
 	return false
+}
+
+func (x *RowsResponse) GetHeader() []string {
+	if x != nil {
+		return x.Header
+	}
+	return nil
+}
+
+func (x *RowsResponse) GetTable() []byte {
+	if x != nil {
+		return x.Table
+	}
+	return nil
 }
 
 type EnterRequest struct {
@@ -1012,7 +1068,7 @@ const file_osvbng_mi_v1_mi_proto_rawDesc = "" +
 	"\n" +
 	"SetOptions\x12-\n" +
 	"\x12acknowledge_impact\x18\x01 \x03(\tR\x11acknowledgeImpact\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x9a\x01\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xed\x01\n" +
 	"\vRowsRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
@@ -1020,11 +1076,16 @@ const file_osvbng_mi_v1_mi_proto_rawDesc = "" +
 	"\vwhere_value\x18\x03 \x01(\tR\n" +
 	"whereValue\x12!\n" +
 	"\fwhere_prefix\x18\x04 \x01(\bR\vwherePrefix\x12\x14\n" +
-	"\x05limit\x18\x05 \x01(\rR\x05limit\"R\n" +
+	"\x05limit\x18\x05 \x01(\rR\x05limit\x12\x14\n" +
+	"\x05cells\x18\x06 \x01(\bR\x05cells\x12\x18\n" +
+	"\acolumns\x18\a \x03(\tR\acolumns\x12!\n" +
+	"\fwhere_column\x18\b \x01(\tR\vwhereColumn\"\x80\x01\n" +
 	"\fRowsResponse\x12\x18\n" +
 	"\aentries\x18\x01 \x01(\fR\aentries\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x04R\x05total\x12\x12\n" +
-	"\x04more\x18\x03 \x01(\bR\x04more\"\x0e\n" +
+	"\x04more\x18\x03 \x01(\bR\x04more\x12\x16\n" +
+	"\x06header\x18\x04 \x03(\tR\x06header\x12\x14\n" +
+	"\x05table\x18\x05 \x01(\fR\x05table\"\x0e\n" +
 	"\fEnterRequest\"8\n" +
 	"\rEnterResponse\x12'\n" +
 	"\x0fbase_generation\x18\x01 \x01(\x04R\x0ebaseGeneration\"7\n" +

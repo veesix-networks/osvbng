@@ -7,6 +7,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"time"
 
@@ -305,25 +306,140 @@ func (p *Pipeline) entry(r recordRef, pv *profilesView, caps map[string][]*upv1.
 // an IPv6-only one no IPv4 address).
 func (p *Pipeline) contextLeaves(sc *journalv1.SessionContext, pv *profilesView, status, forwarding string) map[string]any {
 	obj := map[string]any{"id": SessionID(sc.GetSubscriberKey()), "status": status}
-	set := func(name, val string) {
-		if val != "" {
+	group := pv.placementFor(sc).group
+	for _, name := range contextTextLeaves {
+		if val := contextLeaf(name, sc, group, forwarding); val != "" {
 			obj[name] = val
 		}
 	}
-	set("access-protocol", sc.GetAccessProtocol())
-	set("circuit", sc.GetCircuit())
-	set("resilience-group", pv.placementFor(sc).group)
-	set("forwarding-member", forwarding)
-	set("mac-address", sc.GetMacAddress())
-	set("username", sc.GetUsername())
-	set("subscriber-profile", sc.GetSubscriberProfile())
-	set("aaa-policy", sc.GetAaaPolicy())
-	set("service-profile", sc.GetServiceProfile())
-	set("ipv4-address", sc.GetIpv4Address())
 	if t := sc.GetEstablishedAt(); t != nil {
 		obj["established-at"] = uint64(t.AsTime().UnixNano())
 	}
 	return obj
+}
+
+// contextTextLeaves are the leaves of an entry's state that are text
+// out of the record and the placement: what contextLeaves renders for
+// the tree and Cells for a table, each through contextLeaf, so the
+// two cannot say different things.
+var contextTextLeaves = []string{
+	"access-protocol", "circuit", "resilience-group", "forwarding-member", "mac-address",
+	"username", "subscriber-profile", "aaa-policy", "service-profile", "ipv4-address",
+}
+
+// contextLeaf is one of contextTextLeaves for a record, empty when it
+// is not in use.
+func contextLeaf(name string, sc *journalv1.SessionContext, group, forwarding string) string {
+	switch name {
+	case "access-protocol":
+		return sc.GetAccessProtocol()
+	case "circuit":
+		return sc.GetCircuit()
+	case "resilience-group":
+		return group
+	case "forwarding-member":
+		return forwarding
+	case "mac-address":
+		return sc.GetMacAddress()
+	case "username":
+		return sc.GetUsername()
+	case "subscriber-profile":
+		return sc.GetSubscriberProfile()
+	case "aaa-policy":
+		return sc.GetAaaPolicy()
+	case "service-profile":
+		return sc.GetServiceProfile()
+	case "ipv4-address":
+		return sc.GetIpv4Address()
+	}
+	return ""
+}
+
+// cellLeaves is what Cells answers: every leaf directly under an
+// entry's state container but the key, which the list itself is.
+var cellLeaves = append([]string{"status", "established-at"}, contextTextLeaves...)
+
+// CellLeaves implements config.CellProvider for the subscriber list.
+func (sp stateProvider) CellLeaves(list config.Path) []string {
+	if len(list) != 3 || list[2].Name != "subscriber" || len(list[2].Keys) != 0 {
+		return nil
+	}
+	return cellLeaves
+}
+
+// Cells implements config.CellProvider: the leaves of each session as
+// entry renders them, written from the record with no object between
+// (osvbng #1110). A session's record is read under the mutex, a
+// session at a time as Provide reads it, and the row is handed on
+// outside it.
+func (sp stateProvider) Cells(_ config.Path, keys []string, leaves []string, row *config.CellRow, emit func(key string) bool) {
+	p := sp.p
+	pv := p.view()
+	placed := slices.Contains(leaves, "resilience-group") || slices.Contains(leaves, "forwarding-member")
+	for _, id := range keys {
+		r, ok := p.ref(id)
+		if !ok {
+			continue
+		}
+		row.Reset(len(leaves))
+		p.mu.Lock()
+		ok = p.cells(r, pv, placed, leaves, row)
+		p.mu.Unlock()
+		if ok && !emit(id) {
+			return
+		}
+	}
+}
+
+// cells sets one record's leaves as entry renders them. Caller holds
+// p.mu.
+func (p *Pipeline) cells(r recordRef, pv *profilesView, placed bool, leaves []string, row *config.CellRow) bool {
+	var sc *journalv1.SessionContext
+	var status, group, forwarding string
+	switch s := p.sessions[r.id]; {
+	case s != nil:
+		sc, status = s.sc, "ESTABLISHED"
+		if placed {
+			pl := pv.placementFor(sc)
+			group, forwarding = pl.group, pl.forwarding()
+		}
+	case r.acctID != "":
+		st := p.stopping[r.acctID]
+		if st == nil {
+			return false
+		}
+		sc, status, forwarding = st.sc, "TERMINATING", st.member
+		if placed {
+			group = pv.placementFor(sc).group
+		}
+	default:
+		a, ok := p.admissions[r.key]
+		if !ok {
+			return false
+		}
+		for i, name := range leaves {
+			switch name {
+			case "status":
+				row.String(i, "ADMITTING")
+			case "circuit":
+				row.String(i, a.circuit)
+			}
+		}
+		return true
+	}
+	for i, name := range leaves {
+		switch name {
+		case "status":
+			row.String(i, status)
+		case "established-at":
+			if t := sc.GetEstablishedAt(); t != nil {
+				row.Uint(i, uint64(t.AsTime().UnixNano()))
+			}
+		default:
+			row.String(i, contextLeaf(name, sc, group, forwarding))
+		}
+	}
+	return true
 }
 
 // countersBlock adds the block (ADR 0044 point 4; OS-7, OS-9, OS-10): the

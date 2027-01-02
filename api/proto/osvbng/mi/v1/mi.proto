@@ -96,6 +96,21 @@ message RowsRequest {
   bool where_prefix = 4;
   // The most entries to send; 0 for all of them.
   uint32 limit = 5;
+  // cells asks for the list as a table's cells in place of entries
+  // (osvbng #1110): the text of each column of each row, rendered in
+  // the CP from the records that hold it. FAILED_PRECONDITION for a
+  // list no provider pages, which is small and read as entries.
+  bool cells = 6;
+  // The table's columns, each a key of the list, a leaf directly
+  // under the entry's state container, or a path below that container
+  // (counters/in-octets); none for the keys and then every leaf
+  // directly under state, in the module's order. INVALID_ARGUMENT
+  // names a column the list has no leaf for.
+  repeated string columns = 7;
+  // where_column is the column a row is kept by when cells is set, by
+  // the same rule as a column; where_value and where_prefix apply to
+  // its text as printed.
+  string where_column = 8;
 }
 
 message RowsResponse {
@@ -108,6 +123,12 @@ message RowsResponse {
   // Set on the last page when the limit ended the read with entries
   // of the list still unread.
   bool more = 3;
+  // With cells: the columns' headers, on every page.
+  repeated string header = 4;
+  // With cells: the page's rows, a line a row, a tab between its
+  // cells. A tab, a newline and a backslash inside a cell are written
+  // \t, \n and \\; a cell with no value is "-".
+  bytes table = 5;
 }
 
 message EnterRequest {}

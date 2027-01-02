@@ -54,6 +54,9 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 	if len(p) == 0 || !e.IsList() || len(p[len(p)-1].Keys) != 0 {
 		return status.Errorf(codes.InvalidArgument, "%s is not a list without keys", p)
 	}
+	if req.GetCells() {
+		return s.cells(req, p, stream)
+	}
 	keep := func(entry any) bool {
 		if len(req.GetWhereLeaf()) == 0 {
 			return true
