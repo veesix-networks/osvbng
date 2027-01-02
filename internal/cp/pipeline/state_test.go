@@ -440,3 +440,15 @@ func TestRecordsReadSide(t *testing.T) {
 		}
 	}
 }
+
+// A session's id is derived on every punt and for every row of a
+// subscribers read, so it allocates its two strings and nothing else:
+// a replacer made a call built 9 KB of tables each time (osvbng #785).
+func TestSessionIDAllocatesOnlyItsStrings(t *testing.T) {
+	if got := SessionID("ac-g/02:00:00:00:10:00"); got != "sess-ac-g-020000001000" {
+		t.Fatalf("id %q", got)
+	}
+	if n := testing.AllocsPerRun(100, func() { SessionID("ac-g/02:00:00:00:10:00") }); n > 2 {
+		t.Fatalf("%v allocations a call", n)
+	}
+}

@@ -2819,8 +2819,14 @@ func arrivalTags(ref *cpriv1.CircuitRef) (outer, inner uint32) {
 // subscriber on every member of its group is the same entity (rule 5);
 // the lease record names its session by it (ADR 0031).
 func SessionID(key string) string {
-	return "sess-" + strings.NewReplacer(":", "", "/", "-").Replace(key)
+	return "sess-" + sessionIDChars.Replace(key)
 }
+
+// sessionIDChars is made once: a replacer builds its tables on first
+// use, about 9 KB, and one made a call cost that for every row of a
+// subscribers read and every punt (osvbng #785: a quarter of what a
+// read of 50,000 sessions allocated filling its tree).
+var sessionIDChars = strings.NewReplacer(":", "", "/", "-")
 
 func at(t *timestamppb.Timestamp) time.Time {
 	if t == nil {
