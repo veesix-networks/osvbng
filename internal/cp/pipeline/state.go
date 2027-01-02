@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
@@ -218,9 +219,41 @@ func (sp stateProvider) ListEntries(list config.Path) ([]string, bool) {
 	if len(list) != 3 || list[2].Name != "subscriber" || len(list[2].Keys) != 0 {
 		return nil, false
 	}
-	ids := sp.p.ids()
-	sort.Strings(ids)
-	return ids, true
+	return sortIDs(sp.p.ids()), true
+}
+
+// sortIDs puts the ids in order. A list of tens of thousands is
+// sorted as four parts at once and merged: one sort of 50,000 ids was
+// a third of what a table of them cost the CP (osvbng #1110), and a
+// read of state runs on the reader's goroutine with cores to spare.
+func sortIDs(ids []string) []string {
+	const parts = 4
+	if len(ids) < 8192 {
+		sort.Strings(ids)
+		return ids
+	}
+	var wg sync.WaitGroup
+	cut := func(i int) int { return i * len(ids) / parts }
+	for i := 0; i < parts; i++ {
+		wg.Add(1)
+		go func(part []string) {
+			defer wg.Done()
+			sort.Strings(part)
+		}(ids[cut(i):cut(i+1)])
+	}
+	wg.Wait()
+	merge := func(a, b []string) []string {
+		out := make([]string, 0, len(a)+len(b))
+		for len(a) > 0 && len(b) > 0 {
+			if b[0] < a[0] {
+				out, b = append(out, b[0]), b[1:]
+			} else {
+				out, a = append(out, a[0]), a[1:]
+			}
+		}
+		return append(append(out, a...), b...)
+	}
+	return merge(merge(ids[cut(0):cut(1)], ids[cut(1):cut(2)]), merge(ids[cut(2):cut(3)], ids[cut(3):cut(4)]))
 }
 
 // ids is every entry's id, as refs orders what holds it (a session
