@@ -194,11 +194,13 @@ func Load(mods []Module, opts ...Option) (*Schema, error) {
 		if mm.Prefix != nil { // covskip: goyang refuses a module without a prefix statement
 			s.prefixOf[m.Name] = mm.Prefix.Name
 		}
-		e, errs := s.ms.GetModule(m.Name)
-		if len(errs) > 0 { // covskip: Process above reports every error GetModule would; none has been seen past it
-			return nil, fmt.Errorf("%w: %s: %w", ErrSchema, m.Name, errors.Join(errs...))
-		}
-		s.entries[m.Name] = e
+		// The entry Process above made, from goyang's cache. Not
+		// Modules.GetModule: it runs Process again on every call, which
+		// drops the cache and converts every module anew, so a schema
+		// of forty modules was built forty-one times, 300 ms and 310 MB
+		// of allocation at every start of the CLI and of the CP where
+		// one build is 10 ms (osvbng #785).
+		s.entries[m.Name] = yang.ToEntry(mm)
 	}
 	// Every module's entry exists before any is walked: a uses-augment
 	// in one module may land in another's tree through a module
