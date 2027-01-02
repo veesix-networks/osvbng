@@ -261,10 +261,21 @@ stand before or after it.
 The control plane reads the subscriber list a page of 500 sessions at
 a time and the CLI prints each page as it arrives, so the first rows
 appear at once and neither holds the list. Column widths are the first
-page's; a longer value on a later page moves its own line. At 50,000
-sessions the first screen costs the control plane about 30 ms of work
-where the whole list in one read took over a second and 370 MiB, on a
-development machine.
+page's; a longer value on a later page moves its own line.
+
+What a show costs does not grow with the list. On the lab's hardware,
+with IPoE sessions up and the CLI run in the control plane's
+container:
+
+| Sessions | `show subscribers` | Control plane CPU for it | `show subscribers -all` |
+| --- | --- | --- | --- |
+| 5,000 | 0.24 s | 0.05 s | 0.40 s |
+| 20,000 | 0.24 s | 0.05 s | 1.06 s |
+| 50,000 | 0.25 s | 0.07 s | 2.19 s |
+
+The control plane's memory is the same before and after. Before 1.4.0
+the show of 50,000 sessions took 12.5 s and 20 CPU-seconds, and three
+of them grew the control plane by 1.4 GiB.
 
 `-where` filters inside the control plane, which still reads every
 session to test it, a page at a time: narrowing a list of 50,000 costs
