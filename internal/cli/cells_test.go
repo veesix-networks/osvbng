@@ -175,6 +175,11 @@ func TestAShowAsCellsLoadsNoSchema(t *testing.T) {
 		if code := run(args...); code != 0 || loads != i+1 {
 			t.Fatalf("%v: exit %d, the schema loaded %d times", args, code, loads)
 		}
+		// By words the list is the same list: read as cells all the
+		// same, once the words are a path, and never as entries.
+		if i == 0 && (len(f.rowsReqs) != 0 || len(f.cellReqs) != 3 || f.cellReqs[2].GetPath() != subscriberList) {
+			t.Fatalf("the list by its words: %d reads of entries, cells asked %v", len(f.rowsReqs), f.cellReqs)
+		}
 	}
 }
 
