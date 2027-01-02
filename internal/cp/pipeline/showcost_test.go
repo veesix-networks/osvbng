@@ -21,6 +21,55 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
+// BenchmarkSubscribersPage is one page of the subscriber list as the
+// mi service's Rows reads it (500 entries filled, encoded and
+// marshalled) out of lists of two sizes: a page must cost the same
+// whatever the list holds (YCLI-9, osvbng #785).
+func BenchmarkSubscribersPage(b *testing.B) {
+	for _, rows := range []int{5000, 50000} {
+		comp := startComponent(b)
+		commit(b, comp.Datastore(), groupDocument)
+		p := New(slog.Default(), &stubStore{}, stubInjector{}, comp.Datastore(), nil, nil, nil, nil, &captureFrontend{})
+		now := t0
+		for i := 0; i < rows; i++ {
+			key := fmt.Sprintf("ac-g/02:00:00:%02x:%02x:%02x", i>>16, (i>>8)&0xff, i&0xff)
+			sc := &journalv1.SessionContext{AccessProtocol: "IPOE", Circuit: "ac-g", MacAddress: key[5:], Username: fmt.Sprintf("user%d", i),
+				SubscriberProfile: "homes", AaaPolicy: "local", ServiceProfile: "basic", Ipv4Address: fmt.Sprintf("10.%d.%d.%d", i>>16, (i>>8)&0xff, i&0xff),
+				EstablishedAt: timestamppb.New(now), SubscriberKey: key, AccountingMember: "up1", AccountingSessionId: SessionID(key) + "-0001020304050607"}
+			s := &session{sc: sc, key: key, circuit: "ac-g", entityType: "ipoe_session", acct: p.newClocks(sc, now)}
+			s.acct.keep("up1", &upv1.SessionStatsReport{Counters: counters(uint64(i)), UpLocalTimeNs: uint64(now.UnixNano())}, now)
+			p.sessions[SessionID(key)] = s
+		}
+		if err := comp.AddProviders(p.StateProvider()); err != nil {
+			b.Fatal(err)
+		}
+		list := append(append(config.Path(nil), SubscribersPath...), config.Elem{Name: "subscriber"})
+		ids, _ := comp.Entries(list)
+		prefixes := make([]config.Path, 500)
+		for i, id := range ids[:500] {
+			prefixes[i] = SubscriberEntry(id)
+		}
+		b.Run(fmt.Sprintf("of %d", rows), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				page, err := comp.State(context.Background(), nil, prefixes)
+				if err != nil {
+					b.Fatal(err)
+				}
+				for _, at := range prefixes {
+					v, err := page.EncodeStateJSON(at, false, false)
+					if err != nil {
+						b.Fatal(err)
+					}
+					if _, err := json.Marshal(v); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestShowCostByStage is a measurement, run by hand with SHOWCOST=1:
 // what each step of a Get of the whole subscriber list costs the CP,
 // at the sizes tests/55 reads (context/design/cli-grammar.md "What a

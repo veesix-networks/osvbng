@@ -147,6 +147,15 @@ A Show Of The Subscribers Is Bounded
         ${rc}    ${cost} =    Run And Return Rc And Output    sudo python3 ${CURDIR}/../lib/show-cost.py ${cp} 3 ${flags} 2>&1
         Log    a show of the subscribers, ${name}: ${cost}    console=yes
     END
+    # Where the control plane spends a show of every row: its CPU
+    # profile over ten of them.
+    ${dir} =    Profile Directory
+    ${prof} =    Start Process    ${FETCH_PROFILES}    ${cp}    6060    10    ${dir}    show
+    ...    stdout=${dir}/show-fetch.log    stderr=STDOUT
+    ${rc}    ${cost} =    Run And Return Rc And Output    sudo python3 ${CURDIR}/../lib/show-cost.py ${cp} 6 -all 2>&1
+    ${r} =    Wait For Process    ${prof}    timeout=60s
+    ${top} =    Get File    ${dir}/show-profile.txt
+    Log    the control plane over shows of every row:\n${top}    console=yes
 
 Every Home Has Its Line
     ${out} =    Execute VPP Command    ${up1}    show bng_ipoe sessions
