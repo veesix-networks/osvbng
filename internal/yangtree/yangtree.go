@@ -95,9 +95,9 @@ func Render(w io.Writer, sources []Source, models []string) error {
 			continue
 		}
 		// Process already walked every module and returned its errors,
-		// so a second look at them here has nothing left to find.
-		e, _ := ms.GetModule(m.Name)
-		byName[m.Name] = e
+		// so the entry is the one it made: GetModule would run Process
+		// again for every module asked (internal/cp/config Load).
+		byName[m.Name] = yang.ToEntry(m)
 		selector[m.Name] = m.Name
 		selector[strings.TrimSuffix(fileOf(m), ".yang")] = m.Name
 	}
