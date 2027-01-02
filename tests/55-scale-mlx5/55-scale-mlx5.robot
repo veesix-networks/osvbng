@@ -69,7 +69,7 @@ Suite Teardown      Destroy Box
 ${lab-name}         osvbng-scale-mlx5
 ${lab-file}         ${CURDIR}/55-scale-mlx5.clab.yml
 ${box}              ${CURDIR}/../../deploy/box
-${compose}          docker compose --env-file ${CURDIR}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml
+${compose}          docker compose --env-file ${CURDIR}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml -f ${CURDIR}/profile.yml
 ${cp}               osvbng-cp-1
 ${up}               osvbng-up-1
 ${redis}            osvbng-redis-1
@@ -843,6 +843,18 @@ Show Cost
         ...    ELSE    Create Dictionary    error=${out}
         Set To Dictionary    ${cost}    ${name}=${one}
     END
+    # Where the CP spends a show of every row, by name: its CPU profile
+    # over twenty seconds of them (profile.yml; the CP is on the
+    # management network at the address the first case gave it), kept
+    # beside the log. Read, not judged.
+    ${dir} =    Evaluate    os.path.dirname($LOG_FILE)    modules=os
+    ${sessions} =    Evaluate    $cost['all'].get('rows', 0)
+    ${file} =    Set Variable    ${dir}/show-all-${sessions}.pb.gz
+    ${prof} =    Start Process    curl    -sf    -o    ${file}    http://172.31.100.10:6060/debug/pprof/profile?seconds\=20
+    Run And Return Rc And Output    sudo python3 ${show-cost} ${cp} 4 -all 2>&1
+    ${r} =    Wait For Process    ${prof}    timeout=60s
+    ${rc}    ${top} =    Run And Return Rc And Output    go tool pprof -top -cum -nodecount=70 ${file} 2>&1
+    Log    the control plane over shows of every one of ${sessions} rows:\n${top}    console=yes
     RETURN    ${cost}
 
 Record Result
