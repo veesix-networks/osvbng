@@ -144,6 +144,14 @@ type fake struct {
 	// counter that rose between two reads.
 	later map[string]string
 	reads map[string]int
+	// The paged read (rows_test.go): what each Rows carried, the page
+	// size in entries (500 when unset), and a CP that has no Rows.
+	rowsReqs []*miv1.RowsRequest
+	rowsPage int
+	noRows   bool
+	// rowsRaw is sent as a page's entries as it is, for a page that is
+	// not what the CP sends.
+	rowsRaw []byte
 	// The transaction verbs (configure_test.go): what each call
 	// carried, the diff to answer, one error for every verb.
 	users   []string
@@ -615,10 +623,12 @@ func selfSigned(t *testing.T, dir string) (tls.Certificate, string) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, ca
 }
 
-// A list's reply is one message: `show subscribers` with more
+// A Get's reply is one message: `show subscribers` with more
 // subscribers than fit gRPC's default of 4 MiB is printed whole,
 // every row of it (found at 65,000 subscribers on the load rig, where
-// the reply is 56 MiB).
+// the reply is 56 MiB). A show of a list reads pages since osvbng #785
+// and no message of it is that large; the one message is still what a
+// CP from before that answers, and what a tree of a large node is.
 func TestAListLargerThanTheDefaultMessageIsShown(t *testing.T) {
 	const n = 40000
 	var b strings.Builder
@@ -637,7 +647,7 @@ func TestAListLargerThanTheDefaultMessageIsShown(t *testing.T) {
 	small := answers[path]
 	answers[path] = b.String()
 	t.Cleanup(func() { answers[path] = small })
-	addr := serve(t, &fake{}, nil)
+	addr := serve(t, &fake{noRows: true}, nil)
 	out, errw, code := run(t, context.Background(), "-addr", addr, "show", "subscribers")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errw)

@@ -27,14 +27,21 @@ import (
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
 
-// callTimeout bounds a show or an action; a Get of the whole
-// subscribers list at 50k sessions answers in about a second
-// (BenchmarkSubscribersProvider), an action in milliseconds.
+// callTimeout bounds a show or an action. A show of a list reads its
+// first rows in a page's time whatever the list holds (show.go,
+// showRows); with -all it streams every page, and the whole
+// subscribers list at 50,000 sessions took 12.5 s on hardware when it
+// was read in one Get (context/design/cli-grammar.md "What a show
+// costs today"). An action answers in milliseconds.
 const callTimeout = 60 * time.Second
 
 const usage = `usage: osvbng [-addr host:port] [-ca file] [-server-name name] [-token-file file | -user name] [-cert file -key file] <command>
 
   show <words>                      the state the words name: a table for a list, else a tree
+  show <list> [-where <leaf> <value>] [-all]
+                                    a list prints its first 1000 rows and says how many it holds;
+                                    -where keeps the rows whose leaf is the value (olt1) or begins
+                                    with it (olt*), -all prints every row
   show <view> [-over <time>]        a view: %s
                                     -over 10s: its counters' rise in that time
   show osvbng-show:/<show>[user-plane=<name>]
@@ -196,7 +203,7 @@ func Run(ctx context.Context, s *config.Schema, args []string, stdout, stderr io
 	mi := miv1.NewManagementServiceClient(conn)
 	switch cmd.name {
 	case "show":
-		err = show(ctx, gpb.NewGNMIClient(conn), s, cmd.arg, cmd.over, stdout)
+		err = show(ctx, gpb.NewGNMIClient(conn), mi, s, cmd.arg, cmd.over, cmd.rows, stdout)
 	case "support-capture":
 		err = capture(ctx, gpb.NewGNMIClient(conn), s, cmd.capture, stdout)
 	case "watch":
@@ -240,6 +247,7 @@ type command struct {
 	acknowledge []string
 	listViews   bool
 	over        time.Duration // a view's counters over this long
+	rows        rowsAsk       // a show's -where and -all
 	capture     captureAsk
 }
 
@@ -302,15 +310,47 @@ func parse(args []string) (command, error) {
 		if len(args) == 1 && args[0] == "show" {
 			return command{listViews: true}, nil
 		}
-		if args[0] == "show" && len(args) == 4 && isView(args[1:2]) && args[2] == "-over" {
-			over, err := time.ParseDuration(args[3])
-			if err != nil || over <= 0 || over > callTimeout/2 {
-				return command{}, fmt.Errorf("-over takes a time of up to %s, as 10s", callTimeout/2)
+		if args[0] == "show" {
+			// The flags may stand anywhere after the verb; what is left
+			// is the view, the words or the path.
+			c := command{name: "show"}
+			var rest []string
+			for i := 1; i < len(args); i++ {
+				switch args[i] {
+				case "-all":
+					c.rows.all = true
+				case "-where":
+					if i+2 >= len(args) {
+						return command{}, fmt.Errorf("-where takes a leaf and a value, as -where circuit olt1")
+					}
+					c.rows.leaf, c.rows.value = args[i+1], args[i+2]
+					i += 2
+				case "-over":
+					var err error
+					if i+1 < len(args) {
+						c.over, err = time.ParseDuration(args[i+1])
+					}
+					if i+1 >= len(args) || err != nil || c.over <= 0 || c.over > callTimeout/2 {
+						return command{}, fmt.Errorf("-over takes a time of up to %s, as 10s", callTimeout/2)
+					}
+					i++
+				default:
+					rest = append(rest, args[i])
+				}
 			}
-			return command{name: "show", arg: args[1], over: over}, nil
-		}
-		if args[0] == "show" && !pathForm(args[1]) && !isView(args[1:]) {
-			return command{name: "show", words: args[1:]}, nil
+			switch {
+			case len(rest) == 0:
+				return command{}, fmt.Errorf("show takes a view, words or a path")
+			case c.over > 0 && !isView(rest):
+				return command{}, fmt.Errorf("-over takes a view: %s", usageViews())
+			case !pathForm(rest[0]) && !isView(rest):
+				c.words = rest
+				return c, nil
+			case len(rest) != 1:
+				return command{}, fmt.Errorf("show takes one path")
+			}
+			c.arg = rest[0]
+			return c, nil
 		}
 		if len(args) != 2 {
 			return command{}, fmt.Errorf("%s takes one path", args[0])

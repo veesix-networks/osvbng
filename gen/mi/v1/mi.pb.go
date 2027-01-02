@@ -89,6 +89,155 @@ func (x *SetOptions) GetMessage() string {
 	return ""
 }
 
+type RowsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The list in the datastore's string form, no keys on its last
+	// element: /subscriber-management/subscribers/subscriber.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// where_leaf names one leaf of an entry by its path inside the
+	// entry (state, circuit); empty for every entry. An entry is kept
+	// when the leaf's value equals where_value, or begins with it when
+	// where_prefix is set. The test is made in the CP, a page at a time.
+	WhereLeaf   []string `protobuf:"bytes,2,rep,name=where_leaf,json=whereLeaf,proto3" json:"where_leaf,omitempty"`
+	WhereValue  string   `protobuf:"bytes,3,opt,name=where_value,json=whereValue,proto3" json:"where_value,omitempty"`
+	WherePrefix bool     `protobuf:"varint,4,opt,name=where_prefix,json=wherePrefix,proto3" json:"where_prefix,omitempty"`
+	// The most entries to send; 0 for all of them.
+	Limit         uint32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RowsRequest) Reset() {
+	*x = RowsRequest{}
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RowsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RowsRequest) ProtoMessage() {}
+
+func (x *RowsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RowsRequest.ProtoReflect.Descriptor instead.
+func (*RowsRequest) Descriptor() ([]byte, []int) {
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *RowsRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *RowsRequest) GetWhereLeaf() []string {
+	if x != nil {
+		return x.WhereLeaf
+	}
+	return nil
+}
+
+func (x *RowsRequest) GetWhereValue() string {
+	if x != nil {
+		return x.WhereValue
+	}
+	return ""
+}
+
+func (x *RowsRequest) GetWherePrefix() bool {
+	if x != nil {
+		return x.WherePrefix
+	}
+	return false
+}
+
+func (x *RowsRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type RowsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The page's entries as a JSON array (gNMI's JSON encoding, plain
+	// names), each as a Get of type STATE of that entry renders it.
+	Entries []byte `protobuf:"bytes,1,opt,name=entries,proto3" json:"entries,omitempty"`
+	// How many entries the list held when the read began, whatever the
+	// filter keeps. On every page.
+	Total uint64 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
+	// Set on the last page when the limit ended the read with entries
+	// of the list still unread.
+	More          bool `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RowsResponse) Reset() {
+	*x = RowsResponse{}
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RowsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RowsResponse) ProtoMessage() {}
+
+func (x *RowsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RowsResponse.ProtoReflect.Descriptor instead.
+func (*RowsResponse) Descriptor() ([]byte, []int) {
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *RowsResponse) GetEntries() []byte {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
+}
+
+func (x *RowsResponse) GetTotal() uint64 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *RowsResponse) GetMore() bool {
+	if x != nil {
+		return x.More
+	}
+	return false
+}
+
 type EnterRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -97,7 +246,7 @@ type EnterRequest struct {
 
 func (x *EnterRequest) Reset() {
 	*x = EnterRequest{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[1]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -109,7 +258,7 @@ func (x *EnterRequest) String() string {
 func (*EnterRequest) ProtoMessage() {}
 
 func (x *EnterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[1]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -122,7 +271,7 @@ func (x *EnterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnterRequest.ProtoReflect.Descriptor instead.
 func (*EnterRequest) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{1}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{3}
 }
 
 type EnterResponse struct {
@@ -135,7 +284,7 @@ type EnterResponse struct {
 
 func (x *EnterResponse) Reset() {
 	*x = EnterResponse{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[2]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -147,7 +296,7 @@ func (x *EnterResponse) String() string {
 func (*EnterResponse) ProtoMessage() {}
 
 func (x *EnterResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[2]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -160,7 +309,7 @@ func (x *EnterResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnterResponse.ProtoReflect.Descriptor instead.
 func (*EnterResponse) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{2}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *EnterResponse) GetBaseGeneration() uint64 {
@@ -183,7 +332,7 @@ type EditRequest struct {
 
 func (x *EditRequest) Reset() {
 	*x = EditRequest{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[3]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -195,7 +344,7 @@ func (x *EditRequest) String() string {
 func (*EditRequest) ProtoMessage() {}
 
 func (x *EditRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[3]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -208,7 +357,7 @@ func (x *EditRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditRequest.ProtoReflect.Descriptor instead.
 func (*EditRequest) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{3}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *EditRequest) GetPath() string {
@@ -233,7 +382,7 @@ type EditResponse struct {
 
 func (x *EditResponse) Reset() {
 	*x = EditResponse{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[4]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -245,7 +394,7 @@ func (x *EditResponse) String() string {
 func (*EditResponse) ProtoMessage() {}
 
 func (x *EditResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[4]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -258,7 +407,7 @@ func (x *EditResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditResponse.ProtoReflect.Descriptor instead.
 func (*EditResponse) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{4}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{6}
 }
 
 type DeleteRequest struct {
@@ -270,7 +419,7 @@ type DeleteRequest struct {
 
 func (x *DeleteRequest) Reset() {
 	*x = DeleteRequest{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[5]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -282,7 +431,7 @@ func (x *DeleteRequest) String() string {
 func (*DeleteRequest) ProtoMessage() {}
 
 func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[5]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -295,7 +444,7 @@ func (x *DeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRequest) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{5}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *DeleteRequest) GetPath() string {
@@ -313,7 +462,7 @@ type DeleteResponse struct {
 
 func (x *DeleteResponse) Reset() {
 	*x = DeleteResponse{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[6]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -325,7 +474,7 @@ func (x *DeleteResponse) String() string {
 func (*DeleteResponse) ProtoMessage() {}
 
 func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[6]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -338,7 +487,7 @@ func (x *DeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteResponse) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{6}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{8}
 }
 
 type DiffRequest struct {
@@ -349,7 +498,7 @@ type DiffRequest struct {
 
 func (x *DiffRequest) Reset() {
 	*x = DiffRequest{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[7]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -361,7 +510,7 @@ func (x *DiffRequest) String() string {
 func (*DiffRequest) ProtoMessage() {}
 
 func (x *DiffRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[7]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -374,7 +523,7 @@ func (x *DiffRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiffRequest.ProtoReflect.Descriptor instead.
 func (*DiffRequest) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{7}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{9}
 }
 
 type DiffResponse struct {
@@ -386,7 +535,7 @@ type DiffResponse struct {
 
 func (x *DiffResponse) Reset() {
 	*x = DiffResponse{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[8]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -398,7 +547,7 @@ func (x *DiffResponse) String() string {
 func (*DiffResponse) ProtoMessage() {}
 
 func (x *DiffResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[8]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -411,7 +560,7 @@ func (x *DiffResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiffResponse.ProtoReflect.Descriptor instead.
 func (*DiffResponse) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{8}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DiffResponse) GetChanges() []*Change {
@@ -440,7 +589,7 @@ type Change struct {
 
 func (x *Change) Reset() {
 	*x = Change{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[9]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -452,7 +601,7 @@ func (x *Change) String() string {
 func (*Change) ProtoMessage() {}
 
 func (x *Change) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[9]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -465,7 +614,7 @@ func (x *Change) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Change.ProtoReflect.Descriptor instead.
 func (*Change) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{9}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Change) GetPath() string {
@@ -518,7 +667,7 @@ type ValidateRequest struct {
 
 func (x *ValidateRequest) Reset() {
 	*x = ValidateRequest{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[10]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -530,7 +679,7 @@ func (x *ValidateRequest) String() string {
 func (*ValidateRequest) ProtoMessage() {}
 
 func (x *ValidateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[10]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -543,7 +692,7 @@ func (x *ValidateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateRequest.ProtoReflect.Descriptor instead.
 func (*ValidateRequest) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{10}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{12}
 }
 
 type ValidateResponse struct {
@@ -554,7 +703,7 @@ type ValidateResponse struct {
 
 func (x *ValidateResponse) Reset() {
 	*x = ValidateResponse{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[11]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -566,7 +715,7 @@ func (x *ValidateResponse) String() string {
 func (*ValidateResponse) ProtoMessage() {}
 
 func (x *ValidateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[11]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -579,7 +728,7 @@ func (x *ValidateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateResponse.ProtoReflect.Descriptor instead.
 func (*ValidateResponse) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{11}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{13}
 }
 
 type CommitRequest struct {
@@ -595,7 +744,7 @@ type CommitRequest struct {
 
 func (x *CommitRequest) Reset() {
 	*x = CommitRequest{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[12]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -607,7 +756,7 @@ func (x *CommitRequest) String() string {
 func (*CommitRequest) ProtoMessage() {}
 
 func (x *CommitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[12]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +769,7 @@ func (x *CommitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitRequest.ProtoReflect.Descriptor instead.
 func (*CommitRequest) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{12}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *CommitRequest) GetMessage() string {
@@ -646,7 +795,7 @@ type CommitResponse struct {
 
 func (x *CommitResponse) Reset() {
 	*x = CommitResponse{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[13]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -658,7 +807,7 @@ func (x *CommitResponse) String() string {
 func (*CommitResponse) ProtoMessage() {}
 
 func (x *CommitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[13]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -671,7 +820,7 @@ func (x *CommitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitResponse.ProtoReflect.Descriptor instead.
 func (*CommitResponse) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{13}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CommitResponse) GetGeneration() uint64 {
@@ -689,7 +838,7 @@ type DiscardRequest struct {
 
 func (x *DiscardRequest) Reset() {
 	*x = DiscardRequest{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[14]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -701,7 +850,7 @@ func (x *DiscardRequest) String() string {
 func (*DiscardRequest) ProtoMessage() {}
 
 func (x *DiscardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[14]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -714,7 +863,7 @@ func (x *DiscardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscardRequest.ProtoReflect.Descriptor instead.
 func (*DiscardRequest) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{14}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{16}
 }
 
 type DiscardResponse struct {
@@ -725,7 +874,7 @@ type DiscardResponse struct {
 
 func (x *DiscardResponse) Reset() {
 	*x = DiscardResponse{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[15]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -737,7 +886,7 @@ func (x *DiscardResponse) String() string {
 func (*DiscardResponse) ProtoMessage() {}
 
 func (x *DiscardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[15]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -750,7 +899,7 @@ func (x *DiscardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiscardResponse.ProtoReflect.Descriptor instead.
 func (*DiscardResponse) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{15}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{17}
 }
 
 type ActionRequest struct {
@@ -767,7 +916,7 @@ type ActionRequest struct {
 
 func (x *ActionRequest) Reset() {
 	*x = ActionRequest{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[16]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -779,7 +928,7 @@ func (x *ActionRequest) String() string {
 func (*ActionRequest) ProtoMessage() {}
 
 func (x *ActionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[16]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -792,7 +941,7 @@ func (x *ActionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionRequest.ProtoReflect.Descriptor instead.
 func (*ActionRequest) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{16}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ActionRequest) GetPath() string {
@@ -820,7 +969,7 @@ type ActionResponse struct {
 
 func (x *ActionResponse) Reset() {
 	*x = ActionResponse{}
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[17]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -832,7 +981,7 @@ func (x *ActionResponse) String() string {
 func (*ActionResponse) ProtoMessage() {}
 
 func (x *ActionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[17]
+	mi := &file_osvbng_mi_v1_mi_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -845,7 +994,7 @@ func (x *ActionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionResponse.ProtoReflect.Descriptor instead.
 func (*ActionResponse) Descriptor() ([]byte, []int) {
-	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{17}
+	return file_osvbng_mi_v1_mi_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ActionResponse) GetOutput() string {
@@ -863,7 +1012,19 @@ const file_osvbng_mi_v1_mi_proto_rawDesc = "" +
 	"\n" +
 	"SetOptions\x12-\n" +
 	"\x12acknowledge_impact\x18\x01 \x03(\tR\x11acknowledgeImpact\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\x0e\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x9a\x01\n" +
+	"\vRowsRequest\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1d\n" +
+	"\n" +
+	"where_leaf\x18\x02 \x03(\tR\twhereLeaf\x12\x1f\n" +
+	"\vwhere_value\x18\x03 \x01(\tR\n" +
+	"whereValue\x12!\n" +
+	"\fwhere_prefix\x18\x04 \x01(\bR\vwherePrefix\x12\x14\n" +
+	"\x05limit\x18\x05 \x01(\rR\x05limit\"R\n" +
+	"\fRowsResponse\x12\x18\n" +
+	"\aentries\x18\x01 \x01(\fR\aentries\x12\x14\n" +
+	"\x05total\x18\x02 \x01(\x04R\x05total\x12\x12\n" +
+	"\x04more\x18\x03 \x01(\bR\x04more\"\x0e\n" +
 	"\fEnterRequest\"8\n" +
 	"\rEnterResponse\x12'\n" +
 	"\x0fbase_generation\x18\x01 \x01(\x04R\x0ebaseGeneration\"7\n" +
@@ -899,7 +1060,7 @@ const file_osvbng_mi_v1_mi_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
 	"\x05input\x18\x02 \x01(\tR\x05input\"(\n" +
 	"\x0eActionResponse\x12\x16\n" +
-	"\x06output\x18\x01 \x01(\tR\x06output2\xb5\x04\n" +
+	"\x06output\x18\x01 \x01(\tR\x06output2\xf6\x04\n" +
 	"\x11ManagementService\x12C\n" +
 	"\x06Action\x12\x1b.osvbng.mi.v1.ActionRequest\x1a\x1c.osvbng.mi.v1.ActionResponse\x12@\n" +
 	"\x05Enter\x12\x1a.osvbng.mi.v1.EnterRequest\x1a\x1b.osvbng.mi.v1.EnterResponse\x12=\n" +
@@ -908,7 +1069,8 @@ const file_osvbng_mi_v1_mi_proto_rawDesc = "" +
 	"\x04Diff\x12\x19.osvbng.mi.v1.DiffRequest\x1a\x1a.osvbng.mi.v1.DiffResponse\x12I\n" +
 	"\bValidate\x12\x1d.osvbng.mi.v1.ValidateRequest\x1a\x1e.osvbng.mi.v1.ValidateResponse\x12C\n" +
 	"\x06Commit\x12\x1b.osvbng.mi.v1.CommitRequest\x1a\x1c.osvbng.mi.v1.CommitResponse\x12F\n" +
-	"\aDiscard\x12\x1c.osvbng.mi.v1.DiscardRequest\x1a\x1d.osvbng.mi.v1.DiscardResponseB2Z0github.com/veesix-networks/osvbng/gen/mi/v1;miv1b\x06proto3"
+	"\aDiscard\x12\x1c.osvbng.mi.v1.DiscardRequest\x1a\x1d.osvbng.mi.v1.DiscardResponse\x12?\n" +
+	"\x04Rows\x12\x19.osvbng.mi.v1.RowsRequest\x1a\x1a.osvbng.mi.v1.RowsResponse0\x01B2Z0github.com/veesix-networks/osvbng/gen/mi/v1;miv1b\x06proto3"
 
 var (
 	file_osvbng_mi_v1_mi_proto_rawDescOnce sync.Once
@@ -922,47 +1084,51 @@ func file_osvbng_mi_v1_mi_proto_rawDescGZIP() []byte {
 	return file_osvbng_mi_v1_mi_proto_rawDescData
 }
 
-var file_osvbng_mi_v1_mi_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_osvbng_mi_v1_mi_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_osvbng_mi_v1_mi_proto_goTypes = []any{
 	(*SetOptions)(nil),       // 0: osvbng.mi.v1.SetOptions
-	(*EnterRequest)(nil),     // 1: osvbng.mi.v1.EnterRequest
-	(*EnterResponse)(nil),    // 2: osvbng.mi.v1.EnterResponse
-	(*EditRequest)(nil),      // 3: osvbng.mi.v1.EditRequest
-	(*EditResponse)(nil),     // 4: osvbng.mi.v1.EditResponse
-	(*DeleteRequest)(nil),    // 5: osvbng.mi.v1.DeleteRequest
-	(*DeleteResponse)(nil),   // 6: osvbng.mi.v1.DeleteResponse
-	(*DiffRequest)(nil),      // 7: osvbng.mi.v1.DiffRequest
-	(*DiffResponse)(nil),     // 8: osvbng.mi.v1.DiffResponse
-	(*Change)(nil),           // 9: osvbng.mi.v1.Change
-	(*ValidateRequest)(nil),  // 10: osvbng.mi.v1.ValidateRequest
-	(*ValidateResponse)(nil), // 11: osvbng.mi.v1.ValidateResponse
-	(*CommitRequest)(nil),    // 12: osvbng.mi.v1.CommitRequest
-	(*CommitResponse)(nil),   // 13: osvbng.mi.v1.CommitResponse
-	(*DiscardRequest)(nil),   // 14: osvbng.mi.v1.DiscardRequest
-	(*DiscardResponse)(nil),  // 15: osvbng.mi.v1.DiscardResponse
-	(*ActionRequest)(nil),    // 16: osvbng.mi.v1.ActionRequest
-	(*ActionResponse)(nil),   // 17: osvbng.mi.v1.ActionResponse
+	(*RowsRequest)(nil),      // 1: osvbng.mi.v1.RowsRequest
+	(*RowsResponse)(nil),     // 2: osvbng.mi.v1.RowsResponse
+	(*EnterRequest)(nil),     // 3: osvbng.mi.v1.EnterRequest
+	(*EnterResponse)(nil),    // 4: osvbng.mi.v1.EnterResponse
+	(*EditRequest)(nil),      // 5: osvbng.mi.v1.EditRequest
+	(*EditResponse)(nil),     // 6: osvbng.mi.v1.EditResponse
+	(*DeleteRequest)(nil),    // 7: osvbng.mi.v1.DeleteRequest
+	(*DeleteResponse)(nil),   // 8: osvbng.mi.v1.DeleteResponse
+	(*DiffRequest)(nil),      // 9: osvbng.mi.v1.DiffRequest
+	(*DiffResponse)(nil),     // 10: osvbng.mi.v1.DiffResponse
+	(*Change)(nil),           // 11: osvbng.mi.v1.Change
+	(*ValidateRequest)(nil),  // 12: osvbng.mi.v1.ValidateRequest
+	(*ValidateResponse)(nil), // 13: osvbng.mi.v1.ValidateResponse
+	(*CommitRequest)(nil),    // 14: osvbng.mi.v1.CommitRequest
+	(*CommitResponse)(nil),   // 15: osvbng.mi.v1.CommitResponse
+	(*DiscardRequest)(nil),   // 16: osvbng.mi.v1.DiscardRequest
+	(*DiscardResponse)(nil),  // 17: osvbng.mi.v1.DiscardResponse
+	(*ActionRequest)(nil),    // 18: osvbng.mi.v1.ActionRequest
+	(*ActionResponse)(nil),   // 19: osvbng.mi.v1.ActionResponse
 }
 var file_osvbng_mi_v1_mi_proto_depIdxs = []int32{
-	9,  // 0: osvbng.mi.v1.DiffResponse.changes:type_name -> osvbng.mi.v1.Change
-	16, // 1: osvbng.mi.v1.ManagementService.Action:input_type -> osvbng.mi.v1.ActionRequest
-	1,  // 2: osvbng.mi.v1.ManagementService.Enter:input_type -> osvbng.mi.v1.EnterRequest
-	3,  // 3: osvbng.mi.v1.ManagementService.Edit:input_type -> osvbng.mi.v1.EditRequest
-	5,  // 4: osvbng.mi.v1.ManagementService.Delete:input_type -> osvbng.mi.v1.DeleteRequest
-	7,  // 5: osvbng.mi.v1.ManagementService.Diff:input_type -> osvbng.mi.v1.DiffRequest
-	10, // 6: osvbng.mi.v1.ManagementService.Validate:input_type -> osvbng.mi.v1.ValidateRequest
-	12, // 7: osvbng.mi.v1.ManagementService.Commit:input_type -> osvbng.mi.v1.CommitRequest
-	14, // 8: osvbng.mi.v1.ManagementService.Discard:input_type -> osvbng.mi.v1.DiscardRequest
-	17, // 9: osvbng.mi.v1.ManagementService.Action:output_type -> osvbng.mi.v1.ActionResponse
-	2,  // 10: osvbng.mi.v1.ManagementService.Enter:output_type -> osvbng.mi.v1.EnterResponse
-	4,  // 11: osvbng.mi.v1.ManagementService.Edit:output_type -> osvbng.mi.v1.EditResponse
-	6,  // 12: osvbng.mi.v1.ManagementService.Delete:output_type -> osvbng.mi.v1.DeleteResponse
-	8,  // 13: osvbng.mi.v1.ManagementService.Diff:output_type -> osvbng.mi.v1.DiffResponse
-	11, // 14: osvbng.mi.v1.ManagementService.Validate:output_type -> osvbng.mi.v1.ValidateResponse
-	13, // 15: osvbng.mi.v1.ManagementService.Commit:output_type -> osvbng.mi.v1.CommitResponse
-	15, // 16: osvbng.mi.v1.ManagementService.Discard:output_type -> osvbng.mi.v1.DiscardResponse
-	9,  // [9:17] is the sub-list for method output_type
-	1,  // [1:9] is the sub-list for method input_type
+	11, // 0: osvbng.mi.v1.DiffResponse.changes:type_name -> osvbng.mi.v1.Change
+	18, // 1: osvbng.mi.v1.ManagementService.Action:input_type -> osvbng.mi.v1.ActionRequest
+	3,  // 2: osvbng.mi.v1.ManagementService.Enter:input_type -> osvbng.mi.v1.EnterRequest
+	5,  // 3: osvbng.mi.v1.ManagementService.Edit:input_type -> osvbng.mi.v1.EditRequest
+	7,  // 4: osvbng.mi.v1.ManagementService.Delete:input_type -> osvbng.mi.v1.DeleteRequest
+	9,  // 5: osvbng.mi.v1.ManagementService.Diff:input_type -> osvbng.mi.v1.DiffRequest
+	12, // 6: osvbng.mi.v1.ManagementService.Validate:input_type -> osvbng.mi.v1.ValidateRequest
+	14, // 7: osvbng.mi.v1.ManagementService.Commit:input_type -> osvbng.mi.v1.CommitRequest
+	16, // 8: osvbng.mi.v1.ManagementService.Discard:input_type -> osvbng.mi.v1.DiscardRequest
+	1,  // 9: osvbng.mi.v1.ManagementService.Rows:input_type -> osvbng.mi.v1.RowsRequest
+	19, // 10: osvbng.mi.v1.ManagementService.Action:output_type -> osvbng.mi.v1.ActionResponse
+	4,  // 11: osvbng.mi.v1.ManagementService.Enter:output_type -> osvbng.mi.v1.EnterResponse
+	6,  // 12: osvbng.mi.v1.ManagementService.Edit:output_type -> osvbng.mi.v1.EditResponse
+	8,  // 13: osvbng.mi.v1.ManagementService.Delete:output_type -> osvbng.mi.v1.DeleteResponse
+	10, // 14: osvbng.mi.v1.ManagementService.Diff:output_type -> osvbng.mi.v1.DiffResponse
+	13, // 15: osvbng.mi.v1.ManagementService.Validate:output_type -> osvbng.mi.v1.ValidateResponse
+	15, // 16: osvbng.mi.v1.ManagementService.Commit:output_type -> osvbng.mi.v1.CommitResponse
+	17, // 17: osvbng.mi.v1.ManagementService.Discard:output_type -> osvbng.mi.v1.DiscardResponse
+	2,  // 18: osvbng.mi.v1.ManagementService.Rows:output_type -> osvbng.mi.v1.RowsResponse
+	10, // [10:19] is the sub-list for method output_type
+	1,  // [1:10] is the sub-list for method input_type
 	1,  // [1:1] is the sub-list for extension type_name
 	1,  // [1:1] is the sub-list for extension extendee
 	0,  // [0:1] is the sub-list for field type_name
@@ -979,7 +1145,7 @@ func file_osvbng_mi_v1_mi_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osvbng_mi_v1_mi_proto_rawDesc), len(file_osvbng_mi_v1_mi_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

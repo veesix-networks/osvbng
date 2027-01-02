@@ -61,6 +61,7 @@ func TestAccountingBlockFromTheContext(t *testing.T) {
 	if err := comp.AddProviders(NewStateProvider(records)); err != nil {
 		t.Fatal(err)
 	}
+	rowsAreTheTree(t, comp, "sess-a", "sess-b", "sess-c", "sess-d", "sess-e")
 	tree, err := comp.State(context.Background(), nil, []config.Path{pipeline.SubscribersPath})
 	if err != nil {
 		t.Fatal(err)

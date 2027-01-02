@@ -7,6 +7,7 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	journalv1 "github.com/veesix-networks/osvbng/gen/journal/v1"
@@ -206,6 +207,24 @@ func (p *Pipeline) StateProvider() config.StateProvider { return stateProvider{p
 type stateProvider struct{ p *Pipeline }
 
 func (stateProvider) Prefix() config.Path { return SubscribersPath }
+
+// ListEntries implements config.EntryLister for the subscriber list:
+// every session's id, in the id's order, from the one snapshot of
+// references a read of the whole list takes. Ids only, so a reader
+// pages through tens of thousands of sessions holding a page of them
+// rendered (osvbng #785).
+func (sp stateProvider) ListEntries(list config.Path) ([]string, bool) {
+	if len(list) != 3 || list[2].Name != "subscriber" || len(list[2].Keys) != 0 {
+		return nil, false
+	}
+	refs := sp.p.refs()
+	ids := make([]string, len(refs))
+	for i, r := range refs {
+		ids[i] = r.id
+	}
+	sort.Strings(ids)
+	return ids, true
+}
 
 func (sp stateProvider) Provide(_ context.Context, prefix config.Path, v *config.View) error {
 	p := sp.p

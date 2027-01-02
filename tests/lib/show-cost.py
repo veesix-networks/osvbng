@@ -5,7 +5,7 @@
 
 """What one full show of the subscribers costs the control plane.
 
-show-cost.py <cp-container> <shows>
+show-cost.py <cp-container> <shows> [flag...]
 
 Runs `osvbng show subscribers` in the CP's container the given number
 of times, one after another, and prints one JSON object: the rows and
@@ -14,6 +14,11 @@ CP process itself spent on one, read from its /proc entry on the host
 so the CLI's own start-up (it compiles the YANG modules it carries, a
 third of a second) is not counted against the CP. The CP's resident
 memory is read before the first show and after the last.
+
+The show prints its first thousand rows (osvbng #785), which is what
+an operator's first screen costs; with the flag -all it is the whole
+list, a page at a time. The line the show prints under a table it cut
+short is not counted as a row.
 
 YCLI-12 (context research/yang-rendered-cli.md): a show of tens of
 thousands of subscribers must not slow the control plane. This is the
@@ -49,7 +54,7 @@ def rss_mib(pid):
 
 
 def main():
-    container, shows = sys.argv[1], int(sys.argv[2])
+    container, shows, flags = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
     pid = cp_pid(container)
     # What the CP spends with nobody asking, taken out of the shows'.
     c0, t0 = cpu_seconds(pid), time.monotonic()
@@ -60,12 +65,13 @@ def main():
     walls, rows, size, failed = [], 0, 0, 0
     for _ in range(shows):
         t = time.monotonic()
-        r = subprocess.run(["docker", "exec", container, "/usr/bin/osvbng", "show", "subscribers"], capture_output=True)
+        r = subprocess.run(["docker", "exec", container, "/usr/bin/osvbng", "show", "subscribers"] + flags, capture_output=True)
         walls.append(time.monotonic() - t)
         if r.returncode != 0:
             failed += 1
             continue
-        rows, size = max(r.stdout.count(b"\n") - 1, 0), len(r.stdout)
+        cut = 1 if b" rows; -where " in r.stdout[-200:] else 0
+        rows, size = max(r.stdout.count(b"\n") - 1 - cut, 0), len(r.stdout)
     span = sum(walls)
     print(json.dumps({
         "shows": shows,

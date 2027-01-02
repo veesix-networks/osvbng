@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	miv1 "github.com/veesix-networks/osvbng/gen/mi/v1"
 	"github.com/veesix-networks/osvbng/internal/cp/bus"
 	"github.com/veesix-networks/osvbng/internal/cp/config"
 )
@@ -112,9 +113,15 @@ type memProvider struct{ m *memory }
 
 func (memProvider) Prefix() config.Path { return config.Path{} }
 
-func (p memProvider) Provide(_ context.Context, _ config.Path, v *config.View) error {
+func (p memProvider) Provide(_ context.Context, prefix config.Path, v *config.View) error {
 	p.m.mu.Lock()
 	defer p.m.mu.Unlock()
+	// A read narrowed to one item renders that item and, as a provider
+	// may, the system's state besides.
+	only := ""
+	if len(prefix) > 2 && prefix[2].Name == "item" {
+		only = prefix[2].Keys["id"]
+	}
 	if err := v.Set(config.MustParsePath("/system/state/up"), strconv.FormatBool(p.m.sysUp)); err != nil {
 		return err
 	}
@@ -122,6 +129,9 @@ func (p memProvider) Provide(_ context.Context, _ config.Path, v *config.View) e
 		return err
 	}
 	for id, it := range p.m.items {
+		if only != "" && id != only {
+			continue
+		}
 		counters := map[string]any{"pkts": it.pkts}
 		if it.at != 0 {
 			counters["collected-at"] = it.at
@@ -232,6 +242,7 @@ type stateRig struct {
 	bus    *bus.Local
 	mem    *memory
 	client gpb.GNMIClient
+	mi     miv1.ManagementServiceClient
 	srv    *Server
 }
 
@@ -266,7 +277,7 @@ func newStateRig(t *testing.T) *stateRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return &stateRig{comp: comp, bus: b, mem: mem, client: gpb.NewGNMIClient(conn), srv: srv}
+	return &stateRig{comp: comp, bus: b, mem: mem, client: gpb.NewGNMIClient(conn), mi: miv1.NewManagementServiceClient(conn), srv: srv}
 }
 
 // setSystem commits the system config and waits for the component to

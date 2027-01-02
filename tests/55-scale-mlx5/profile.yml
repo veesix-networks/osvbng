@@ -1,0 +1,20 @@
+# Copyright 2026 The osvbng Authors
+# Licensed under the GNU Affero General Public License v3.0 or later.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The scale suite's own addition to deploy/box's compose file: the
+# control plane serves its profiles, so a wave records where the CP
+# spends a show of every subscriber (Show Cost). The command is the
+# box's, with the one flag more; an operator's box serves none.
+services:
+  cp:
+    command:
+      - -listen=:9500
+      - -cpri-listen=:9501
+      - -gnmi-listen=127.0.0.1:9339
+      - -gnmi-insecure-loopback
+      - -data=/data
+      - -shard=shard-0
+      - -redis=redis:6379
+      - -log-level=${OSVBNG_LOG_LEVEL:-info}
+      - -profile-listen=:6060

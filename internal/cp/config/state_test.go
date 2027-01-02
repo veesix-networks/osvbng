@@ -664,3 +664,44 @@ func TestAddProvidersAfterConstruction(t *testing.T) {
 		t.Fatalf("count = %q", got)
 	}
 }
+
+// listingProvider is a provider that pages one list of its own.
+type listingProvider struct {
+	fakeProvider
+	list string
+	keys []string
+}
+
+func (l *listingProvider) ListEntries(list Path) ([]string, bool) {
+	if list.String() != l.list {
+		return nil, false
+	}
+	return l.keys, true
+}
+
+// A list's entries are named by the provider that pages it
+// (EntryLister, osvbng #785): by none for a list no provider pages, by
+// the one whose prefix covers the list and which answers for it.
+func TestEntriesOfAPagedList(t *testing.T) {
+	c, err := New(slog.Default(), nil, ComponentOptions{Persistence: NewMemory(10)},
+		Registration{Component: "ts", Modules: []Module{{Name: "ts", YANG: stateModule}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill := func(Path, *View) error { return nil }
+	list := mustPath(t, "/inventory/items/item")
+	if _, ok := c.Entries(list); ok {
+		t.Fatal("a list no provider pages was listed")
+	}
+	if err := c.AddProviders(
+		&fakeProvider{prefix: mustPath(t, "/inventory"), fill: fill},
+		&listingProvider{fakeProvider: fakeProvider{prefix: mustPath(t, "/inventory/state"), fill: fill}, list: list.String(), keys: []string{"no"}},
+		&listingProvider{fakeProvider: fakeProvider{prefix: mustPath(t, "/inventory"), fill: fill}, list: "/inventory/other", keys: []string{"no"}},
+		&listingProvider{fakeProvider: fakeProvider{prefix: mustPath(t, "/inventory"), fill: fill}, list: list.String(), keys: []string{"a", "b"}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if keys, ok := c.Entries(list); !ok || len(keys) != 2 || keys[0] != "a" {
+		t.Fatalf("entries %v %v", keys, ok)
+	}
+}

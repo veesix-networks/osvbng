@@ -69,7 +69,7 @@ Suite Teardown      Destroy Box
 ${lab-name}         osvbng-scale-mlx5
 ${lab-file}         ${CURDIR}/55-scale-mlx5.clab.yml
 ${box}              ${CURDIR}/../../deploy/box
-${compose}          docker compose --env-file ${CURDIR}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml
+${compose}          docker compose --env-file ${CURDIR}/box.env -f ${box}/docker-compose.yml -f ${box}/nic-mlx5.yml -f ${CURDIR}/profile.yml
 ${cp}               osvbng-cp-1
 ${up}               osvbng-up-1
 ${redis}            osvbng-redis-1
@@ -825,16 +825,36 @@ Memory Sample
     RETURN    ${mem}
 
 Show Cost
-    [Documentation]    Three full shows of the subscribers from the CLI
-    ...    in the CP's container, one after another: the rows printed,
-    ...    the time a show takes and the CPU the CP process itself
-    ...    spent on one (tests/lib/show-cost.py; YCLI-12, context
-    ...    research/yang-rendered-cli.md). A measurement, recorded with
-    ...    the wave: it fails nothing, and a show that could not be
+    [Documentation]    Three shows of the subscribers from the CLI in the
+    ...    CP's container, one after another, and then three of the
+    ...    whole list (`-all`): the rows printed, the time a show takes
+    ...    and the CPU the CP process itself spent on one
+    ...    (tests/lib/show-cost.py; YCLI-9 and YCLI-12, context
+    ...    research/yang-rendered-cli.md). The first is an operator's
+    ...    first screen, a thousand rows whatever the list holds (osvbng
+    ...    #785), and is what must not grow with the wave; the second is
+    ...    every row, read a page at a time. A measurement, recorded
+    ...    with the wave: it fails nothing, and a show that could not be
     ...    made is recorded as that.
-    ${rc}    ${out} =    Run And Return Rc And Output    sudo python3 ${show-cost} ${cp} 3 2>&1
-    ${cost} =    Run Keyword If    ${rc} == 0    Evaluate    json.loads($out.strip().splitlines()[-1])    modules=json
-    ...    ELSE    Create Dictionary    error=${out}
+    ${cost} =    Create Dictionary
+    FOR    ${name}    ${flags}    IN    first-screen    ${EMPTY}    all    -all
+        ${rc}    ${out} =    Run And Return Rc And Output    sudo python3 ${show-cost} ${cp} 3 ${flags} 2>&1
+        ${one} =    Run Keyword If    ${rc} == 0    Evaluate    json.loads($out.strip().splitlines()[-1])    modules=json
+        ...    ELSE    Create Dictionary    error=${out}
+        Set To Dictionary    ${cost}    ${name}=${one}
+    END
+    # Where the CP spends a show of every row, by name: its CPU profile
+    # over twenty seconds of them (profile.yml; the CP is on the
+    # management network at the address the first case gave it), kept
+    # beside the log. Read, not judged.
+    ${dir} =    Evaluate    os.path.dirname($LOG_FILE)    modules=os
+    ${sessions} =    Evaluate    $cost['all'].get('rows', 0)
+    ${file} =    Set Variable    ${dir}/show-all-${sessions}.pb.gz
+    ${prof} =    Start Process    curl    -sf    -o    ${file}    http://172.31.100.10:6060/debug/pprof/profile?seconds\=20
+    Run And Return Rc And Output    sudo python3 ${show-cost} ${cp} 4 -all 2>&1
+    ${r} =    Wait For Process    ${prof}    timeout=60s
+    ${rc}    ${top} =    Run And Return Rc And Output    go tool pprof -top -cum -nodecount=70 ${file} 2>&1
+    Log    the control plane over shows of every one of ${sessions} rows:\n${top}    console=yes
     RETURN    ${cost}
 
 Record Result

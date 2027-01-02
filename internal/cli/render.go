@@ -12,8 +12,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/openconfig/goyang/pkg/yang"
 
@@ -206,15 +206,32 @@ type row struct {
 // writeTable prints a header and one line per row, two spaces between
 // columns, "-" for a value the answer lacks.
 func writeTable(w io.Writer, cols []column, rs []row) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	names := make([]string, len(cols))
-	for i, c := range cols {
-		names[i] = c.name
+	return (&tablePrinter{w: w, cols: cols}).page(rs)
+}
+
+// tablePrinter prints a table a page of rows at a time, so a list read
+// in pages is printed as it arrives and never held whole (YCLI-9). The
+// header goes out with the first page, and every column is as wide as
+// the first page needs: a later value that is longer pushes its own
+// line's columns along and no other's.
+type tablePrinter struct {
+	w      io.Writer
+	cols   []column
+	widths []int
+}
+
+func (p *tablePrinter) page(rs []row) error {
+	lines := make([][]string, 0, len(rs)+1)
+	if p.widths == nil {
+		names := make([]string, len(p.cols))
+		for i, c := range p.cols {
+			names[i] = c.name
+		}
+		lines = append(lines, names)
 	}
-	fmt.Fprintln(tw, strings.Join(names, "\t"))
 	for _, r := range rs {
-		vals := make([]string, len(cols))
-		for i, c := range cols {
+		vals := make([]string, len(p.cols))
+		for i, c := range p.cols {
 			if c.path == nil {
 				vals[i] = r.parents[c.parent]
 				continue
@@ -230,9 +247,28 @@ func writeTable(w io.Writer, cols []column, rs []row) error {
 				vals[i] = text(v)
 			}
 		}
-		fmt.Fprintln(tw, strings.Join(vals, "\t"))
+		lines = append(lines, vals)
 	}
-	return tw.Flush()
+	if p.widths == nil {
+		p.widths = make([]int, len(p.cols))
+		for _, l := range lines {
+			for i, cell := range l {
+				p.widths[i] = max(p.widths[i], utf8.RuneCountInString(cell))
+			}
+		}
+	}
+	var b strings.Builder
+	for _, l := range lines {
+		for i, cell := range l {
+			b.WriteString(cell)
+			if i+1 < len(l) {
+				b.WriteString(strings.Repeat(" ", max(p.widths[i]-utf8.RuneCountInString(cell), 0)+2))
+			}
+		}
+		b.WriteByte('\n')
+	}
+	_, err := io.WriteString(p.w, b.String())
+	return err
 }
 
 // text is one value as a table cell or a tree leaf: a leaf-list's

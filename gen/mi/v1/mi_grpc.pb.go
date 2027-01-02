@@ -38,6 +38,7 @@ const (
 	ManagementService_Validate_FullMethodName = "/osvbng.mi.v1.ManagementService/Validate"
 	ManagementService_Commit_FullMethodName   = "/osvbng.mi.v1.ManagementService/Commit"
 	ManagementService_Discard_FullMethodName  = "/osvbng.mi.v1.ManagementService/Discard"
+	ManagementService_Rows_FullMethodName     = "/osvbng.mi.v1.ManagementService/Rows"
 )
 
 // ManagementServiceClient is the client API for ManagementService service.
@@ -82,6 +83,15 @@ type ManagementServiceClient interface {
 	// Discard drops the candidate (rfc6241 8.3.4.2); FAILED_PRECONDITION
 	// without one.
 	Discard(ctx context.Context, in *DiscardRequest, opts ...grpc.CallOption) (*DiscardResponse, error)
+	// Rows reads the operational state of one list a page at a time
+	// (YCLI-9; design/cli-grammar.md "A show that is bounded"): what an
+	// operator's show of a list reads in place of a gNMI Get, which has
+	// no limit and so builds the list whole. The CP holds one page of a
+	// list whose provider pages it (the subscribers), never the list;
+	// any other list is small and is read whole, then sent in pages.
+	// INVALID_ARGUMENT for a path that does not end at a list without
+	// keys. A list with no entries is a stream of one empty page.
+	Rows(ctx context.Context, in *RowsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RowsResponse], error)
 }
 
 type managementServiceClient struct {
@@ -172,6 +182,25 @@ func (c *managementServiceClient) Discard(ctx context.Context, in *DiscardReques
 	return out, nil
 }
 
+func (c *managementServiceClient) Rows(ctx context.Context, in *RowsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[RowsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ManagementService_ServiceDesc.Streams[0], ManagementService_Rows_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[RowsRequest, RowsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ManagementService_RowsClient = grpc.ServerStreamingClient[RowsResponse]
+
 // ManagementServiceServer is the server API for ManagementService service.
 // All implementations must embed UnimplementedManagementServiceServer
 // for forward compatibility.
@@ -214,6 +243,15 @@ type ManagementServiceServer interface {
 	// Discard drops the candidate (rfc6241 8.3.4.2); FAILED_PRECONDITION
 	// without one.
 	Discard(context.Context, *DiscardRequest) (*DiscardResponse, error)
+	// Rows reads the operational state of one list a page at a time
+	// (YCLI-9; design/cli-grammar.md "A show that is bounded"): what an
+	// operator's show of a list reads in place of a gNMI Get, which has
+	// no limit and so builds the list whole. The CP holds one page of a
+	// list whose provider pages it (the subscribers), never the list;
+	// any other list is small and is read whole, then sent in pages.
+	// INVALID_ARGUMENT for a path that does not end at a list without
+	// keys. A list with no entries is a stream of one empty page.
+	Rows(*RowsRequest, grpc.ServerStreamingServer[RowsResponse]) error
 	mustEmbedUnimplementedManagementServiceServer()
 }
 
@@ -247,6 +285,9 @@ func (UnimplementedManagementServiceServer) Commit(context.Context, *CommitReque
 }
 func (UnimplementedManagementServiceServer) Discard(context.Context, *DiscardRequest) (*DiscardResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Discard not implemented")
+}
+func (UnimplementedManagementServiceServer) Rows(*RowsRequest, grpc.ServerStreamingServer[RowsResponse]) error {
+	return status.Error(codes.Unimplemented, "method Rows not implemented")
 }
 func (UnimplementedManagementServiceServer) mustEmbedUnimplementedManagementServiceServer() {}
 func (UnimplementedManagementServiceServer) testEmbeddedByValue()                           {}
@@ -413,6 +454,17 @@ func _ManagementService_Discard_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ManagementService_Rows_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(RowsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(ManagementServiceServer).Rows(m, &grpc.GenericServerStream[RowsRequest, RowsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ManagementService_RowsServer = grpc.ServerStreamingServer[RowsResponse]
+
 // ManagementService_ServiceDesc is the grpc.ServiceDesc for ManagementService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -453,6 +505,12 @@ var ManagementService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _ManagementService_Discard_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Rows",
+			Handler:       _ManagementService_Rows_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "osvbng/mi/v1/mi.proto",
 }
