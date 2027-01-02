@@ -102,3 +102,30 @@ func TestAVrfThatLeftIsRemovedFromFRROnceItsDeviceIsGone(t *testing.T) {
 		t.Fatal("the removal was never sent")
 	}
 }
+
+// One batch deletes a VRF's device before the commit that drops its
+// instance, so frr-reload's own `no vrf` already removed the node and
+// FRR answers the driver's that nothing changed. That is the removal
+// done, not a refusal: 1.3.1 read it as one and asked every tick for
+// good, the driver never clean again.
+func TestAVrfFRRAlreadyDroppedIsNotAskedForAgain(t *testing.T) {
+	d, f, _ := testDriver(t)
+	devices := map[string]uint32{"biz": 3}
+	d.kn = vrfList{vrfs: devices}
+	mustApply(t, d.st, "routing_instance", "biz", &upv1.RoutingInstance{Id: "biz", VrfId: "biz", RouterId: "10.254.3.1", Bgp: &upv1.Bgp{Asn: 65000}})
+	if err := d.Commit(); err != nil || d.Dirty() {
+		t.Fatalf("the instance: %v, dirty %t", err, d.Dirty())
+	}
+	delete(devices, "biz")
+	if err := d.DeleteEntity("routing_instance", "biz"); err != nil {
+		t.Fatal(err)
+	}
+	f.answers["vtysh configure terminal"] = "% Configuration applied with notes:\nNo changes found to be committed!"
+	if err := d.Commit(); err != nil || d.Dirty() {
+		t.Fatalf("a node FRR no longer holds: %v, dirty %t", err, d.Dirty())
+	}
+	f.runs = nil
+	if err := d.Commit(); err != nil || len(f.runs) != 0 {
+		t.Fatalf("asked again: %v, %v", err, f.commands())
+	}
+}

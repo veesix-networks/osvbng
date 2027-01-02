@@ -256,6 +256,8 @@ A VRF Deleted Leaves No Table In VPP And No Vrf In FRR
         Wait Until Keyword Succeeds    15s    1s    Device Should Be    ${up}    red    absent
         Wait Until Keyword Succeeds    15s    1s    VPP Should Hold A Table For    ${up}    red    no
         Wait Until Keyword Succeeds    15s    1s    FRR Should Hold The Vrf    ${up}    red    no
+        ${refused} =    Count Log Lines    ${up}    "msg":"a vrf that left was not removed from FRR"
+        Should Be Equal As Integers    ${refused}    0    ${up} was refused the removal of a vrf that left
     END
     Nothing Was Refused Or Repaired
 
