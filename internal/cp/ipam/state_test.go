@@ -91,6 +91,7 @@ func TestLeaseBlocksFromTheRecords(t *testing.T) {
 	if err := comp.AddProviders(a.StateProvider(records)); err != nil {
 		t.Fatal(err)
 	}
+	rowsAreTheTree(t, comp, "sess-k1", "sess-k2", "sess-k3", "sess-k4")
 	tree, err := comp.State(ctx, nil, []config.Path{pipeline.SubscribersPath})
 	if err != nil {
 		t.Fatal(err)

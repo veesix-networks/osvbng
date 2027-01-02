@@ -63,6 +63,7 @@ func TestDhcpBlocksFromTheEvidence(t *testing.T) {
 	if err := comp.AddProviders(NewStateProvider(records)); err != nil {
 		t.Fatal(err)
 	}
+	rowsAreTheTree(t, comp, "sess-a", "sess-b", "sess-c", "sess-d")
 	tree, err := comp.State(ctx, nil, []config.Path{pipeline.SubscribersPath})
 	if err != nil {
 		t.Fatal(err)

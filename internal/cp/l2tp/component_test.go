@@ -860,6 +860,7 @@ func TestTheStateTreeShowsTunnelsSubscribersCountersAndDeadPeers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rowsAreTheTree(t, st.comp, pipeline.SessionID(key), pipeline.SessionID("ac-1/"+secondMAC))
 	root := "/subscriber-management/l2tp/"
 	tunnel := root + "tunnels/tunnel[id=" + ev.GetTunnelId() + "]/state/"
 	dead := root + "dead-peers/dead-peer[network-instance=default][address=" + lnsB + "]/state/"
