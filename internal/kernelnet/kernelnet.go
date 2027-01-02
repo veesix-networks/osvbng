@@ -168,11 +168,6 @@ func (k *Handle) EnsureVrf(id string, table uint32) error {
 	switch {
 	case errors.As(err, &notFound):
 		vrf := &netlink.Vrf{LinkAttrs: netlink.LinkAttrs{Name: name}, Table: table}
-		if name != id {
-			// In the one request that makes the device: a device with
-			// no alias would be nobody's.
-			vrf.Alias = id
-		}
 		if err := k.h.LinkAdd(vrf); err != nil {
 			return fmt.Errorf("vrf %s: add: %w", name, err)
 		}
@@ -186,6 +181,17 @@ func (k *Handle) EnsureVrf(id string, table uint32) error {
 		}
 		if v.Table != table {
 			return fmt.Errorf("vrf %s: exists with table %d, wanted %d", name, v.Table, table)
+		}
+	}
+	// The alias of a device named for its table, which is how Vrfs
+	// knows whose it is. Its own request: the kernel takes no alias in
+	// the one that makes a device (Linux 6.12 rtnl_create_link; the
+	// device of tests/70 had none). A device found without it, made by
+	// an agent that died between the two, is given it here: it has the
+	// name and the table this VRF's device has.
+	if name != id && link.Attrs().Alias != id {
+		if err := k.h.LinkSetAlias(link, id); err != nil {
+			return fmt.Errorf("vrf %s: alias %s: %w", name, id, err)
 		}
 	}
 	if err := k.h.LinkSetUp(link); err != nil {
