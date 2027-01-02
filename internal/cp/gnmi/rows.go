@@ -7,7 +7,6 @@ package gnmi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -57,6 +56,15 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 	if req.GetCells() {
 		return s.cells(req, p, stream)
 	}
+	// A row is kept by the leaf's text as a table prints it, which is
+	// what a read of cells keeps one by: an instant as its date.
+	whereLeaf := e
+	for _, name := range req.GetWhereLeaf() {
+		if whereLeaf != nil {
+			whereLeaf = whereLeaf.Dir[name]
+		}
+	}
+	stamp := whereLeaf != nil && config.IsStampLeaf(whereLeaf)
 	keep := func(entry any) bool {
 		if len(req.GetWhereLeaf()) == 0 {
 			return true
@@ -72,7 +80,7 @@ func (s *Server) Rows(req *miv1.RowsRequest, stream grpc.ServerStreamingServer[m
 		if _, dir := v.(map[string]any); dir {
 			return false
 		}
-		got := fmt.Sprint(v)
+		got := config.CellText(v, stamp)
 		if req.GetWherePrefix() {
 			return strings.HasPrefix(got, req.GetWhereValue())
 		}

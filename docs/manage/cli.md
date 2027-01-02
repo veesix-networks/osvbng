@@ -245,8 +245,8 @@ $ osvbng show subscribers -where id sess-ac-1-020000000001
 
 The leaf is any column `show` prints for the list, or a path below the
 entry's state as a view's columns are written (`counters/in-octets`).
-One leaf and one value. A row is matched on the leaf's value as the
-model holds it, so a time is its number, not the date a table prints.
+One leaf and one value. A row is matched on the leaf's text as a table
+prints it, so a time is its date: `-where established-at '2027-01-02T*'`.
 
 `-all` prints every row, or with `-where` every row that matches:
 
@@ -258,28 +258,31 @@ $ osvbng show subscribers -where forwarding-member up-2 -all
 The flags apply to a list by its view, its words or its path, and may
 stand before or after it.
 
-The control plane reads the subscriber list a page of 500 sessions at
-a time and the CLI prints each page as it arrives, so the first rows
-appear at once and neither holds the list. Column widths are the first
-page's; a longer value on a later page moves its own line.
+The control plane sends the table itself: for each session, the text
+of the columns asked for, read straight from the session's record. The
+CLI prints each page as it arrives, so the first rows appear at once
+and neither end holds the list. Column widths are the first page's; a
+longer value on a later page moves its own line.
 
-What a show costs does not grow with the list. On the lab's hardware,
-with IPoE sessions up and the CLI run in the control plane's
-container:
+On the lab's hardware (a 2.2 GHz Xeon Gold 5120), with IPoE sessions up
+and a release build:
 
-| Sessions | `show subscribers` | Control plane CPU for it | `show subscribers -all` |
+| Sessions | `show subscribers` | `show subscribers -all` | Control plane CPU for `-all` |
 | --- | --- | --- | --- |
-| 5,000 | 0.24 s | 0.05 s | 0.40 s |
-| 20,000 | 0.24 s | 0.05 s | 1.06 s |
-| 50,000 | 0.25 s | 0.07 s | 2.19 s |
+| 5,000 | 0.02 s | 0.03 s | 0.01 s |
+| 50,000 | 0.03 s | 0.08 s | 0.13 s |
 
+Those are the CLI run beside the control plane with its output
+discarded. Run through `docker exec` in the control plane's container,
+every command takes 0.07 s more before it does anything, and the
+50,000 rows take 0.16 s. Printed to a terminal, the terminal decides.
 The control plane's memory is the same before and after. Before 1.4.0
 the show of 50,000 sessions took 12.5 s and 20 CPU-seconds, and three
 of them grew the control plane by 1.4 GiB.
 
-`-where` filters inside the control plane, which still reads every
-session to test it, a page at a time: narrowing a list of 50,000 costs
-its CPU but not its memory. To read one subscriber you know, name its
+`-where` filters inside the control plane, which reads every session
+to test it: narrowing a list of 50,000 costs about what printing it
+does. To read one subscriber you know, name its
 entry, which reads that session alone:
 
 ```

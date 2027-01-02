@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+	"time"
 
 	gpb "github.com/openconfig/gnmi/proto/gnmi"
 	"google.golang.org/grpc/codes"
@@ -165,6 +166,13 @@ func TestRowsReadsAListInPages(t *testing.T) {
 			pages, _, _ = rowsOf(t, r.mi, &miv1.RowsRequest{Path: itemList, WhereLeaf: []string{"state", "counters", "pkts"}, WhereValue: "1199"})
 			if got := flat(pages); len(got) != 1 || got[0].(map[string]any)["id"] != "i-1199" {
 				t.Fatalf("where a counter is a value: %v", got)
+			}
+			// An instant is kept by its date, which is what a table
+			// prints of it and what a read of cells keeps a row by.
+			r.mem.set("i-1199", item{pkts: 1199, at: uint64(time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC).UnixNano())})
+			pages, _, _ = rowsOf(t, r.mi, &miv1.RowsRequest{Path: itemList, WhereLeaf: []string{"state", "counters", "collected-at"}, WhereValue: "2027-01-02T03:", WherePrefix: true})
+			if got := flat(pages); len(got) != 1 || got[0].(map[string]any)["id"] != "i-1199" {
+				t.Fatalf("where an instant begins with a date: %v", got)
 			}
 			// A leaf no entry has, and a name that is a container, keep
 			// nothing: one empty page.

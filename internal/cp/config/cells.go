@@ -116,7 +116,7 @@ func (c *Component) CellColumns(list Path, names []string) ([]CellColumn, error)
 			if (!child.IsLeaf() && !child.IsLeafList()) || child.Name == e.Key {
 				continue
 			}
-			all = append(all, CellColumn{Name: child.Name, Path: []string{"state", child.Name}, Stamp: isStampLeaf(child)})
+			all = append(all, CellColumn{Name: child.Name, Path: []string{"state", child.Name}, Stamp: IsStampLeaf(child)})
 		}
 	}
 	if len(names) == 0 {
@@ -138,13 +138,13 @@ func (c *Component) CellColumns(list Path, names []string) ([]CellColumn, error)
 		if leaf == nil || (!leaf.IsLeaf() && !leaf.IsLeafList()) {
 			return nil, fmt.Errorf("column %s is not a leaf of %s", name, e.Name)
 		}
-		out = append(out, CellColumn{Name: name, Path: append([]string{"state"}, strings.Split(name, "/")...), Stamp: isStampLeaf(leaf)})
+		out = append(out, CellColumn{Name: name, Path: append([]string{"state"}, strings.Split(name, "/")...), Stamp: IsStampLeaf(leaf)})
 	}
 	return out, nil
 }
 
-// isStampLeaf reports a leaf of osvbng-types' timestamp typedef.
-func isStampLeaf(e *yang.Entry) bool {
+// IsStampLeaf reports a leaf of osvbng-types' timestamp typedef.
+func IsStampLeaf(e *yang.Entry) bool {
 	return e.IsLeaf() && e.Type != nil && e.Type.Name == "timestamp" && e.Type.Kind == yang.Yuint64
 }
 
