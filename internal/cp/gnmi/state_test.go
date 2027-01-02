@@ -113,9 +113,15 @@ type memProvider struct{ m *memory }
 
 func (memProvider) Prefix() config.Path { return config.Path{} }
 
-func (p memProvider) Provide(_ context.Context, _ config.Path, v *config.View) error {
+func (p memProvider) Provide(_ context.Context, prefix config.Path, v *config.View) error {
 	p.m.mu.Lock()
 	defer p.m.mu.Unlock()
+	// A read narrowed to one item renders that item and, as a provider
+	// may, the system's state besides.
+	only := ""
+	if len(prefix) > 2 && prefix[2].Name == "item" {
+		only = prefix[2].Keys["id"]
+	}
 	if err := v.Set(config.MustParsePath("/system/state/up"), strconv.FormatBool(p.m.sysUp)); err != nil {
 		return err
 	}
@@ -123,6 +129,9 @@ func (p memProvider) Provide(_ context.Context, _ config.Path, v *config.View) e
 		return err
 	}
 	for id, it := range p.m.items {
+		if only != "" && id != only {
+			continue
+		}
 		counters := map[string]any{"pkts": it.pkts}
 		if it.at != 0 {
 			counters["collected-at"] = it.at

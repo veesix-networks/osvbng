@@ -440,3 +440,23 @@ func TestRecordsReadSide(t *testing.T) {
 		}
 	}
 }
+
+// The subscriber list is paged by the core's provider (config
+// EntryLister, osvbng #785): every session's id in order, whatever
+// kind of record holds it, and nothing for another path.
+func TestTheSubscriberListNamesItsEntries(t *testing.T) {
+	sr := newStateRig(t)
+	sr.online(t, "ac-timed", "ac-timed/02:00:00:00:00:02", AuthResult{Username: "bob"})
+	sr.online(t, "ac-1", key1, AuthResult{Username: "alice"})
+	l := sr.p.StateProvider().(config.EntryLister)
+	list := append(append(config.Path(nil), SubscribersPath...), config.Elem{Name: "subscriber"})
+	ids, ok := l.ListEntries(list)
+	if !ok || len(ids) != 2 || ids[0] != SessionID(key1) || ids[1] != SessionID("ac-timed/02:00:00:00:00:02") {
+		t.Fatalf("entries %v %v", ids, ok)
+	}
+	for _, other := range []config.Path{SubscribersPath, SubscriberEntry(ids[0]), append(append(config.Path(nil), SubscribersPath...), config.Elem{Name: "other"})} {
+		if _, ok := l.ListEntries(other); ok {
+			t.Fatalf("%s was listed", other)
+		}
+	}
+}

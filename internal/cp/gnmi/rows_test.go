@@ -23,9 +23,7 @@ import (
 
 // itemLister pages the rig's item list: the ids the memory holds, in
 // order, and one id it does not, as an entry that went between the
-// listing and its page. It renders nothing: memProvider does, and
-// fills every item whatever it is asked, so a page must not take what
-// is in the tree for its own.
+// listing and its page. It renders nothing: memProvider does.
 type itemLister struct {
 	m    *memory
 	gone string
