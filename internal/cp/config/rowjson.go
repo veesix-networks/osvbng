@@ -7,6 +7,7 @@ package config
 import (
 	"encoding/json"
 	"sort"
+	"strconv"
 	"unicode/utf8"
 )
 
@@ -36,6 +37,25 @@ func AppendJSON(dst []byte, v any) ([]byte, error) {
 			return append(dst, "true"...), nil
 		}
 		return append(dst, "false"...), nil
+	// The integer kinds and the string list a provider renders, which
+	// a tree's merge would have made json.Number and []any (normalize).
+	case uint64:
+		return strconv.AppendUint(dst, x, 10), nil
+	case uint32:
+		return strconv.AppendUint(dst, uint64(x), 10), nil
+	case int64:
+		return strconv.AppendInt(dst, x, 10), nil
+	case int:
+		return strconv.AppendInt(dst, int64(x), 10), nil
+	case []string:
+		dst = append(dst, '[')
+		for i, el := range x {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			dst = appendJSONString(dst, el)
+		}
+		return append(dst, ']'), nil
 	case map[string]any:
 		names := make([]string, 0, len(x))
 		for name := range x {

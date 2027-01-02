@@ -60,10 +60,16 @@ func TestAppendJSONIsWhatEncodingJSONReadsBack(t *testing.T) {
 	}
 	// A shape a row does not hold goes through encoding/json, and its
 	// refusal is the error.
-	if got, err := AppendJSON(nil, map[string]any{"n": 7, "s": struct {
+	if got, err := AppendJSON(nil, map[string]any{"n": int8(7), "s": struct {
 		A int `json:"a"`
 	}{1}}); err != nil || string(got) != `{"n":7,"s":{"a":1}}` {
 		t.Fatalf("%s %v", got, err)
+	}
+	// What a provider hands a page as it rendered it: the integer
+	// kinds and a string list.
+	raw := map[string]any{"a": uint64(18446744073709551615), "b": uint32(7), "c": int64(-9), "d": -1, "e": []string{"x", "y\"z"}, "f": []string{}}
+	if got, _ := AppendJSON(nil, raw); string(got) != `{"a":18446744073709551615,"b":7,"c":-9,"d":-1,"e":["x","y\"z"],"f":[]}` {
+		t.Fatalf("%s", got)
 	}
 	for _, bad := range []any{make(chan int), map[string]any{"c": make(chan int)}, []any{make(chan int)}} {
 		if _, err := AppendJSON(nil, bad); err == nil {

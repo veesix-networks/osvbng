@@ -212,17 +212,28 @@ func (v *View) Set(p Path, lex string) error {
 // json tags, plain names) at p with update semantics; the config true
 // structure on the way (entries and their keys) is created, a config
 // true leaf is refused.
+//
+// The object is the view's from the call on: a provider renders one
+// for the merge and does not keep it. A page of rows (Component.Rows)
+// takes a map as it is, numbers and string lists unconverted, and
+// AppendJSON writes them; the copy that made them json.Number was a
+// fifth of a page.
 func (v *View) Merge(p Path, obj any) error {
-	dec, ok := normalize(obj)
-	if !ok {
-		// A struct or another shape the fast path does not know takes
-		// the round trip through JSON.
-		raw, err := json.Marshal(obj)
-		if err != nil {
-			return err
-		}
-		if dec, err = DecodeJSON(raw); err != nil { // covskip: what json.Marshal produced always decodes
-			return err
+	var dec any
+	if src, plain := obj.(map[string]any); plain && v.rows != nil {
+		dec = src
+	} else {
+		var ok bool
+		if dec, ok = normalize(obj); !ok {
+			// A struct or another shape the fast path does not know
+			// takes the round trip through JSON.
+			raw, err := json.Marshal(obj)
+			if err != nil {
+				return err
+			}
+			if dec, err = DecodeJSON(raw); err != nil { // covskip: what json.Marshal produced always decodes
+				return err
+			}
 		}
 	}
 	if v.rows != nil {
@@ -239,8 +250,8 @@ func (v *View) Merge(p Path, obj any) error {
 			return nil
 		}
 		// The first write of a container is the provider's object
-		// itself (normalize made it for this): the core's write of an
-		// entry's state, which is most of a row, is not copied again.
+		// itself: the core's write of an entry's state, which is most
+		// of a row, is not copied.
 		if parent := v.rows.at(p[:len(p)-1]); parent != nil {
 			name := p[len(p)-1].Name
 			if have, ok := parent[name].(map[string]any); ok {
